@@ -11,7 +11,7 @@ import { PackThumbnailCanvas } from '@/editor/PackThumbnailCanvas';
 import { defaultBorderTexture } from '@dnd/core/src/engine/plateauKit';
 import { SwatchPicker, type Swatch } from '@/editor/SwatchPicker';
 import { swatchLabel } from '@/editor/swatchLabel';
-import { installedWallSets, wallSetLabel, wallSetThumb, wallSetTileLabel } from '@/editor/models/assetStrip';
+import { floorSetGroup, groupedWallSets, installedWallSets, togetherByGroup, wallSetGroup, wallSetLabel, wallSetThumb, wallSetTileLabel } from '@/editor/models/assetStrip';
 import type { SettingProps } from '@/editor/registry/types';
 import { hasStyleOverrides, shortTextureName, TEXTURE_SCALE_RANGE } from '@/editor/models/selectionModel';
 import { editChildren } from './cardWrites';
@@ -56,14 +56,14 @@ export const PLAIN_WALLS = '__plain__';
 
 /**
  * Walls, by picture: None first (a floor with no wall, no room), then every installed wall
- * set. Walls are chosen, never automatic.
+ * set under its group heading. Walls are chosen, never automatic.
  */
 export function WallsField({ def, value, onChange }: SettingProps<string | null>) {
   // Wall sets arrive after boot; re-read them when the pack list moves.
   useStore((s) => s.packs.installedPacks);
   const ids = installedWallSets();
   if (value && value !== PLAIN_WALLS && !ids.includes(value)) ids.push(value);
-  const swatches = [{ value: NO_WALLS, label: 'None' }, ...ids.map(bandSwatch)];
+  const swatches: Swatch[] = [{ value: NO_WALLS, label: 'None' }, ...groupedWallSets(ids).map((id) => ({ ...bandSwatch(id), group: wallSetGroup(id) }))];
   // A walled floor whose walls are a plain line has no set to picture: a named tile, shown only for it.
   if (value === PLAIN_WALLS) swatches.push({ value: PLAIN_WALLS, label: 'Plain line' });
   return (
@@ -91,12 +91,16 @@ export function FloorEdgeField({ def, value: stored, onChange }: SettingProps<st
   );
 }
 
-/** A floor's painted border texture: the outdoor floors the packs ship. */
+/** A floor's painted border texture: the outdoor floors the packs ship, under their sets' names. */
 export function EdgePaintField({ def, value, onChange }: SettingProps<string>) {
   useStore((s) => s.packs.installedPacks);
   const options = outdoorFloorChoices();
   if (value && !options.some((o) => o.value === value)) options.push({ value, label: shortTextureName(value, getCatalogEntry(value)?.label) });
-  return <SwatchPicker label={swatchLabel(def)} name={def.label} swatches={options.map((o) => ({ ...o, art: o.value }))} value={value} onPick={onChange} />;
+  const swatches = togetherByGroup(
+    options.map((o) => ({ ...o, art: o.value, group: floorSetGroup(o.value) })),
+    (s) => s.group,
+  );
+  return <SwatchPicker label={swatchLabel(def)} name={def.label} swatches={swatches} value={value} onPick={onChange} />;
 }
 
 /** The dungeon layers on the floor's level, by name. */

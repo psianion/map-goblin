@@ -414,6 +414,51 @@ export function wallSetTileLabel(setId: string): string {
   return short.replace(/_/g, ' ') || wallSetLabel(setId);
 }
 
+/** The headings a wall picker groups its sets under, by their straights' `group-*` tag, in the order they show. */
+const WALL_GROUPS: readonly (readonly [tag: string, heading: string])[] = [
+  ['group-stone', 'Stone'],
+  ['group-wood', 'Wood'],
+  ['group-plaster', 'Plaster and wood'],
+];
+
+/** The heading a wall set's swatch stands under in a picker; none for a set its pack tags no group (a cave kit). */
+export function wallSetGroup(setId: string): string | undefined {
+  if (isBandSet(setId)) return undefined;
+  const tags = getWallPieces(setId, 'straight').flatMap((e) => e.tags);
+  return WALL_GROUPS.find(([tag]) => tags.includes(tag))?.[1];
+}
+
+/** Wall sets in picker order: Stone, Wood, Plaster and wood, then the sets with no group, each keeping its order. */
+export function groupedWallSets(ids: readonly string[]): string[] {
+  const rank = (id: string): number => {
+    const at = WALL_GROUPS.findIndex(([, heading]) => heading === wallSetGroup(id));
+    return at < 0 ? WALL_GROUPS.length : at;
+  };
+  return ids
+    .map((id, k) => ({ id, k, r: rank(id) }))
+    .sort((a, b) => a.r - b.r || a.k - b.k)
+    .map((x) => x.id);
+}
+
+/** The heading a floor texture's swatch stands under in a picker: its set's name (FA_Wooden_Floors reads Wooden Floors). */
+export function floorSetGroup(textureId: string): string | undefined {
+  const set = getCatalogEntry(textureId)?.set;
+  return set ? set.replace(/^(GG|FA)_/, '').replace(/_/g, ' ') : undefined;
+}
+
+/** `items` with each group's together, the groups in the order each first appears, each item keeping its order in its group. */
+export function togetherByGroup<T>(items: readonly T[], groupOf: (item: T) => string | undefined): T[] {
+  const first = new Map<string | undefined, number>();
+  items.forEach((item, k) => {
+    const g = groupOf(item);
+    if (!first.has(g)) first.set(g, k);
+  });
+  return items
+    .map((item, k) => ({ item, k, r: first.get(groupOf(item))! }))
+    .sort((a, b) => a.r - b.r || a.k - b.k)
+    .map((x) => x.item);
+}
+
 /** The set a recent wall piece belongs to: a composed set's piece, or a cave kit's. */
 export function wallSetForAsset(id: string): string | undefined {
   const entry = getCatalogEntry(id);

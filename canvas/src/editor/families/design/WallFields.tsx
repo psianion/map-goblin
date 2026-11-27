@@ -5,10 +5,10 @@ import { selectWallById } from '@/store/selectors';
 import type { SettingProps } from '@/editor/registry/types';
 import { SwatchPicker } from '@/editor/SwatchPicker';
 import { swatchLabel } from '@/editor/swatchLabel';
-import { installedWallSets, wallSetLabel, wallSetThumb, wallSetTileLabel } from '@/editor/models/assetStrip';
+import { groupedWallSets, installedWallSets, wallSetGroup, wallSetLabel, wallSetThumb, wallSetTileLabel } from '@/editor/models/assetStrip';
 import { LAYER_SET, NO_SET } from './wallLook';
 
-/** The installed wall sets, the layer's first. Sets arrive with the packs, so they are read live. */
+/** The installed wall sets under their group headings, the layer's first. Sets arrive with the packs, so they are read live. */
 export function SetField({ def, value, onChange }: SettingProps<string>) {
   useStore((s) => s.packs.installedPacks);
   const layerSet = useStore((s) => {
@@ -19,7 +19,7 @@ export function SetField({ def, value, onChange }: SettingProps<string>) {
   const swatches = [
     // The layer's set is pictured as itself: that is what the wall draws with.
     { value: LAYER_SET, label: layerSet ? `Layer's (${wallSetLabel(layerSet)})` : "Layer's", art: layerSet ? wallSetThumb(layerSet) : undefined },
-    ...installedWallSets().map((id) => ({ value: id, label: wallSetTileLabel(id), title: wallSetLabel(id), art: wallSetThumb(id) })),
+    ...groupedWallSets(installedWallSets()).map((id) => ({ value: id, label: wallSetTileLabel(id), title: wallSetLabel(id), art: wallSetThumb(id), group: wallSetGroup(id) })),
     { value: NO_SET, label: 'None' },
   ];
   return <SwatchPicker label={swatchLabel(def)} name={def.label} swatches={swatches} value={value} onPick={onChange} compact={def.home === 'dock'} twoLines />;

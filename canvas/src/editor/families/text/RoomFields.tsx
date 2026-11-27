@@ -19,7 +19,7 @@ import { openAssets } from '@/editor/families/design/openAssets';
 import { chainOf, inheritedPlace, lookGesture, ownLook, resolvedLookOf, setLook, type LookTarget } from '@/editor/models/roomLook';
 import { FLOOR_KEYS, PLACE_KEYS, ROOM_OPEN, WALL_KEYS, keySummary, roomLightsSummary, sectionLabel, sectionLook, type LookScope } from '@/editor/models/roomModel';
 import { SquareDashed } from 'lucide-react';
-import { installedWallSets, wallSetLabel, wallSetThumb, wallSetTileLabel, wallWidthMin } from '@/editor/models/assetStrip';
+import { groupedWallSets, installedWallSets, wallSetGroup, wallSetLabel, wallSetThumb, wallSetTileLabel, wallWidthMin } from '@/editor/models/assetStrip';
 import { SwatchPicker } from '@/editor/SwatchPicker';
 import { shortTextureName } from '@/editor/models/selectionModel';
 import { openRoomKey, startOutlineFor } from '@/editor/models/roomActions';
@@ -198,7 +198,7 @@ export function WallsSection({ value: target }: SettingProps<LookTarget>) {
   const sets = installedWallSets();
   const setId = look.wallTextureSetId;
   const ids = setId && !sets.includes(setId) ? [setId, ...sets] : sets;
-  const swatches = [{ value: NONE_SET, label: 'None' }, ...ids.map((id) => ({ value: id, label: wallSetTileLabel(id), title: wallSetLabel(id), art: wallSetThumb(id) }))];
+  const swatches = [{ value: NONE_SET, label: 'None' }, ...groupedWallSets(ids).map((id) => ({ value: id, label: wallSetTileLabel(id), title: wallSetLabel(id), art: wallSetThumb(id), group: wallSetGroup(id) }))];
   return (
     <div className="flex flex-col gap-px" data-testid="look-walls">
       <SectionHead title="Walls" target={target} keys={WALL_KEYS} />

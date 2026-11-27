@@ -1,10 +1,11 @@
 // A choice between pieces of art, shown as pictures rather than a list of names: a wrapping
-// row of thumbnail tiles, each with its name under it and a ring round the picked one, or, where
+// row of thumbnail tiles, each with its name under it and a ring round the picked one, in runs
+// under small headings where the choices are grouped, scrolling past a few rows; or, where
 // a dock has no room for the row, the picked tile alone opening the row. The dock's columns and
 // the cards' fields that pick art or a texture all draw through here.
 
 import { useState } from 'react';
-import { Popover, PopoverContent, PopoverTrigger, Tile } from '@dnd/ui';
+import { Caption, Popover, PopoverContent, PopoverTrigger, Tile } from '@dnd/ui';
 import { PackThumbnailCanvas } from './PackThumbnailCanvas';
 
 export interface Swatch {
@@ -16,6 +17,11 @@ export interface Swatch {
   tint?: string;
   /** The tile's tip, where its name is cut short: the full name. */
   title?: string;
+  /**
+   * The heading over the run of tiles it stands in (Wood, a floor's set). Neighbouring tiles of
+   * one group share it; a tile with none sits in a run with no heading.
+   */
+  group?: string;
 }
 
 interface SwatchPickerProps {
@@ -49,27 +55,54 @@ function Thumb({ swatch }: { swatch: Swatch }) {
   );
 }
 
+/** Neighbouring swatches of one group, in order. */
+function runsOf(swatches: readonly Swatch[]): { group?: string; swatches: Swatch[] }[] {
+  const runs: { group?: string; swatches: Swatch[] }[] = [];
+  for (const s of swatches) {
+    const last = runs[runs.length - 1];
+    if (last && last.group === s.group) last.swatches.push(s);
+    else runs.push({ group: s.group, swatches: [s] });
+  }
+  return runs;
+}
+
+/**
+ * How tall the tiles grow before they scroll: about three rows of named tiles. The padding gives
+ * a focused tile's ring room inside the scroller.
+ */
+const SCROLL = 'max-h-[232px] overflow-x-hidden overflow-y-auto p-0.5 -m-0.5';
+
 export function SwatchPicker({ label, name, swatches, value, onPick, compact = false, twoLines = false }: SwatchPickerProps) {
   const [open, setOpen] = useState(false);
-  const tiles = (
-    <div role="group" aria-label={name} data-composite="swatches" className="flex flex-wrap gap-1.5">
-      {swatches.map((s) => (
-        <Tile
-          key={s.value}
-          name={s.label}
-          title={s.title ?? s.label}
-          className={twoLines ? TWO_LINES : undefined}
-          aria-label={s.label}
-          active={s.value === value}
-          data-swatch={s.value}
-          onClick={() => {
-            setOpen(false);
-            onPick(s.value);
-          }}
-        >
-          <Thumb swatch={s} />
-        </Tile>
+  const tile = (s: Swatch) => (
+    <Tile
+      key={s.value}
+      name={s.label}
+      title={s.title ?? s.label}
+      className={twoLines ? TWO_LINES : undefined}
+      aria-label={s.label}
+      active={s.value === value}
+      data-swatch={s.value}
+      onClick={() => {
+        setOpen(false);
+        onPick(s.value);
+      }}
+    >
+      <Thumb swatch={s} />
+    </Tile>
+  );
+  const tiles = swatches.some((s) => s.group) ? (
+    <div role="group" aria-label={name} data-composite="swatches" className={`flex flex-col gap-2 ${SCROLL}`}>
+      {runsOf(swatches).map((run, i) => (
+        <div key={`${run.group ?? ''}:${i}`} data-swatch-group={run.group ?? ''} className="flex flex-col gap-1">
+          {run.group ? <Caption>{run.group}</Caption> : null}
+          <div className="flex flex-wrap gap-1.5">{run.swatches.map(tile)}</div>
+        </div>
       ))}
+    </div>
+  ) : (
+    <div role="group" aria-label={name} data-composite="swatches" className={`flex flex-wrap gap-1.5 ${SCROLL}`}>
+      {swatches.map(tile)}
     </div>
   );
   if (compact) {

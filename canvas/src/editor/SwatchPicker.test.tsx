@@ -37,6 +37,33 @@ describe('SwatchPicker', () => {
     expect(onPick).toHaveBeenCalledWith('wood');
   });
 
+  it('heads each run of grouped tiles with its group, and leaves an ungrouped run bare', () => {
+    const grouped = [
+      { value: 'none', label: 'None' },
+      { value: 'granite', label: 'Granite', art: 'p:granite', group: 'Stone' },
+      { value: 'oak', label: 'Oak', art: 'p:oak', group: 'Wood' },
+      { value: 'pine', label: 'Pine', art: 'p:pine', group: 'Wood' },
+      { value: 'cave', label: 'Cave', art: 'p:cave' },
+    ];
+    const { container } = render(<SwatchPicker name="Wall set" swatches={grouped} value="oak" onPick={() => {}} />);
+    const runs = [...container.querySelectorAll<HTMLElement>('[data-swatch-group]')];
+    expect(runs.map((r) => r.dataset.swatchGroup)).toEqual(['', 'Stone', 'Wood', '']);
+    expect(runs.map((r) => r.querySelector('[data-composite="caption"]')?.textContent ?? null)).toEqual([null, 'Stone', 'Wood', null]);
+    expect([...runs[2].querySelectorAll('[data-swatch]')].map((t) => t.getAttribute('data-swatch'))).toEqual(['oak', 'pine']);
+    // Still pictures, one tile each, the picked one ringed.
+    expect(container.querySelectorAll('[data-swatch]')).toHaveLength(5);
+    expect(container.querySelector('[data-swatch="oak"]')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('scrolls within a fixed height, grouped or not', () => {
+    for (const list of [swatches, swatches.map((s) => ({ ...s, group: 'Wood' }))]) {
+      const { container } = render(<SwatchPicker name="Kit" swatches={list} value="auto" onPick={() => {}} />);
+      const group = container.querySelector<HTMLElement>('[data-composite="swatches"]')!;
+      expect(group.className).toContain('max-h-[232px]');
+      expect(group.className).toContain('overflow-y-auto');
+    }
+  });
+
   it('is named over its tiles in a card, and bare in the dock, where the column has the caption', () => {
     expect(swatchLabel({ label: 'Material', home: 'card' })).toBe('Material');
     expect(swatchLabel({ label: 'Cliff art', home: 'dock' })).toBeUndefined();
