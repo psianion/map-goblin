@@ -17,7 +17,7 @@ import {
   type WallNode,
   type WallPieceSpec,
 } from './wallLayout';
-import { buildPieceSpecs, isContinuousSet, seedForPoints } from './wallNodeRenderer';
+import { buildPieceSpecs, facedRings, isContinuousSet, isFacedSet, seedForPoints } from './wallNodeRenderer';
 import { isBandSet } from '../assets/packCatalog';
 import { blockedLayerReason } from './tools/layerGuard';
 import { notify } from '../shared/notify';
@@ -171,11 +171,13 @@ function activeWall(): EditableRun | null {
     const poly = layer.mergedFloor?.[ring];
     if (!poly || poly.length < 3) return null;
     const look = ringLook(layer, ring, layerLevelLook(layer));
+    // A faced set's ring is laid with the floor on its left, as the renderer lays it.
+    const laid = isFacedSet(look.setId) ? facedRings(layer.mergedFloor!)[ring] : poly;
     return {
       kind: 'stones',
       layer,
       id: wallId,
-      points: poly.map(([x, y]): [number, number] => [x, y]),
+      points: laid.map(([x, y]): [number, number] => [x, y]),
       closed: true,
       width: look.width,
       setId: look.setId,
