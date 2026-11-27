@@ -7,6 +7,7 @@ import type { BaseGround } from '@dnd/core/src/shared/types';
 import { useStore } from '@/store/store';
 import { startAssetBoot } from '@/canvas/assetLoading';
 import type { Swatch } from '@/editor/SwatchPicker';
+import { floorSetGroup } from '@/editor/models/assetStrip';
 
 /** The standard sizes, in squares; `custom` types its own. */
 export const SIZE_PRESETS = [
@@ -35,10 +36,13 @@ export const GROUND_PLAIN = 'plain';
 export const GROUND_NONE = 'none';
 const PLAIN_COLOR = '#ffffff';
 
-/** Every ground a map can start covered by: the pack's outdoor ground textures, then Plain (white) and None. */
+/**
+ * Every ground a map can start covered by: the pack's outdoor ground textures under their sets'
+ * names, and Plain (white) and None, which head the picker once the textures are grouped.
+ */
 export function groundSwatches(): Swatch[] {
   return [
-    ...groundTextureIds().map((id) => ({ value: id, label: materialLabel(id), art: id })),
+    ...groundTextureIds().map((id) => ({ value: id, label: materialLabel(id), art: id, group: floorSetGroup(id) })),
     { value: GROUND_PLAIN, label: 'Plain' },
     { value: GROUND_NONE, label: 'None' },
   ];
