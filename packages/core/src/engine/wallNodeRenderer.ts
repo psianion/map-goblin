@@ -113,6 +113,8 @@ function toSpec(entry: CatalogEntry, role: WallPieceSpec['role'], bandPx: number
     // their tile edge) — offered for manual swap, never auto-placed.
     swapOnly: entry.tags.includes('standalone') || undefined,
     cornerShape: role === 'corner' ? cornerShapeOf(entry) : undefined,
+    faced: entry.tags.includes('faced') || undefined,
+    face: role !== 'corner' ? undefined : entry.tags.includes('corner-in') ? 'in' : entry.tags.includes('corner-out') ? 'out' : undefined,
   };
 }
 
@@ -229,7 +231,7 @@ function placeNodes(
     sprite.position.set(node.x, node.y);
     sprite.rotation = node.angle;
     const [sx, sy] = nodeSpriteScale(node, spec, wallWidth);
-    sprite.scale.set(sx, sy);
+    sprite.scale.set(node.mirror ? -sx : sx, sy);
     sprite.tint = tint;
     if (mask) drawStoneClip(mask, node, (spec.lengthPx * sx) / 2, (spec.thicknessPx * sy) / 2);
     at++;
@@ -595,7 +597,9 @@ export function gapEndings(gaps: readonly DoorGap[], spine: readonly [number, nu
     const before = along - half > 1e-6 || best.k > 0 || closed;
     const after = along + half < L - 1e-6 || best.k < segs - 1 || closed;
     if (before) out.push({ t: 0, x: g.position[0] - ux * half, y: g.position[1] - uy * half, angle, pieceId: ending.id, scale: 1, sizeScale: 1, kind: 'ending' });
-    if (after) out.push({ t: 0, x: g.position[0] + ux * half, y: g.position[1] + uy * half, angle: angle + Math.PI, pieceId: ending.id, scale: 1, sizeScale: 1, kind: 'ending' });
+    // A faced set's far cap is mirrored, not turned, so its decorated side stays on the wall's.
+    const far = set.faced ? { angle, mirror: true } : { angle: angle + Math.PI };
+    if (after) out.push({ t: 0, x: g.position[0] + ux * half, y: g.position[1] + uy * half, ...far, pieceId: ending.id, scale: 1, sizeScale: 1, kind: 'ending' });
   }
   return out;
 }
@@ -634,6 +638,8 @@ interface ResolvedSet {
   colored: boolean;
   /** The wall is one outlined band: odd turns are capped, not fanned (LayoutOptions.continuous). */
   continuous: boolean;
+  /** One long side of its wall is decorated: the wall is laid with its floor on the left (`facedRings`). */
+  faced: boolean;
   /** A continuous set's joint pieces for where walls meet, scaled like a corner. */
   joints: Map<'tee' | 'cross', WallPieceSpec>;
 }
@@ -650,6 +656,25 @@ function wallSetHasTag(setId: string, tag: string): boolean {
 /** Whether a wall set is one outlined band (`LayoutOptions.continuous`): what the node handles lay it with. */
 export function isContinuousSet(setId: string | undefined): boolean {
   return !!setId && wallSetHasTag(setId, 'continuous');
+}
+
+/**
+ * Whether one long side of a wall set's wall is decorated (`faced`): plaster or bark outside,
+ * plain wood in. Its rings are laid with the floor on the left (`facedRings`); a drawn wall
+ * carries the decorated side on the right of the way it was drawn.
+ */
+export function isFacedSet(setId: string | undefined): boolean {
+  return !!setId && wallSetHasTag(setId, 'faced');
+}
+
+/**
+ * Every ring wound so the floor is on the left of travel: the hand a faced set is laid with, so
+ * the decorated side its straights carry on their right faces away from the floor. Found from the
+ * floor the ring bounds, never from the order its points were clicked in, so a DM's copy and a
+ * player's lay the same faces.
+ */
+export function facedRings(polygons: Polygon[]): Polygon[] {
+  return orientRings(polygons).map((ring) => (ring.length < 3 ? ring : [...ring].reverse()));
 }
 
 /** A continuous set's tee and cross pieces, scaled against the set's band like a corner. */
@@ -837,6 +862,7 @@ export function renderNodeWalls(
           specById: new Map(specs.map((s) => [s.id, s])),
           colored: wallSetHasTag(id, 'colored'),
           continuous,
+          faced: wallSetHasTag(id, 'faced'),
           joints: continuous ? jointSpecs(id) : new Map<'tee' | 'cross', WallPieceSpec>(),
         }
       : null;
@@ -869,6 +895,13 @@ export function renderNodeWalls(
   // The walk needs every ring wound floor-right; winding a ring reads the others
   // (a hole winds opposite its outer ring), so it is done once for all of them.
   let oriented: Polygon[] | null = null;
+  /** Whether ring `i` as given runs with the floor on the right: a faced set lays it reversed. */
+  const floorRight = (i: number): boolean => {
+    oriented ??= orientRings(polygons);
+    return oriented[i] === polygons[i];
+  };
+  /** Ring `i` with the floor on the left, as a faced set is laid (see `facedRings`). */
+  const floorLeft = (i: number): Polygon => (floorRight(i) ? [...polygons[i]].reverse() : polygons[i]);
 
   // Drawn cave walls are planned before the rings (planDrawnBand): which side
   // of each is void, and which stretches a banded ring's edge already carries.
@@ -981,9 +1014,10 @@ export function renderNodeWalls(
       if (!set) return;
       const wallWidth = looks[0].width;
       const cornerStyle = looks[0].corner;
-      const auto = layoutWall(poly, true, set.specs, {
+      const ring = set.faced ? floorLeft(i) : poly;
+      const auto = layoutWall(ring, true, set.specs, {
         wallWidth,
-        seed: seedForPoints(poly),
+        seed: seedForPoints(ring),
         cornerStyle,
         continuous: set.continuous,
       });
@@ -1072,9 +1106,11 @@ export function renderNodeWalls(
       const set = specsFor(look.setId);
       if (!set) continue;
       const w = look.width;
-      const auto = layoutWall(points, false, set.specs, {
+      // A faced run is laid with the floor on its left, so a ring wound the other way reverses it.
+      const laid = set.faced && floorRight(i) ? [...points].reverse() : points;
+      const auto = layoutWall(laid, false, set.specs, {
         wallWidth: w,
-        seed: seedForPoints(points),
+        seed: seedForPoints(laid),
         cornerStyle: look.corner,
         continuous: set.continuous,
       });
@@ -1125,9 +1161,10 @@ export function renderNodeWalls(
     if (!set) continue;
     const wallWidth = look.width;
     const cornerStyle = look.corner;
-    const auto = layoutWall(poly, true, set.specs, {
+    const ring = set.faced ? floorLeft(i) : poly;
+    const auto = layoutWall(ring, true, set.specs, {
       wallWidth,
-      seed: seedForPoints(poly),
+      seed: seedForPoints(ring),
       cornerStyle,
       continuous: set.continuous,
     });
@@ -1143,7 +1180,7 @@ export function renderNodeWalls(
     const gaps = doorGaps.filter((g) => g.ring === i);
     place(
       wallsContainer,
-      [...withoutDoorGaps(nodes, gaps, set.specById, wallWidth, ringSideEnds(poly)), ...gapEndings(gaps, poly, true, set, look.setId, wallWidth)],
+      [...withoutDoorGaps(nodes, gaps, set.specById, wallWidth, ringSideEnds(poly)), ...gapEndings(gaps, ring, true, set, look.setId, wallWidth)],
       set.specById,
       wallWidth,
       stoneTint(set, look.tint),
