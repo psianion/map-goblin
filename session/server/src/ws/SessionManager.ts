@@ -6,6 +6,7 @@ import { TABLE_NOT_STARTED_ERROR, TABLE_PAUSED_ERROR } from '@dnd/mechanics/tabl
 import type { TableFlags } from '@dnd/mechanics/tokens'
 import { PROTOCOL_VERSION } from '../config'
 import type { Vision } from '../fog/vision'
+import type { Journal } from '../modules/journal'
 import type { ModuleRegistry } from '../modules/registry'
 import { Broadcaster, buildRedactor, type Redactor } from './Broadcaster'
 import type { ClientConnection } from './ClientConnection'
@@ -66,6 +67,8 @@ export interface SessionManagerOptions {
   sceneLive?: (at: { campaignId: string; sessionId: string; sceneId: string }) => void
   /** The campaign's own name, for the lobby header (`SessionState.campaignName`). */
   campaignName?: (campaignId: string) => string | null
+  /** The session record: seats, marks, scene changes and the end. Without one nothing is recorded. */
+  journal?: Pick<Journal, 'seat' | 'mark' | 'scene' | 'close'>
 }
 
 export class SessionManager {
@@ -81,6 +84,7 @@ export class SessionManager {
   private readonly tableFlags: NonNullable<SessionManagerOptions['tableFlags']>
   private readonly sceneLive: NonNullable<SessionManagerOptions['sceneLive']>
   private readonly campaignName: NonNullable<SessionManagerOptions['campaignName']>
+  private readonly journal: SessionManagerOptions['journal']
 
   constructor(
     /** Already populated — boot owns which modules exist (§2.3.8). */
@@ -96,8 +100,10 @@ export class SessionManager {
       tableFlags = () => null,
       sceneLive = () => {},
       campaignName = () => null,
+      journal,
     }: SessionManagerOptions = {},
   ) {
+    this.journal = journal
     this.missedPongLimit = missedPongLimit
     this.scenes = scenes
     this.sessionActive = sessionActive
@@ -143,6 +149,7 @@ export class SessionManager {
   endSession(sessionId: string): void {
     this.modules.forgetHistory(sessionId)
     const session = this.sessions.get(sessionId)
+    this.journal?.close(sessionId, session?.campaignId)
     if (!session) return
     this.broadcaster.broadcast(sessionId, { type: 'session-ended' })
     this.sessions.delete(sessionId)
@@ -228,6 +235,7 @@ export class SessionManager {
           return this.broadcaster.sendTo(conn, { type: 'error', code: 'invalid-command', message: parsed.error })
         }
         const event = markEvent(parsed.mark, parsed.ttlMs, conn.identity.identityId, this.scenes(session).activeSceneId)
+        this.journal?.mark(session.id, session.campaignId, event)
         session.templates = standing(session.templates, event)
         return this.broadcaster.broadcast(session.id, { type: 'mark', event })
       }
@@ -285,6 +293,8 @@ export class SessionManager {
     }
 
     const player: PlayerInfo = { identityId, name, role, connected: true }
+    // A second tab, or a snapshot refresh on the same socket, is not a seat joining.
+    if (!session.players.get(identityId)?.connected) this.journal?.seat(sessionId, campaignId, player, 'join')
     session.players.set(identityId, player)
     session.clients.add(conn)
     if (role === 'dm') session.dmSeen = true
@@ -309,6 +319,7 @@ export class SessionManager {
     const player = session.players.get(conn.identity.identityId)
     if (player) {
       player.connected = false
+      this.journal?.seat(session.id, session.campaignId, player, 'leave')
       this.broadcaster.broadcast(session.id, { type: 'player-left', player })
     }
     // Session stays alive read-only; players just see the banner (§2.5).
@@ -347,6 +358,8 @@ export class SessionManager {
       // A scene delete empties the undo history; the DM seats' buttons hear it here.
       this.router.sayHistory(session.id)
       const { scenes, activeSceneId } = this.scenes(session)
+      // A republish of the live scene, or a delete that moved the table off it, is a scene row.
+      this.journal?.scene(session.id, campaignId, activeSceneId)
       if (changedSceneId && activeSceneId === changedSceneId) {
         const changed = scenes.find((s) => s.id === changedSceneId)
         if (changed) {

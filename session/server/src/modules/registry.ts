@@ -6,7 +6,7 @@
 // against a package with no server in it, so a new module is a mechanics folder and a
 // `register` call, never an edit here.
 
-import type { ServerMessage } from '@dnd/core/src/shared/protocol'
+import type { PlayerInfo, ServerMessage } from '@dnd/core/src/shared/protocol'
 import type {
   CommandError,
   GameModule,
@@ -90,17 +90,44 @@ export type AfterWrite = (
  */
 export type SeatGate = (sessionId: string, module: string, action: string) => CommandError | null
 
-/** A module's state before its first write in a recorded dispatch, and after its last. */
-interface Written {
+/** A module's state before its first write in a dispatch, and after its last. */
+export interface Written {
   before: unknown
   now: unknown
 }
+
+/** What caused a write the session record is told about. */
+export interface WriteName {
+  module: string
+  action: string
+  /** The scene the command named, as every frame it sent was tagged. */
+  sceneId: string | null
+}
+
+/**
+ * Where a write happened. `sessionId` is null for a write no session caused (a scene deleted
+ * over HTTP), which the record files under the campaign's live table, if it has one.
+ */
+export interface WrittenAt {
+  campaignId: string
+  sessionId: string | null
+  sender?: Viewer
+  players?: readonly PlayerInfo[]
+}
+
+/**
+ * Session record — told once per top-level dispatch that wrote anything, cascades and
+ * after-write rules included, with each written module's state before and after. Undo and
+ * redo steps, a forgotten scene and the server's writes outside a command come the same way.
+ * Injected so this file stays free of the database; a hook that throws is logged, never felt.
+ */
+export type OnWritten = (name: WriteName, at: WrittenAt, written: ReadonlyMap<string, Written>) => void
 
 export class ModuleRegistry {
   private readonly modules = new Map<string, GameModule<unknown>>()
   /** Undo for the DM (§5): per session, in memory, gone with the session. */
   private readonly histories = new Map<string, { campaignId: string; history: History }>()
-  /** Set only while `dispatchRecorded` runs. */
+  /** Set while a top-level dispatch runs: every module it writes, before and after. */
   private recording: { campaignId: string; written: Map<string, Written> } | null = null
   /** The work recording costs, counted for the guard tests (§8). */
   readonly historyStats = { diffs: 0, visited: 0 }
@@ -109,6 +136,7 @@ export class ModuleRegistry {
     private readonly store: ModuleStateStore,
     private readonly afterWrite?: AfterWrite,
     private readonly seatGate: SeatGate = () => null,
+    private readonly onWritten?: OnWritten,
   ) {}
 
   register<S>(module: GameModule<S>): void {
@@ -142,7 +170,7 @@ export class ModuleRegistry {
       const refused = this.seatGate(ctx.sessionId, module, action)
       if (refused) return refused
     }
-    return this.run(found, action, payload, ctx)
+    return this.captured(module, action, payload, ctx, () => this.run(found, action, payload, ctx)).error
   }
 
   /**
@@ -159,15 +187,8 @@ export class ModuleRegistry {
     group?: string,
   ): CommandError | null {
     if (!RECORDED_MODULES.has(module)) return this.dispatch(module, action, payload, ctx)
-    const written = new Map<string, Written>()
-    this.recording = { campaignId: ctx.campaignId, written }
-    let error: CommandError | null
-    try {
-      error = this.dispatch(module, action, payload, ctx)
-    } finally {
-      this.recording = null
-    }
-    if (error || written.size === 0) return error
+    const { error, written } = this.captured(module, action, payload, ctx, () => this.dispatch(module, action, payload, ctx))
+    if (error || !written || written.size === 0) return error
     this.historyStats.diffs++
     const changes: Record<string, Change[]> = {}
     for (const [name, { before, now }] of written) {
@@ -195,13 +216,17 @@ export class ModuleRegistry {
     const step = this.histories.get(ctx.sessionId)?.history[op]()
     if (!step) return
     const written: string[] = []
+    const record = new Map<string, Written>()
     for (const [name, changes] of Object.entries(step.changes)) {
       const module = this.modules.get(name)
       if (!module || changes.length === 0) continue
       const state = this.load(ctx.campaignId, module)
-      this.store.put(ctx.campaignId, name, applyChanges(state, changes, op === 'undo' ? 'before' : 'after', MERGE_RULES[name]))
+      const next = applyChanges(state, changes, op === 'undo' ? 'before' : 'after', MERGE_RULES[name])
+      this.store.put(ctx.campaignId, name, next)
       written.push(name)
+      record.set(name, { before: state, now: next })
     }
+    if (record.size > 0) this.report({ module: step.name.module, action: op, sceneId: step.sceneId }, ctx, record)
     const retracts = written.flatMap((name) => RETRACTS[name] ?? []).filter((name) => !written.includes(name))
     for (const name of new Set([...written, ...retracts])) this.refresh(name, ctx, step.sceneId)
   }
@@ -238,7 +263,51 @@ export class ModuleRegistry {
     if (!found) {
       return { code: 'invalid-command', message: `no module '${module}' is registered` }
     }
-    return this.run(found, action, payload, ctx)
+    return this.captured(module, action, payload, ctx, () => this.run(found, action, payload, ctx)).error
+  }
+
+  /**
+   * Session record — a top-level dispatch notes every module it writes, cascades and after-write
+   * rules included, and the record is told once when it returns. A dispatch inside another (a
+   * cascade, a rule's own command) joins the open capture. Told whatever the result: a write that
+   * landed before a refusal or a throw is on the table all the same. `written` comes back only to
+   * the top level.
+   */
+  private captured(
+    module: string,
+    action: string,
+    payload: unknown,
+    ctx: DispatchContext,
+    go: () => CommandError | null,
+  ): { error: CommandError | null; written?: ReadonlyMap<string, Written> } {
+    if (this.recording) return { error: go() }
+    const written = new Map<string, Written>()
+    this.recording = { campaignId: ctx.campaignId, written }
+    try {
+      return { error: go(), written }
+    } finally {
+      this.recording = null
+      if (written.size > 0) this.report({ module, action, sceneId: sceneOf(payload, ctx.activeSceneId) }, ctx, written)
+    }
+  }
+
+  /** The record's hook, swallowed like a bad cascade: a record failure never fails the command. */
+  private report(name: WriteName, at: WrittenAt, written: ReadonlyMap<string, Written>): void {
+    if (!this.onWritten) return
+    try {
+      this.onWritten(name, at, written)
+    } catch (err) {
+      console.warn(`[journal] ${name.module}.${name.action} was not recorded`, err)
+    }
+  }
+
+  /**
+   * A write the server makes outside any command — a republish dropping re-authored doors, a
+   * returning player's seat carried over at join — told to the record like a command's. The
+   * caller has already stored `now`; nothing is broadcast here.
+   */
+  wroteOutside(at: WrittenAt, module: string, action: string, before: unknown, now: unknown): void {
+    this.report({ module, action, sceneId: null }, at, new Map([[module, { before, now }]]))
   }
 
   private run(
@@ -363,12 +432,24 @@ export class ModuleRegistry {
     for (const [sessionId, entry] of this.histories) {
       if (entry.campaignId === campaignId) this.histories.delete(sessionId)
     }
+    const record = new Map<string, Written>()
     for (const module of this.modules.values()) {
       const forget = (module as { forgetScene?: (state: unknown, sceneId: string) => unknown }).forgetScene
       if (!forget) continue
       const state = this.store.get(campaignId, module.name)
-      if (state !== undefined) this.store.put(campaignId, module.name, forget.call(module, state, sceneId))
+      if (state === undefined) continue
+      const next = forget.call(module, state, sceneId)
+      this.store.put(campaignId, module.name, next)
+      record.set(module.name, { before: state, now: next })
     }
+    if (record.size > 0) this.report({ module: 'scenes', action: 'forget', sceneId }, { campaignId, sessionId: null }, record)
+  }
+
+  /** Every module's state, unredacted — the session record's opening snapshot. */
+  readAll(campaignId: string): Record<string, unknown> {
+    const states: Record<string, unknown> = {}
+    for (const module of this.modules.values()) states[module.name] = this.load(campaignId, module)
+    return states
   }
 
   private load(campaignId: string, module: GameModule<unknown>): unknown {

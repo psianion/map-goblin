@@ -121,12 +121,10 @@ export class MapStore {
   readonly #insert
   readonly #get
   readonly #list
-  readonly #delete
   readonly #db
 
   constructor(db: Database) {
     this.#db = db
-    this.#delete = db.prepare<[string]>('DELETE FROM maps WHERE id = ?')
     this.#insert = db.prepare<[string, string, string, string, number, number]>(
       'INSERT INTO maps (id, campaign_id, name, data, size_bytes, imported_at) VALUES (?, ?, ?, ?, ?, ?)',
     )
@@ -164,16 +162,22 @@ export class MapStore {
     return this.#list.all(campaignId)
   }
 
-  /** A map row no scene points at any more: the one a republish replaced, or a deleted scene's. */
+  /**
+   * A map row no scene points at any more: the one a republish replaced, or a deleted scene's.
+   * A row a session's record names stays: it is the map as that session saw it.
+   */
   delete(id: string): void {
-    this.#delete.run(id)
+    // Prepared here for the same reason as below: the record's table is migration 010. A republish is rare.
+    this.#db.prepare<[string]>('DELETE FROM maps WHERE id = ? AND id NOT IN (SELECT map_id FROM session_maps)').run(id)
   }
 
-  /** The startup sweep: every row no scene references. Returns how many went. */
+  /** The startup sweep: every row no scene references and no session's record names. Returns how many went. */
   deleteUnreferenced(): number {
     // Prepared here, not in the constructor: a store can be opened on a database that
     // predates the scenes table (the migration tests do).
-    return this.#db.prepare('DELETE FROM maps WHERE id NOT IN (SELECT map_id FROM scenes)').run().changes
+    return this.#db
+      .prepare('DELETE FROM maps WHERE id NOT IN (SELECT map_id FROM scenes) AND id NOT IN (SELECT map_id FROM session_maps)')
+      .run().changes
   }
 }
 
@@ -643,6 +647,63 @@ export class ModuleStateStore {
   }
 }
 
+export interface JournalRow {
+  session_id: string
+  seq: number
+  at: number
+  kind: string
+  /** The identity that caused the row, when there is one. */
+  seat: string | null
+  scene_id: string | null
+  /** JSON; its shape is the row kind's (modules/journal.ts). */
+  body: string
+}
+
+/**
+ * Migration 010 — the session record: rows in `seq` order per session, and the map rows a
+ * session's record names. This class only keeps them; modules/journal.ts says what they hold.
+ */
+export class JournalStore {
+  readonly #append
+  readonly #appendMany
+  readonly #nextSeq
+  readonly #rows
+  readonly #pin
+
+  constructor(db: Database) {
+    this.#append = db.prepare<[string, number, number, string, string | null, string | null, string]>(
+      'INSERT INTO session_journal (session_id, seq, at, kind, seat, scene_id, body) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    )
+    this.#appendMany = db.transaction((rows: readonly JournalRow[]) => {
+      for (const r of rows) this.#append.run(r.session_id, r.seq, r.at, r.kind, r.seat, r.scene_id, r.body)
+    })
+    this.#nextSeq = db.prepare<[string], { n: number }>(
+      'SELECT COALESCE(MAX(seq), -1) + 1 AS n FROM session_journal WHERE session_id = ?',
+    )
+    this.#rows = db.prepare<[string], JournalRow>('SELECT * FROM session_journal WHERE session_id = ? ORDER BY seq')
+    this.#pin = db.prepare<[string, string]>('INSERT OR IGNORE INTO session_maps (session_id, map_id) VALUES (?, ?)')
+  }
+
+  /** Every row in one commit, or none of them. */
+  appendMany(rows: readonly JournalRow[]): void {
+    this.#appendMany(rows)
+  }
+
+  /** The seq the session's next row takes: 0 for a session with no record yet. */
+  nextSeq(sessionId: string): number {
+    return (this.#nextSeq.get(sessionId) as { n: number }).n
+  }
+
+  rows(sessionId: string): JournalRow[] {
+    return this.#rows.all(sessionId)
+  }
+
+  /** Keeps a map row for the session's record (MapStore leaves a pinned row alone). */
+  pin(sessionId: string, mapId: string): void {
+    this.#pin.run(sessionId, mapId)
+  }
+}
+
 /** Landing-page waitlist (P5a) — email + when, nothing else. */
 export class WaitlistStore {
   readonly #insert
@@ -675,6 +736,7 @@ export interface Stores {
   thumbnails: ThumbnailStore
   moduleState: ModuleStateStore
   waitlist: WaitlistStore
+  journal: JournalStore
 }
 
 /** One prepared-statement set per open database — boot calls this once (src/index.ts). */
@@ -690,5 +752,6 @@ export function createStores(db: Database): Stores {
     thumbnails: new ThumbnailStore(db),
     moduleState: new ModuleStateStore(db),
     waitlist: new WaitlistStore(db),
+    journal: new JournalStore(db),
   }
 }

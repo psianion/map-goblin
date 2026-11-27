@@ -632,7 +632,9 @@ function pruneSceneDoors(deps: HttpDeps, campaignId: string, sceneId: string, do
   const live = doors?.byScene[sceneId]
   if (!doors || !live || !doorIds.some((id) => id in live)) return
   const kept = Object.fromEntries(Object.entries(live).filter(([id]) => !doorIds.includes(id)))
-  deps.stores.moduleState.put(campaignId, 'doors', { ...doors, byScene: { ...doors.byScene, [sceneId]: kept } })
+  const next = { ...doors, byScene: { ...doors.byScene, [sceneId]: kept } }
+  deps.stores.moduleState.put(campaignId, 'doors', next)
+  deps.modules.wroteOutside({ campaignId, sessionId: null }, 'doors', 'republish', doors, next)
 }
 
 /** DELETE /api/scenes/:id — DM only. */
@@ -1096,7 +1098,10 @@ async function joinSession(deps: RouteDeps, req: IncomingMessage, res: ServerRes
   )
   // A returning player gets their PC back by name (see `reattachPc`); the seats already at
   // the table are re-sent the state that shows it.
+  const at = { campaignId: session.campaign_id, sessionId: session.id }
+  const tokens = deps.stores.moduleState.get(session.campaign_id, 'tokens')
   if (reattachPc(deps.stores, session.campaign_id, identity.id, identity.name, deps.sessionManager.seatsOf(session.id))) {
+    deps.modules.wroteOutside(at, 'tokens', 'rejoin', tokens, deps.stores.moduleState.get(session.campaign_id, 'tokens'))
     deps.sessionManager.refreshScenes(session.campaign_id)
   }
   // …and keeps the handout or title card that name hid for itself. Only this new seat's view
@@ -1104,7 +1109,10 @@ async function joinSession(deps: RouteDeps, req: IncomingMessage, res: ServerRes
   const story = deps.stores.moduleState.get(session.campaign_id, 'story') as StoryState | undefined
   if (story) {
     const carried = carryDismissals(story, identity.id, identity.name)
-    if (carried !== story) deps.stores.moduleState.put(session.campaign_id, 'story', carried)
+    if (carried !== story) {
+      deps.stores.moduleState.put(session.campaign_id, 'story', carried)
+      deps.modules.wroteOutside(at, 'story', 'rejoin', story, carried)
+    }
   }
   json(res, 200, {
     identityId: identity.id,

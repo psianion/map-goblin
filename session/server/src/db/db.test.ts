@@ -53,6 +53,8 @@ describe('migrations', () => {
       'module_state',
       'passes',
       'scenes',
+      'session_journal',
+      'session_maps',
       'sessions',
       'waitlist',
     ])

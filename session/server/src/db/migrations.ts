@@ -160,4 +160,25 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE sessions ADD COLUMN players_make_pcs INTEGER NOT NULL DEFAULT 1;
   ALTER TABLE sessions ADD COLUMN lobby_shows_scene INTEGER NOT NULL DEFAULT 0;
   `,
+
+  // 010 — the session record: one timeline per session (every write, seat, scene and mark), and
+  // the map rows it names, which a republish or the startup sweep then leaves alone.
+  `
+  CREATE TABLE session_journal (
+    session_id TEXT    NOT NULL,
+    seq        INTEGER NOT NULL,
+    at         INTEGER NOT NULL,
+    kind       TEXT    NOT NULL,
+    seat       TEXT,
+    scene_id   TEXT,
+    body       TEXT    NOT NULL,   -- JSON
+    PRIMARY KEY (session_id, seq)
+  ) WITHOUT ROWID;
+
+  CREATE TABLE session_maps (
+    session_id TEXT NOT NULL,
+    map_id     TEXT NOT NULL,
+    PRIMARY KEY (session_id, map_id)
+  ) WITHOUT ROWID;
+  `,
 ]
