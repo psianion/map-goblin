@@ -1,10 +1,11 @@
 // What the asset panel lists, from the pack catalogue the old browsers read: one chip per
-// kind of art, entries grouped by pack, a Used filter over what the map already holds.
+// kind of art, entries grouped by pack (floors by set), a Used filter over what the map already holds.
 // Pure, so it is tested without a renderer.
 
 import {
   getBandSet,
   getBandSetIds,
+  getCatalogEntry,
   getEntriesByType,
   getWallSet,
   getWallSetIds,
@@ -113,6 +114,19 @@ export function usedIds(layers: readonly Layer[]): Set<string> {
     for (const c of layer.children) if (c.childType === 'shape' && c.textureId) out.add(c.textureId);
   }
   return out;
+}
+
+/** Floor tiles under their set, sets in the order they first appear; a floor in no set goes under its pack's id. */
+export function bySet(tiles: readonly AssetTile[]): { set: string | undefined; packId: string; tiles: AssetTile[] }[] {
+  const out = new Map<string, { set: string | undefined; packId: string; tiles: AssetTile[] }>();
+  for (const t of tiles) {
+    const set = getCatalogEntry(t.id)?.set || undefined;
+    const key = set ?? `pack:${t.packId}`;
+    const group = out.get(key);
+    if (group) group.tiles.push(t);
+    else out.set(key, { set, packId: t.packId, tiles: [t] });
+  }
+  return [...out.values()];
 }
 
 /** Tiles under their pack, packs in the order they first appear. */

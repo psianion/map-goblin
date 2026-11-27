@@ -37,7 +37,7 @@ describe('SwatchPicker', () => {
     expect(onPick).toHaveBeenCalledWith('wood');
   });
 
-  it('heads each run of grouped tiles with its group, and leaves an ungrouped run bare', () => {
+  it('puts the ungrouped tiles first with no heading, then each group under its heading', () => {
     const grouped = [
       { value: 'none', label: 'None' },
       { value: 'granite', label: 'Granite', art: 'p:granite', group: 'Stone' },
@@ -47,12 +47,27 @@ describe('SwatchPicker', () => {
     ];
     const { container } = render(<SwatchPicker name="Wall set" swatches={grouped} value="oak" onPick={() => {}} />);
     const runs = [...container.querySelectorAll<HTMLElement>('[data-swatch-group]')];
-    expect(runs.map((r) => r.dataset.swatchGroup)).toEqual(['', 'Stone', 'Wood', '']);
-    expect(runs.map((r) => r.querySelector('[data-composite="caption"]')?.textContent ?? null)).toEqual([null, 'Stone', 'Wood', null]);
-    expect([...runs[2].querySelectorAll('[data-swatch]')].map((t) => t.getAttribute('data-swatch'))).toEqual(['oak', 'pine']);
+    expect(runs.map((r) => r.dataset.swatchGroup)).toEqual(['', 'Stone', 'Wood']);
+    expect(runs.map((r) => r.querySelector('[data-composite="caption"]')?.textContent ?? null)).toEqual([null, 'Stone', 'Wood']);
+    const values = (run: HTMLElement) => [...run.querySelectorAll('[data-swatch]')].map((t) => t.getAttribute('data-swatch'));
+    // A bare run after a headed one would read as part of it: the cave kit joins None at the top.
+    expect(values(runs[0])).toEqual(['none', 'cave']);
+    expect(values(runs[2])).toEqual(['oak', 'pine']);
     // Still pictures, one tile each, the picked one ringed.
     expect(container.querySelectorAll('[data-swatch]')).toHaveLength(5);
     expect(container.querySelector('[data-swatch="oak"]')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('gathers a group’s tiles together however they arrive, in the order the groups first appear', () => {
+    const mixed = [
+      { value: 'oak', label: 'Oak', group: 'Wooden floors' },
+      { value: 'sea', label: 'Sea', group: 'Water' },
+      { value: 'pine', label: 'Pine', group: 'Wooden floors' },
+    ];
+    const { container } = render(<SwatchPicker name="Floor" swatches={mixed} value="oak" onPick={() => {}} />);
+    const runs = [...container.querySelectorAll<HTMLElement>('[data-swatch-group]')];
+    expect(runs.map((r) => r.dataset.swatchGroup)).toEqual(['Wooden floors', 'Water']);
+    expect([...runs[0].querySelectorAll('[data-swatch]')].map((t) => t.getAttribute('data-swatch'))).toEqual(['oak', 'pine']);
   });
 
   it('scrolls within a fixed height, grouped or not', () => {

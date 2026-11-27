@@ -1,9 +1,10 @@
 // How the art pickers group their swatches: wall sets by their pack's group tag, in a fixed
-// order, floors by the set they come in.
+// order after the ungrouped ones, floors (pickers and the library alike) by the set they come in.
 import { afterEach, describe, expect, it } from 'vitest';
 import { resetAssetPackManager, seedCaveBandPack, seedPack } from '@dnd/core/src/testing/seedCatalog';
 import type { ManifestEntry } from '@dnd/core/src/engine/packManifest';
-import { floorSetGroup, groupedWallSets, installedWallSets, togetherByGroup, wallSetGroup } from './assetStrip';
+import { floorSetGroup, groupedWallSets, installedWallSets, setHeading, wallSetGroup } from './assetStrip';
+import { assetTiles, bySet } from '@/editor/surfaces/assetModel';
 
 afterEach(() => resetAssetPackManager());
 
@@ -40,7 +41,7 @@ describe('wall set groups', () => {
     expect(wallSetGroup('Test_Cave')).toBeUndefined();
   });
 
-  it('orders Stone, Wood, Plaster and wood, then the rest, each keeping its own order', () => {
+  it('orders the ungrouped sets first, then Stone, Wood, Plaster and wood, each keeping its own order', () => {
     seedPack('walls', {
       ...straight('Test_Plaster', ['group-plaster']),
       ...straight('Test_Plain', []),
@@ -49,7 +50,7 @@ describe('wall set groups', () => {
       ...straight('Test_Pine', ['group-wood']),
     });
     const ids = ['Test_Plaster', 'Test_Plain', 'Test_Oak', 'Test_Granite', 'Test_Pine'];
-    expect(groupedWallSets(ids)).toEqual(['Test_Granite', 'Test_Oak', 'Test_Pine', 'Test_Plaster', 'Test_Plain']);
+    expect(groupedWallSets(ids)).toEqual(['Test_Plain', 'Test_Granite', 'Test_Oak', 'Test_Pine', 'Test_Plaster']);
     expect(installedWallSets()).toEqual(expect.arrayContaining(ids));
   });
 
@@ -60,16 +61,23 @@ describe('wall set groups', () => {
 });
 
 describe('floor groups', () => {
-  it('names a floor’s group after its set, and keeps each set’s floors together in first-seen order', () => {
+  it('names a floor’s group after its set, in plain words', () => {
+    seedPack('floors', { ...floor('Oak_A', 'FA_Wooden_Floors'), ...floor('Moss_A', 'GG_Outdoor') });
+    expect(floorSetGroup('floors:Oak_A')).toBe('Wooden floors');
+    expect(floorSetGroup('floors:Moss_A')).toBe('Outdoor');
+    expect(floorSetGroup('floors:missing')).toBeUndefined();
+    expect(setHeading('FA_Wood')).toBe('Wood');
+    expect(setHeading('FA_Water')).toBe('Water');
+  });
+
+  it('lists every floor a picker or the library offers under its set', () => {
     seedPack('floors', {
       ...floor('Oak_A', 'FA_Wooden_Floors'),
       ...floor('Moss_A', 'GG_Outdoor'),
       ...floor('Oak_B', 'FA_Wooden_Floors'),
     });
-    expect(floorSetGroup('floors:Oak_A')).toBe('Wooden Floors');
-    expect(floorSetGroup('floors:Moss_A')).toBe('Outdoor');
-    expect(floorSetGroup('floors:missing')).toBeUndefined();
-    const ids = ['floors:Oak_A', 'floors:Moss_A', 'floors:Oak_B'];
-    expect(togetherByGroup(ids, floorSetGroup)).toEqual(['floors:Oak_A', 'floors:Oak_B', 'floors:Moss_A']);
+    const groups = bySet(assetTiles('textures', ''));
+    expect(groups.map((g) => g.set)).toEqual(['FA_Wooden_Floors', 'GG_Outdoor']);
+    expect(groups[0].tiles.map((t) => t.id)).toEqual(['floors:Oak_A', 'floors:Oak_B']);
   });
 });

@@ -11,7 +11,7 @@ import { PackThumbnailCanvas } from '@/editor/PackThumbnailCanvas';
 import { defaultBorderTexture } from '@dnd/core/src/engine/plateauKit';
 import { SwatchPicker, type Swatch } from '@/editor/SwatchPicker';
 import { swatchLabel } from '@/editor/swatchLabel';
-import { floorSetGroup, groupedWallSets, installedWallSets, togetherByGroup, wallSetGroup, wallSetLabel, wallSetThumb, wallSetTileLabel } from '@/editor/models/assetStrip';
+import { floorSetGroup, groupedWallSets, installedWallSets, wallSetGroup, wallSetLabel, wallSetThumb, wallSetTileLabel } from '@/editor/models/assetStrip';
 import type { SettingProps } from '@/editor/registry/types';
 import { hasStyleOverrides, shortTextureName, TEXTURE_SCALE_RANGE } from '@/editor/models/selectionModel';
 import { editChildren } from './cardWrites';
@@ -96,10 +96,7 @@ export function EdgePaintField({ def, value, onChange }: SettingProps<string>) {
   useStore((s) => s.packs.installedPacks);
   const options = outdoorFloorChoices();
   if (value && !options.some((o) => o.value === value)) options.push({ value, label: shortTextureName(value, getCatalogEntry(value)?.label) });
-  const swatches = togetherByGroup(
-    options.map((o) => ({ ...o, art: o.value, group: floorSetGroup(o.value) })),
-    (s) => s.group,
-  );
+  const swatches = options.map((o) => ({ ...o, art: o.value, group: floorSetGroup(o.value) }));
   return <SwatchPicker label={swatchLabel(def)} name={def.label} swatches={swatches} value={value} onPick={onChange} />;
 }
 

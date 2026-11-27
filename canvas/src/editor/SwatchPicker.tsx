@@ -15,11 +15,13 @@ export interface Swatch {
   art?: string;
   /** Multiplied into the picture: a door kit's slices are grey masters, told apart by their tint. */
   tint?: string;
+  /** A flat fill for a tile with no art: the background's None shows the background colour. */
+  color?: string;
   /** The tile's tip, where its name is cut short: the full name. */
   title?: string;
   /**
-   * The heading over the run of tiles it stands in (Wood, a floor's set). Neighbouring tiles of
-   * one group share it; a tile with none sits in a run with no heading.
+   * The heading over the run of tiles it stands in (Wood, a floor's set): the tiles of one group
+   * sit together under it. Tiles with none come first, in a run with no heading.
    */
   group?: string;
 }
@@ -55,15 +57,19 @@ function Thumb({ swatch }: { swatch: Swatch }) {
   );
 }
 
-/** Neighbouring swatches of one group, in order. */
+/**
+ * The swatches in runs, one per group: the tiles with no group first, with no heading (a bare run
+ * after a headed one would read as part of it), then each group in the order it first appears.
+ * Every tile keeps its order within its run.
+ */
 function runsOf(swatches: readonly Swatch[]): { group?: string; swatches: Swatch[] }[] {
-  const runs: { group?: string; swatches: Swatch[] }[] = [];
+  const runs = new Map<string | undefined, Swatch[]>([[undefined, []]]);
   for (const s of swatches) {
-    const last = runs[runs.length - 1];
-    if (last && last.group === s.group) last.swatches.push(s);
-    else runs.push({ group: s.group, swatches: [s] });
+    const run = runs.get(s.group);
+    if (run) run.push(s);
+    else runs.set(s.group, [s]);
   }
-  return runs;
+  return [...runs].filter(([, list]) => list.length > 0).map(([group, list]) => ({ group, swatches: list }));
 }
 
 /**
@@ -82,6 +88,7 @@ export function SwatchPicker({ label, name, swatches, value, onPick, compact = f
       className={twoLines ? TWO_LINES : undefined}
       aria-label={s.label}
       active={s.value === value}
+      color={s.color}
       data-swatch={s.value}
       onClick={() => {
         setOpen(false);
