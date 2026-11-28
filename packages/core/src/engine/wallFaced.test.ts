@@ -34,7 +34,7 @@ vi.mock('pixi.js', () => {
     texture: unknown;
     rotation = 0;
     tint = 0;
-    anchor = { set: (): void => {} };
+    anchor = { x: 0.5, y: 0.5, set(x: number, y = x): void { this.x = x; this.y = y; } };
     position = { x: 0, y: 0, set(x: number, y: number): void { this.x = x; this.y = y; } };
     scale = { x: 1, y: 1, set(x: number, y: number): void { this.x = x; this.y = y; } };
     constructor(texture?: unknown) {
@@ -53,13 +53,36 @@ vi.mock('pixi.js', () => {
       return this;
     }
   }
-  return { Container: MockContainer, Sprite: MockSprite, Graphics: MockGraphics };
+  class MockRectangle {
+    constructor(public x: number, public y: number, public width: number, public height: number) {}
+  }
+  /** A view onto a source: the id it was cut from, and where. */
+  class MockTexture {
+    id: string;
+    source: string;
+    frame: MockRectangle;
+    width: number;
+    constructor(o: { source: string; frame: MockRectangle }) {
+      this.id = o.source;
+      this.source = o.source;
+      this.frame = o.frame;
+      this.width = o.frame.width;
+    }
+  }
+  return { Container: MockContainer, Sprite: MockSprite, Graphics: MockGraphics, Rectangle: MockRectangle, Texture: MockTexture };
 });
 
-vi.mock('../assets/textureLoader', () => ({
-  resolveTexture: (id: string) => ({ id, width: 200, height: 200 }),
-  load: vi.fn(() => Promise.resolve(null)),
-}));
+// A pack texture as resolveTexture hands one back: an entry with a content rect comes trimmed to it.
+vi.mock('../assets/textureLoader', async () => {
+  const { getCatalogEntry } = await import('../assets/packCatalog');
+  return {
+    resolveTexture: (id: string) => {
+      const r = getCatalogEntry(id)?.contentRect ?? { x: 0, y: 0, w: 200, h: 200 };
+      return { id, source: id, width: r.w, height: r.h, frame: { x: 1000 + r.x, y: 2000 + r.y, width: r.w, height: r.h } };
+    },
+    load: vi.fn(() => Promise.resolve(null)),
+  };
+});
 
 import { Container } from 'pixi.js';
 import { buildPieceSpecs, facedRings, isFacedSet, renderNodeWalls, seedForPoints, type DoorGap } from './wallNodeRenderer';
@@ -71,7 +94,8 @@ import type { ManifestEntry } from './packManifest';
 import type { DungeonStyle, WallSegment } from '../store/types';
 import type { Polygon } from '../types/geometry';
 
-function set(id: string, tags: string[]): Record<string, ManifestEntry> {
+/** A small wall set; its straights' body (content rect) `body.h` tall from `body.y` down their 200 px tile. */
+function set(id: string, tags: string[], body = { y: 66, h: 68 }): Record<string, ManifestEntry> {
   const piece = (stem: string, pieceType: string, w: number, extra: Partial<ManifestEntry> = {}): [string, ManifestEntry] => [
     `${id}_${stem}`,
     {
@@ -87,8 +111,8 @@ function set(id: string, tags: string[]): Record<string, ManifestEntry> {
     },
   ];
   return Object.fromEntries([
-    piece('Straight_2x1', 'straight', 400, { contentRect: { x: 0, y: 66, w: 400, h: 68 } }),
-    piece('Straight_1x1', 'straight', 200, { contentRect: { x: 0, y: 66, w: 200, h: 68 } }),
+    piece('Straight_2x1', 'straight', 400, { contentRect: { x: 0, y: body.y, w: 400, h: body.h } }),
+    piece('Straight_1x1', 'straight', 200, { contentRect: { x: 0, y: body.y, w: 200, h: body.h } }),
     piece('Corner_In_1x1', 'corner', 200, { tags: [...tags, 'corner-in'] }),
     piece('Corner_Out_1x1', 'corner', 200, { tags: [...tags, 'corner-out'] }),
     piece('Ending_A_1x1', 'ending', 200),
@@ -99,10 +123,21 @@ const FACED = 'Test_Faced';
 const FACED_LINE = 'Test_FacedLine';
 const LINE = 'Test_Line';
 const PLAIN = 'Test_Plain';
+/** Two-faced, its body 30 px tall from y 85, the decorated strip painted below it, outside its content rect. */
+const STRIPED = 'Test_Striped';
+/** The same body, not faced. */
+const BODY = 'Test_Body';
 const PACK = 'test-faced';
 
 beforeEach(() =>
-  seedPack(PACK, { ...set(FACED, ['faced']), ...set(FACED_LINE, ['faced', 'continuous']), ...set(LINE, ['continuous']), ...set(PLAIN, []) }),
+  seedPack(PACK, {
+    ...set(FACED, ['faced']),
+    ...set(FACED_LINE, ['faced', 'continuous']),
+    ...set(LINE, ['continuous']),
+    ...set(PLAIN, []),
+    ...set(STRIPED, ['faced', 'continuous'], { y: 80, h: 30 }),
+    ...set(BODY, ['continuous'], { y: 80, h: 30 }),
+  }),
 );
 afterEach(() => resetAssetPackManager());
 
@@ -261,6 +296,37 @@ describe('faced sets: free-standing walls', () => {
     const merged = mergeWalls(a, b, style(FACED))!;
     expect(merged.points).toEqual([[0, 0], [6, 0], [12, 0]]);
     expect(sideOf(draw([merged]))).toEqual(new Set([1]));
+  });
+});
+
+describe('a faced straight’s decorated strip', () => {
+  type Drawn = Spr & { anchor: { x: number; y: number }; texture: { frame: { x: number; y: number; width: number; height: number } } };
+  const straights = (setId: string) => {
+    const c = new Container();
+    renderNodeWalls(c, [], [wall('w1', [[0, 0], [6, 0]])], style(setId));
+    return (c.children as unknown as Drawn[]).filter((s) => piece(s) === 'Straight');
+  };
+
+  it('is drawn: the straight takes its tile’s whole height, its body’s middle on the spine', () => {
+    const laid = straights(STRIPED);
+    expect(laid.length).toBeGreaterThan(0);
+    for (const s of laid) {
+      // The tile from its top (the content rect's frame moved up by its 80 px) and all 200 px of it.
+      expect(s.texture.frame.y).toBe(2000);
+      expect(s.texture.frame.height).toBe(200);
+      // The body, 80 to 110 down the tile, has its middle at 95: that is where the sprite hangs.
+      expect(s.anchor.y).toBeCloseTo(95 / 200);
+      expect(s.anchor.x).toBe(0.5);
+      // Scaled by the body, so the body is the wall's width whatever else the tile holds.
+      expect(s.scale.y).toBeCloseTo(0.5 / 30);
+    }
+  });
+
+  it('leaves a set that is not faced trimmed to its body, hung by its middle, as before', () => {
+    for (const s of straights(BODY)) {
+      expect([s.texture.frame.y, s.texture.frame.height]).toEqual([2080, 30]);
+      expect([s.anchor.x, s.anchor.y]).toEqual([0.5, 0.5]);
+    }
   });
 });
 

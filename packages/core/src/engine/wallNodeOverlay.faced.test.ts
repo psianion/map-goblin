@@ -51,11 +51,24 @@ vi.mock('pixi.js', () => {
   }
   class MockText extends MockContainer {}
   class MockTextStyle {}
-  return { Container: MockContainer, Sprite: MockSprite, Graphics: MockGraphics, Text: MockText, TextStyle: MockTextStyle };
+  class MockRectangle {
+    constructor(public x: number, public y: number, public width: number, public height: number) {}
+  }
+  class MockTexture {
+    id: string;
+    frame: MockRectangle;
+    width: number;
+    constructor(o: { source: string; frame: MockRectangle }) {
+      this.id = o.source;
+      this.frame = o.frame;
+      this.width = o.frame.width;
+    }
+  }
+  return { Container: MockContainer, Sprite: MockSprite, Graphics: MockGraphics, Text: MockText, TextStyle: MockTextStyle, Rectangle: MockRectangle, Texture: MockTexture };
 });
 
 vi.mock('../assets/textureLoader', () => ({
-  resolveTexture: (id: string) => ({ id, width: 200, height: 200 }),
+  resolveTexture: (id: string) => ({ id, source: id, width: 200, height: 200, frame: { x: 0, y: 0, width: 200, height: 200 } }),
   load: vi.fn(() => Promise.resolve(null)),
 }));
 

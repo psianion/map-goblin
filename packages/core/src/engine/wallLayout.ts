@@ -49,6 +49,12 @@ export interface WallPieceSpec {
   faced?: boolean;
   /** A faced set's corner: painted for a turn toward the floor ('in') or away from it ('out'). */
   face?: 'in' | 'out';
+  /**
+   * A faced set's straight: where its body (`lengthPx` by `thicknessPx`, its content rect) sits
+   * down the whole painted tile, px. The decorated strip lies outside the body, so the straight is
+   * drawn the tile's whole height with the body's middle on the spine, as a corner's is.
+   */
+  bodyIn?: { y: number; tileH: number };
 }
 
 export type NodeKind = 'straight' | 'fan' | 'corner' | 'ending' | 'inserted';

@@ -3,7 +3,7 @@
 // Geometry decisions live in wallLayout.ts (pure, unit-tested). This file only
 // turns nodes into sprites: resolve the texture, anchor it, rotate it, scale it.
 
-import { Sprite, Container, Graphics } from 'pixi.js';
+import { Sprite, Container, Graphics, Rectangle, Texture } from 'pixi.js';
 import type { DungeonStyle, WallSegment } from '../store/types';
 import type { CornerStyle, WallEdits } from '../shared/types';
 import type { Polygon } from '../types/geometry';
@@ -116,7 +116,24 @@ function toSpec(entry: CatalogEntry, role: WallPieceSpec['role'], bandPx: number
     cornerShape: role === 'corner' ? cornerShapeOf(entry) : undefined,
     faced: entry.tags.includes('faced') || undefined,
     face: role !== 'corner' ? undefined : entry.tags.includes('corner-in') ? 'in' : entry.tags.includes('corner-out') ? 'out' : undefined,
+    bodyIn: role === 'straight' && cr && entry.tags.includes('faced') ? { y: cr.y, tileH: entry.naturalHeight } : undefined,
   };
+}
+
+/** Faced straights drawn their whole painted height, by entry id (see `WallPieceSpec.bodyIn`). */
+const wholeHeight = new Map<string, { tex: Texture; src: Texture }>();
+
+/**
+ * A faced straight's texture its tile's whole height: `trimmed` is its content rect (the body)
+ * cut from the tile, so the rows above and below come back by moving the frame up and growing it.
+ */
+function wholeHeightTexture(id: string, trimmed: Texture, body: NonNullable<WallPieceSpec['bodyIn']>): Texture {
+  const hit = wholeHeight.get(id);
+  if (hit && hit.src === trimmed) return hit.tex;
+  const f = trimmed.frame;
+  const tex = new Texture({ source: trimmed.source, frame: new Rectangle(f.x, f.y - body.y, f.width, body.tileH) });
+  wholeHeight.set(id, { tex, src: trimmed });
+  return tex;
 }
 
 /**
@@ -186,10 +203,12 @@ function placeNodes(
   for (const node of nodes) {
     const spec = specById.get(node.pieceId);
     if (!spec) continue;
-    const tex = resolveTexture(node.pieceId);
+    const resolved = resolveTexture(node.pieceId);
     // Pack art decodes on first use: a piece still on its fallback redraws when it lands.
-    if (tex.width <= 1) waitFor?.(node.pieceId);
-    if (tex.width === 0) continue;
+    if (resolved.width <= 1) waitFor?.(node.pieceId);
+    if (resolved.width === 0) continue;
+    const body = resolved.width > 1 ? spec.bodyIn : undefined;
+    const tex = body ? wholeHeightTexture(node.pieceId, resolved, body) : resolved;
 
     // A cave band's ground strip shares this pool (placeBand); a slot holding
     // one is pushed along rather than dressed up as a stone. So is a slot of the
@@ -227,8 +246,10 @@ function placeNodes(
     // than off one end. Corners and endings carry no contentRect and arrive as
     // full padded tiles, where 0.5 is the authored attachment point — the vertex
     // for an elbow, the wall end for a cap — which is the point they should grow
-    // about anyway, so it stays correct for them too.
-    sprite.anchor.set(0.5);
+    // about anyway, so it stays correct for them too. A faced straight drawn its tile's whole
+    // height is anchored on its body's middle, so the body rides the spine as a corner's does.
+    if (body) sprite.anchor.set(0.5, (body.y + spec.thicknessPx / 2) / body.tileH);
+    else sprite.anchor.set(0.5);
     sprite.position.set(node.x, node.y);
     sprite.rotation = node.angle;
     const [sx, sy] = nodeSpriteScale(node, spec, wallWidth);
