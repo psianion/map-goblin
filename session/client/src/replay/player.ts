@@ -4,11 +4,12 @@
 
 import { create } from 'zustand';
 import type { ServerMessage } from '@dnd/core/src/shared/protocol';
+import type { SeatBody } from '@dnd/mechanics/record';
 import { endpoints, setServerUrl } from '../endpoints';
 import { useAsPlayers } from '../modules/fog/asPlayers';
 import { freshDmToken, storedCampaigns } from '../session/dmTokens';
 import { prefetchSceneMap, setSceneUrls, type SceneUrls } from '../session/loadSceneMap';
-import { useSessionStore } from '../session/store';
+import { useSessionStore, type PresenceEvent } from '../session/store';
 import { useMarks } from '../shell/marks/marks';
 import { setReplaying } from './replaying';
 import { buildTimeline, type RecordRow, type Timeline } from './timeline';
@@ -86,6 +87,25 @@ const apply = (msgs: readonly ServerMessage[]): void => {
   for (const msg of msgs) applyServerMessage(msg);
 };
 
+/**
+ * The Log's seat lines up to row `index`, each at its row's time. The store stamps a live
+ * join with the clock, which in a replay is the moment it was watched, so the player writes
+ * the list itself. A line only where the seat's presence changed, as the store does.
+ */
+function presenceAt(timeline: Timeline, index: number): PresenceEvent[] {
+  const out: PresenceEvent[] = [];
+  for (let i = 0; i <= index; i++) {
+    const row = timeline.rows[i]!;
+    if (row.kind !== 'seat') continue;
+    const { identityId } = row.body as SeatBody;
+    const was = timeline.frames[i - 1]?.players.find((p) => p.identityId === identityId);
+    const now = timeline.frames[i]!.players.find((p) => p.identityId === identityId);
+    if (!now || was?.connected === now.connected) continue;
+    out.push({ id: `${identityId}:${row.seq}`, at: row.at, name: now.name, kind: now.connected ? 'joined' : 'left' });
+  }
+  return out.slice(-100);
+}
+
 export const usePlayer = create<PlayerStore>()((set, get) => {
   const stop = () => {
     if (frame) cancelAnimationFrame(frame);
@@ -99,10 +119,13 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
     const at = Math.min(t + (now - last) * speed, timeline.duration);
     last = now;
     let i = index;
+    let seated = false;
     while (i + 1 < timeline.frames.length && timeline.frames[i + 1]!.t <= at) {
       i++;
       apply(timeline.step(i));
+      if (timeline.rows[i]!.kind === 'seat') seated = true;
     }
+    if (seated) useSessionStore.setState({ presence: presenceAt(timeline, i) });
     const ended = at >= timeline.duration;
     set({ t: at, index: i, playing: !ended });
     frame = ended ? 0 : requestAnimationFrame(tick);
@@ -135,11 +158,13 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
         useSessionStore.setState({ client: null, connection: 'closed' });
       }
       const timeline = buildTimeline(answer.session.id, answer.session.campaignId, answer.rows);
+      setReplaying(true, answer.rows[0]?.at ?? null);
       setSceneUrls(recordUrls(answer.session.id));
       useAsPlayers.getState().set(true);
       useSessionStore.setState({ token });
       useMarks.setState({ marks: [] });
       apply([timeline.snapshot(0)]);
+      useSessionStore.setState({ presence: presenceAt(timeline, 0) });
       set({ session: answer.session, timeline });
       const first = timeline.frames[0]!;
       const scene = first.scenes.find((s) => s.id === first.activeSceneId);
@@ -176,6 +201,7 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
       const index = timeline.indexAt(t);
       useMarks.setState({ marks: [] });
       apply([timeline.snapshot(index), ...timeline.standing(index)]);
+      useSessionStore.setState({ presence: presenceAt(timeline, index) });
       last = performance.now();
       set({ t, index });
     },

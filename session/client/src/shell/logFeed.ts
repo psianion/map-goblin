@@ -11,6 +11,7 @@ import type { InitiativeState } from '@dnd/mechanics/initiative';
 import type { RollEvent } from '@dnd/mechanics/rolls';
 import type { TriggersState } from '@dnd/mechanics/triggers';
 import { sceneTriggersOf } from '@dnd/mechanics/triggers';
+import { useReplaySince } from '../replay/replaying';
 import { captureFromRoll } from '../session/initiativeView';
 import { useModuleState, useSessionStore } from '../session/store';
 import { tableLogLines } from '../session/tableLog';
@@ -56,6 +57,8 @@ export function useLogEntries(): Entry[] {
   const initiative = useModuleState<InitiativeState>('initiative');
   const mapData = useSessionStore((s) => s.mapData);
   const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
+  // A replay keeps only what happened in the recording, not the campaign's whole past.
+  const since = useReplaySince();
 
   return useMemo<Entry[]>(() => {
     const rollEntries: Entry[] = (Array.isArray(rolls?.log) ? rolls.log : []).map((e, i) => ({
@@ -114,14 +117,15 @@ export function useLogEntries(): Entry[] {
         kind: 'combat',
       }),
     );
-    return [
+    const entries = [
       ...rollEntries,
       ...presenceEntries,
       ...tableEntries,
       ...triggerEntries,
       ...initiativeEntries,
     ].sort((a, b) => a.at - b.at);
-  }, [rolls, presence, doors, fog, triggers, initiative, mapData, sceneId]);
+    return since === null ? entries : entries.filter((e) => e.at >= since);
+  }, [rolls, presence, doors, fog, triggers, initiative, mapData, sceneId, since]);
 }
 
 /**

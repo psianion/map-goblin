@@ -3,7 +3,7 @@ import type { StoryState } from '@dnd/mechanics/story';
 import { Button, FloatBox, cn } from '@dnd/ui';
 import { usePortraitUrl } from '../../shell/portrait';
 import { useModuleState, useRole, useSessionStore } from '../../session/store';
-import { useReplaying } from '../../replay/replaying';
+import { useReplaying, useReplaySince } from '../../replay/replaying';
 
 /**
  * What the DM shows players (4.3 Story): the handout as a card or full screen, the title card
@@ -20,8 +20,10 @@ export function StoryOverlay() {
   const image = usePortraitUrl(handout?.assetId ?? null);
   // A replay watches the night as the players saw it, from a DM seat, with nothing to put away.
   const replaying = useReplaying();
+  // A card shown before the recording began is not part of the night being watched.
+  const since = useReplaySince();
   if ((role !== 'player' && !replaying) || !story) return null;
-  const title = story.titleCard;
+  const title = since !== null && story.titleCard && story.titleCard.shownAt < since ? null : story.titleCard;
   const dismiss = (what: 'handout' | 'title', shownAt: number) => {
     setHidden((h) => ({ ...h, [what]: shownAt }));
     useSessionStore.getState().sendCommand('story', 'dismiss', { what, shownAt });
@@ -29,7 +31,7 @@ export function StoryOverlay() {
 
   return (
     <>
-      {handout && shown && hidden.handout !== shown.shownAt && (
+      {handout && shown && hidden.handout !== shown.shownAt && (since === null || shown.shownAt >= since) && (
         <div
           className={cn('absolute z-40 flex items-center justify-center', shown.mode === 'full' ? 'inset-0 bg-bg/90' : 'top-16 left-1/2 -translate-x-1/2')}
           data-testid="story-handout"

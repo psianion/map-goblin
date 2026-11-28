@@ -83,4 +83,15 @@ describe('the replay page', () => {
     expect(screen.getByTestId('replay-time').textContent).toBe('0:00 / 0:02');
     expect(screen.getByTestId('replay-scrubber')).toBeTruthy();
   });
+
+  it("dates the recording by its first row, not by the day the table's session began", async () => {
+    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, token);
+    const first = Date.UTC(2026, 10, 28, 12);
+    const rows = RECORD.rows.map((r) => ({ ...r, at: first + r.at }));
+    vi.stubGlobal('fetch', answer({ session: { ...RECORD.session, createdAt: Date.UTC(2026, 10, 17, 12) }, rows }));
+    render(<Replay sessionId="sess" />);
+    const date = await screen.findByTestId('replay-date');
+    expect(date.textContent).toBe(new Date(first).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }));
+    expect(date.textContent).toContain('28');
+  });
 });

@@ -100,6 +100,24 @@ describe('the replay player', () => {
     expect(x()).toBe(1);
   });
 
+  it("writes a seat's line at its row's time, and a jump back before it takes the line away", async () => {
+    const seated = [
+      ...rows(),
+      { seq: 3, at: 11_500, kind: 'seat', seat: 'p-1', sceneId: null, body: { identityId: 'p-1', name: 'Pia', role: 'player', event: 'join' } },
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ session: { id: 'sess', campaignId: 'c1', createdAt: 0, active: false }, rows: seated }))),
+    );
+    await usePlayer.getState().load('sess');
+    usePlayer.getState().play();
+    vi.advanceTimersByTime(1600);
+    expect(usePlayer.getState().index).toBe(3);
+    expect(useSessionStore.getState().presence).toEqual([{ id: 'p-1:3', at: 11_500, name: 'Pia', kind: 'joined' }]);
+    usePlayer.getState().seek(1200);
+    expect(useSessionStore.getState().presence).toEqual([]);
+  });
+
   it('leaving puts the live table back', () => {
     usePlayer.getState().unload();
     expect(isReplaying()).toBe(false);

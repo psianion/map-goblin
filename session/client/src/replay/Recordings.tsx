@@ -64,7 +64,7 @@ export function Recordings({ campaignId, token }: { campaignId: string; token: s
               }}
             >
               <span className="text-text">
-                {new Date(r.createdAt).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                {new Date(r.firstAt).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
               </span>
               <span className="font-mono text-text-3">{ran(r.lastAt - r.firstAt)}</span>
               {r.active && <span className="rounded-pill border border-line px-2 py-px text-text-2">live</span>}

@@ -82,15 +82,16 @@ function ReplayTitle() {
     const session = s.session;
     return session?.scenes.find((sc) => sc.id === session.activeSceneId)?.name ?? null;
   });
-  const createdAt = usePlayer((s) => s.session?.createdAt ?? null);
+  // The day the record began: the session row can be days older than the night played on it.
+  const startedAt = usePlayer((s) => s.timeline?.rows[0]?.at ?? null);
   return (
     <FloatBox className="absolute top-3 left-3 z-20 flex h-11 max-w-[calc(100%-1.5rem)] items-center gap-2 py-0 pr-2 pl-3 sm:max-w-md" data-chrome>
       <span className="min-w-0 truncate text-sm font-medium text-text" data-testid="replay-scene">
         {name || 'Unnamed scene'}
       </span>
-      {createdAt !== null && (
+      {startedAt !== null && (
         <span className="shrink-0 rounded-pill border border-line px-2.5 py-0.5 text-xs text-text-2" data-testid="replay-date">
-          {new Date(createdAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}
+          {new Date(startedAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}
         </span>
       )}
     </FloatBox>

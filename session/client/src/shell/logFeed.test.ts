@@ -2,6 +2,7 @@ import { PROTOCOL_VERSION } from '@dnd/core/src/shared/protocol';
 import type { SessionState } from '@dnd/core/src/shared/protocol';
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { setReplaying } from '../replay/replaying';
 import { useSessionStore } from '../session/store';
 import { markLogSeen, usePostRoll, useLogEntries, useUnreadCount } from './logFeed';
 
@@ -66,6 +67,31 @@ describe('useLogEntries', () => {
   it('reads empty before the join snapshot lands', () => {
     const { result } = renderHook(() => useLogEntries());
     expect(result.current).toEqual([]);
+  });
+
+  it('keeps only the lines from the recording on while a replay runs, and every line otherwise', () => {
+    useSessionStore.setState({
+      session: session({
+        rolls: {
+          log: [
+            { id: 'r1', at: 10, playerName: 'Willow', total: 17, visibility: 'public' },
+            { id: 'r2', at: 30, playerName: 'Willow', total: 4, visibility: 'public' },
+          ],
+        },
+        initiative: { status: 'idle', sceneId: null, round: 0, turn: 0, entries: [], log: [{ id: 'i1', at: 20, text: 'The fight ends.' }] },
+      }),
+      presence: [{ id: 'p1', at: 25, name: 'Borin', kind: 'joined' }],
+    });
+
+    const { result } = renderHook(() => useLogEntries());
+    expect(result.current.map((e) => e.key)).toEqual(['r1', 'i1', 'p1', 'r2']);
+    act(() => setReplaying(true, 20));
+    try {
+      expect(result.current.map((e) => e.key)).toEqual(['i1', 'p1', 'r2']);
+    } finally {
+      act(() => setReplaying(false));
+    }
+    expect(result.current.map((e) => e.key)).toEqual(['r1', 'i1', 'p1', 'r2']);
   });
 });
 

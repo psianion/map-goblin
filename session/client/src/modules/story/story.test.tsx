@@ -199,4 +199,25 @@ describe('a replay', () => {
       setReplaying(false);
     }
   });
+
+  it('leaves out a handout and a title card shown before the recording began, and draws ones shown after', () => {
+    setReplaying(true, 5);
+    try {
+      const showing = (handoutAt: number, titleAt: number) =>
+        session({
+          ...story,
+          shown: { handoutId: 'h1', audience: 'all', mode: 'card', shownAt: handoutAt, dismissed: [] },
+          titleCard: { text: 'Night falls', mode: 'full', shownAt: titleAt, dismissed: [] },
+        });
+      useSessionStore.setState({ you: dm, session: showing(4, 3) });
+      render(<StoryOverlay />);
+      expect(screen.queryByTestId('story-handout')).toBeNull();
+      expect(screen.queryByTestId('story-title-card')).toBeNull();
+      act(() => useSessionStore.setState({ session: showing(6, 5) }));
+      expect(screen.getByTestId('story-handout').textContent).toContain('Letter');
+      expect(screen.getByTestId('story-title-card').textContent).toContain('Night falls');
+    } finally {
+      setReplaying(false);
+    }
+  });
 });
