@@ -275,6 +275,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     triggerDeps,
     trusted,
     mirror: mirrorRoot === null ? null : createMirror(mirrorRoot, stores),
+    journal,
   })
   const http = createServer(handler)
   const trustedPort = options.trustedPort ?? config.trustedPort

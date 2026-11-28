@@ -659,6 +659,17 @@ export interface JournalRow {
   body: string
 }
 
+/** One session's record as the replay list names it: when it began, and the span of its rows. */
+export interface RecordSummary {
+  session_id: string
+  created_at: number
+  /** SQLite boolean: the session is still open. */
+  active: number
+  rows: number
+  first_at: number
+  last_at: number
+}
+
 /**
  * Migration 010 — the session record: rows in `seq` order per session, and the map rows a
  * session's record names. This class only keeps them; modules/journal.ts says what they hold.
@@ -669,6 +680,8 @@ export class JournalStore {
   readonly #nextSeq
   readonly #rows
   readonly #pin
+  readonly #pinned
+  readonly #summaries
 
   constructor(db: Database) {
     this.#append = db.prepare<[string, number, number, string, string | null, string | null, string]>(
@@ -682,6 +695,16 @@ export class JournalStore {
     )
     this.#rows = db.prepare<[string], JournalRow>('SELECT * FROM session_journal WHERE session_id = ? ORDER BY seq')
     this.#pin = db.prepare<[string, string]>('INSERT OR IGNORE INTO session_maps (session_id, map_id) VALUES (?, ?)')
+    this.#pinned = db.prepare<[string, string], { n: number }>(
+      'SELECT 1 AS n FROM session_maps WHERE session_id = ? AND map_id = ?',
+    )
+    this.#summaries = db.prepare<[string], RecordSummary>(
+      `SELECT s.id AS session_id, s.created_at, s.active, COUNT(*) AS rows, MIN(j.at) AS first_at, MAX(j.at) AS last_at
+       FROM session_journal j JOIN sessions s ON s.id = j.session_id
+       WHERE s.campaign_id = ?
+       GROUP BY s.id
+       ORDER BY s.created_at DESC`,
+    )
   }
 
   /** Every row in one commit, or none of them. */
@@ -701,6 +724,16 @@ export class JournalStore {
   /** Keeps a map row for the session's record (MapStore leaves a pinned row alone). */
   pin(sessionId: string, mapId: string): void {
     this.#pin.run(sessionId, mapId)
+  }
+
+  /** Whether the session's record names this map row. */
+  pinned(sessionId: string, mapId: string): boolean {
+    return this.#pinned.get(sessionId, mapId) !== undefined
+  }
+
+  /** The campaign's sessions that have a record, newest first. */
+  summaries(campaignId: string): RecordSummary[] {
+    return this.#summaries.all(campaignId)
   }
 }
 

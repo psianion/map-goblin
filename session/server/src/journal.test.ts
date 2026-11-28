@@ -10,7 +10,8 @@ import { DRAG, SCENE, firstHalf, recordMap, reseat, secondHalf, startTable, type
 import { openDb } from './db/db'
 import { createStores, type JournalRow, type Stores } from './db/stores'
 import { startServer, type RunningServer } from './index'
-import { Journal, replayModules, type OpenBody, type WriteBody } from './modules/journal'
+import { replayModules, type OpenBody, type WriteBody } from '@dnd/mechanics/record'
+import { Journal } from './modules/journal'
 import { ModuleRegistry } from './modules/registry'
 
 let dir = ''

@@ -166,20 +166,39 @@ interface SceneDoc {
   splatPngs: [Blob | null, Blob | null, Blob | null];
 }
 
+/** Where one scene's document and its images are fetched from. */
+export type SceneUrls = (sceneId: string, mapId: string) => { doc: string; image: (key: string) => string };
+
+/**
+ * The live table's: `images=external` asks the server to leave the images out of the JSON and
+ * list their keys instead — megabytes of base64 stop riding the document. `rooms=derived` asks
+ * for the document as the referee reads it: rooms migrated and every face derived (a player's
+ * copy always is), so the fog draws the faces the server fogs by.
+ */
+const liveUrls: SceneUrls = (sceneId) => {
+  const base = `${endpoints.httpBase}/api/maps/${encodeURIComponent(sceneId)}`;
+  return { doc: `${base}?images=external&rooms=derived`, image: (key) => `${base}/images/${encodeURIComponent(key)}` };
+};
+
+let sceneUrls: SceneUrls = liveUrls;
+
+/**
+ * A replay reads its maps from the record's routes (session-replay plan §5.3); null puts the
+ * live routes back. Every cached document came from the other source, so the cache goes.
+ */
+export function setSceneUrls(next: SceneUrls | null): void {
+  sceneUrls = next ?? liveUrls;
+  docCache.clear();
+}
+
 /**
  * §2.3 — `GET /api/maps/:id` with the session token. The server redacts the document for
  * players from S3; `withoutSecretDoors` (applied at commit time) is the second lock.
  */
-async function fetchSceneDoc(sceneId: string, token: string): Promise<SceneDoc> {
+async function fetchSceneDoc(sceneId: string, mapId: string, token: string): Promise<SceneDoc> {
   const headers = { Authorization: `Bearer ${token}` };
-  // `images=external` asks the server to leave the images out of the JSON and
-  // list their keys instead — megabytes of base64 stop riding the document.
-  // `rooms=derived` asks for the document as the referee reads it: rooms migrated and every
-  // face derived (a player's copy always is), so the fog draws the faces the server fogs by.
-  const res = await fetch(
-    `${endpoints.httpBase}/api/maps/${encodeURIComponent(sceneId)}?images=external&rooms=derived`,
-    { headers },
-  );
+  const urls = sceneUrls(sceneId, mapId);
+  const res = await fetch(urls.doc, { headers });
   if (!res.ok) throw new Error(`Map fetch failed: ${res.status} ${res.statusText}`);
   const data = (await res.json()) as SerializedMapData;
 
@@ -191,10 +210,7 @@ async function fetchSceneDoc(sceneId: string, token: string): Promise<SceneDoc> 
     // Per-image failures cost that image, not the map.
     await Promise.all(
       data.imageKeys.map(async (key) => {
-        const r = await fetch(
-          `${endpoints.httpBase}/api/maps/${encodeURIComponent(sceneId)}/images/${encodeURIComponent(key)}`,
-          { headers },
-        );
+        const r = await fetch(urls.image(key), { headers });
         if (!r.ok) {
           console.warn('[loadSceneMap] image fetch failed:', key, r.status);
           return;
@@ -246,7 +262,7 @@ async function getOrFetchSceneDoc(sceneId: string, mapId: string, token: string)
   const key = docKey(sceneId, mapId);
   let doc = docCache.get(key);
   if (!doc) {
-    doc = await fetchSceneDoc(sceneId, token);
+    doc = await fetchSceneDoc(sceneId, mapId, token);
     // A fresh fetch is the newest truth for this scene — older cached copies are stale.
     invalidateSceneDocs(sceneId);
     cachePut(key, doc);

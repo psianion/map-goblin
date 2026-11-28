@@ -30,11 +30,13 @@ import {
   MAX_MAP_JSON_BYTES,
   MAX_THUMBNAIL_BYTES,
   type Identity,
+  type MapRow,
+  type SessionRow,
   type Stores,
 } from './db/stores'
 import type { TriggerDeps } from '@dnd/mechanics/triggers'
 import type { Vision } from './fog/vision'
-import { roomAnchor } from './fog/sceneMap'
+import { roomAnchor, sceneMapOfRow, type SceneMap } from './fog/sceneMap'
 import { parseMapFile, unwrapMapFile } from './mapImport'
 import type { ScenePrep, StoredScenePrep, SerializedMapData } from '@dnd/core/src/store/types'
 // D3 — the value comes through mechanics (pure), never a runtime @dnd/core import.
@@ -43,6 +45,7 @@ import { reauthoredDoors, type DoorsState } from '@dnd/mechanics/doors'
 import { carryDismissals, type StoryState } from '@dnd/mechanics/story'
 import type { DoorChild } from '@dnd/core/src/shared/types'
 import { takeLineage } from './fog/roomLineage'
+import type { Journal } from './modules/journal'
 import type { ModuleRegistry } from './modules/registry'
 import type { SessionManager } from './ws/SessionManager'
 
@@ -62,6 +65,8 @@ export interface HttpDeps {
   trusted: (socket: Socket) => boolean
   /** Decision 14 — each scene's .ggvtt on disk. Absent or null, nothing is mirrored. */
   mirror?: Mirror | null
+  /** The session record: its waiting rows are saved before a replay reads them. */
+  journal: Pick<Journal, 'flush'>
 }
 
 /** Everything but a map upload is a handful of fields. */
@@ -109,7 +114,7 @@ export function createRequestHandler(deps: HttpDeps) {
 }
 
 async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const [api, resource, id, sub, sub2] = new URL(req.url ?? '/', 'http://localhost').pathname
+  const [api, resource, id, sub, sub2, sub3, sub4, sub5] = new URL(req.url ?? '/', 'http://localhost').pathname
     .split('/')
     .filter(Boolean)
   const method = req.method ?? 'GET'
@@ -151,6 +156,13 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
   if (method === 'POST' && resource === 'waitlist' && !id) return joinWaitlist(deps, req, res)
   if (method === 'POST' && resource === 'join' && !id) return joinSession(deps, req, res)
   if (method === 'POST' && resource === 'sessions' && !id) return openSession(deps, req, res)
+  if (method === 'GET' && resource === 'campaigns' && id && sub === 'records' && !sub2)
+    return listRecords(deps, req, res, id)
+  if (method === 'GET' && resource === 'sessions' && id && sub === 'record' && !sub2) return getRecord(deps, req, res, id)
+  if (method === 'GET' && resource === 'sessions' && id && sub === 'record' && sub2 === 'maps' && sub3 && !sub4)
+    return getRecordMap(deps, req, res, id, sub3)
+  if (method === 'GET' && resource === 'sessions' && id && sub === 'record' && sub2 === 'maps' && sub3 && sub4 === 'images' && sub5)
+    return getRecordMapImage(deps, req, res, id, sub3, sub5)
   if (method === 'POST' && resource === 'identities' && id && sub === 'ban')
     return banIdentity(deps, req, res, id)
   if (resource === 'sessions' && id && (method === 'DELETE' || (method === 'POST' && sub === 'end')))
@@ -981,7 +993,11 @@ function getMapImage(
   if (identity.role !== 'dm' && isUnsharedNoteImage(deps, identity.campaign_id, sceneId, decodeURIComponent(rawKey))) {
     return json(res, 404, { error: 'no such image' })
   }
+  sendMapImage(res, map, rawKey)
+}
 
+/** One embedded image of a map row, as binary; the image routes' shared tail. */
+function sendMapImage(res: ServerResponse, map: MapRow, rawKey: string): void {
   if (cachedImagesRowId !== map.id) {
     try {
       cachedImages =
@@ -1278,6 +1294,108 @@ function closeSession(
   deps.stores.sessions.endSession(sessionId)
   deps.sessionManager.endSession(sessionId)
   json(res, 200, { sessionId, active: false })
+}
+
+// ─── Session record (session-replay plan §4) ──────────────
+
+/**
+ * The session a replay route names, for its own campaign's DM: authentication first, then a
+ * session of another campaign is none of this token's business (404), then a player is refused
+ * (403). Answers the request itself on failure, as `closeSession` does.
+ */
+function recordSession(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): SessionRow | null {
+  const identity = requireSession(deps, req, res)
+  if (!identity) return null
+  const session = deps.stores.sessions.get(sessionId)
+  if (!session || session.campaign_id !== identity.campaign_id) {
+    json(res, 404, { error: 'no such session' })
+    return null
+  }
+  if (identity.role !== 'dm') {
+    json(res, 403, { error: 'dm only' })
+    return null
+  }
+  return session
+}
+
+/**
+ * GET /api/sessions/:id/record — DM only. The whole record in `seq` order, bodies parsed. The
+ * rows still waiting to be saved are saved first, so a live session's last moments are in it.
+ */
+function getRecord(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): void {
+  const session = recordSession(deps, req, res, sessionId)
+  if (!session) return
+  deps.journal.flush()
+  const rows = deps.stores.journal.rows(sessionId)
+  if (rows.length === 0) return json(res, 404, { error: 'no record for this session' })
+  json(res, 200, {
+    session: { id: session.id, campaignId: session.campaign_id, createdAt: session.created_at, active: session.active === 1 },
+    rows: rows.map((r) => ({ seq: r.seq, at: r.at, kind: r.kind, seat: r.seat, sceneId: r.scene_id, body: JSON.parse(r.body) as unknown })),
+  })
+}
+
+/** The map row a replay may read: one the session's record names, else null (and a 404 sent). */
+function recordMapRow(deps: HttpDeps, res: ServerResponse, sessionId: string, mapId: string): MapRow | null {
+  const map = deps.stores.journal.pinned(sessionId, mapId) ? deps.stores.maps.get(mapId) : undefined
+  if (!map) {
+    json(res, 404, { error: 'no such map' })
+    return null
+  }
+  return map
+}
+
+/**
+ * GET /api/sessions/:id/record/maps/:mapId — DM only. The map row as the record saw it, in the
+ * shape a DM's `GET /api/maps/:sceneId?images=external&rooms=derived` has: rooms derived, the
+ * images as `imageKeys`. Built from the pinned row on each call and kept out of the vision
+ * cache, which is the live table's.
+ */
+function getRecordMap(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, sessionId: string, mapId: string): void {
+  if (!recordSession(deps, req, res, sessionId)) return
+  const map = recordMapRow(deps, res, sessionId, mapId)
+  if (!map) return
+  let scene: SceneMap | null = null
+  try {
+    scene = sceneMapOfRow(map)
+  } catch {
+    /* a stored file that will not parse: answered below */
+  }
+  if (!scene) return json(res, 500, { error: 'map could not be read' })
+  const body = JSON.stringify(externalizeImages(scene.data))
+  res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) })
+  res.end(body)
+}
+
+/** GET /api/sessions/:id/record/maps/:mapId/images/:key — DM only; one image of that row. */
+function getRecordMapImage(
+  deps: HttpDeps,
+  req: IncomingMessage,
+  res: ServerResponse,
+  sessionId: string,
+  mapId: string,
+  rawKey: string,
+): void {
+  if (!recordSession(deps, req, res, sessionId)) return
+  const map = recordMapRow(deps, res, sessionId, mapId)
+  if (map) sendMapImage(res, map, rawKey)
+}
+
+/** GET /api/campaigns/:id/records — DM only. The sessions with a record, newest first. */
+function listRecords(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): void {
+  if (!requireSession(deps, req, res, { campaignId, role: 'dm' })) return
+  deps.journal.flush()
+  json(
+    res,
+    200,
+    deps.stores.journal.summaries(campaignId).map((s) => ({
+      sessionId: s.session_id,
+      createdAt: s.created_at,
+      active: s.active === 1,
+      rows: s.rows,
+      firstAt: s.first_at,
+      lastAt: s.last_at,
+    })),
+  )
 }
 
 /**

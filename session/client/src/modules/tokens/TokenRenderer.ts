@@ -19,6 +19,7 @@ import { endpoints } from '../../endpoints';
 import { addScreenOverlay, mountWhenEngineReady, sightMaskOf } from '../../renderer/overlayLayer';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { useAsPlayers } from '../fog/asPlayers';
+import { isReplaying } from '../../replay/replaying';
 import {
   SETTLE_MS,
   approach,
@@ -471,7 +472,8 @@ function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => vo
     },
   };
 
-  const detachInput = attachTokenInput(engine, api);
+  // A replay is watched, not played: no drag, no pick.
+  const detachInput = isReplaying() ? () => {} : attachTokenInput(engine, api);
   const unsubSession = useSessionStore.subscribe(onChange);
   const unsubUi = useTokenInteraction.subscribe(onChange);
   const ticker = engine.ticker();

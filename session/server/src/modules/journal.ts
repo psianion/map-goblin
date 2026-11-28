@@ -10,41 +10,9 @@
 // stores a log that only grew at the end and lost lines at the front as just those lines.
 
 import type { MarkEvent, PlayerInfo } from '@dnd/core/src/shared/protocol'
+import type { JournalChange, OpenBody, SceneBody, SeatBody, WriteBody } from '@dnd/mechanics/record'
 import type { JournalRow, Stores } from '../db/stores'
-import { getIn, setIn, type Path } from './history'
 import type { AfterWrite, OnWritten, Written } from './registry'
-
-/** One changed leaf; `after` absent means the leaf was removed. Or a log's lines dropped and added. */
-export type JournalChange = { path: Path; after?: unknown } | { path: Path; drop: number; add: unknown[] }
-
-export interface OpenBody {
-  campaignId: string
-  /** Every module's raw state, unredacted. */
-  modules: Record<string, unknown>
-  scenes: { id: string; name: string; mapId: string }[]
-  activeSceneId: string | null
-  players: readonly PlayerInfo[]
-}
-
-export interface WriteBody {
-  module: string
-  action: string
-  role: string | null
-  /** By module. */
-  changes: Record<string, JournalChange[]>
-}
-
-export interface SceneBody {
-  sceneId: string
-  mapId: string
-}
-
-export interface SeatBody {
-  identityId: string
-  name: string
-  role: string
-  event: 'join' | 'leave'
-}
 
 /** Pings, templates and their clears; rulers and drawings are not recorded in this pass. */
 const RECORDED_MARKS: ReadonlySet<string> = new Set(['ping', 'template', 'clear'])
@@ -110,38 +78,6 @@ function appended(a: readonly unknown[], b: readonly unknown[]): { drop: number;
   if (kept > b.length) return null
   for (let i = 1; i < kept; i++) if (a[drop + i] !== b[i]) return null
   return { drop, add: b.slice(kept) }
-}
-
-/** One write row's changes put onto the state they were taken from. */
-export function applyForward(state: unknown, changes: readonly JournalChange[]): unknown {
-  let next = state
-  for (const change of changes) {
-    if ('drop' in change) {
-      const log = getIn(next, change.path) as unknown[]
-      next = setIn(next, change.path, [...log.slice(change.drop), ...change.add])
-    } else {
-      next = setIn(next, change.path, change.after)
-    }
-  }
-  return next
-}
-
-/**
- * Every module's state at the end of a record, walking the rows in order: an `open` or a `sync`
- * row replaces every module's state, a `write` row applies its changes.
- */
-export function replayModules(rows: readonly Pick<JournalRow, 'kind' | 'body'>[]): Record<string, unknown> {
-  let modules: Record<string, unknown> | null = null
-  for (const row of rows) {
-    if (row.kind === 'open' || row.kind === 'sync') {
-      modules = { ...(JSON.parse(row.body) as OpenBody).modules }
-    } else if (row.kind === 'write' && modules) {
-      for (const [name, changes] of Object.entries((JSON.parse(row.body) as WriteBody).changes)) {
-        modules[name] = applyForward(modules[name], changes)
-      }
-    }
-  }
-  return modules ?? {}
 }
 
 export interface JournalDeps {

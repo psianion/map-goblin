@@ -1,9 +1,13 @@
+import { Suspense, lazy } from 'react';
 import { matchRoute, usePath } from './router';
 import GameTable from './pages/GameTable';
 import HostSetup from './pages/HostSetup';
 import JoinSession from './pages/JoinSession';
 import Landing from './pages/Landing';
 import { TableUpdatedCard } from './shell/TableUpdatedCard';
+
+// Its own chunk: the live table never loads the replay player.
+const Replay = lazy(() => import('./pages/Replay'));
 
 function Page() {
   const route = matchRoute(usePath());
@@ -16,6 +20,12 @@ function Page() {
       return <JoinSession key={route.code} code={route.code} />;
     case 'table':
       return <GameTable />;
+    case 'replay':
+      return (
+        <Suspense fallback={null}>
+          <Replay key={route.sessionId} sessionId={route.sessionId} />
+        </Suspense>
+      );
     default:
       return <Landing />;
   }

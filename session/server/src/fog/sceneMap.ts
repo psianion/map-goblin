@@ -33,7 +33,7 @@ import type {
   ZoneChild,
 } from '@dnd/core/src/shared/types'
 import type { DungeonLayer, Layer, SerializedMapData } from '@dnd/core/src/store/types'
-import type { Stores } from '../db/stores'
+import type { MapRow, Stores } from '../db/stores'
 import { validateMapData } from '../mapImport'
 
 /**
@@ -109,6 +109,12 @@ export interface SceneMaps {
   invalidate(sceneId: string): void
 }
 
+/** One map row as the runner reads it, or null when the stored file will not validate. */
+export function sceneMapOfRow(row: MapRow): SceneMap | null {
+  const parsed = validateMapData(JSON.parse(row.data) as unknown)
+  return parsed.ok ? index(row.campaign_id, parsed.data) : null
+}
+
 export function createSceneMaps(stores: Stores): SceneMaps {
   const cache = new Map<string, SceneMap | null>()
   return {
@@ -116,8 +122,7 @@ export function createSceneMaps(stores: Stores): SceneMaps {
       if (cache.has(sceneId)) return cache.get(sceneId) ?? null
       const scene = stores.scenes.get(sceneId)
       const row = scene ? stores.maps.get(scene.map_id) : undefined
-      const parsed = row ? validateMapData(JSON.parse(row.data) as unknown) : null
-      const result = row && parsed?.ok ? index(row.campaign_id, parsed.data) : null
+      const result = row ? sceneMapOfRow(row) : null
       if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string)
       cache.set(sceneId, result)
       return result

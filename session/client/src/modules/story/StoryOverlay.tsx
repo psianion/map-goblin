@@ -3,6 +3,7 @@ import type { StoryState } from '@dnd/mechanics/story';
 import { Button, FloatBox, cn } from '@dnd/ui';
 import { usePortraitUrl } from '../../shell/portrait';
 import { useModuleState, useRole, useSessionStore } from '../../session/store';
+import { useReplaying } from '../../replay/replaying';
 
 /**
  * What the DM shows players (4.3 Story): the handout as a card or full screen, the title card
@@ -17,7 +18,9 @@ export function StoryOverlay() {
   const shown = story?.shown ?? null;
   const handout = shown ? story?.handouts.find((h) => h.id === shown.handoutId) : undefined;
   const image = usePortraitUrl(handout?.assetId ?? null);
-  if (role !== 'player' || !story) return null;
+  // A replay watches the night as the players saw it, from a DM seat, with nothing to put away.
+  const replaying = useReplaying();
+  if ((role !== 'player' && !replaying) || !story) return null;
   const title = story.titleCard;
   const dismiss = (what: 'handout' | 'title', shownAt: number) => {
     setHidden((h) => ({ ...h, [what]: shownAt }));
@@ -37,9 +40,11 @@ export function StoryOverlay() {
             {image && <img src={image} alt={handout.caption} className="max-h-96 w-full rounded-control object-contain" />}
             {handout.text && <p className="text-sm whitespace-pre-wrap text-text-2">{handout.text}</p>}
             {handout.from && <span className="text-xs text-text-3">{handout.from}</span>}
-            <Button variant="ghost" size="sm" className="self-end" data-testid="story-hide-for-me" onClick={() => dismiss('handout', shown.shownAt)}>
-              Hide for me
-            </Button>
+            {!replaying && (
+              <Button variant="ghost" size="sm" className="self-end" data-testid="story-hide-for-me" onClick={() => dismiss('handout', shown.shownAt)}>
+                Hide for me
+              </Button>
+            )}
           </FloatBox>
         </div>
       )}
@@ -51,9 +56,11 @@ export function StoryOverlay() {
         >
           <div className="flex flex-col items-center gap-3">
             <h2 className="text-center text-3xl font-medium text-text">{title.text}</h2>
-            <Button variant="ghost" size="sm" data-testid="story-title-hide-for-me" onClick={() => dismiss('title', title.shownAt)}>
-              Hide for me
-            </Button>
+            {!replaying && (
+              <Button variant="ghost" size="sm" data-testid="story-title-hide-for-me" onClick={() => dismiss('title', title.shownAt)}>
+                Hide for me
+              </Button>
+            )}
           </div>
         </div>
       )}
