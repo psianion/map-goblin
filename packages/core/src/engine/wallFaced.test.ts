@@ -62,11 +62,11 @@ vi.mock('../assets/textureLoader', () => ({
 }));
 
 import { Container } from 'pixi.js';
-import { facedRings, isFacedSet, renderNodeWalls, type DoorGap } from './wallNodeRenderer';
+import { buildPieceSpecs, facedRings, isFacedSet, renderNodeWalls, seedForPoints, type DoorGap } from './wallNodeRenderer';
 import { orientRings } from './caveBandRenderer';
-import { wallWork } from './wallLayout';
+import { layoutWall, wallWork } from './wallLayout';
 import { flipWall, mergeWalls } from '../shared/wallJoin';
-import { resetAssetPackManager, seedPack } from '../testing/seedCatalog';
+import { resetAssetPackManager, seedPack, seedTestWallSets } from '../testing/seedCatalog';
 import type { ManifestEntry } from './packManifest';
 import type { DungeonStyle, WallSegment } from '../store/types';
 import type { Polygon } from '../types/geometry';
@@ -97,11 +97,12 @@ function set(id: string, tags: string[]): Record<string, ManifestEntry> {
 
 const FACED = 'Test_Faced';
 const FACED_LINE = 'Test_FacedLine';
+const LINE = 'Test_Line';
 const PLAIN = 'Test_Plain';
 const PACK = 'test-faced';
 
 beforeEach(() =>
-  seedPack(PACK, { ...set(FACED, ['faced']), ...set(FACED_LINE, ['faced', 'continuous']), ...set(PLAIN, []) }),
+  seedPack(PACK, { ...set(FACED, ['faced']), ...set(FACED_LINE, ['faced', 'continuous']), ...set(LINE, ['continuous']), ...set(PLAIN, []) }),
 );
 afterEach(() => resetAssetPackManager());
 
@@ -260,6 +261,52 @@ describe('faced sets: free-standing walls', () => {
     const merged = mergeWalls(a, b, style(FACED))!;
     expect(merged.points).toEqual([[0, 0], [6, 0], [12, 0]]);
     expect(sideOf(draw([merged]))).toEqual(new Set([1]));
+  });
+});
+
+describe('end pieces', () => {
+  /** Which way an end piece's stone runs from its finished face (the sprite's centre): its art's +x in the world. */
+  const run = (s: Spr): [number, number] => [Math.cos(s.rotation) * Math.sign(s.scale.x), Math.sin(s.rotation) * Math.sign(s.scale.x)];
+  const draw = (walls: WallSegment[], setId: string, gaps: DoorGap[] = []) => {
+    const c = new Container();
+    renderNodeWalls(c, [], walls, style(setId), gaps);
+    return sprites(c).filter((s) => piece(s) === 'Ending');
+  };
+
+  it('keep a set that is not continuous exactly as they were: out past both ends', () => {
+    seedTestWallSets(['GG_Test']);
+    const specs = buildPieceSpecs('GG_Test');
+    const pts: [number, number][] = [[1, 2], [7, 2], [7, 6]];
+    const caps = layoutWall(pts, false, specs, { wallWidth: 0.5, seed: seedForPoints(pts), continuous: false }).filter((n) => n.kind === 'ending');
+    expect(caps.map((n) => [n.x, n.y, n.angle, n.mirror ?? false])).toEqual([
+      [1, 2, Math.PI, false],
+      [7, 6, Math.PI / 2, false],
+    ]);
+  });
+
+  it('lay a continuous set’s finished face on each free end, the stone running back under the wall', () => {
+    for (const setId of [LINE, FACED_LINE]) {
+      const caps = draw([wall('w1', [[0, 0], [6, 0]])], setId);
+      expect(caps).toHaveLength(2);
+      const start = caps.find((s) => s.position.x === 0)!;
+      const end = caps.find((s) => s.position.x === 6)!;
+      expect([start.position.y, end.position.y]).toEqual([0, 0]);
+      expect(run(start)[0]).toBeCloseTo(1);
+      expect(run(end)[0]).toBeCloseTo(-1);
+      // A faced set's decorated side stays on the right of the way the wall was drawn.
+      if (setId === FACED_LINE) for (const s of caps) expect(bottom(s)[1]).toBeGreaterThan(0);
+    }
+  });
+
+  it('lay a continuous set’s finished faces on the edges of a door gap, each stone running back into its side', () => {
+    for (const setId of [LINE, FACED_LINE]) {
+      const gap: DoorGap = { wallId: 'w1', position: [3, 0], width: 1 };
+      const caps = draw([wall('w1', [[0, 0], [6, 0]])], setId, [gap]).filter((s) => s.position.x > 1 && s.position.x < 5);
+      expect(caps.map((s) => s.position.x).sort()).toEqual([2.5, 3.5]);
+      expect(run(caps.find((s) => s.position.x === 2.5)!)[0]).toBeCloseTo(-1);
+      expect(run(caps.find((s) => s.position.x === 3.5)!)[0]).toBeCloseTo(1);
+      if (setId === FACED_LINE) for (const s of caps) expect(bottom(s)[1]).toBeGreaterThan(0);
+    }
   });
 });
 

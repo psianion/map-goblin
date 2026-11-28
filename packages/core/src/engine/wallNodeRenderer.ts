@@ -48,6 +48,7 @@ import {
   nodeSpriteScale,
   pieceWorldLength,
   isClosedSpine,
+  endingPose,
   DEFAULT_WALL_OVERLAP,
   type WallPieceSpec,
   type WallNode,
@@ -596,10 +597,9 @@ export function gapEndings(gaps: readonly DoorGap[], spine: readonly [number, nu
     // Wall left before the opening, and after it, on this stretch or past its corner.
     const before = along - half > 1e-6 || best.k > 0 || closed;
     const after = along + half < L - 1e-6 || best.k < segs - 1 || closed;
-    if (before) out.push({ t: 0, x: g.position[0] - ux * half, y: g.position[1] - uy * half, angle, pieceId: ending.id, scale: 1, sizeScale: 1, kind: 'ending' });
-    // A faced set's far cap is mirrored, not turned, so its decorated side stays on the wall's.
-    const far = set.faced ? { angle, mirror: true } : { angle: angle + Math.PI };
-    if (after) out.push({ t: 0, x: g.position[0] + ux * half, y: g.position[1] + uy * half, ...far, pieceId: ending.id, scale: 1, sizeScale: 1, kind: 'ending' });
+    // Each finished face on an edge of the opening, its stone running back into the wall that side.
+    if (before) out.push({ t: 0, x: g.position[0] - ux * half, y: g.position[1] - uy * half, ...endingPose(angle, -1, true, set.faced), pieceId: ending.id, scale: 1, sizeScale: 1, kind: 'ending' });
+    if (after) out.push({ t: 0, x: g.position[0] + ux * half, y: g.position[1] + uy * half, ...endingPose(angle, 1, true, set.faced), pieceId: ending.id, scale: 1, sizeScale: 1, kind: 'ending' });
   }
   return out;
 }

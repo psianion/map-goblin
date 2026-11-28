@@ -347,6 +347,24 @@ function elbowsForTurn(elbows: WallPieceSpec[], faced: boolean, turn: number): W
   return faced ? elbows.filter((p) => p.face === (turn < 0 ? 'in' : 'out')) : elbows;
 }
 
+/**
+ * How an end piece lies where a wall stops (a free end, or either side of a door gap), placed on
+ * the end point. `wallAngle` is the wall's way; `into` is +1 where the wall runs on that way from
+ * the end, -1 where it lies behind it.
+ *
+ * An end piece is painted with its finished face on the tile's centre and its stone running from
+ * there toward the tile's right, fading out. A continuous set's end piece lies with that stone
+ * running back under the wall's last straight, so the finished face is the wall's end. Any other
+ * set keeps the lie it has always had, its stone running out past the end. Where the stone has to
+ * run back along the wall's way, a faced set's piece is mirrored rather than turned, so its
+ * decorated side stays on the right of the wall's way, where its straights carry theirs.
+ */
+export function endingPose(wallAngle: number, into: 1 | -1, continuous: boolean, faced: boolean): { angle: number; mirror?: true } {
+  const along = continuous ? into : -into;
+  if (along > 0) return { angle: wallAngle };
+  return faced ? { angle: wallAngle, mirror: true } : { angle: wallAngle + Math.PI };
+}
+
 /** Where two separate walls meet, the corner is rounded only if both are. */
 export function junctionCornerStyle(a: CornerStyle, b: CornerStyle): CornerStyle {
   return a === 'rounded' && b === 'rounded' ? 'rounded' : 'sharp';
@@ -1173,9 +1191,9 @@ function layWall(
   // ── Opening end cap ──
   if (!closed && endings.length > 0) {
     const e = edges[0];
-    // A faced set's cap is mirrored, not turned, so its decorated side stays on the wall's.
-    push(e.a.x, e.a.y, faced ? e.ang : e.ang + Math.PI, endings[0].id, 1, 'ending', 0);
-    if (faced) nodes[nodes.length - 1].mirror = true;
+    const pose = endingPose(e.ang, 1, !!opts.continuous, faced);
+    push(e.a.x, e.a.y, pose.angle, endings[0].id, 1, 'ending', 0);
+    if (pose.mirror) nodes[nodes.length - 1].mirror = true;
   }
 
   // ── Vertex pieces ──
@@ -1402,7 +1420,9 @@ function layWall(
   // ── Closing end cap ──
   if (!closed && endings.length > 0) {
     const e = edges[edges.length - 1];
-    push(e.b.x, e.b.y, e.ang, endings[0].id, 1, 'ending', total);
+    const pose = endingPose(e.ang, -1, !!opts.continuous, faced);
+    push(e.b.x, e.b.y, pose.angle, endings[0].id, 1, 'ending', total);
+    if (pose.mirror) nodes[nodes.length - 1].mirror = true;
   }
 
   // Vertex pieces and runs are pushed in separate passes, so put the list back
