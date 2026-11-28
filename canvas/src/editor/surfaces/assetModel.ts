@@ -18,6 +18,7 @@ import { pathPieceLabel, pathPieces } from '@dnd/core/src/assets/pathKit';
 import type { Layer } from '@/store/types';
 import type { AssetTypeFilter } from '@/editor/assetTypeFilter';
 import { categoryLabel, familyTiles, searchProps, usedOnMap } from '@/editor/models/propLibrary';
+import { packWallSetName } from '@/editor/models/assetStrip';
 
 export type AssetChip = 'textures' | 'props' | 'walls' | 'paths' | 'lights';
 
@@ -52,10 +53,15 @@ export interface AssetTile {
   packId: string;
 }
 
-/** A wall set as one tile, picked by its first piece. */
+/** A wall set as one tile, picked by its first piece; a pack set named by material, colour and style as its pickers name it. */
 function setTile(setId: string, pieces: readonly CatalogEntry[]): AssetTile | null {
   const rep = pieces[0];
-  return rep ? { key: `set:${setId}`, id: rep.id, name: categoryLabel(setId), packId: rep.packId } : null;
+  return rep ? { key: `set:${setId}`, id: rep.id, name: packWallSetName(setId) ?? categoryLabel(setId), packId: rep.packId } : null;
+}
+
+/** What a wall set is found by: the name its tile shows, and its id in words (Wall Wood Light B). */
+function setSearchText(t: AssetTile): string {
+  return `${t.name} ${t.key.slice('set:'.length).replace(/_/g, ' ')}`.toLowerCase();
 }
 
 /** The tiles for a chip, searched. Props and walls show one tile per family or set. */
@@ -73,7 +79,7 @@ export function assetTiles(chip: AssetChip, query: string): AssetTile[] {
         ...getWallSetIds().map((id) => setTile(id, getWallSet(id))),
         ...getBandSetIds().map((id) => setTile(id, getBandSet(id))),
       ].filter((t): t is AssetTile => t !== null);
-      return q ? sets.filter((t) => t.name.toLowerCase().includes(q)) : sets;
+      return q ? sets.filter((t) => setSearchText(t).includes(q)) : sets;
     }
     case 'lights':
       // No pack ships light art yet; the chip stays so the library reads the same when one does.

@@ -396,9 +396,18 @@ export function wallSetThumb(setId: string): string | undefined {
   return getWallPieces(setId, 'straight')[0]?.id;
 }
 
-/** A set's name as the layer panel shows it: GG_Fieldstone reads Fieldstone. */
+/**
+ * A set's name as the layer panel, a tile's tip and the menus show it: GG_Fieldstone reads
+ * Fieldstone, a pack set named by material, colour and style the way its tile does (Wood B, Light).
+ */
 export function wallSetLabel(setId: string): string {
-  return setId.replace(/^GG_/, '').replace(/_/g, ' ');
+  return packWallSetName(setId) ?? setId.replace(/^GG_/, '').replace(/_/g, ' ');
+}
+
+/** A pack wall set's friendly name (see `wallSetTileLabel`), or null for a set named any other way. */
+export function packWallSetName(setId: string): string | null {
+  const parts = packWallSetParts(setId);
+  return parts ? `${parts.material} ${parts.style}, ${parts.colour}` : null;
 }
 
 /** `PlasterWood` as words: Plaster and wood. */
@@ -425,8 +434,8 @@ function packWallSetParts(setId: string): { material: string; style: string; col
  * fits under the tile. GG_Fieldstone reads Fieldstone; the tile's tip carries the full name.
  */
 export function wallSetTileLabel(setId: string): string {
-  const parts = packWallSetParts(setId);
-  if (parts) return `${parts.material} ${parts.style}, ${parts.colour}`;
+  const friendly = packWallSetName(setId);
+  if (friendly) return friendly;
   const short = setId
     .replace(/^(GG|FA)_/, '')
     .replace(/^Wall_/, '')

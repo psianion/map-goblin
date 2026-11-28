@@ -74,6 +74,15 @@ describe('wall set groups', () => {
     ]);
   });
 
+  it('names and finds a pack set in the library by its friendly name, and still by its id', () => {
+    seedPack('walls', { ...straight('FA_Wall_PlasterWood_Ashen_A1', ['group-plaster']), ...straight('FA_Wall_Wood_Light_B', ['group-wood']) });
+    const names = (q: string) => assetTiles('walls', q).map((t) => t.name);
+    expect(names('')).toEqual(expect.arrayContaining(['Plaster and wood A1, Ashen', 'Wood B, Light']));
+    expect(names('Wood B')).toEqual(['Wood B, Light']);
+    expect(names('plaster and wood')).toEqual(['Plaster and wood A1, Ashen']);
+    expect(names('Wall Wood Light B')).toEqual(['Wood B, Light']);
+  });
+
   it('leaves the order alone where no set is grouped', () => {
     seedPack('walls', { ...straight('Test_B', []), ...straight('Test_A', []) });
     expect(groupedWallSets(['Test_B', 'Test_A'])).toEqual(['Test_B', 'Test_A']);

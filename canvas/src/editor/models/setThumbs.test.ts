@@ -61,6 +61,9 @@ describe('set pictures', () => {
     expect(wallSetTileLabel('FA_Wall_Plaster_White_A')).toBe('Plaster A, White');
     expect(wallSetTileLabel('FA_Cliff_Stone_Earthy_A1')).toBe('Cliff Stone Earthy A1');
     expect(wallSetTileLabel('GG_Fieldstone')).toBe('Fieldstone');
-    expect(wallSetLabel('FA_Wall_Stone_Earthy_A')).toBe('FA Wall Stone Earthy A');
+    // The tip names a pack set as its tile does; any other set by its id in words.
+    expect(wallSetLabel('FA_Wall_Stone_Earthy_A')).toBe('Stone A, Earthy');
+    expect(wallSetLabel('FA_Cave_Walls')).toBe('FA Cave Walls');
+    expect(wallSetLabel('GG_Fieldstone')).toBe('Fieldstone');
   });
 });
