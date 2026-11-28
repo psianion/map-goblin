@@ -54,6 +54,26 @@ describe('wall set groups', () => {
     expect(installedWallSets()).toEqual(expect.arrayContaining(ids));
   });
 
+  it('orders a group’s pack sets by style, then colour', () => {
+    seedPack('walls', {
+      ...straight('FA_Wall_Wood_Walnut_B', ['group-wood']),
+      ...straight('FA_Wall_Wood_Light_F', ['group-wood']),
+      ...straight('FA_Wall_Wood_Dark_B', ['group-wood']),
+      ...straight('FA_Wall_PlasterWood_Light_C1', ['group-plaster']),
+      ...straight('FA_Wall_PlasterWood_Ashen_A2', ['group-plaster']),
+      ...straight('FA_Wall_PlasterWood_Dark_A1', ['group-plaster']),
+    });
+    const ids = ['FA_Wall_Wood_Walnut_B', 'FA_Wall_PlasterWood_Light_C1', 'FA_Wall_Wood_Light_F', 'FA_Wall_PlasterWood_Ashen_A2', 'FA_Wall_Wood_Dark_B', 'FA_Wall_PlasterWood_Dark_A1'];
+    expect(groupedWallSets(ids)).toEqual([
+      'FA_Wall_Wood_Dark_B',
+      'FA_Wall_Wood_Walnut_B',
+      'FA_Wall_Wood_Light_F',
+      'FA_Wall_PlasterWood_Dark_A1',
+      'FA_Wall_PlasterWood_Ashen_A2',
+      'FA_Wall_PlasterWood_Light_C1',
+    ]);
+  });
+
   it('leaves the order alone where no set is grouped', () => {
     seedPack('walls', { ...straight('Test_B', []), ...straight('Test_A', []) });
     expect(groupedWallSets(['Test_B', 'Test_A'])).toEqual(['Test_B', 'Test_A']);

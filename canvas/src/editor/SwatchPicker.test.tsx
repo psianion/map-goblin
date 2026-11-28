@@ -70,6 +70,25 @@ describe('SwatchPicker', () => {
     expect([...runs[0].querySelectorAll('[data-swatch]')].map((t) => t.getAttribute('data-swatch'))).toEqual(['oak', 'pine']);
   });
 
+  it('opens scrolled to the picked tile when it lies below the fold, and leaves a visible one alone', () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ value: `s${i}`, label: `Set ${i}`, group: i < 15 ? 'Stone' : 'Wood' }));
+    // jsdom lays nothing out: the scroller is 0 to 232 down the page, each tile 60 below the last.
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const at = this.dataset.swatch ? Number(this.dataset.swatch.slice(1)) * 60 : 0;
+      const [top, height] = this.dataset.composite === 'swatches' ? [0, 232] : [at, 60];
+      return { top, bottom: top + height, height, left: 0, right: 56, width: 56, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    });
+    try {
+      const far = render(<SwatchPicker name="Wall set" swatches={many} value="s24" onPick={() => {}} />);
+      // Tile 24 sits at 1440 to 1500: brought to the middle of the 232-high scroller.
+      expect(far.container.querySelector<HTMLElement>('[data-composite="swatches"]')!.scrollTop).toBe(1440 - (232 - 60) / 2);
+      const near = render(<SwatchPicker name="Wall set" swatches={many} value="s1" onPick={() => {}} />);
+      expect(near.container.querySelector<HTMLElement>('[data-composite="swatches"]')!.scrollTop).toBe(0);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
   it('scrolls within a fixed height, grouped or not', () => {
     for (const list of [swatches, swatches.map((s) => ({ ...s, group: 'Wood' }))]) {
       const { container } = render(<SwatchPicker name="Kit" swatches={list} value="auto" onPick={() => {}} />);

@@ -39,13 +39,16 @@ interface SwatchPickerProps {
    * that would not fit beside the others as a full row.
    */
   compact?: boolean;
-  /** Names wrap onto a second line under their tiles rather than being cut off: choices whose names run long. */
+  /**
+   * Names wrap onto further lines under their tiles rather than being cut off: choices whose names
+   * run long. Up to three, so "Plaster and wood A1, Dark" shows whole on a tile.
+   */
   twoLines?: boolean;
 }
 
-/** A tile's name on up to two lines, broken between words. */
+/** A tile's name on up to three lines, broken between words. */
 const TWO_LINES =
-  '[&_[data-slot=tile-name]]:line-clamp-2 [&_[data-slot=tile-name]]:whitespace-normal [&_[data-slot=tile-name]]:break-words [&_[data-slot=tile-name]]:text-center [&_[data-slot=tile-name]]:leading-[1.2]';
+  '[&_[data-slot=tile-name]]:line-clamp-3 [&_[data-slot=tile-name]]:whitespace-normal [&_[data-slot=tile-name]]:break-words [&_[data-slot=tile-name]]:text-center [&_[data-slot=tile-name]]:leading-[1.2]';
 
 /** A swatch's picture, or nothing for a plain named tile. */
 function Thumb({ swatch }: { swatch: Swatch }) {
@@ -78,6 +81,19 @@ function runsOf(swatches: readonly Swatch[]): { group?: string; swatches: Swatch
  */
 const SCROLL = 'max-h-[232px] overflow-x-hidden overflow-y-auto p-0.5 -m-0.5';
 
+/**
+ * As the tiles open, the picked one is scrolled into the middle of the scroller when it lies
+ * outside it: a set far down a long list would otherwise show nothing picked. The scroller alone
+ * moves, never the card or the page. A stable ref, so it runs on opening only, not on every pick.
+ */
+function revealPicked(box: HTMLDivElement | null): void {
+  const on = box?.querySelector<HTMLElement>('[data-swatch][aria-pressed="true"]');
+  if (!box || !on) return;
+  const b = box.getBoundingClientRect();
+  const t = on.getBoundingClientRect();
+  if (t.top < b.top || t.bottom > b.bottom) box.scrollTop += t.top - b.top - (b.height - t.height) / 2;
+}
+
 export function SwatchPicker({ label, name, swatches, value, onPick, compact = false, twoLines = false }: SwatchPickerProps) {
   const [open, setOpen] = useState(false);
   const tile = (s: Swatch) => (
@@ -99,7 +115,7 @@ export function SwatchPicker({ label, name, swatches, value, onPick, compact = f
     </Tile>
   );
   const tiles = swatches.some((s) => s.group) ? (
-    <div role="group" aria-label={name} data-composite="swatches" className={`flex flex-col gap-2 ${SCROLL}`}>
+    <div ref={revealPicked} role="group" aria-label={name} data-composite="swatches" className={`flex flex-col gap-2 ${SCROLL}`}>
       {runsOf(swatches).map((run, i) => (
         <div key={`${run.group ?? ''}:${i}`} data-swatch-group={run.group ?? ''} className="flex flex-col gap-1">
           {run.group ? <Caption>{run.group}</Caption> : null}
@@ -108,7 +124,7 @@ export function SwatchPicker({ label, name, swatches, value, onPick, compact = f
       ))}
     </div>
   ) : (
-    <div role="group" aria-label={name} data-composite="swatches" className={`flex flex-wrap gap-1.5 ${SCROLL}`}>
+    <div ref={revealPicked} role="group" aria-label={name} data-composite="swatches" className={`flex flex-wrap gap-1.5 ${SCROLL}`}>
       {swatches.map(tile)}
     </div>
   );
