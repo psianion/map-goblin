@@ -1,14 +1,16 @@
 // The brush's swatches: one tile per installed material, its fill as the picture. The
 // Material entry lists the band sets with border art (gg-forge's cave ink) first, then the
 // plain floor textures; the Terrain entry lists the ground textures first, the Water entry
-// the water textures. A click picks what the next stroke of that entry paints; with a brush
+// the water textures; the tiles stand in runs by set, under the set's name (materialRuns.ts).
+// A click picks what the next stroke of that entry paints; with a brush
 // cave or a rock-rimmed piece picked, the Material entry shows and changes its rock too.
 
 import { useEffect, useRef } from 'react';
 import { useStore } from '@/store/store';
 import type { BrushKind, MapBuilderStore } from '@/store/types';
 import { pickMaterial, shownMaterial } from './materialPick';
-import { DockColumn, Tile } from '@dnd/ui';
+import { materialRuns } from './materialRuns';
+import { Caption, DockColumn, Tile } from '@dnd/ui';
 import { PackThumbnailCanvas } from '@/editor/PackThumbnailCanvas';
 import type { SettingProps } from '@/editor/registry/types';
 import { SwatchPicker } from '@/editor/SwatchPicker';
@@ -43,6 +45,9 @@ function Swatches({ kind }: { kind: BrushKind }) {
     else if (t.right > s.right) strip.scrollLeft += t.right - s.right;
   }, [picked]);
   const ids = brushMaterialIds(kind);
+  const runs = materialRuns(ids);
+  // With no set named at all, no row of headings.
+  const headed = runs.some((r) => r.group);
   return (
     // Past three tiles this column gives way when the dock runs out of room (three tiles,
     // their gaps, the padding and the border are its floor) and its strip scrolls.
@@ -56,20 +61,28 @@ function Swatches({ kind }: { kind: BrushKind }) {
         ref={row}
         role="group"
         aria-label={TITLES[kind]}
-        className="flex gap-1.5 overflow-x-auto [scrollbar-color:var(--line-strong)_transparent] [scrollbar-width:thin]"
+        className="flex gap-3 overflow-x-auto [scrollbar-color:var(--line-strong)_transparent] [scrollbar-width:thin]"
         onWheel={(e) => {
           if (!e.shiftKey && e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
         }}
       >
-        {ids.map((id) => {
-          const art = materialFillId(id) ?? getBandSet(id)[0]?.id;
-          const name = materialLabel(id);
-          return (
-            <Tile key={id} name={name} aria-label={name} data-tip={name} active={picked === id} data-material={id} className="shrink-0" onClick={() => pick(id)}>
-              {art ? <PackThumbnailCanvas textureId={art} fit="cover" /> : null}
-            </Tile>
-          );
-        })}
+        {runs.map((run) => (
+          <div key={run.group} data-swatch-group={run.group} className="flex shrink-0 flex-col gap-1">
+            {/* A run with no set keeps the heading's room, so its tiles line up with the rest. */}
+            {headed ? <Caption className="h-4 truncate">{run.group}</Caption> : null}
+            <div className="flex gap-1.5">
+              {run.ids.map((id) => {
+                const art = materialFillId(id) ?? getBandSet(id)[0]?.id;
+                const name = materialLabel(id);
+                return (
+                  <Tile key={id} name={name} aria-label={name} data-tip={name} active={picked === id} data-material={id} className="shrink-0" onClick={() => pick(id)}>
+                    {art ? <PackThumbnailCanvas textureId={art} fit="cover" /> : null}
+                  </Tile>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </div>
     </DockColumn>
   );
