@@ -1,17 +1,23 @@
 /**
  * Edge transition detection and rendering.
  *
- * Detects boundaries between shapes with different textures and renders
- * semi-transparent blend strips along those edges. Uses AABB pre-filtering
+ * Detects boundaries between shapes with different textures and blends across them: where the
+ * second floor is a texture, that texture ramps in over the seam; where it is a plain colour, a
+ * semi-transparent wash of that colour lies along it. Uses AABB pre-filtering
  * to avoid O(n²) Clipper2 calls — only tests pairs whose bounding boxes
  * overlap within the transition width.
  */
 
-import { Container, Graphics } from 'pixi.js';
+import { Container, Graphics, type Texture } from 'pixi.js';
 import type { ShapeChild, DungeonLayer } from '../store/types';
 import { clipper2Engine } from '../geometry/Clipper2Engine';
 import { flattenRing } from '../shared/bezier';
 import type { Polygon } from '../types/geometry';
+import { armLateTextureRebuild, shapeFloorFill, type TiledLook } from './floorWallRenderer';
+import { layerFloorFallback } from './levelLook';
+import { distanceIn, distanceOut, fieldOf, keptRamp, rampGrid, unit, type Ramp } from './rampMask';
+import { ease } from './softMask';
+import { paintRamp } from './softPiece';
 
 interface AABB {
   minX: number;
@@ -58,6 +64,8 @@ export interface TransitionStrip {
   colorB: string;
   /** Cut round the rooms: its rings wound negative are holes. */
   cut?: true;
+  /** The second floor, whose look the strip blends in over the first's, and its outline as drawn. */
+  b?: { shape: ShapeChild; ring: Polygon };
 }
 
 function signedArea(poly: Polygon): number {
@@ -128,6 +136,7 @@ export function detectEdgeTransitions(
         polygons: intersection,
         colorA: shapeA.textureTint,
         colorB: shapeB.textureTint,
+        b: { shape: shapeB, ring: rings[j] },
       });
     }
   }
@@ -155,17 +164,93 @@ export function washStrips(layer: DungeonLayer, cover?: () => Polygon[]): Transi
     .filter((strip) => strip.polygons.length > 0);
 }
 
+/** Texels per cell a seam's ramp is worked out at: a strip a quarter of a cell wide still gets eight across it. */
+const SEAM_TEXELS_PER_CELL = 32;
+/** How far round a strip its ramp's grid reaches, cells. */
+const SEAM_PAD = 0.1;
+
 /**
- * Render edge transition strips into the floor sublayer.
- * Strips are rendered as semi-transparent filled polygons
- * that blend the colors of adjacent texture regions.
+ * The ramp a textured seam is painted through: within the strip, clear half the band width
+ * outside the second floor's outline (on the first floor), full half the width inside it, eased
+ * across, worked out texel by texel from each texel's distance to that outline. No steps.
+ */
+export function seamRampOf(strip: TransitionStrip, width: number): Ramp | null {
+  const b = strip.b;
+  if (!b) return null;
+  return keptRamp('edgeSeam', [strip.polygons, b.ring, width], () => {
+    const grid = rampGrid(strip.polygons, SEAM_PAD, SEAM_TEXELS_PER_CELL);
+    if (!grid) return null;
+    const din = distanceIn([b.ring], grid);
+    const dout = distanceOut([b.ring], grid);
+    const half = width / 2;
+    return {
+      field: fieldOf(grid, (_x, _y, k) => ease(unit((din[k] - dout[k] + half) / width))),
+      clip: strip.polygons,
+    };
+  });
+}
+
+/** How a floor's texture is laid: its own scale, turn, offset, tint and opacity, as the floor itself is drawn. */
+function floorLook(shape: ShapeChild): TiledLook {
+  const tint = shape.textureTint && shape.textureTint.toLowerCase() !== '#ffffff' ? parseColor(shape.textureTint) : NaN;
+  const alpha = Math.min(1, Math.max(0, shape.opacity ?? 1));
+  return {
+    scale: shape.textureScale || 1,
+    rotation: shape.textureFillRotation,
+    offsetX: shape.textureOffsetX ?? 0,
+    offsetY: shape.textureOffsetY ?? 0,
+    tint: Number.isNaN(tint) ? undefined : tint,
+    alpha: alpha < 1 ? alpha : undefined,
+  };
+}
+
+/**
+ * How one strip is drawn. Where the second floor is a texture, that texture laid as the floor
+ * lays it, through the seam's ramp (`seamRampOf`), so its planks run on from the floor beside
+ * it; while its art is still on its way, the floor's stand-in colour through the same ramp, the
+ * layer redrawn once the art lands. A floor of a plain colour keeps the flat wash.
+ */
+export type SeamPaint =
+  | { kind: 'wash'; strip: TransitionStrip }
+  | { kind: 'texture'; strip: TransitionStrip; ramp: Ramp; texture: Texture; look: TiledLook }
+  | { kind: 'standIn'; strip: TransitionStrip; ramp: Ramp; color: number; alpha: number; waitFor: string };
+
+/** Each strip the layer's Blend draws (`washStrips`), with how it is drawn. */
+export function seamPaints(layer: DungeonLayer, cover?: () => Polygon[]): SeamPaint[] {
+  const fallback = layerFloorFallback(layer);
+  return washStrips(layer, cover).map((strip): SeamPaint => {
+    if (!strip.b) return { kind: 'wash', strip };
+    const fill = shapeFloorFill(strip.b.shape, layer.style, fallback);
+    if (fill.kind === 'solid' && !fill.waitFor) return { kind: 'wash', strip };
+    const ramp = seamRampOf(strip, layer.style.edgeTransitionWidth);
+    if (!ramp) return { kind: 'wash', strip };
+    const look = floorLook(strip.b.shape);
+    return fill.kind === 'texture'
+      ? { kind: 'texture', strip, ramp, texture: fill.texture, look }
+      : { kind: 'standIn', strip, ramp, color: fill.color, alpha: look.alpha ?? 1, waitFor: fill.waitFor! };
+  });
+}
+
+/**
+ * Render edge transition strips into the floor sublayer: a textured second floor ramps in over
+ * the seam (see `seamPaints`); a plain one as a semi-transparent wash of its colour.
  */
 export function renderEdgeTransitions(
   parent: Container,
   layer: DungeonLayer,
   cover?: () => Polygon[],
 ): void {
-  for (const strip of washStrips(layer, cover)) {
+  for (const paint of seamPaints(layer, cover)) {
+    if (paint.kind === 'texture') {
+      paintRamp(parent, paint.ramp, { texture: paint.texture, look: paint.look });
+      continue;
+    }
+    if (paint.kind === 'standIn') {
+      armLateTextureRebuild(layer.id, paint.waitFor);
+      paintRamp(parent, paint.ramp, { color: paint.color, alpha: paint.alpha });
+      continue;
+    }
+    const strip = paint.strip;
     const g = new Graphics();
     g.alpha = 0.4; // Semi-transparent blend
 
