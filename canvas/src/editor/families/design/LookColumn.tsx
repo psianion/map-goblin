@@ -303,6 +303,7 @@ export function WallLook() {
     <DockColumn title="Look" control={<PresetMenu />} data-column="look" data-testid="design-wall-look">
       <WallTintTile layer={layer} />
       <WallSetStrip layer={layer} />
+      <AddTile name="From library" onClick={() => openAssets('wall')} />
     </DockColumn>
   );
 }
