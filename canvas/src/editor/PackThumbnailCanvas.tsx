@@ -25,7 +25,7 @@ function draw(canvas: HTMLCanvasElement, tex: Texture, fit: ThumbnailFit): void 
 /**
  * Renders a pack texture (atlas frame) to a canvas for thumbnail display. `fit="cover"`
  * crops the largest centred square, so a long thin piece fills the tile with its material.
- * A texture still loading is drawn when it arrives.
+ * A texture not decoded yet is asked for once the tile nears the screen, and drawn when it arrives.
  */
 export function PackThumbnailCanvas({ textureId, fit = 'contain' }: { textureId: string; fit?: ThumbnailFit }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -41,13 +41,33 @@ export function PackThumbnailCanvas({ textureId, fit = 'contain' }: { textureId:
     }
     if (!textureId.includes(':') || textureId.startsWith('data:') || textureId.startsWith('blob:')) return;
 
-    // The pack is still installing or rehydrating: draw once the texture lands.
+    // Not decoded yet: ask for it once the tile comes near the screen, and draw once it lands. A
+    // library or picker of a hundred tiles shows a few dozen; asking for every one at once queued
+    // a file download and decode per tile, most of them for tiles nobody had scrolled to.
     let live = true;
-    void load(textureId).then((loaded) => {
-      if (live && loaded.width > 1 && canvasRef.current) draw(canvasRef.current, loaded, fit);
-    });
+    const fetchArt = () => {
+      void load(textureId).then((loaded) => {
+        if (live && loaded.width > 1 && canvasRef.current) draw(canvasRef.current, loaded, fit);
+      });
+    };
+    if (typeof IntersectionObserver === 'undefined') {
+      fetchArt();
+      return () => {
+        live = false;
+      };
+    }
+    const seen = new IntersectionObserver(
+      (hits) => {
+        if (!hits.some((h) => h.isIntersecting)) return;
+        seen.disconnect();
+        fetchArt();
+      },
+      { rootMargin: '160px' },
+    );
+    seen.observe(canvas);
     return () => {
       live = false;
+      seen.disconnect();
     };
   }, [textureId, fit]);
 

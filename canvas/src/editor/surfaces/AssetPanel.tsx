@@ -15,10 +15,10 @@ import { useStore } from '@/store/store';
 import { undoManager } from '@/store/undoManager';
 import { createSwapPropCommand } from '@dnd/core/src/store/propEdits';
 import { PackThumbnailCanvas } from '@/editor/PackThumbnailCanvas';
-import { pickAssetForTool } from '@/editor/models/assetStrip';
+import { pickAssetForTool, setHeading } from '@/editor/models/assetStrip';
 import { LightPropBadge } from '@/editor/families/objects/LightPropBadge';
 import { useShell } from '@/editor/shell/shellStore';
-import { ASSET_CHIPS, assetTiles, byPack, usedIds, type AssetChip } from './assetModel';
+import { ASSET_CHIPS, assetTiles, byPack, bySet, usedIds, type AssetChip } from './assetModel';
 
 /** Tiles drawn before "Show more": every tile draws its own thumbnail. */
 const PAGE = 96;
@@ -38,7 +38,7 @@ function pick(id: string): void {
 /**
  * The asset library, on demand at the right: right 12, top 68, 320 wide, its bottom 12
  * above the dock so it never covers it. Search, a chip per kind of art, Used, then each
- * pack's tiles in four columns. A pick applies as the old browser's did: a texture to the
+ * pack's tiles (each set's, for floors) in four columns. A pick applies as the old browser's did: a texture to the
  * look of what the tool or the selection targets, a prop to the stamp.
  */
 function AssetPanelBody({ chip }: { chip: AssetChip }) {
@@ -55,8 +55,13 @@ function AssetPanelBody({ chip }: { chip: AssetChip }) {
   const all = useMemo(() => assetTiles(chip, query), [chip, query, packs]);
   const onMap = useMemo(() => usedIds(layers), [layers]);
   const tiles = used ? all.filter((t) => onMap.has(t.id)) : all;
-  const groups = byPack(tiles.slice(0, limit));
   const packName = (id: string) => packs.find((p) => p.packId === id)?.name ?? id;
+  // Floors come under their set's name: a pack can bring a hundred and more of them.
+  const shown = tiles.slice(0, limit);
+  const groups =
+    chip === 'textures'
+      ? bySet(shown).map((g) => ({ key: g.set ?? `pack:${g.packId}`, packId: g.packId, set: g.set, title: g.set ? setHeading(g.set) : packName(g.packId), tiles: g.tiles }))
+      : byPack(shown).map((g) => ({ key: g.packId, packId: g.packId, set: undefined, title: packName(g.packId), tiles: g.tiles }));
 
   return (
     <FloatBox
@@ -113,8 +118,8 @@ function AssetPanelBody({ chip }: { chip: AssetChip }) {
           </p>
         )}
         {groups.map((g) => (
-          <section key={g.packId} className="mb-3 flex flex-col gap-1.5 last:mb-0" data-pack={g.packId}>
-            <Caption>{packName(g.packId)}</Caption>
+          <section key={g.key} className="mb-3 flex flex-col gap-1.5 last:mb-0" data-pack={g.packId} data-set={g.set}>
+            <Caption>{g.title}</Caption>
             <div className="grid grid-cols-4 justify-between gap-y-2">
               {g.tiles.map((t) => (
                 <Tile key={t.key} name={t.name} title={t.name} data-asset={t.id} onClick={() => pick(t.id)}>

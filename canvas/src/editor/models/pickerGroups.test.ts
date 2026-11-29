@@ -1,0 +1,112 @@
+// How the art pickers group their swatches: wall sets by their pack's group tag, in a fixed
+// order after the ungrouped ones, floors (pickers and the library alike) by the set they come in.
+import { afterEach, describe, expect, it } from 'vitest';
+import { resetAssetPackManager, seedCaveBandPack, seedPack } from '@dnd/core/src/testing/seedCatalog';
+import type { ManifestEntry } from '@dnd/core/src/engine/packManifest';
+import { floorSetGroup, groupedWallSets, installedWallSets, setHeading, wallSetGroup } from './assetStrip';
+import { assetTiles, bySet } from '@/editor/surfaces/assetModel';
+
+afterEach(() => resetAssetPackManager());
+
+const straight = (set: string, tags: string[]): Record<string, ManifestEntry> => ({
+  [`${set}_Straight_1x1`]: {
+    type: 'wall',
+    material: `${set}_Straight`,
+    gridSize: '1x1',
+    pieceType: 'straight',
+    variant: 'A',
+    frame: { x: 0, y: 0, w: 200, h: 200 },
+    set,
+    tags,
+  },
+});
+
+const floor = (id: string, set: string): Record<string, ManifestEntry> => ({
+  [id]: { type: 'floor', material: id, gridSize: '5x5', pieceType: 'floor', variant: 'A', set, tags: ['wood'] } as ManifestEntry,
+});
+
+describe('wall set groups', () => {
+  it('reads each set’s heading off its group tag, none for an untagged set or a cave kit', () => {
+    seedPack('walls', {
+      ...straight('Test_Plaster', ['group-plaster', 'faced']),
+      ...straight('Test_Oak', ['group-wood']),
+      ...straight('Test_Plain', []),
+      ...straight('Test_Granite', ['group-stone']),
+    });
+    seedCaveBandPack('ink', { set: 'Test_Cave', tags: ['cave'] });
+    expect(wallSetGroup('Test_Granite')).toBe('Stone');
+    expect(wallSetGroup('Test_Oak')).toBe('Wood');
+    expect(wallSetGroup('Test_Plaster')).toBe('Plaster and wood');
+    expect(wallSetGroup('Test_Plain')).toBeUndefined();
+    expect(wallSetGroup('Test_Cave')).toBeUndefined();
+  });
+
+  it('orders the ungrouped sets first, then Stone, Wood, Plaster and wood, each keeping its own order', () => {
+    seedPack('walls', {
+      ...straight('Test_Plaster', ['group-plaster']),
+      ...straight('Test_Plain', []),
+      ...straight('Test_Oak', ['group-wood']),
+      ...straight('Test_Granite', ['group-stone']),
+      ...straight('Test_Pine', ['group-wood']),
+    });
+    const ids = ['Test_Plaster', 'Test_Plain', 'Test_Oak', 'Test_Granite', 'Test_Pine'];
+    expect(groupedWallSets(ids)).toEqual(['Test_Plain', 'Test_Granite', 'Test_Oak', 'Test_Pine', 'Test_Plaster']);
+    expect(installedWallSets()).toEqual(expect.arrayContaining(ids));
+  });
+
+  it('orders a group’s pack sets by style, then colour', () => {
+    seedPack('walls', {
+      ...straight('FA_Wall_Wood_Walnut_B', ['group-wood']),
+      ...straight('FA_Wall_Wood_Light_F', ['group-wood']),
+      ...straight('FA_Wall_Wood_Dark_B', ['group-wood']),
+      ...straight('FA_Wall_PlasterWood_Light_C1', ['group-plaster']),
+      ...straight('FA_Wall_PlasterWood_Ashen_A2', ['group-plaster']),
+      ...straight('FA_Wall_PlasterWood_Dark_A1', ['group-plaster']),
+    });
+    const ids = ['FA_Wall_Wood_Walnut_B', 'FA_Wall_PlasterWood_Light_C1', 'FA_Wall_Wood_Light_F', 'FA_Wall_PlasterWood_Ashen_A2', 'FA_Wall_Wood_Dark_B', 'FA_Wall_PlasterWood_Dark_A1'];
+    expect(groupedWallSets(ids)).toEqual([
+      'FA_Wall_Wood_Dark_B',
+      'FA_Wall_Wood_Walnut_B',
+      'FA_Wall_Wood_Light_F',
+      'FA_Wall_PlasterWood_Dark_A1',
+      'FA_Wall_PlasterWood_Ashen_A2',
+      'FA_Wall_PlasterWood_Light_C1',
+    ]);
+  });
+
+  it('names and finds a pack set in the library by its friendly name, and still by its id', () => {
+    seedPack('walls', { ...straight('FA_Wall_PlasterWood_Ashen_A1', ['group-plaster']), ...straight('FA_Wall_Wood_Light_B', ['group-wood']) });
+    const names = (q: string) => assetTiles('walls', q).map((t) => t.name);
+    expect(names('')).toEqual(expect.arrayContaining(['Plaster and wood A1, Ashen', 'Wood B, Light']));
+    expect(names('Wood B')).toEqual(['Wood B, Light']);
+    expect(names('plaster and wood')).toEqual(['Plaster and wood A1, Ashen']);
+    expect(names('Wall Wood Light B')).toEqual(['Wood B, Light']);
+  });
+
+  it('leaves the order alone where no set is grouped', () => {
+    seedPack('walls', { ...straight('Test_B', []), ...straight('Test_A', []) });
+    expect(groupedWallSets(['Test_B', 'Test_A'])).toEqual(['Test_B', 'Test_A']);
+  });
+});
+
+describe('floor groups', () => {
+  it('names a floor’s group after its set, in plain words', () => {
+    seedPack('floors', { ...floor('Oak_A', 'FA_Wooden_Floors'), ...floor('Moss_A', 'GG_Outdoor') });
+    expect(floorSetGroup('floors:Oak_A')).toBe('Wooden floors');
+    expect(floorSetGroup('floors:Moss_A')).toBe('Outdoor');
+    expect(floorSetGroup('floors:missing')).toBeUndefined();
+    expect(setHeading('FA_Wood')).toBe('Wood');
+    expect(setHeading('FA_Water')).toBe('Water');
+  });
+
+  it('lists every floor a picker or the library offers under its set', () => {
+    seedPack('floors', {
+      ...floor('Oak_A', 'FA_Wooden_Floors'),
+      ...floor('Moss_A', 'GG_Outdoor'),
+      ...floor('Oak_B', 'FA_Wooden_Floors'),
+    });
+    const groups = bySet(assetTiles('textures', ''));
+    expect(groups.map((g) => g.set)).toEqual(['FA_Wooden_Floors', 'GG_Outdoor']);
+    expect(groups[0].tiles.map((t) => t.id)).toEqual(['floors:Oak_A', 'floors:Oak_B']);
+  });
+});

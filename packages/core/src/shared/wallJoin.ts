@@ -122,6 +122,23 @@ export function mergeWalls(a: WallSegment, b: WallSegment, style: DungeonStyle):
 }
 
 /**
+ * A drawn wall run the other way: its points reversed, so a faced set's decorated side (on the
+ * right of the way it was drawn) moves to the other side. Its one-way side and its hand edits
+ * turn with it. What the wall card's Flip faces writes, as one change.
+ */
+export function flipWall(wall: WallSegment): Pick<WallSegment, 'points' | 'direction'> & WallEdits {
+  const edits = remapEdits(wall, { from: 0, len: 1 }, 1, true);
+  const out: Pick<WallSegment, 'points' | 'direction'> & WallEdits = {
+    points: [...wall.points].reverse().map(([x, y]): Pt => [x, y]),
+    direction: flip(wall.direction),
+  };
+  if (edits.nodeEdits) out.nodeEdits = edits.nodeEdits;
+  if (edits.spanEdits) out.spanEdits = edits.spanEdits;
+  if (edits.nodeInserts) out.nodeInserts = edits.nodeInserts;
+  return out;
+}
+
+/**
  * What auto-join does with a wall about to be drawn: the walls on the layer whose free end
  * it starts or finishes on, of the same set and type, joined into the first of them.
  * Null when it touches none, and the new wall is drawn on its own.

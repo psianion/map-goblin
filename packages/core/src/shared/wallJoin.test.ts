@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { autoJoin, joinPoints, joinRefusal, mergeWalls } from './wallJoin';
+import { autoJoin, flipWall, joinPoints, joinRefusal, mergeWalls } from './wallJoin';
 import { useStore } from '../store/store';
 import { undoManager } from '../store/undoManager';
 import { MergeWallsCommand } from '../store/commands';
@@ -138,5 +138,31 @@ describe('the Merge command', () => {
     const drawn = wall('n', [[4, 6], [0, 6]]);
     expect(autoJoin(drawn, l.standaloneWalls, l.style)).toBeNull();
     expect(autoJoin({ ...drawn, wallType: 'window' }, [wall('b', [[4, 0], [4, 6]])], l.style)).toBeNull();
+  });
+});
+
+describe('flipping a wall’s faces', () => {
+  it('runs the wall the other way, its one-way side and hand edits with it', () => {
+    const w = wall('w', [[0, 0], [4, 0], [4, 3]], {
+      direction: 'left',
+      nodeEdits: [{ t: 0.25, rotate: 0.5 }],
+      spanEdits: [{ t: 0.5, gap: 0.1 }],
+      nodeInserts: [{ t: 0.75, pieceId: 'p' }],
+    });
+    const flipped = flipWall(w);
+    expect(flipped.points).toEqual([[4, 3], [4, 0], [0, 0]]);
+    expect(flipped.direction).toBe('right');
+    expect(flipped.nodeEdits).toEqual([{ t: 0.75, rotate: 0.5 }]);
+    expect(flipped.spanEdits).toEqual([{ t: 0.5, gap: 0.1 }]);
+    expect(flipped.nodeInserts).toEqual([{ t: 0.25, pieceId: 'p' }]);
+    // Flipped twice, the wall is as it was, and the original is untouched.
+    expect({ ...w, ...flipWall({ ...w, ...flipped }) }).toEqual(w);
+    expect(w.points).toEqual([[0, 0], [4, 0], [4, 3]]);
+  });
+
+  it('writes no edit lists a wall did not have', () => {
+    const flipped = flipWall(wall('w', [[0, 0], [4, 0]]));
+    expect(Object.keys(flipped).sort()).toEqual(['direction', 'points']);
+    expect(flipped.direction).toBe('both');
   });
 });

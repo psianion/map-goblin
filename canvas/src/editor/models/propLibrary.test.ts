@@ -9,6 +9,7 @@ import {
   propCategories,
   propPacks,
   searchProps,
+  searchText,
   usedOnMap,
   type PropEntryLike,
 } from './propLibrary';
@@ -215,9 +216,72 @@ describe('fuzzy search', () => {
 
   it('searches the whole pack in well under the 5 ms keystroke budget', () => {
     const props = demoProps();
-    searchProps(props, 'warm up');
-    const t0 = performance.now();
-    for (let i = 0; i < 10; i++) searchProps(props, 'barrel dark');
-    expect((performance.now() - t0) / 10).toBeLessThan(5);
+    // Warmed as a session is by the time anyone types: enough searches for the engine to have compiled it.
+    for (let i = 0; i < 50; i++) searchProps(props, i % 2 ? 'warm up' : 'barrel dark');
+    // The median of several batches, so one pause on a busy machine cannot decide it.
+    const batches: number[] = [];
+    for (let b = 0; b < 9; b++) {
+      const t0 = performance.now();
+      for (let i = 0; i < 10; i++) searchProps(props, 'barrel dark');
+      batches.push((performance.now() - t0) / 10);
+    }
+    batches.sort((x, y) => x - y);
+    expect(batches[4]).toBeLessThan(5);
+  });
+
+  it('finds exactly what the search found before its texts were kept, in the same order', () => {
+    const props = demoProps();
+    const queries = ['barrel', 'barrel dark', 'brl', 'barel', 'chest', 'cr', 'wood', 'storage', 'door', 'a', 'zz', 'Table Round', 'bones skull', 'tree large', 'demo', 'x1', '  lamp  '];
+    for (const q of queries) expect(searchProps(props, q).map((e) => e.id), q).toEqual(searchBefore(props, q).map((e) => e.id));
+    // And a second time, from the kept texts.
+    for (const q of queries) expect(searchProps(props, q).map((e) => e.id), q).toEqual(searchBefore(props, q).map((e) => e.id));
   });
 });
+
+/** The search as it was written before each entry's texts were kept (propLibrary.ts), for comparison. */
+function searchBefore<E extends PropEntryLike>(entries: readonly E[], query: string): E[] {
+  const isWordChar = (ch: string) => /[a-z0-9]/.test(ch);
+  const tokenScore = (token: string, text: string): number | null => {
+    let best: number | null = null;
+    for (let start = text.indexOf(token[0]); start !== -1; start = text.indexOf(token[0], start + 1)) {
+      let score = start === 0 ? 1 : 0;
+      if (start === 0 || !isWordChar(text[start - 1])) score += 2;
+      let prev = -1;
+      let at = start;
+      let ok = true;
+      for (let k = 0; k < token.length; k++) {
+        const j = k === 0 ? start : text.indexOf(token[k], at);
+        if (j === -1) {
+          ok = false;
+          break;
+        }
+        score += 1;
+        if (k > 0) score += j === prev + 1 ? 3 : -(j - prev - 1);
+        prev = j;
+        at = j + 1;
+      }
+      if (!ok || prev - start + 1 > token.length * 2) continue;
+      if (prev === text.length - 1 || !isWordChar(text[prev + 1])) score += 3;
+      if (best === null || score > best) best = score;
+    }
+    return best;
+  };
+  const score = (q: string, text: string, label: string): number => {
+    const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return 0;
+    let total = 0;
+    for (const t of tokens) {
+      const inLabel = tokenScore(t, label.toLowerCase());
+      const inText = inLabel === null ? tokenScore(t, text.toLowerCase()) : null;
+      if (inLabel === null && inText === null) return 0;
+      total += inLabel ?? (inText as number) - 3;
+    }
+    return Math.max(total, 0.01);
+  };
+  if (!query.trim()) return [...entries];
+  return entries
+    .map((e) => ({ e, s: score(query, searchText(e), e.label) }))
+    .filter((x) => x.s > 0)
+    .sort((a, b) => b.s - a.s || a.e.label.length - b.e.label.length)
+    .map((x) => x.e);
+}

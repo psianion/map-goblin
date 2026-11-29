@@ -149,7 +149,11 @@ const MAX_SPAN = 2;
 /** A token found only outside the label (family, set, tags) scores this much less. */
 const OFF_LABEL = 3;
 
-const isWordChar = (ch: string) => /[a-z0-9]/.test(ch);
+/** A lower-case letter or digit (`ch` is undefined past either end of the text). */
+const isWordChar = (ch: string | undefined): boolean => {
+  const c = ch === undefined ? -1 : ch.charCodeAt(0);
+  return (c >= 97 && c <= 122) || (c >= 48 && c <= 57);
+};
 
 /** The best score of one token as a subsequence of `text` (both lower case), or null. */
 function tokenScore(token: string, text: string): number | null {
@@ -185,10 +189,17 @@ function tokenScore(token: string, text: string): number | null {
  * 0 when any token is missing. `label` (the start of `text`) is preferred over the rest.
  */
 export function fuzzyScore(query: string, text: string, label = text): number {
-  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return tokensScore(queryTokens(query), text.toLowerCase(), label.toLowerCase());
+}
+
+/** A query's tokens, lower case. */
+function queryTokens(query: string): string[] {
+  return query.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** `fuzzyScore` for tokens already split and texts already lower case. */
+function tokensScore(tokens: readonly string[], lowText: string, lowLabel: string): number {
   if (tokens.length === 0) return 0;
-  const lowLabel = label.toLowerCase();
-  const lowText = text.toLowerCase();
   let total = 0;
   for (const t of tokens) {
     const inLabel = tokenScore(t, lowLabel);
@@ -204,12 +215,29 @@ export function searchText(e: PropEntryLike): string {
   return [e.label, e.family?.replace(/_/g, ' ') ?? '', e.set ?? '', ...e.tags].join(' ');
 }
 
+/**
+ * Each entry's search text and label, lower case, worked out once: a search runs on every
+ * keystroke over the same catalogue entries, which do not change while installed.
+ */
+const lowered = new WeakMap<PropEntryLike, { text: string; label: string }>();
+
+function loweredOf(e: PropEntryLike): { text: string; label: string } {
+  let hit = lowered.get(e);
+  if (!hit) {
+    hit = { text: searchText(e).toLowerCase(), label: e.label.toLowerCase() };
+    lowered.set(e, hit);
+  }
+  return hit;
+}
+
 /** The entries matching `query`, best first; ties go to the shorter label. */
 export function searchProps<E extends PropEntryLike>(entries: readonly E[], query: string): E[] {
   if (!query.trim()) return [...entries];
+  const tokens = queryTokens(query);
   const scored: { e: E; score: number }[] = [];
   for (const e of entries) {
-    const score = fuzzyScore(query, searchText(e), e.label);
+    const low = loweredOf(e);
+    const score = tokensScore(tokens, low.text, low.label);
     if (score > 0) scored.push({ e, score });
   }
   return scored.sort((a, b) => b.score - a.score || a.e.label.length - b.e.label.length).map((x) => x.e);

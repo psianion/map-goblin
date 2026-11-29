@@ -41,6 +41,20 @@ export interface WallPieceSpec {
   swapOnly?: boolean;
   /** Corner pieces only: the shape of the turn. Absent counts as sharp. */
   cornerShape?: CornerStyle;
+  /**
+   * A piece of a faced set: one long side is decorated, painted on the tile's bottom edge, which
+   * a stone laid along the spine puts on the right of travel. A wall of such a set is laid with
+   * its floor on the left (see `facedRings`), so the decorated side faces away from the floor.
+   */
+  faced?: boolean;
+  /** A faced set's corner: painted for a turn toward the floor ('in') or away from it ('out'). */
+  face?: 'in' | 'out';
+  /**
+   * A faced set's straight: where its body (`lengthPx` by `thicknessPx`, its content rect) sits
+   * down the whole painted tile, px. The decorated strip lies outside the body, so the straight is
+   * drawn the tile's whole height with the body's middle on the spine, as a corner's is.
+   */
+  bodyIn?: { y: number; tileH: number };
 }
 
 export type NodeKind = 'straight' | 'fan' | 'corner' | 'ending' | 'inserted';
@@ -75,6 +89,12 @@ export interface WallNode {
    * every stone that is drawn whole.
    */
   clips?: WallClip[];
+  /**
+   * Drawn mirrored along the spine. A faced set's end piece that faces back along the wall is
+   * mirrored rather than turned half round, so its decorated side stays where the straights
+   * carry theirs.
+   */
+  mirror?: boolean;
 }
 
 /**
@@ -319,6 +339,38 @@ export function elbowsFor(pieces: readonly WallPieceSpec[], style: CornerStyle =
   return elbows.filter((p) => shapeOf(p) === 'sharp');
 }
 
+/** Whether a set's pieces are a faced set's: its straights carry the decorated side. */
+function isFaced(pieces: readonly WallPieceSpec[]): boolean {
+  return pieces.some((p) => p.role === 'straight' && p.faced);
+}
+
+/**
+ * The elbows a turn may take. A faced set's wall has its floor on the left of travel, so a turn
+ * to the left (negative, y down) turns toward the floor and takes a `corner-in` piece, a turn to
+ * the right a `corner-out` one. Every other set's elbows serve both ways.
+ */
+function elbowsForTurn(elbows: WallPieceSpec[], faced: boolean, turn: number): WallPieceSpec[] {
+  return faced ? elbows.filter((p) => p.face === (turn < 0 ? 'in' : 'out')) : elbows;
+}
+
+/**
+ * How an end piece lies where a wall stops (a free end, or either side of a door gap), placed on
+ * the end point. `wallAngle` is the wall's way; `into` is +1 where the wall runs on that way from
+ * the end, -1 where it lies behind it.
+ *
+ * An end piece is painted with its finished face on the tile's centre and its stone running from
+ * there toward the tile's right, fading out. A continuous set's end piece lies with that stone
+ * running back under the wall's last straight, so the finished face is the wall's end. Any other
+ * set keeps the lie it has always had, its stone running out past the end. Where the stone has to
+ * run back along the wall's way, a faced set's piece is mirrored rather than turned, so its
+ * decorated side stays on the right of the wall's way, where its straights carry theirs.
+ */
+export function endingPose(wallAngle: number, into: 1 | -1, continuous: boolean, faced: boolean): { angle: number; mirror?: true } {
+  const along = continuous ? into : -into;
+  if (along > 0) return { angle: wallAngle };
+  return faced ? { angle: wallAngle, mirror: true } : { angle: wallAngle + Math.PI };
+}
+
 /** Where two separate walls meet, the corner is rounded only if both are. */
 export function junctionCornerStyle(a: CornerStyle, b: CornerStyle): CornerStyle {
   return a === 'rounded' && b === 'rounded' ? 'rounded' : 'sharp';
@@ -548,6 +600,7 @@ function applyCornerPieces(
   cornerStyle: CornerStyle | undefined,
 ): void {
   const elbows = elbowsFor(pieces, cornerStyle);
+  const faced = isFaced(pieces);
   const affected = new Set<number>();
   for (let i = 0; i < nodes.length; i++) {
     if (dragged.has(nodes[i])) {
@@ -571,7 +624,7 @@ function applyCornerPieces(
     // rather than sprouting cornerstones along it.
     if (Math.abs(turn) < ARM_TURN_MIN) continue;
 
-    const elbow = elbowFor(elbows, turn, elbowTol, node.x, node.y);
+    const elbow = elbowFor(elbowsForTurn(elbows, faced, turn), turn, elbowTol, node.x, node.y);
     if (elbow) {
       // Same arm-picking rule as the layout pass: rotating by the incoming angle
       // puts an arm on the wrong side half the time.
@@ -964,7 +1017,7 @@ export function layoutWall(
   // Laid out once while the spine, its set's pieces and the options are the same: a rebuild lays
   // every wall again, and on a drag all but one are as they were. Pure, and its callers copy
   // before they change anything (see withoutDoorGaps, applyWallEdits).
-  const key = JSON.stringify([points, closed, pieces.map((p) => [p.id, p.role, p.lengthPx, p.thicknessPx, p.swapOnly ?? 0, p.cornerShape ?? '', p.authoredTurn ?? 0]), opts]);
+  const key = JSON.stringify([points, closed, pieces.map((p) => [p.id, p.role, p.lengthPx, p.thicknessPx, p.swapOnly ?? 0, p.cornerShape ?? '', p.authoredTurn ?? 0, p.faced ? 1 : 0, p.face ?? '']), opts]);
   const hit = keptWalls.get(key);
   if (hit) {
     keptWalls.delete(key);
@@ -1006,6 +1059,7 @@ function layWall(
   const pts = opts.continuous && straights.length > 0 ? roundHairpins(simple, closed, Math.min(...straights.map((p) => pieceWorldLength(p, wallWidth)))) : simple;
   const rocks = pieces.filter((p) => p.role === 'rock');
   const elbows = elbowsFor(pieces, opts.cornerStyle);
+  const faced = isFaced(pieces);
   const endings = pieces.filter((p) => p.role === 'ending');
   // Fan material: small pieces from this same set, so the band stays continuous.
   const fanPieces = rocks.length > 0 ? rocks : straights;
@@ -1047,7 +1101,7 @@ function layWall(
     // Elbows first: an authored piece is used when the turn is close to what it
     // was drawn for. Every Corner_* in dungeon-classic is 90°, so in practice
     // this catches square rooms and nothing else — by design, not by accident.
-    const elbow = elbowFor(elbows, turn, elbowTol, curr.a.x, curr.a.y);
+    const elbow = elbowFor(elbowsForTurn(elbows, faced, turn), turn, elbowTol, curr.a.x, curr.a.y);
 
     let reachIn: number;
     let reachOut: number;
@@ -1143,7 +1197,9 @@ function layWall(
   // ── Opening end cap ──
   if (!closed && endings.length > 0) {
     const e = edges[0];
-    push(e.a.x, e.a.y, e.ang + Math.PI, endings[0].id, 1, 'ending', 0);
+    const pose = endingPose(e.ang, 1, !!opts.continuous, faced);
+    push(e.a.x, e.a.y, pose.angle, endings[0].id, 1, 'ending', 0);
+    if (pose.mirror) nodes[nodes.length - 1].mirror = true;
   }
 
   // ── Vertex pieces ──
@@ -1370,7 +1426,9 @@ function layWall(
   // ── Closing end cap ──
   if (!closed && endings.length > 0) {
     const e = edges[edges.length - 1];
-    push(e.b.x, e.b.y, e.ang, endings[0].id, 1, 'ending', total);
+    const pose = endingPose(e.ang, -1, !!opts.continuous, faced);
+    push(e.b.x, e.b.y, pose.angle, endings[0].id, 1, 'ending', total);
+    if (pose.mirror) nodes[nodes.length - 1].mirror = true;
   }
 
   // Vertex pieces and runs are pushed in separate passes, so put the list back

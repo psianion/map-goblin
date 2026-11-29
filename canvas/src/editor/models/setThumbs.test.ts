@@ -53,11 +53,17 @@ describe('set pictures', () => {
     }
   });
 
-  it('names a set on its tile by what tells it apart, the full name on its tip', () => {
-    expect(wallSetTileLabel('FA_Wall_Stone_Earthy_A')).toBe('Stone Earthy');
-    expect(wallSetTileLabel('FA_Wall_Wood_Walnut_A')).toBe('Wood Walnut');
+  it('names a set on its tile by what tells it apart, style before colour, the full name on its tip', () => {
+    expect(wallSetTileLabel('FA_Wall_Stone_Earthy_A')).toBe('Stone A, Earthy');
+    expect(wallSetTileLabel('FA_Wall_Wood_Walnut_F')).toBe('Wood F, Walnut');
+    expect(wallSetTileLabel('FA_Wall_Wood_Light_B')).toBe('Wood B, Light');
+    expect(wallSetTileLabel('FA_Wall_PlasterWood_Dark_A1')).toBe('Plaster and wood A1, Dark');
+    expect(wallSetTileLabel('FA_Wall_Plaster_White_A')).toBe('Plaster A, White');
     expect(wallSetTileLabel('FA_Cliff_Stone_Earthy_A1')).toBe('Cliff Stone Earthy A1');
     expect(wallSetTileLabel('GG_Fieldstone')).toBe('Fieldstone');
-    expect(wallSetLabel('FA_Wall_Stone_Earthy_A')).toBe('FA Wall Stone Earthy A');
+    // The tip names a pack set as its tile does; any other set by its id in words.
+    expect(wallSetLabel('FA_Wall_Stone_Earthy_A')).toBe('Stone A, Earthy');
+    expect(wallSetLabel('FA_Cave_Walls')).toBe('FA Cave Walls');
+    expect(wallSetLabel('GG_Fieldstone')).toBe('Fieldstone');
   });
 });

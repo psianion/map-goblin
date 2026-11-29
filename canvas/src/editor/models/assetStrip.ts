@@ -396,22 +396,97 @@ export function wallSetThumb(setId: string): string | undefined {
   return getWallPieces(setId, 'straight')[0]?.id;
 }
 
-/** A set's name as the layer panel shows it: GG_Fieldstone reads Fieldstone. */
+/**
+ * A set's name as the layer panel, a tile's tip and the menus show it: GG_Fieldstone reads
+ * Fieldstone, a pack set named by material, colour and style the way its tile does (Wood B, Light).
+ */
 export function wallSetLabel(setId: string): string {
-  return setId.replace(/^GG_/, '').replace(/_/g, ' ');
+  return packWallSetName(setId) ?? setId.replace(/^GG_/, '').replace(/_/g, ' ');
+}
+
+/** A pack wall set's friendly name (see `wallSetTileLabel`), or null for a set named any other way. */
+export function packWallSetName(setId: string): string | null {
+  const parts = packWallSetParts(setId);
+  return parts ? `${parts.material} ${parts.style}, ${parts.colour}` : null;
+}
+
+/** `PlasterWood` as words: Plaster and wood. */
+function camelWords(s: string): string {
+  const words = s.split(/(?<=[a-z])(?=[A-Z])/).map((w) => w.toLowerCase());
+  const text = words.join(' and ');
+  return text[0].toUpperCase() + text.slice(1);
 }
 
 /**
- * A set's name as a picture tile carries it: the words every set of a pack shares at its start
- * (FA, Wall) and a lone variant letter at its end left off, so what tells two sets apart fits
- * under the tile. FA_Wall_Stone_Earthy_A reads Stone Earthy; the tile's tip carries the full name.
+ * A pack wall set named `<pack>_Wall_<Material>_<Colour>_<Style>` (FA_Wall_Wood_Light_B), as
+ * plain words: its material, style and colour. Null for a set named any other way.
+ */
+function packWallSetParts(setId: string): { material: string; style: string; colour: string } | null {
+  const m = /^[A-Z]+_Wall_([A-Za-z]+)_([A-Za-z]+)_([A-Z]\d?)$/.exec(setId);
+  return m ? { material: camelWords(m[1]), colour: camelWords(m[2]), style: m[3] } : null;
+}
+
+/**
+ * A set's name as a picture tile carries it. A pack set named by material, colour and style reads
+ * style first, then colour: FA_Wall_Wood_Light_B reads Wood B, Light, FA_Wall_PlasterWood_Dark_A1
+ * Plaster and wood A1, Dark. Any other: the words every set of a pack shares at its start
+ * (GG, FA, Wall) and a lone variant letter at its end left off, so what tells two sets apart
+ * fits under the tile. GG_Fieldstone reads Fieldstone; the tile's tip carries the full name.
  */
 export function wallSetTileLabel(setId: string): string {
+  const friendly = packWallSetName(setId);
+  if (friendly) return friendly;
   const short = setId
     .replace(/^(GG|FA)_/, '')
     .replace(/^Wall_/, '')
     .replace(/_[A-Z]$/, '');
   return short.replace(/_/g, ' ') || wallSetLabel(setId);
+}
+
+/** The headings a wall picker groups its sets under, by their straights' `group-*` tag, in the order they show. */
+const WALL_GROUPS: readonly (readonly [tag: string, heading: string])[] = [
+  ['group-stone', 'Stone'],
+  ['group-wood', 'Wood'],
+  ['group-plaster', 'Plaster and wood'],
+];
+
+/** The heading a wall set's swatch stands under in a picker; none for a set its pack tags no group (a cave kit). */
+export function wallSetGroup(setId: string): string | undefined {
+  if (isBandSet(setId)) return undefined;
+  const tags = getWallPieces(setId, 'straight').flatMap((e) => e.tags);
+  return WALL_GROUPS.find(([tag]) => tags.includes(tag))?.[1];
+}
+
+/**
+ * Wall sets in picker order: the sets with no group in their own order, then Stone, Wood, Plaster
+ * and wood, each by style then colour (a set named some other way keeps its place after those).
+ */
+export function groupedWallSets(ids: readonly string[]): string[] {
+  const rank = (id: string): number => WALL_GROUPS.findIndex(([, heading]) => heading === wallSetGroup(id));
+  const byName = (a: string, b: string): number => {
+    const [p, q] = [packWallSetParts(a), packWallSetParts(b)];
+    if (!p || !q) return p ? -1 : q ? 1 : 0;
+    return (
+      `${p.material} ${p.style}`.localeCompare(`${q.material} ${q.style}`, 'en', { numeric: true }) ||
+      p.colour.localeCompare(q.colour, 'en')
+    );
+  };
+  return ids
+    .map((id, k) => ({ id, k, r: rank(id) }))
+    .sort((a, b) => a.r - b.r || (a.r >= 0 ? byName(a.id, b.id) : 0) || a.k - b.k)
+    .map((x) => x.id);
+}
+
+/** A set's name in plain words, as a picker heading: FA_Wooden_Floors reads Wooden floors. */
+export function setHeading(setId: string): string {
+  const words = setId.replace(/^(GG|FA)_/, '').replace(/_/g, ' ').trim().toLowerCase();
+  return words ? words[0].toUpperCase() + words.slice(1) : setId;
+}
+
+/** The heading a floor texture's swatch stands under in a picker: its set's name. */
+export function floorSetGroup(textureId: string): string | undefined {
+  const set = getCatalogEntry(textureId)?.set;
+  return set ? setHeading(set) : undefined;
 }
 
 /** The set a recent wall piece belongs to: a composed set's piece, or a cave kit's. */

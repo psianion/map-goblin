@@ -3,7 +3,7 @@
 // Geometry decisions live in wallLayout.ts (pure, unit-tested). This file only
 // turns nodes into sprites: resolve the texture, anchor it, rotate it, scale it.
 
-import { Sprite, Container, Graphics } from 'pixi.js';
+import { Sprite, Container, Graphics, Rectangle, Texture } from 'pixi.js';
 import type { DungeonStyle, WallSegment } from '../store/types';
 import type { CornerStyle, WallEdits } from '../shared/types';
 import type { Polygon } from '../types/geometry';
@@ -48,6 +48,7 @@ import {
   nodeSpriteScale,
   pieceWorldLength,
   isClosedSpine,
+  endingPose,
   DEFAULT_WALL_OVERLAP,
   type WallPieceSpec,
   type WallNode,
@@ -113,7 +114,26 @@ function toSpec(entry: CatalogEntry, role: WallPieceSpec['role'], bandPx: number
     // their tile edge) — offered for manual swap, never auto-placed.
     swapOnly: entry.tags.includes('standalone') || undefined,
     cornerShape: role === 'corner' ? cornerShapeOf(entry) : undefined,
+    faced: entry.tags.includes('faced') || undefined,
+    face: role !== 'corner' ? undefined : entry.tags.includes('corner-in') ? 'in' : entry.tags.includes('corner-out') ? 'out' : undefined,
+    bodyIn: role === 'straight' && cr && entry.tags.includes('faced') ? { y: cr.y, tileH: entry.naturalHeight } : undefined,
   };
+}
+
+/** Faced straights drawn their whole painted height, by entry id (see `WallPieceSpec.bodyIn`). */
+const wholeHeight = new Map<string, { tex: Texture; src: Texture }>();
+
+/**
+ * A faced straight's texture its tile's whole height: `trimmed` is its content rect (the body)
+ * cut from the tile, so the rows above and below come back by moving the frame up and growing it.
+ */
+function wholeHeightTexture(id: string, trimmed: Texture, body: NonNullable<WallPieceSpec['bodyIn']>): Texture {
+  const hit = wholeHeight.get(id);
+  if (hit && hit.src === trimmed) return hit.tex;
+  const f = trimmed.frame;
+  const tex = new Texture({ source: trimmed.source, frame: new Rectangle(f.x, f.y - body.y, f.width, body.tileH) });
+  wholeHeight.set(id, { tex, src: trimmed });
+  return tex;
 }
 
 /**
@@ -183,10 +203,12 @@ function placeNodes(
   for (const node of nodes) {
     const spec = specById.get(node.pieceId);
     if (!spec) continue;
-    const tex = resolveTexture(node.pieceId);
+    const resolved = resolveTexture(node.pieceId);
     // Pack art decodes on first use: a piece still on its fallback redraws when it lands.
-    if (tex.width <= 1) waitFor?.(node.pieceId);
-    if (tex.width === 0) continue;
+    if (resolved.width <= 1) waitFor?.(node.pieceId);
+    if (resolved.width === 0) continue;
+    const body = resolved.width > 1 ? spec.bodyIn : undefined;
+    const tex = body ? wholeHeightTexture(node.pieceId, resolved, body) : resolved;
 
     // A cave band's ground strip shares this pool (placeBand); a slot holding
     // one is pushed along rather than dressed up as a stone. So is a slot of the
@@ -224,12 +246,14 @@ function placeNodes(
     // than off one end. Corners and endings carry no contentRect and arrive as
     // full padded tiles, where 0.5 is the authored attachment point — the vertex
     // for an elbow, the wall end for a cap — which is the point they should grow
-    // about anyway, so it stays correct for them too.
-    sprite.anchor.set(0.5);
+    // about anyway, so it stays correct for them too. A faced straight drawn its tile's whole
+    // height is anchored on its body's middle, so the body rides the spine as a corner's does.
+    if (body) sprite.anchor.set(0.5, (body.y + spec.thicknessPx / 2) / body.tileH);
+    else sprite.anchor.set(0.5);
     sprite.position.set(node.x, node.y);
     sprite.rotation = node.angle;
     const [sx, sy] = nodeSpriteScale(node, spec, wallWidth);
-    sprite.scale.set(sx, sy);
+    sprite.scale.set(node.mirror ? -sx : sx, sy);
     sprite.tint = tint;
     if (mask) drawStoneClip(mask, node, (spec.lengthPx * sx) / 2, (spec.thicknessPx * sy) / 2);
     at++;
@@ -594,8 +618,9 @@ export function gapEndings(gaps: readonly DoorGap[], spine: readonly [number, nu
     // Wall left before the opening, and after it, on this stretch or past its corner.
     const before = along - half > 1e-6 || best.k > 0 || closed;
     const after = along + half < L - 1e-6 || best.k < segs - 1 || closed;
-    if (before) out.push({ t: 0, x: g.position[0] - ux * half, y: g.position[1] - uy * half, angle, pieceId: ending.id, scale: 1, sizeScale: 1, kind: 'ending' });
-    if (after) out.push({ t: 0, x: g.position[0] + ux * half, y: g.position[1] + uy * half, angle: angle + Math.PI, pieceId: ending.id, scale: 1, sizeScale: 1, kind: 'ending' });
+    // Each finished face on an edge of the opening, its stone running back into the wall that side.
+    if (before) out.push({ t: 0, x: g.position[0] - ux * half, y: g.position[1] - uy * half, ...endingPose(angle, -1, true, set.faced), pieceId: ending.id, scale: 1, sizeScale: 1, kind: 'ending' });
+    if (after) out.push({ t: 0, x: g.position[0] + ux * half, y: g.position[1] + uy * half, ...endingPose(angle, 1, true, set.faced), pieceId: ending.id, scale: 1, sizeScale: 1, kind: 'ending' });
   }
   return out;
 }
@@ -634,6 +659,8 @@ interface ResolvedSet {
   colored: boolean;
   /** The wall is one outlined band: odd turns are capped, not fanned (LayoutOptions.continuous). */
   continuous: boolean;
+  /** One long side of its wall is decorated: the wall is laid with its floor on the left (`facedRings`). */
+  faced: boolean;
   /** A continuous set's joint pieces for where walls meet, scaled like a corner. */
   joints: Map<'tee' | 'cross', WallPieceSpec>;
 }
@@ -650,6 +677,25 @@ function wallSetHasTag(setId: string, tag: string): boolean {
 /** Whether a wall set is one outlined band (`LayoutOptions.continuous`): what the node handles lay it with. */
 export function isContinuousSet(setId: string | undefined): boolean {
   return !!setId && wallSetHasTag(setId, 'continuous');
+}
+
+/**
+ * Whether one long side of a wall set's wall is decorated (`faced`): plaster or bark outside,
+ * plain wood in. Its rings are laid with the floor on the left (`facedRings`); a drawn wall
+ * carries the decorated side on the right of the way it was drawn.
+ */
+export function isFacedSet(setId: string | undefined): boolean {
+  return !!setId && wallSetHasTag(setId, 'faced');
+}
+
+/**
+ * Every ring wound so the floor is on the left of travel: the hand a faced set is laid with, so
+ * the decorated side its straights carry on their right faces away from the floor. Found from the
+ * floor the ring bounds, never from the order its points were clicked in, so a DM's copy and a
+ * player's lay the same faces.
+ */
+export function facedRings(polygons: Polygon[]): Polygon[] {
+  return orientRings(polygons).map((ring) => (ring.length < 3 ? ring : [...ring].reverse()));
 }
 
 /** A continuous set's tee and cross pieces, scaled against the set's band like a corner. */
@@ -837,6 +883,7 @@ export function renderNodeWalls(
           specById: new Map(specs.map((s) => [s.id, s])),
           colored: wallSetHasTag(id, 'colored'),
           continuous,
+          faced: wallSetHasTag(id, 'faced'),
           joints: continuous ? jointSpecs(id) : new Map<'tee' | 'cross', WallPieceSpec>(),
         }
       : null;
@@ -869,6 +916,13 @@ export function renderNodeWalls(
   // The walk needs every ring wound floor-right; winding a ring reads the others
   // (a hole winds opposite its outer ring), so it is done once for all of them.
   let oriented: Polygon[] | null = null;
+  /** Whether ring `i` as given runs with the floor on the right: a faced set lays it reversed. */
+  const floorRight = (i: number): boolean => {
+    oriented ??= orientRings(polygons);
+    return oriented[i] === polygons[i];
+  };
+  /** Ring `i` with the floor on the left, as a faced set is laid (see `facedRings`). */
+  const floorLeft = (i: number): Polygon => (floorRight(i) ? [...polygons[i]].reverse() : polygons[i]);
 
   // Drawn cave walls are planned before the rings (planDrawnBand): which side
   // of each is void, and which stretches a banded ring's edge already carries.
@@ -981,9 +1035,10 @@ export function renderNodeWalls(
       if (!set) return;
       const wallWidth = looks[0].width;
       const cornerStyle = looks[0].corner;
-      const auto = layoutWall(poly, true, set.specs, {
+      const ring = set.faced ? floorLeft(i) : poly;
+      const auto = layoutWall(ring, true, set.specs, {
         wallWidth,
-        seed: seedForPoints(poly),
+        seed: seedForPoints(ring),
         cornerStyle,
         continuous: set.continuous,
       });
@@ -1072,9 +1127,11 @@ export function renderNodeWalls(
       const set = specsFor(look.setId);
       if (!set) continue;
       const w = look.width;
-      const auto = layoutWall(points, false, set.specs, {
+      // A faced run is laid with the floor on its left, so a ring wound the other way reverses it.
+      const laid = set.faced && floorRight(i) ? [...points].reverse() : points;
+      const auto = layoutWall(laid, false, set.specs, {
         wallWidth: w,
-        seed: seedForPoints(points),
+        seed: seedForPoints(laid),
         cornerStyle: look.corner,
         continuous: set.continuous,
       });
@@ -1125,9 +1182,10 @@ export function renderNodeWalls(
     if (!set) continue;
     const wallWidth = look.width;
     const cornerStyle = look.corner;
-    const auto = layoutWall(poly, true, set.specs, {
+    const ring = set.faced ? floorLeft(i) : poly;
+    const auto = layoutWall(ring, true, set.specs, {
       wallWidth,
-      seed: seedForPoints(poly),
+      seed: seedForPoints(ring),
       cornerStyle,
       continuous: set.continuous,
     });
@@ -1143,7 +1201,7 @@ export function renderNodeWalls(
     const gaps = doorGaps.filter((g) => g.ring === i);
     place(
       wallsContainer,
-      [...withoutDoorGaps(nodes, gaps, set.specById, wallWidth, ringSideEnds(poly)), ...gapEndings(gaps, poly, true, set, look.setId, wallWidth)],
+      [...withoutDoorGaps(nodes, gaps, set.specById, wallWidth, ringSideEnds(poly)), ...gapEndings(gaps, ring, true, set, look.setId, wallWidth)],
       set.specById,
       wallWidth,
       stoneTint(set, look.tint),

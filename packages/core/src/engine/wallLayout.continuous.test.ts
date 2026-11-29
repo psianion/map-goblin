@@ -188,16 +188,17 @@ describe('layoutWall: continuous sets', () => {
 describe('a continuous wall at an opening', () => {
   const resolved = () => ({ specs, specById: new Map(specs.map((p) => [p.id, p])), colored: false, continuous: true, joints: new Map() });
 
-  it('caps the wall either side of an opening with no jambs with the set’s end piece, facing into it', () => {
+  it('caps the wall either side of an opening with no jambs with the set’s end piece, its finished face on the edge', () => {
     const caps = gapEndings([{ wallId: 'w', position: [4, 0], width: 1.2 }], [[0, 0], [8, 0]], false, resolved() as never, SET, WIDTH);
     expect(caps).toHaveLength(2);
     expect(caps.every((n) => n.kind === 'ending' && n.pieceId === specs.find((p) => p.role === 'ending')!.id)).toBe(true);
     const [left, right] = [...caps].sort((a, b) => a.x - b.x);
     expect([left.x, left.y]).toEqual([3.4, 0]);
     expect([right.x, right.y]).toEqual([4.6, 0]);
-    // Each faces the opening: the left one along the wall, the right one back along it.
-    expect(Math.cos(left.angle)).toBeCloseTo(1, 9);
-    expect(Math.cos(right.angle)).toBeCloseTo(-1, 9);
+    // The finished face on the opening's edge, the stone running back into the wall that side:
+    // the left one back along the wall, the right one on along it.
+    expect(Math.cos(left.angle)).toBeCloseTo(-1, 9);
+    expect(Math.cos(right.angle)).toBeCloseTo(1, 9);
   });
 
   it('leaves an opening at the wall’s own end with one cap, and one away from the wall with none', () => {

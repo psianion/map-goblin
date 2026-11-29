@@ -9,7 +9,6 @@ import {
   SettingRow,
   SliderRow,
   SwitchRow,
-  Tile,
   Kbd,
   DropdownMenu,
   DropdownMenuContent,
@@ -21,7 +20,8 @@ import { isOnShownLevel } from '@/store/selectors';
 import { TERRAIN_PANEL_ID, type BackgroundLayer, type DungeonLayer, type ImageLayer, type Layer, type SublayerVisibility } from '@/store/types';
 import { LayerStyleChangeCommand, PropertyCommand, TerrainAppearanceCommand } from '@/store/commands';
 import { undoManager } from '@/store/undoManager';
-import { PackThumbnailCanvas } from '@/editor/PackThumbnailCanvas';
+import { SwatchPicker } from '@/editor/SwatchPicker';
+import { floorSetGroup } from '@/editor/models/assetStrip';
 import { getEntriesByType } from '@dnd/core/src/assets/packCatalog';
 import { isFaceTile } from '@dnd/core/src/assets/materialKit';
 import { layerDeleteBlock } from '@dnd/core/src/store/layerCommands';
@@ -198,6 +198,9 @@ function ActionsSection({ layer }: { layer: DungeonLayer }) {
   );
 }
 
+/** The background texture picker's None: no texture, the background colour alone. */
+const NO_TEXTURE = '__none__';
+
 /** One undoable write on the background. */
 function setBackground(layer: BackgroundLayer, label: string, before: Partial<BackgroundLayer>, after: Partial<BackgroundLayer>) {
   undoManager.execute(new PropertyCommand(label, layerTarget(layer), before, after));
@@ -232,14 +235,15 @@ function BackgroundSection({ layer }: { layer: BackgroundLayer }) {
         <p className={note}>Under every level</p>
       </Section>
       <Section title="Texture">
-        <div className="grid grid-cols-4 justify-between gap-y-2" role="group" aria-label="Background texture">
-          <Tile name="None" color={layer.backgroundColor} active={!layer.backgroundTexture} onClick={() => pickTexture(null)} />
-          {textures.map((t) => (
-            <Tile key={t.id} name={t.label} title={t.label} active={layer.backgroundTexture === t.id} onClick={() => pickTexture(t.id)}>
-              <PackThumbnailCanvas textureId={t.id} fit="cover" />
-            </Tile>
-          ))}
-        </div>
+        <SwatchPicker
+          name="Background texture"
+          swatches={[
+            { value: NO_TEXTURE, label: 'None', color: layer.backgroundColor },
+            ...textures.map((t) => ({ value: t.id, label: t.label, art: t.id, group: floorSetGroup(t.id) })),
+          ]}
+          value={layer.backgroundTexture ?? NO_TEXTURE}
+          onPick={(v) => pickTexture(v === NO_TEXTURE ? null : v)}
+        />
         {layer.backgroundTexture && (
           <div className="mt-2 flex flex-col gap-px">
             <div {...scale.wrap}>

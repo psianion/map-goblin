@@ -1,5 +1,5 @@
 // The drawn wall's card: Length, Type, Set (now editable: swap one wall from stone to
-// timber without redrawing it), Width, Corner style and Stones. Shadow waits for the renderer.
+// timber without redrawing it), Width, Corner style, Flip faces (a faced set) and Stones. Shadow waits for the renderer.
 
 import { z } from 'zod';
 import { useStore } from '@/store/store';
@@ -8,6 +8,8 @@ import type { CornerStyle, MapBuilderStore, WallSegment } from '@/store/types';
 import { polylineLength } from '@dnd/core/src/shared/wallResolve';
 import { standaloneWallLook, wallTypeGroup, GROUP_WALL_TYPE, type WallTypeGroup } from '@dnd/core/src/shared/wallLook';
 import { wallStoneCount } from '@dnd/core/src/engine/wallNodeOverlay';
+import { isFacedSet } from '@dnd/core/src/engine/wallNodeRenderer';
+import { flipWall } from '@dnd/core/src/shared/wallJoin';
 import { layerDrawStyle } from '@dnd/core/src/engine/levelLook';
 import { defineCard, defineCardField } from '@/editor/registry/define';
 import { WALL_TYPE_CHOICES } from '@/editor/models/selectionModel';
@@ -110,9 +112,22 @@ const stones = defineCardField<'wall', string>({
   write: () => {},
 });
 
+/** A wall of a faced set carries its decorated side on its right: Flip faces runs it the other way, one undo step. */
+const flipFaces = defineCardField<'wall', number>({
+  id: 'card.wall.flipFaces',
+  label: 'Flip faces',
+  schema: z.number(),
+  default: 0,
+  home: 'card',
+  control: 'button',
+  visibleWhen: (w) => isFacedSet(lookOf(w)?.setId),
+  read: () => 0,
+  write: (_store, ids) => editWalls('Flip faces', ids, (w) => (isFacedSet(lookOf(w)?.setId) ? flipWall(w) : null)),
+});
+
 export const wallCard = defineCard<'wall'>({
   kind: 'wall',
   title: () => 'Wall',
   verbs: EDITABLE_VERBS,
-  fields: [length, type, set, width, cornerStyle, stones],
+  fields: [length, type, set, width, cornerStyle, flipFaces, stones],
 });
