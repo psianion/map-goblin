@@ -117,12 +117,14 @@ describe('the lobby', () => {
 describe('the seats, with Discord', () => {
   const AINO = { ...BRAM, name: 'Nettle', discord: { id: '81234567890123456', name: 'Aino', avatar: 'https://cdn.discordapp.com/avatars/8/a.png' } };
 
-  it('in the lobby, list a signed-in seat by its Discord picture and name, and one without as a guest', () => {
+  it('in the lobby, list a signed-in seat by its Discord picture and its own name, and one without as a guest', () => {
     seat({ table: lobbyTable }, AINO, [DM, AINO, YARA]);
     const { container } = render(<Lobby />);
     const seats = screen.getAllByTestId('lobby-seat');
     expect(seats[0].querySelector('[data-testid="discord-avatar"]')!.getAttribute('src')).toBe(AINO.discord.avatar);
-    expect(seats[0].textContent).toContain('Aino (you)');
+    // F6: the seat's name (their name in that Discord server), not the Discord account's own.
+    expect(seats[0].textContent).toContain('Nettle (you)');
+    expect(seats[0].textContent).not.toContain('Aino');
     expect(seats[0].textContent).not.toContain('guest');
     expect(seats[1].textContent).toContain('Ola · guest');
     expect(seats[1].querySelector('[data-testid="discord-avatar"]')).toBeNull();
@@ -133,7 +135,8 @@ describe('the seats, with Discord', () => {
     seat({ table: lobbyTable }, DM, [DM, AINO, YARA]);
     const { unmount } = render(<SeatRoster />);
     const rows = screen.getAllByTestId('roster-seat');
-    expect(rows[0].textContent).toContain('Aino');
+    expect(rows[0].textContent).toContain('Nettle');
+    expect(rows[0].textContent).not.toContain('Aino');
     expect(rows[0].querySelector('img')!.getAttribute('src')).toBe(AINO.discord.avatar);
     expect(rows[1].textContent).toContain('Ola · guest');
     unmount();

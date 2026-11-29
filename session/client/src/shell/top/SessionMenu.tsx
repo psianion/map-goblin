@@ -9,7 +9,7 @@ import { librarySize, runLibrary, useTableAssets } from '../../renderer/assetLoa
 import { seatColour } from '../seatColour';
 import { useInviteCode } from './inviteCode';
 import { DiscordAvatar } from './DiscordAvatar';
-import { isGuest, seatName, withoutSupersededSeats } from './roster';
+import { isGuest, withoutSupersededSeats } from './roster';
 import { openSheet } from '../sheets/registry';
 import { exportCampaign, leaveTable, setTableSwitch, type TableSwitches } from './sessionActions';
 
@@ -45,7 +45,7 @@ function Roster({ dm }: { dm: boolean }) {
                 />
               }
             />
-            <span className="min-w-0 truncate text-text">{seatName(p)}</span>
+            <span className="min-w-0 truncate text-text">{p.name}</span>
             {p.identityId === youId && <span className="text-text-3">(you)</span>}
             {isGuest(p, roster) && <span className="text-text-3">guest</span>}
             {!p.connected && <span className="text-text-3">away</span>}

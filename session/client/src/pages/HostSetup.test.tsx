@@ -11,6 +11,7 @@ import HostSetup from './HostSetup';
 
 vi.mock('../session/auth', () => ({
   createCampaignAsDm: vi.fn(),
+  discordSignInEnabled: vi.fn(),
   fetchActiveSession: vi.fn(),
   fetchMapDoc: vi.fn(),
   listCampaignsAsAdmin: vi.fn(),
@@ -19,6 +20,7 @@ vi.mock('../session/auth', () => ({
   redeemHandoff: vi.fn(),
   redeemDiscordSignIn: vi.fn(),
   refreshDmToken: vi.fn(),
+  startDiscordSignIn: vi.fn(),
   startSession: vi.fn(),
   uploadMapFile: vi.fn(),
   UNREACHABLE: 'Could not reach the server. Check the address, and that it is running.',
@@ -50,6 +52,8 @@ beforeEach(() => {
   vi.mocked(auth.startSession).mockReset().mockResolvedValue({ sessionId: 'x', campaignId: 'c1', inviteCode: 'ABC234' });
   vi.mocked(auth.redeemHandoff).mockReset();
   vi.mocked(auth.refreshDmToken).mockReset();
+  vi.mocked(auth.discordSignInEnabled).mockReset().mockResolvedValue(false);
+  vi.mocked(auth.startDiscordSignIn).mockReset();
 });
 
 describe('HostSetup', () => {
@@ -151,7 +155,7 @@ describe('HostSetup, Discord sign-in', () => {
 
   it('redeems ?signin= once, even mounted twice, keeps the DM pass and opens the library', async () => {
     window.history.replaceState(null, '', '/host?e2e=1&signin=dm-code-1');
-    vi.mocked(auth.redeemDiscordSignIn).mockResolvedValue({ campaignId: 'c1', campaignName: 'Cragmaw', token: tokenFor(Date.now() + 30 * DAY) });
+    vi.mocked(auth.redeemDiscordSignIn).mockResolvedValue({ campaigns: [{ campaignId: 'c1', campaignName: 'Cragmaw', token: tokenFor(Date.now() + 30 * DAY) }] });
     render(
       <StrictMode>
         <HostSetup />
@@ -185,6 +189,48 @@ describe('HostSetup, Discord sign-in', () => {
     expect(screen.getByTestId('host-connect')).toBeTruthy();
     expect(auth.redeemDiscordSignIn).not.toHaveBeenCalled();
     expect(window.location.search).toBe('');
+  });
+
+  // F4: with sign-in on, the DM signs in here without naming a campaign.
+  it('offers Continue with Discord beside the admin pass only when the server signs in with Discord', async () => {
+    window.history.replaceState(null, '', '/host');
+    const { unmount } = render(<HostSetup />);
+    await waitFor(() => expect(auth.discordSignInEnabled).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Continue with Discord' })).toBeNull();
+    unmount();
+
+    vi.mocked(auth.discordSignInEnabled).mockResolvedValue(true);
+    render(<HostSetup />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue with Discord' }));
+    expect(auth.startDiscordSignIn).toHaveBeenCalledWith({ dm: true });
+    expect(screen.getByLabelText('Admin pass')).toBeTruthy();
+  });
+
+  it('keeps every campaign a sign-in hands back and moves to the campaign step', async () => {
+    window.history.replaceState(null, '', '/host?signin=dm-code-3');
+    vi.mocked(auth.redeemDiscordSignIn).mockResolvedValue({
+      campaigns: [
+        { campaignId: 'c1', campaignName: 'Cragmaw', token: tokenFor(Date.now() + 30 * DAY) },
+        { campaignId: 'c2', campaignName: 'Emberhold', token: tokenFor(Date.now() + 30 * DAY) },
+      ],
+    });
+    render(<HostSetup />);
+    const stored = await screen.findByTestId('host-stored-campaigns');
+    expect(stored.textContent).toContain('Cragmaw');
+    expect(stored.textContent).toContain('Emberhold');
+    expect(screen.queryByTestId('host-map')).toBeNull();
+    expect(localStorage.getItem('gg.table.dm.c1')).not.toBeNull();
+    expect(localStorage.getItem('gg.table.dm.c2')).not.toBeNull();
+    expect(window.location.search).toBe('');
+  });
+
+  // F5: another account goes back through Discord's approval screen.
+  it('offers another account on a refusal when the server signs in with Discord', async () => {
+    window.history.replaceState(null, '', '/host?signin_error=not-the-dm&who=ravi.alt');
+    vi.mocked(auth.discordSignInEnabled).mockResolvedValue(true);
+    render(<HostSetup />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Use another account' }));
+    expect(auth.startDiscordSignIn).toHaveBeenCalledWith({ dm: true, switchAccount: true });
   });
 });
 

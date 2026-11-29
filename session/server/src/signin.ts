@@ -14,7 +14,7 @@ export const SIGNIN_TTL_MS = 60_000
 export const DM_LINK_TTL_MS = 10 * 60_000
 
 export interface SignInState {
-  /** The invite code for a player, the campaign id for a DM. */
+  /** The invite code for a player, the campaign id for a DM; empty for a DM of every campaign they run. */
   target: string
   role: Role
   /** Also set in a cookie at start: a state carried to another browser is refused. */
@@ -57,19 +57,20 @@ export function newNonce(): string {
   return randomBytes(16).toString('base64url')
 }
 
-export interface SignIn {
-  campaignId: string
-  identityId: string
-  role: Role
-  /** The table a player signed in to; absent for a DM, whose token is unbound. */
-  sessionId?: string
-  /** Expiry, epoch ms. */
-  exp: number
-}
+/**
+ * What a code signs in to: a player's one seat at the table they signed in to, or the DM seat
+ * of each campaign a DM runs (one when they named it, every one when they did not).
+ */
+export type SignInSeats =
+  | { role: 'player'; campaignId: string; identityId: string; sessionId: string }
+  | { role: 'dm'; seats: { campaignId: string; identityId: string }[] }
+
+/** Expiry, epoch ms. */
+export type SignIn = SignInSeats & { exp: number }
 
 export interface SignInStore {
-  /** A fresh 32-byte code for this seat; the plaintext is returned and never stored. */
-  mint(signIn: Omit<SignIn, 'exp'>, ttlMs: number, now?: number): string
+  /** A fresh 32-byte code for these seats; the plaintext is returned and never stored. */
+  mint(signIn: SignInSeats, ttlMs: number, now?: number): string
   /** The sign-in a live code names, consumed on the way out; null for anything else. */
   redeem(code: string, now?: number): SignIn | null
 }

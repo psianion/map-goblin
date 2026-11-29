@@ -138,13 +138,15 @@ describe('Presence', () => {
     expect(avatars[2]!.getAttribute('data-connected')).toBe('false');
   });
 
-  it('shows a signed-in seat by its Discord picture and name, a seat without one as a guest, and never the id', () => {
+  it('shows a signed-in seat by its Discord picture under the seat’s own name, a seat without one as a guest, and never the id', () => {
     const aino: PlayerInfo = { ...pia, name: 'Nettle', discord: { id: '81234567890123456', name: 'Aino', avatar: 'https://cdn.discordapp.com/avatars/8/a.png' } };
     useSessionStore.setState({ session: session([dm, aino, bo]) });
     const { container } = render(<Presence />);
     const avatars = screen.getAllByTestId('presence-avatar');
     expect(avatars[1]!.querySelector('img')!.getAttribute('src')).toBe('https://cdn.discordapp.com/avatars/8/a.png');
-    expect(avatars[1]!.getAttribute('title')).toBe('Aino');
+    // F6: the seat's name (their name in that Discord server), not the Discord account's own.
+    expect(avatars[1]!.getAttribute('title')).toBe('Nettle');
+    expect(container.innerHTML).not.toContain('Aino');
     expect(avatars[2]!.getAttribute('title')).toBe('Bo · guest · away');
     expect(avatars[2]!.textContent).toBe('BO');
     // The DM is never called a guest.
@@ -217,13 +219,14 @@ describe('SessionMenu', () => {
     expect(screen.getByTestId('end-session-confirm')).toBeTruthy();
   });
 
-  it('lists a signed-in seat by its Discord name and picture, and one without as a guest', async () => {
+  it('lists a signed-in seat by its own name and Discord picture, and one without as a guest', async () => {
     const aino: PlayerInfo = { ...pia, name: 'Nettle', discord: { id: '81234567890123456', name: 'Aino', avatar: 'https://cdn.discordapp.com/avatars/8/a.png' } };
     useSessionStore.setState({ session: session([dm, aino, { ...bo, connected: true }]) });
     render(<SessionMenu />);
     fireEvent.click(screen.getByTestId('session-menu'));
     const rows = within(await screen.findByTestId('session-roster')).getAllByRole('listitem');
-    expect(rows[1]!.textContent).toContain('Aino');
+    expect(rows[1]!.textContent).toContain('Nettle');
+    expect(rows[1]!.textContent).not.toContain('Aino');
     expect(rows[1]!.querySelector('img')!.getAttribute('src')).toBe('https://cdn.discordapp.com/avatars/8/a.png');
     expect(rows[2]!.textContent).toContain('Boguest');
     expect(rows[1]!.textContent).not.toContain('guest');

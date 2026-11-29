@@ -163,6 +163,9 @@ async function signIn(base: string, query: string, who: string): Promise<URL> {
 
 const identitiesOf = (t: Table) => t.server.stores.identities.listByCampaign(t.campaignId)
 
+/** A DM redeem's answer: every campaign the code signs the DM in to. */
+const campaignsOf = (body: Body) => body.campaigns as { campaignId: string; campaignName: string; token: string }[]
+
 async function seat(port: number, token: string) {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/?token=${token}`)
   const frames: Body[] = []
@@ -198,8 +201,11 @@ describe('with sign-in off', () => {
   it('answers 404 on every sign-in route, and a linked campaign still joins by name', async () => {
     process.env.PUBLIC_TABLE_URL = TABLE
     await withTable(async ({ base, campaignId, inviteCode, server }) => {
+      // The one sign-in route that answers while sign-in is off: it says so.
+      expect(await call(base, 'GET', '/api/auth/discord')).toEqual({ status: 200, body: { enabled: false } })
       expect((await start(base, `code=${inviteCode}`)).status).toBe(404)
       expect((await start(base, `campaign=${campaignId}&as=dm`)).status).toBe(404)
+      expect((await start(base, 'as=dm')).status).toBe(404)
       expect((await callback(base, 'code=alice&state=x', null)).status).toBe(404)
       expect((await call(base, 'POST', '/api/auth/discord/redeem', { body: { code: 'x' } })).status).toBe(404)
       const service = await call(base, 'POST', `/api/campaigns/${campaignId}/service-token`, {
@@ -222,8 +228,16 @@ describe('with sign-in off', () => {
     process.env.DISCORD_CLIENT_ID = 'client-1'
     process.env.DISCORD_CLIENT_SECRET = 'secret-1'
     await withTable(async ({ base, inviteCode }) => {
+      expect((await call(base, 'GET', '/api/auth/discord')).body).toEqual({ enabled: false })
       expect((await start(base, `code=${inviteCode}`)).status).toBe(404)
       expect((await call(base, 'POST', '/api/join', { body: { code: inviteCode, name: 'Pip' } })).status).toBe(200)
+    })
+  })
+
+  it('says it is on once the application and the table address are both set', async () => {
+    signInOn()
+    await withTable(async ({ base }) => {
+      expect(await call(base, 'GET', '/api/auth/discord')).toEqual({ status: 200, body: { enabled: true } })
     })
   })
 })
@@ -303,9 +317,23 @@ describe('a player signing in', () => {
       expect(params.get('scope')).toBe('identify guilds.members.read')
       expect(params.get('redirect_uri')).toBe(`${TABLE}/api/auth/discord/callback`)
       expect(params.get('state')).toBeTruthy()
+      // Someone who has approved before is not shown Discord's approval screen again.
+      expect(params.get('prompt')).toBe('none')
       expect(started.cookie).toMatch(/HttpOnly/i)
       expect(started.cookie).toMatch(/SameSite=Lax/i)
       expect(started.cookie).toMatch(/Path=\/api\/auth/)
+    })
+  })
+
+  it('shows Discord’s approval screen again when the person asks to switch account', async () => {
+    signInOn()
+    await withTable(async ({ base, campaignId, inviteCode }) => {
+      for (const query of [`code=${inviteCode}&switch=1`, `campaign=${campaignId}&as=dm&switch=1`, 'as=dm&switch=1']) {
+        const started = await start(base, query)
+        expect(started.status).toBe(302)
+        expect(started.location!.searchParams.get('prompt')).toBe('consent')
+      }
+      expect((await start(base, 'as=dm')).location!.searchParams.get('prompt')).toBe('none')
     })
   })
 
@@ -507,8 +535,9 @@ describe('the DM signing in', () => {
       expect(back.origin + back.pathname).toBe(`${TABLE}/host`)
       const redeemed = await call(t.base, 'POST', '/api/auth/discord/redeem', { body: { code: back.searchParams.get('signin') } })
       expect(redeemed.status).toBe(200)
-      expect(redeemed.body).toEqual({ campaignId: t.campaignId, campaignName: 'Emberhold', token: expect.any(String) })
-      expect(verifyToken(t.secret, redeemed.body.token as string)).toMatchObject({ identityId: dmIdentity, role: 'dm', campaignId: t.campaignId })
+      // The same list shape every DM code answers with: here, the one campaign it named.
+      expect(redeemed.body).toEqual({ campaigns: [{ campaignId: t.campaignId, campaignName: 'Emberhold', token: expect.any(String) }] })
+      expect(verifyToken(t.secret, campaignsOf(redeemed.body)[0]!.token)).toMatchObject({ identityId: dmIdentity, role: 'dm', campaignId: t.campaignId })
       expect(t.server.stores.identities.get(dmIdentity)).toMatchObject({ discord_id: DM_DISCORD, discord_name: 'Morgan' })
     })
   })
@@ -526,6 +555,79 @@ describe('the DM signing in', () => {
       t.server.stores.identities.setDiscord(dmIdentity, { discordId: '999', name: 'Old DM', avatar: null })
       const taken = await signIn(t.base, `campaign=${t.campaignId}&as=dm`, 'dm')
       expect(taken.searchParams.get('signin_error')).toBe('not-the-dm')
+      expect(identitiesOf(t)).toHaveLength(before)
+    })
+  })
+})
+
+describe('the DM signing in from the table site, without naming a campaign', () => {
+  /** A further campaign run by `dmDiscordId` in `guildId`, with its own DM seat. */
+  async function campaignFor(t: Table, name: string, { guildId = GUILD, dmDiscordId = DM_DISCORD } = {}) {
+    const created = await call(t.base, 'POST', '/api/campaigns', { token: t.adminPass, body: { name } })
+    const campaignId = created.body.campaignId as string
+    const dmToken = created.body.token as string
+    await call(t.base, 'PUT', `/api/campaigns/${campaignId}/discord`, { token: dmToken, body: { guildId, guildName: 'Elsewhere', dmDiscordId } })
+    return { campaignId, dmIdentity: verifyToken(t.secret, dmToken)!.identityId }
+  }
+
+  it('goes to Discord with no campaign in hand', async () => {
+    signInOn()
+    await withTable(async (t) => {
+      const started = await start(t.base, 'as=dm')
+      expect(started.status).toBe(302)
+      expect(started.location!.origin + started.location!.pathname).toBe('https://discord.com/oauth2/authorize')
+      expect(started.cookie).toBeTruthy()
+    })
+  })
+
+  it('hands back every campaign this account runs, each on its own DM seat', async () => {
+    signInOn()
+    await withTable(async (t) => {
+      const second = await campaignFor(t, 'Cragmaw')
+      // Someone else's campaign, and one in a server this account has left, stay out.
+      await campaignFor(t, 'Not theirs', { dmDiscordId: PEOPLE.alice!.id })
+      await campaignFor(t, 'Left behind', { guildId: '900000000000000009' })
+
+      const back = await signIn(t.base, 'as=dm', 'dm')
+      expect(back.origin + back.pathname).toBe(`${TABLE}/host`)
+      const redeemed = await call(t.base, 'POST', '/api/auth/discord/redeem', { body: { code: back.searchParams.get('signin') } })
+      expect(redeemed.status).toBe(200)
+      const campaigns = campaignsOf(redeemed.body)
+      expect(campaigns.map((c) => c.campaignName).sort()).toEqual(['Cragmaw', 'Emberhold'])
+      const first = campaigns.find((c) => c.campaignId === t.campaignId)!
+      const other = campaigns.find((c) => c.campaignId === second.campaignId)!
+      expect(verifyToken(t.secret, first.token)).toMatchObject({ identityId: verifyToken(t.secret, t.dmToken)!.identityId, role: 'dm', campaignId: t.campaignId })
+      expect(verifyToken(t.secret, other.token)).toMatchObject({ identityId: second.dmIdentity, role: 'dm', campaignId: second.campaignId })
+      expect(t.server.stores.identities.get(second.dmIdentity)).toMatchObject({ discord_id: DM_DISCORD, discord_name: 'Morgan' })
+    })
+  })
+
+  it('leaves out a campaign whose DM seat belongs to another account', async () => {
+    signInOn()
+    await withTable(async (t) => {
+      const second = await campaignFor(t, 'Cragmaw')
+      t.server.stores.identities.setDiscord(second.dmIdentity, { discordId: '999', name: 'Old DM', avatar: null })
+      const back = await signIn(t.base, 'as=dm', 'dm')
+      const redeemed = await call(t.base, 'POST', '/api/auth/discord/redeem', { body: { code: back.searchParams.get('signin') } })
+      expect(campaignsOf(redeemed.body).map((c) => c.campaignId)).toEqual([t.campaignId])
+      expect(t.server.stores.identities.get(second.dmIdentity)).toMatchObject({ discord_id: '999' })
+    })
+  })
+
+  it('says not-the-dm to an account that runs no campaign here, or whose every DM seat is taken', async () => {
+    signInOn()
+    await withTable(async (t) => {
+      const before = identitiesOf(t).length
+      const stranger = await signIn(t.base, 'as=dm', 'alice')
+      expect(stranger.origin + stranger.pathname).toBe(`${TABLE}/host`)
+      expect(stranger.searchParams.get('signin_error')).toBe('not-the-dm')
+      expect(stranger.searchParams.get('who')).toBe('Alice')
+      expect(stranger.searchParams.get('signin')).toBeNull()
+
+      t.server.stores.identities.setDiscord(verifyToken(t.secret, t.dmToken)!.identityId, { discordId: '999', name: 'Old DM', avatar: null })
+      const taken = await signIn(t.base, 'as=dm', 'dm')
+      expect(taken.searchParams.get('signin_error')).toBe('not-the-dm')
+      expect(taken.searchParams.get('signin')).toBeNull()
       expect(identitiesOf(t)).toHaveLength(before)
     })
   })
@@ -573,7 +675,9 @@ describe('the DM arriving from Discord', () => {
       expect(url.origin + url.pathname).toBe(`${TABLE}/host`)
       const redeemed = await call(t.base, 'POST', '/api/auth/discord/redeem', { body: { code: url.searchParams.get('signin') } })
       expect(redeemed.status).toBe(200)
-      expect(verifyToken(t.secret, redeemed.body.token as string)).toMatchObject({
+      const campaigns = campaignsOf(redeemed.body)
+      expect(campaigns).toEqual([{ campaignId: t.campaignId, campaignName: 'Emberhold', token: expect.any(String) }])
+      expect(verifyToken(t.secret, campaigns[0]!.token)).toMatchObject({
         identityId: verifyToken(t.secret, t.dmToken)!.identityId,
         role: 'dm',
       })

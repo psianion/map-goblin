@@ -126,6 +126,8 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
   const signIn = found ? (table?.signIn ?? 'none') : 'none';
   const linked = signIn !== 'none';
   const toDiscord = () => startDiscordSignIn({ code: code.trim() });
+  /** F5: Discord's approval screen again, where the person can change account. */
+  const toAnotherAccount = () => startDiscordSignIn({ code: code.trim(), switchAccount: true });
 
   /**
    * Into the table. `again`: the remembered seat. The same session takes the seat back as it
@@ -210,7 +212,7 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
           <PrimaryButton data-testid="join-try-again" disabled={!code.trim()} onClick={toDiscord}>
             Try again
           </PrimaryButton>
-          <SecondaryButton className="h-7" data-testid="join-other-account" disabled={!code.trim()} onClick={toDiscord}>
+          <SecondaryButton className="h-7" data-testid="join-other-account" disabled={!code.trim()} onClick={toAnotherAccount}>
             Use another account
           </SecondaryButton>
         </div>

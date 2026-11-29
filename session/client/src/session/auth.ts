@@ -173,15 +173,34 @@ export function resolveInviteCode(code: string): Promise<ResolvedInvite> {
 
 // ─── Discord sign-in ────────────────────────────────────────
 
-/** Where "Continue with Discord" sends the browser: a player by invite code, the DM by campaign. */
-export function discordSignInUrl(to: { code: string } | { campaignId: string }): string {
-  const query = 'code' in to ? `code=${encodeURIComponent(to.code)}` : `campaign=${encodeURIComponent(to.campaignId)}&as=dm`;
-  return `${endpoints.httpBase}/api/auth/discord/start?${query}`;
+/**
+ * Who is signing in: a player by invite code, the DM of one campaign, or the DM of every
+ * campaign their account runs (`dm`). `switchAccount` has Discord show its approval screen
+ * again, where the person can change account; without it, someone who approved before is
+ * sent straight back.
+ */
+export type DiscordSignInTo = ({ code: string } | { campaignId: string } | { dm: true }) & { switchAccount?: boolean };
+
+/** Where "Continue with Discord" sends the browser. */
+export function discordSignInUrl(to: DiscordSignInTo): string {
+  const query =
+    'code' in to ? `code=${encodeURIComponent(to.code)}` : 'campaignId' in to ? `campaign=${encodeURIComponent(to.campaignId)}&as=dm` : 'as=dm';
+  return `${endpoints.httpBase}/api/auth/discord/start?${query}${to.switchAccount ? '&switch=1' : ''}`;
 }
 
 /** A full page visit, not a fetch: the server answers with a redirect to Discord. */
-export function startDiscordSignIn(to: { code: string } | { campaignId: string }): void {
+export function startDiscordSignIn(to: DiscordSignInTo): void {
   window.location.assign(discordSignInUrl(to));
+}
+
+/** GET /api/auth/discord — whether this server signs people in with Discord; false when it cannot be asked. */
+export async function discordSignInEnabled(): Promise<boolean> {
+  try {
+    const res = await fetch(`${endpoints.httpBase}/api/auth/discord`);
+    return res.ok && ((await res.json()) as { enabled?: unknown }).enabled === true;
+  } catch {
+    return false;
+  }
 }
 
 /** A player's seat from a Discord sign-in: what a name join answers, plus their Discord name and picture. */
@@ -190,17 +209,16 @@ export interface DiscordPlayerSeat extends PlayerSession {
   avatar?: string;
 }
 
-export interface DiscordDmSeat {
-  campaignId: string;
-  campaignName: string;
-  token: string;
+/** A DM's sign-in: every campaign it seats them in, one or many, each with its DM token. */
+export interface DiscordDmSeats {
+  campaigns: { campaignId: string; campaignName: string; token: string }[];
 }
 
 /**
  * The single-use `?signin=` code → the seat it stands for. `expired`: unknown, used, or past its
  * minute. Not through `request`: the callers branch on the outcome.
  */
-export async function redeemDiscordSignIn<T extends DiscordPlayerSeat | DiscordDmSeat>(
+export async function redeemDiscordSignIn<T extends DiscordPlayerSeat | DiscordDmSeats>(
   code: string,
 ): Promise<T | 'expired' | 'unreachable'> {
   try {

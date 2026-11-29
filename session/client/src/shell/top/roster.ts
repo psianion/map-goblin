@@ -10,11 +10,6 @@ export function withoutSupersededSeats(players: readonly PlayerInfo[]): PlayerIn
   return players.filter((p) => p.connected || !here.has(p.name));
 }
 
-/** The name a seat is listed under: the Discord name it signed in with, else the name it joined by. */
-export function seatName(p: PlayerInfo): string {
-  return p.discord?.name ?? p.name;
-}
-
 /**
  * A player seat that joined without Discord at a table where others signed in with it. The
  * roster carries no word on whether the campaign is linked, and the table asks nothing more:

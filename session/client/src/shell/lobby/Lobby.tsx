@@ -15,7 +15,7 @@ import { ConnectionNotice } from '../Connection';
 import { seatColour } from '../seatColour';
 import { TableToaster } from '../TableToaster';
 import { DiscordAvatar } from '../top/DiscordAvatar';
-import { isGuest, seatName, withoutSupersededSeats } from '../top/roster';
+import { isGuest, withoutSupersededSeats } from '../top/roster';
 import { leaveTable } from '../top/sessionActions';
 import { CharacterPicker } from './CharacterPicker';
 import { pcOf, sendCommand, useRoster, useTable } from './lobbyState';
@@ -107,7 +107,7 @@ function Seats({ load }: { load: LobbyLoad }) {
               )}
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-[13px] text-text">
-                  {seatName(p)}
+                  {p.name}
                   {p.identityId === you && <span className="text-text-3"> (you)</span>}
                   {isGuest(p, roster) && <span className="text-text-3"> · guest</span>}
                 </span>

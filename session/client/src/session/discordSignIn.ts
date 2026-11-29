@@ -2,7 +2,7 @@
 // single-use `?signin=<code>`, or `?signin_error=<reason>` and, for some reasons, `&who=<name>`.
 // Read once on load, then taken out of the address so a reload never tries the code again.
 
-import { redeemDiscordSignIn, type DiscordDmSeat, type DiscordPlayerSeat } from './auth';
+import { redeemDiscordSignIn, type DiscordDmSeats, type DiscordPlayerSeat } from './auth';
 
 export type SignInRefusal = 'not-member' | 'not-the-dm' | 'banned' | 'expired' | 'denied' | 'unavailable';
 
@@ -36,7 +36,7 @@ export function clearSignInReturn(): void {
  * runs effects twice): every mount for the same code shares the one redeem.
  */
 const redeems = new Map<string, Promise<unknown>>();
-export function redeemSignInOnce<T extends DiscordPlayerSeat | DiscordDmSeat>(code: string): Promise<T | 'expired' | 'unreachable'> {
+export function redeemSignInOnce<T extends DiscordPlayerSeat | DiscordDmSeats>(code: string): Promise<T | 'expired' | 'unreachable'> {
   let pending = redeems.get(code);
   if (!pending) {
     pending = redeemDiscordSignIn<T>(code);

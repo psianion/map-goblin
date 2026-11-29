@@ -41,6 +41,7 @@ import {
   MAX_MAP_BYTES,
   MAX_MAP_JSON_BYTES,
   MAX_THUMBNAIL_BYTES,
+  type CampaignDiscordRow,
   type Identity,
   type MapRow,
   type SessionRow,
@@ -137,6 +138,9 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
   if (api !== 'api') return json(res, 404, { error: 'not found' })
 
   if (method === 'GET' && resource === 'health' && !id) return json(res, 200, { ok: true })
+  // Answered with sign-in off too: it is how a page learns whether to offer Discord at all.
+  if (method === 'GET' && resource === 'auth' && id === 'discord' && !sub)
+    return json(res, 200, { enabled: signInOn(deps) !== null })
   if (method === 'GET' && resource === 'auth' && id === 'discord' && sub === 'start' && !sub2)
     return startDiscordSignIn(deps, req, res)
   if (method === 'GET' && resource === 'auth' && id === 'discord' && sub === 'callback' && !sub2)
@@ -407,7 +411,10 @@ type SignInRefusal = 'not-member' | 'not-the-dm' | 'banned' | 'expired' | 'denie
 
 /**
  * GET /api/auth/discord/start — `?code=<invite>` for a player, `?campaign=<id>&as=dm` for the
- * DM. Sends the browser to Discord with a signed state, and the state's nonce in a cookie.
+ * DM of one campaign, `?as=dm` for the DM of every campaign their account runs. Sends the
+ * browser to Discord with a signed state, and the state's nonce in a cookie. Discord skips its
+ * approval screen for someone who approved before (`prompt=none`); `&switch=1` shows it again
+ * (`prompt=consent`), so the person can change account there.
  */
 function startDiscordSignIn(deps: RouteDeps, req: IncomingMessage, res: ServerResponse): void {
   const on = signInOn(deps)
@@ -438,8 +445,12 @@ function startDiscordSignIn(deps: RouteDeps, req: IncomingMessage, res: ServerRe
     }
     target = campaignParam
     role = 'dm'
+  } else if (params.get('as') === 'dm') {
+    // Which campaigns are theirs is known only once Discord says who this is.
+    target = ''
+    role = 'dm'
   } else {
-    return json(res, 400, { error: 'start needs ?code=<invite> or ?campaign=<id>&as=dm' })
+    return json(res, 400, { error: 'start needs ?code=<invite>, ?campaign=<id>&as=dm or ?as=dm' })
   }
 
   const nonce = newNonce()
@@ -451,6 +462,7 @@ function startDiscordSignIn(deps: RouteDeps, req: IncomingMessage, res: ServerRe
     ['scope', DISCORD_SCOPES],
     ['state', state],
     ['redirect_uri', `${on.base}/api/auth/discord/callback`],
+    ['prompt', params.get('switch') === '1' ? 'consent' : 'none'],
   ]
     .map(([key, value]) => `${key}=${encodeURIComponent(value!)}`)
     .join('&')
@@ -483,6 +495,17 @@ async function discordCallback(deps: RouteDeps, req: IncomingMessage, res: Serve
   if (error) return refuse(error === 'access_denied' ? 'denied' : 'unavailable')
   const code = text(params.get('code'))
   if (!code) return refuse('unavailable')
+  const unreachable = (failure: unknown): void => {
+    console.warn('discord: sign-in could not reach Discord:', failure instanceof Error ? failure.message : failure)
+    refuse('unavailable')
+  }
+  if (state.role === 'dm' && !state.target) {
+    const seats = await everyDmSeat(deps, on.api, code)
+    if (seats.outcome === 'unreachable') return unreachable(seats.failure)
+    if (seats.outcome === 'refused') return refuse(seats.reason, seats.who)
+    const signIn = deps.signIns.mint({ role: 'dm', seats: seats.seats }, SIGNIN_TTL_MS)
+    return redirect(res, `${page}?signin=${encodeURIComponent(signIn)}`, clear)
+  }
 
   // The table or campaign may have gone in the ten minutes since start.
   const session = state.role === 'player' ? resolveInviteCode(deps.stores.sessions, state.target) : undefined
@@ -497,8 +520,7 @@ async function discordCallback(deps: RouteDeps, req: IncomingMessage, res: Serve
     user = await on.api.user(accessToken)
     member = await on.api.member(accessToken, link.guild_id)
   } catch (failure) {
-    console.warn('discord: sign-in could not reach Discord:', failure instanceof Error ? failure.message : failure)
-    return refuse('unavailable')
+    return unreachable(failure)
   }
   if (!member) return refuse('not-member', user.name)
   const discord = { discordId: user.id, name: user.name, avatar: user.avatar ?? null }
@@ -508,7 +530,7 @@ async function discordCallback(deps: RouteDeps, req: IncomingMessage, res: Serve
     const dm = humanDmSeat(deps, campaignId, user.id)
     if (typeof dm === 'string') return refuse(dm, user.name)
     deps.stores.identities.setDiscord(dm.id, discord)
-    const signIn = deps.signIns.mint({ campaignId, identityId: dm.id, role: 'dm' }, SIGNIN_TTL_MS)
+    const signIn = deps.signIns.mint({ role: 'dm', seats: [{ campaignId, identityId: dm.id }] }, SIGNIN_TTL_MS)
     return redirect(res, `${page}?signin=${encodeURIComponent(signIn)}`, clear)
   }
 
@@ -542,9 +564,55 @@ function humanDmSeat(deps: HttpDeps, campaignId: string, discordId: string): Ide
 }
 
 /**
+ * A DM who signed in without naming a campaign: the DM seat of every campaign whose Discord DM
+ * is this account, each checked as the one-campaign path checks it (a member of that campaign's
+ * server, the human DM seat, not another account's). A campaign that fails is left out; none
+ * left is `not-the-dm`, or `not-member` when every one of theirs is in a server they have left.
+ */
+async function everyDmSeat(
+  deps: HttpDeps,
+  api: DiscordApi,
+  code: string,
+): Promise<
+  | { outcome: 'seats'; seats: { campaignId: string; identityId: string }[] }
+  | { outcome: 'refused'; reason: SignInRefusal; who: string }
+  | { outcome: 'unreachable'; failure: unknown }
+> {
+  let user: Awaited<ReturnType<DiscordApi['user']>>
+  const memberOf = new Map<string, boolean>()
+  let links: CampaignDiscordRow[]
+  try {
+    const accessToken = await api.exchangeCode(code)
+    user = await api.user(accessToken)
+    links = deps.stores.campaignDiscord.listByDm(user.id).filter((l) => deps.stores.campaigns.get(l.campaign_id))
+    // One question per server, however many campaigns are played in it.
+    for (const guildId of new Set(links.map((l) => l.guild_id))) {
+      memberOf.set(guildId, (await api.member(accessToken, guildId)) !== null)
+    }
+  } catch (failure) {
+    return { outcome: 'unreachable', failure }
+  }
+  const refused = (reason: SignInRefusal) => ({ outcome: 'refused' as const, reason, who: user.name })
+  if (links.length === 0) return refused('not-the-dm')
+  const inServer = links.filter((l) => memberOf.get(l.guild_id))
+  if (inServer.length === 0) return refused('not-member')
+
+  const discord = { discordId: user.id, name: user.name, avatar: user.avatar ?? null }
+  const seats: { campaignId: string; identityId: string }[] = []
+  for (const link of inServer) {
+    const dm = humanDmSeat(deps, link.campaign_id, user.id)
+    if (typeof dm === 'string') continue
+    deps.stores.identities.setDiscord(dm.id, discord)
+    seats.push({ campaignId: link.campaign_id, identityId: dm.id })
+  }
+  return seats.length > 0 ? { outcome: 'seats', seats } : refused('not-the-dm')
+}
+
+/**
  * POST /api/auth/discord/redeem — public; `{code}` in. A player gets what `POST /api/join`
- * answers plus their Discord `name` and `avatar`; a DM gets the campaign and a DM token. A code
- * answers once; unknown, used and expired codes all spend a miss.
+ * answers plus their Discord `name` and `avatar`; a DM gets `{campaigns}`, each campaign with a
+ * DM token, whether the code named one campaign or all of theirs. A code answers once; unknown,
+ * used and expired codes all spend a miss.
  */
 async function redeemDiscordSignIn(deps: RouteDeps, req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!signInOn(deps)) return json(res, 404, { error: 'not found' })
@@ -554,28 +622,31 @@ async function redeemDiscordSignIn(deps: RouteDeps, req: IncomingMessage, res: S
   const code = text(body.code)
   if (!code) return json(res, 400, { error: 'code is required' })
 
-  const signIn = deps.signIns.redeem(code)
-  const identity = signIn ? deps.stores.identities.get(signIn.identityId) : undefined
-  const campaign = signIn ? deps.stores.campaigns.get(signIn.campaignId) : undefined
-  const session = signIn?.sessionId ? deps.stores.sessions.get(signIn.sessionId) : undefined
-  const live =
-    signIn &&
-    identity &&
-    campaign &&
-    identity.banned === 0 &&
-    identity.role === signIn.role &&
-    (signIn.role === 'dm' || session?.active === 1)
-  if (!live) {
+  const expired = (): void => {
     miss(deps, req, deps.budgets.signin, 'signin')
-    return json(res, 404, { error: 'expired' })
+    json(res, 404, { error: 'expired' })
+  }
+  const signIn = deps.signIns.redeem(code)
+  if (!signIn) return expired()
+  const liveSeat = (campaignId: string, identityId: string, role: SignInState['role']) => {
+    const identity = deps.stores.identities.get(identityId)
+    const campaign = deps.stores.campaigns.get(campaignId)
+    return identity && campaign && identity.banned === 0 && identity.role === role ? { identity, campaign } : null
   }
   if (signIn.role === 'dm') {
-    return json(res, 200, {
-      campaignId: campaign.id,
-      campaignName: campaign.name,
-      token: issueToken(deps.hmacSecret, identity.id, campaign.id, 'dm'),
+    // A seat that went (a campaign deleted, a seat banned) in the minute since is left out.
+    const campaigns = signIn.seats.flatMap(({ campaignId, identityId }) => {
+      const seat = liveSeat(campaignId, identityId, 'dm')
+      if (!seat) return []
+      return [{ campaignId, campaignName: seat.campaign.name, token: issueToken(deps.hmacSecret, identityId, campaignId, 'dm') }]
     })
+    if (campaigns.length === 0) return expired()
+    return json(res, 200, { campaigns })
   }
+  const seat = liveSeat(signIn.campaignId, signIn.identityId, 'player')
+  const session = deps.stores.sessions.get(signIn.sessionId)
+  if (!seat || session?.active !== 1) return expired()
+  const { identity, campaign } = seat
   json(res, 200, {
     identityId: identity.id,
     campaignId: campaign.id,
@@ -603,7 +674,7 @@ async function mintDmLink(deps: RouteDeps, req: IncomingMessage, res: ServerResp
   if (discordId !== link.dm_discord_id) return json(res, 403, { error: 'not-the-dm' })
   const dm = humanDmSeat(deps, campaignId, discordId)
   if (typeof dm === 'string') return json(res, 403, { error: dm })
-  const code = deps.signIns.mint({ campaignId, identityId: dm.id, role: 'dm' }, DM_LINK_TTL_MS)
+  const code = deps.signIns.mint({ role: 'dm', seats: [{ campaignId, identityId: dm.id }] }, DM_LINK_TTL_MS)
   json(res, 200, { url: `${on.base}/host?signin=${encodeURIComponent(code)}` })
 }
 

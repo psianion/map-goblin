@@ -14,7 +14,7 @@ import { TokenArtEditor } from '../../modules/tokens/TokenArtEditor';
 import { TokenPortrait } from '../../modules/tokens/TokenPortrait';
 import { seatColour } from '../seatColour';
 import { DiscordAvatar } from '../top/DiscordAvatar';
-import { isGuest, seatName, withoutSupersededSeats } from '../top/roster';
+import { isGuest, withoutSupersededSeats } from '../top/roster';
 import { handCharacter, pcDefs, pcStatus, sendCommand, useLiveSceneKey, useRoster, useTable, type PcStatus } from './lobbyState';
 
 /** Ready, still loading the live scene, or away: the same words in the roster and the lobby. */
@@ -122,7 +122,7 @@ function SeatRow({ seat, pcs, readyKey, guest }: { seat: PlayerInfo; pcs: TokenD
           fallback={<span aria-hidden className={cn('size-2.5 shrink-0 rounded-pill', !seat.connected && 'opacity-40')} style={{ backgroundColor: seatColour(seat.identityId) }} />}
         />
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-text">
-          {seatName(seat)}
+          {seat.name}
           {guest && <span className="font-normal text-text-3"> · guest</span>}
         </span>
         <SeatStatus seat={seat} ready={isReady} />

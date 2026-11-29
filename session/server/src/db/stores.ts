@@ -790,11 +790,15 @@ export class JournalStore {
 /** Migration 011: which Discord server a campaign is linked to, and whether guests may join. */
 export class CampaignDiscordStore {
   readonly #get
+  readonly #byDm
   readonly #put
   readonly #allowGuests
 
   constructor(db: Database) {
     this.#get = db.prepare<[string], CampaignDiscordRow>('SELECT * FROM campaign_discord WHERE campaign_id = ?')
+    this.#byDm = db.prepare<[string], CampaignDiscordRow>(
+      'SELECT * FROM campaign_discord WHERE dm_discord_id = ? ORDER BY updated_at DESC, campaign_id',
+    )
     // A relink keeps the DM's guest switch as it was.
     this.#put = db.prepare<[string, string, string, string, number]>(
       `INSERT INTO campaign_discord (campaign_id, guild_id, guild_name, dm_discord_id, updated_at)
@@ -810,6 +814,11 @@ export class CampaignDiscordStore {
 
   get(campaignId: string): CampaignDiscordRow | undefined {
     return this.#get.get(campaignId)
+  }
+
+  /** Every campaign this Discord account is the DM of, the latest linked first. */
+  listByDm(discordId: string): CampaignDiscordRow[] {
+    return this.#byDm.all(discordId)
   }
 
   put(campaignId: string, link: { guildId: string; guildName: string; dmDiscordId: string }): void {

@@ -276,9 +276,23 @@ describe('JoinSession, Discord', () => {
     expect(refused.textContent).toContain("You're signed in as ravi.alt, but ravi.alt isn't a member of this campaign's Discord server.");
     await waitFor(() => expect(refused.textContent).toContain('Ask your DM for an invite to Good Goblin, then try again.'));
     expect(window.location.search).toBe('');
+    // F5: another account means Discord's approval screen again, where the account can change.
     fireEvent.click(screen.getByRole('button', { name: 'Use another account' }));
-    expect(startDiscordSignIn).toHaveBeenCalledWith({ code: 'ABC234' });
+    expect(startDiscordSignIn).toHaveBeenLastCalledWith({ code: 'ABC234', switchAccount: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(startDiscordSignIn).toHaveBeenLastCalledWith({ code: 'ABC234' });
     expect(redeemDiscordSignIn).not.toHaveBeenCalled();
+  });
+
+  it('offers another account on every refusal', () => {
+    for (const reason of ['not-member', 'banned', 'expired', 'denied', 'unavailable'] as const) {
+      cleanup();
+      vi.mocked(startDiscordSignIn).mockClear();
+      window.history.pushState(null, '', `/join/ABC234?signin_error=${reason}&who=ravi.alt`);
+      render(<JoinSession code="abc234" />);
+      fireEvent.click(screen.getByRole('button', { name: 'Use another account' }));
+      expect(startDiscordSignIn).toHaveBeenCalledWith({ code: 'ABC234', switchAccount: true });
+    }
   });
 
   it('gives every refusal its own sentence', () => {
