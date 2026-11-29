@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { createSessionStats } from './session-stats'
-import { PROTOCOL_VERSION, type DoorsState, type GoblinEvent, type SessionState } from './observer'
+import { createSessionStats, type SessionStats } from './session-stats'
+import { PROTOCOL_VERSION, type DoorsState, type GoblinEvent, type SessionState, type WireToken } from './observer'
 
 const SCENES = [
   { id: 'scene-1', name: 'Cragmaw Hideout', mapId: 'map-1' },
@@ -29,6 +29,9 @@ function feed(events: GoblinEvent[], startedAt = 0) {
   return stats
 }
 
+/** Who is at the table right now, by seat name. */
+const here = (stats: SessionStats): string[] => stats.live().players.filter((p) => p.connected).map((p) => p.name)
+
 describe('session stats', () => {
   it('names the scenes the table visited, in order, once each', () => {
     const stats = feed([
@@ -47,7 +50,9 @@ describe('session stats', () => {
       { type: 'player-joined', player: player('Bolt') },
       { type: 'player-left', player: player('Mira', false) },
     ])
-    expect(stats.live().players).toEqual(['Zed', 'Bolt'])
+    expect(here(stats)).toEqual(['Zed', 'Bolt'])
+    // Mira stepped away: still a seat on the board, no longer at the table.
+    expect(stats.live().players.map((p) => p.name)).toEqual(['Zed', 'Mira', 'Bolt'])
     const recap = stats.recap(0)
     expect(recap.players).toEqual(['Zed', 'Mira', 'Bolt'])
     expect(recap.peakPlayers).toBe(3)
@@ -56,7 +61,7 @@ describe('session stats', () => {
   it('keeps the DM out of the player list and off to the side', () => {
     const dm = { identityId: 'dm', name: 'The DM', role: 'dm' as const, connected: true }
     const stats = feed([{ type: 'session-state', state: state({ players: [dm, player('Zed')] }) }])
-    expect(stats.live().players).toEqual(['Zed'])
+    expect(here(stats)).toEqual(['Zed'])
     expect(stats.live().dmConnected).toBe(true)
     stats.apply({ type: 'dm-disconnected' })
     expect(stats.live().dmConnected).toBe(false)
@@ -73,7 +78,7 @@ describe('session stats', () => {
       { type: 'player-joined', player: botPlayer },
       { type: 'player-left', player: botDm },
     ])
-    expect(stats.live().players).toEqual(['Zed'])
+    expect(stats.live().players.map((p) => p.name)).toEqual(['Zed'])
     expect(stats.recap(0).players).toEqual(['Zed'])
     expect(stats.recap(0).peakPlayers).toBe(1)
     // And the bot's own DM seat does not get to report the DM as present, nor its departure
@@ -95,7 +100,7 @@ describe('session stats', () => {
       { type: 'player-joined', player: second },
       { type: 'player-left', player: second },
     ])
-    expect(stats.live().players).toEqual(['Zed'])
+    expect(here(stats)).toEqual(['Zed'])
     expect(stats.live().dmConnected).toBe(true)
   })
 
@@ -116,7 +121,7 @@ describe('session stats', () => {
     expect(recap.players).toEqual(['Zed', 'Mira'])
     // Seeded peak survives a smaller present set; who is here now is the snapshot's word.
     expect(recap.peakPlayers).toBe(2)
-    expect(stats.live().players).toEqual(['Zed'])
+    expect(here(stats)).toEqual(['Zed'])
   })
 
   it('starts at zero with no seed', () => {
@@ -166,7 +171,7 @@ describe('session stats', () => {
       // snapshot's, the recap is still the whole evening's.
       { type: 'session-state', state: state({ activeSceneId: 'scene-1', players: [player('Bolt')] }) },
     ])
-    expect(stats.live().players).toEqual(['Bolt'])
+    expect(stats.live().players.map((p) => p.name)).toEqual(['Bolt'])
     expect(stats.live().sceneName).toBe('Cragmaw Hideout')
     const recap = stats.recap(0)
     expect(recap.players).toEqual(['Zed', 'Mira', 'Bolt'])
@@ -219,5 +224,109 @@ describe('session stats — the party\'s swept ground', () => {
       { type: 'fog', state: { byScene: { 'scene-1': {} } } },
     ])
     expect(stats.region('scene-1')).toBeUndefined()
+  })
+})
+
+describe('session stats — who is who at the table', () => {
+  const aino = {
+    identityId: 'id-aino',
+    name: 'Aino',
+    role: 'player' as const,
+    connected: true,
+    discord: { id: 'discord-aino', name: 'Aino', avatar: 'https://cdn.discordapp.com/avatars/1/a.png' },
+  }
+  const pc = (over: Partial<WireToken> = {}): WireToken => ({
+    id: 'tok-nettle',
+    name: 'Nettle',
+    x: 1,
+    y: 1,
+    size: 'medium',
+    disposition: 'friendly',
+    hidden: false,
+    kind: 'pc',
+    ownerId: 'id-aino',
+    hp: { current: 14, max: 22 },
+    showHp: 'all',
+    conditions: ['poisoned'],
+    ...over,
+  })
+  const tokens = (scene: Record<string, WireToken>): GoblinEvent => ({ type: 'tokens', state: { byScene: { 'scene-1': scene } } })
+
+  it('reads a seat as its Discord member and the PC token it owns on the active scene', () => {
+    const stats = feed([
+      { type: 'session-state', state: state({ players: [aino] }) },
+      tokens({
+        'tok-nettle': pc({ sheet: { name: 'Nettle', avatar: 'https://www.dndbeyond.com/avatars/nettle.png' } }),
+        // Someone else's, and a monster the DM placed: neither is Aino's character.
+        'tok-other': pc({ id: 'tok-other', name: 'Moss', ownerId: 'id-jonas' }),
+        'tok-gob': pc({ id: 'tok-gob', name: 'Goblin', kind: 'monster', ownerId: null }),
+      }),
+    ])
+    expect(stats.live().players).toEqual([
+      {
+        identityId: 'id-aino',
+        name: 'Aino',
+        connected: true,
+        discord: aino.discord,
+        character: {
+          name: 'Nettle',
+          hp: { current: 14, max: 22 },
+          conditions: ['poisoned'],
+          avatar: 'https://www.dndbeyond.com/avatars/nettle.png',
+        },
+      },
+    ])
+  })
+
+  it('keeps hit points off the seat unless the token shows them to everyone', () => {
+    for (const showHp of ['dm', 'owner', undefined] as const) {
+      const stats = feed([{ type: 'session-state', state: state({ players: [aino] }) }, tokens({ t: pc({ showHp }) })])
+      expect(stats.live().players[0].character).toEqual({ name: 'Nettle', conditions: ['poisoned'] })
+    }
+  })
+
+  it('remembers when a seat stepped away, and forgets it when they come back', () => {
+    let now = 5_000
+    const stats = createSessionStats(0, undefined, () => now)
+    stats.apply({ type: 'session-state', state: state({ players: [aino] }) })
+    now = 9_000
+    stats.apply({ type: 'player-left', player: { ...aino, connected: false } })
+    expect(stats.live().players[0]).toMatchObject({ connected: false, awaySince: 9_000 })
+    stats.apply({ type: 'player-joined', player: aino })
+    expect(stats.live().players[0].connected).toBe(true)
+    expect(stats.live().players[0].awaySince).toBeUndefined()
+  })
+
+  it('a guest seat has no member and no character until it owns a token', () => {
+    const stats = feed([{ type: 'session-state', state: state({ players: [player('Moss')] }) }])
+    expect(stats.live().players).toEqual([{ identityId: 'id-Moss', name: 'Moss', connected: true }])
+  })
+
+  it('carries the running fight: round, turn and order, dated from when it was first seen', () => {
+    let now = 1_000
+    const stats = createSessionStats(0, undefined, () => now)
+    const entries = [
+      { key: 'e1', name: 'Nettle', kind: 'pc' as const, identityId: 'id-aino', initiative: 19 },
+      { key: 'e2', name: 'Goblins', kind: 'npc' as const, initiative: 12 },
+    ]
+    stats.apply({ type: 'initiative', state: { status: 'gathering', round: 0, turn: 0, entries } })
+    expect(stats.live().fight).toBeNull()
+
+    now = 2_000
+    stats.apply({ type: 'initiative', state: { status: 'running', round: 1, turn: 0, entries } })
+    now = 3_000
+    stats.apply({ type: 'initiative', state: { status: 'running', round: 2, turn: 1, entries } })
+    expect(stats.live().fight).toEqual({ round: 2, turn: 1, startedAt: 2_000, entries })
+
+    stats.apply({ type: 'initiative', state: { status: 'idle', round: 0, turn: 0, entries: [] } })
+    expect(stats.live().fight).toBeNull()
+  })
+
+  it('picks the fight up from a snapshot', () => {
+    const entries = [{ key: 'e1', name: 'Nettle', kind: 'pc' as const, initiative: 19 }]
+    const stats = feed([
+      { type: 'session-state', state: state({ modules: { initiative: { status: 'running', round: 3, turn: 0, entries } } }) },
+    ])
+    expect(stats.live().fight).toMatchObject({ round: 3, turn: 0, entries })
   })
 })

@@ -142,6 +142,8 @@ const deps = (byChannel: (id: string) => Campaign | undefined): Deps => ({
   },
   sessions: stubSessions(),
   lfgChannelId: 'lfg-chan',
+  publicTableUrl: 'https://table.example',
+  commandIds: new Map(),
   goblin: stubGoblin(),
   goblinAdminPass: 'admin-pass',
   sessionRunner: stubRunner(),
@@ -173,7 +175,11 @@ const stubGoblin = (): Deps['goblin'] => ({
   endSession: unused,
   getMap: unused,
   getAsset: unused,
-  ping: unused,
+  health: unused,
+  listCampaigns: unused,
+  createCampaign: unused,
+  linkDiscord: unused,
+  dmLink: unused,
   baseUrl: 'http://goblin.test',
 })
 const stubRunner = (): Deps['sessionRunner'] => ({
@@ -181,6 +187,7 @@ const stubRunner = (): Deps['sessionRunner'] => ({
   end: unused,
   liveState: () => undefined,
   encounter: () => undefined,
+  seatOf: () => undefined,
   // No live table by default — the /roll forward is best-effort, so it must not throw here.
   command: () => false,
   resume: unused,
@@ -310,6 +317,8 @@ function seededDeps(over: Partial<Deps> = {}): { deps: Deps; sent: Sent[] } {
     feedback: createFeedback(db),
     sessions: createSessions(db),
     lfgChannelId: 'lfg-chan',
+    publicTableUrl: 'https://table.example',
+    commandIds: new Map(),
     goblin: stubGoblin(),
     goblinAdminPass: 'admin-pass',
     sessionRunner: stubRunner(),
@@ -388,6 +397,8 @@ function modalInteraction(over: {
     calls,
     channelId: over.channelId ?? 'player-chan',
     guildId: 'guild-1',
+    // The server's name is what setup links by; no member is ever found (no nickname sync here).
+    guild: { name: 'Good Goblin', members: { fetch: () => Promise.reject(new Error('no member in a test')) } },
     user: { id: over.userId ?? 'user-1', username: 'goblin', displayAvatarURL: () => 'https://cdn.example/avatar.png' },
     fields: {
       getTextInputValue: value,
@@ -436,10 +447,10 @@ function componentInteraction(customId: string, userId: string, roleIds: string[
   }
 }
 
-// ── M5: /campaign setup mints the bot's two game-server seats ─────────────────────────────
+// ── M5: /campaign setup — a campaign by name, its two seats, and its Discord link ─────────────
 
 const setupValues = {
-  id: 'camp-9',
+  campaign: 'camp-9',
   name: 'New Keep',
   channel: 'chan-9',
   dmChannel: 'dmchan-9',
@@ -449,45 +460,111 @@ const setupValues = {
 const submitCampaign = (action: string, values: Record<string, string>, deps: Deps, channelId?: string) =>
   registry.campaign.modal!(modalInteraction({ values, channelId }) as never, modalId(action) as never, deps)
 
-describe('/campaign setup — the form, and the service token mint', () => {
-  it('opens a form instead of taking options, and never defers first', async () => {
-    const { deps } = seededDeps()
-    const interaction = chatInteraction({ subcommand: 'setup' })
+/** The server's side of setup: what it lists, and what it was asked to create, mint and link. */
+function setupGoblin(listed: { id: string; name: string }[] = []) {
+  const created: string[] = []
+  const minted: string[] = []
+  const linked: { token: string; campaignId: string; link: unknown }[] = []
+  const goblin: Deps['goblin'] = {
+    ...stubGoblin(),
+    listCampaigns: async () => listed.map((c, i) => ({ ...c, createdAt: i, updatedAt: listed.length - i })),
+    createCampaign: async (_pass, name) => {
+      created.push(name)
+      return { campaignId: `made-${created.length}` }
+    },
+    mintServiceToken: async (_pass, campaignId, role) => {
+      minted.push(`${campaignId}/${role}`)
+      return { token: `${role}-token`, campaignId, role, name: 'Goblin Bot' }
+    },
+    linkDiscord: async (token, campaignId, link) => {
+      linked.push({ token, campaignId, link })
+      return { guildName: 'Good Goblin', dmDiscordId: 'dmuser-9', allowGuests: false }
+    },
+  }
+  return { goblin, created, minted, linked }
+}
+
+interface ShownForm {
+  custom_id: string
+  components: { component: { custom_id: string; value?: string; options?: { label: string; value: string; default?: boolean }[] } }[]
+}
+
+describe('/campaign setup — the form, the seats and the Discord link', () => {
+  it("opens a form offering the table's campaigns by name, and never defers first", async () => {
+    const { goblin } = setupGoblin([{ id: 'camp-9', name: 'Emberhold' }])
+    const { deps } = seededDeps({ goblin })
+    const interaction = chatInteraction({ subcommand: 'setup', channelId: 'elsewhere' })
     expect(registry.campaign.opensModal!(interaction as never)).toBe(true)
     await registry.campaign.execute(interaction as never, deps)
     expect(interaction.showModal).toHaveBeenCalledOnce()
-    expect(parse(String((interaction.calls[0][1] as { custom_id: string }).custom_id))).toMatchObject({
-      namespace: 'campaign',
-      action: 'setup',
-      userId: 'user-1',
-    })
+    const form = interaction.calls[0][1] as ShownForm
+    expect(parse(String(form.custom_id))).toMatchObject({ namespace: 'campaign', action: 'setup', userId: 'user-1' })
+    const pick = form.components.map((c) => c.component).find((c) => c.custom_id === 'campaign')
+    expect(pick?.options).toEqual([
+      { label: 'New campaign', value: 'new', default: true },
+      { label: 'Emberhold', value: 'camp-9', default: false },
+    ])
   })
 
-  it('stores both seats after registering the row', async () => {
-    const asked: string[] = []
-    const { deps } = seededDeps({
-      goblin: {
-        ...stubGoblin(),
-        mintServiceToken: async (_pass, campaignId, role) => {
-          asked.push(role)
-          return { token: `${role}-token`, campaignId, role, name: 'Goblin Bot' }
-        },
-      },
-    })
-    await submitCampaign('setup', setupValues, deps)
+  it("re-run in a campaign's own channel, picks that campaign and fills its name in", async () => {
+    const { goblin } = setupGoblin([{ id: 'camp-2', name: 'Other' }, { id: 'camp-1', name: 'Sunken Keep' }])
+    const { deps } = seededDeps({ goblin })
+    const interaction = chatInteraction({ subcommand: 'setup' }) // player-chan runs camp-1
+    await registry.campaign.execute(interaction as never, deps)
+    const [name, pick] = (interaction.calls[0][1] as ShownForm).components.map((c) => c.component)
+    expect(name.value).toBe('The Sunken Keep')
+    expect(pick.options?.filter((o) => o.default).map((o) => o.value)).toEqual(['camp-1'])
+  })
 
-    expect(asked.sort()).toEqual(['dm', 'player'])
+  it('with an existing campaign: stores the row, mints both seats, links this server, creates nothing', async () => {
+    const { goblin, created, minted, linked } = setupGoblin()
+    const { deps } = seededDeps({ goblin })
+    const interaction = modalInteraction({ values: setupValues })
+    await registry.campaign.modal!(interaction as never, modalId('setup') as never, deps)
+
+    expect(created).toEqual([])
+    expect(minted.sort()).toEqual(['camp-9/dm', 'camp-9/player'])
     expect(deps.campaigns.byId('camp-9')).toMatchObject({
+      name: 'New Keep',
       channelId: 'chan-9',
       dmChannelId: 'dmchan-9',
       dmDiscordId: 'dmuser-9',
       serviceToken: 'dm-token',
       playerToken: 'player-token',
     })
+    // With the campaign's own DM seat: the guild, its name, and who the DM is.
+    expect(linked).toEqual([
+      { token: 'dm-token', campaignId: 'camp-9', link: { guildId: 'guild-1', guildName: 'Good Goblin', dmDiscordId: 'dmuser-9' } },
+    ])
+    // Card 5, with no id on it.
+    const reply = payloadText(interaction.calls[0][1])
+    expect(reply).toContain('New Keep is ready')
+    expect(reply).toContain('**Who can join:** @everyone')
+    expect(reply).not.toContain('camp-9')
+  })
+
+  it('with "New campaign": creates it on the table under the typed name, then sets it up', async () => {
+    const { goblin, created, minted, linked } = setupGoblin()
+    const { deps } = seededDeps({ goblin })
+    await submitCampaign('setup', { ...setupValues, campaign: 'new' }, deps)
+
+    expect(created).toEqual(['New Keep'])
+    expect(minted.sort()).toEqual(['made-1/dm', 'made-1/player'])
+    expect(linked.map((l) => l.campaignId)).toEqual(['made-1'])
+    expect(deps.campaigns.byId('made-1')).toMatchObject({ name: 'New Keep', channelId: 'chan-9' })
+  })
+
+  it('never makes a second campaign when "New campaign" is re-run on channels already set up', async () => {
+    const { goblin, created } = setupGoblin()
+    const { deps } = seededDeps({ goblin })
+    await submitCampaign('setup', { ...setupValues, campaign: 'new' }, deps)
+    await submitCampaign('setup', { ...setupValues, campaign: 'new', name: 'Newer Keep' }, deps)
+    expect(created).toEqual(['New Keep'])
+    expect(deps.campaigns.byId('made-1')).toMatchObject({ name: 'Newer Keep' })
   })
 
   it('starts a new campaign on @everyone, and keeps the role a re-run already set', async () => {
-    const { deps } = seededDeps({ goblin: { ...stubGoblin(), mintServiceToken: async () => ({ token: 't', campaignId: 'c', role: 'dm', name: 'Bot' }) } })
+    const { deps } = seededDeps({ goblin: setupGoblin().goblin })
     await submitCampaign('setup', setupValues, deps)
     // The guild id *is* the @everyone role id — open to the server until settings narrows it.
     expect(deps.campaigns.byId('camp-9')?.roleId).toBe('guild-1')
@@ -497,18 +574,18 @@ describe('/campaign setup — the form, and the service token mint', () => {
     expect(deps.campaigns.byId('camp-9')).toMatchObject({ name: 'Newer Keep', roleId: 'role-9' })
   })
 
-  it('refuses a campaign id that could never be one, before anything is written', async () => {
+  it('refuses a pick the form could never have offered, before anything is written', async () => {
     const { deps } = seededDeps()
-    await expect(submitCampaign('setup', { ...setupValues, id: 'not an id' }, deps)).rejects.toThrowError(
-      /isn't a game-server campaign id/,
+    await expect(submitCampaign('setup', { ...setupValues, campaign: 'not an id' }, deps)).rejects.toThrowError(
+      /Pick a campaign/,
     )
     expect(deps.campaigns.byId('not an id')).toBeUndefined()
   })
 
-  it('keeps the row when the game server is down, and says re-running is the retry', async () => {
+  it('keeps the row when the table is down, and says re-running is the retry', async () => {
     const { deps } = seededDeps({
       goblin: {
-        ...stubGoblin(),
+        ...setupGoblin().goblin,
         mintServiceToken: () => Promise.reject(new Error('ECONNREFUSED')),
       },
     })
@@ -517,6 +594,14 @@ describe('/campaign setup — the form, and the service token mint', () => {
     // Saved anyway: the mint is the retryable half, and losing the mapping would make the
     // retry harder rather than safer.
     expect(deps.campaigns.byId('camp-9')).toMatchObject({ name: 'New Keep', serviceToken: null })
+  })
+
+  it('says re-running is the retry when the Discord link is refused, too', async () => {
+    const { deps } = seededDeps({
+      goblin: { ...setupGoblin().goblin, linkDiscord: () => Promise.reject(new Error('400')) },
+    })
+    await expect(submitCampaign('setup', setupValues, deps)).rejects.toThrowError(/campaign setup.*again/i)
+    expect(deps.campaigns.byId('camp-9')).toMatchObject({ serviceToken: 'dm-token' })
   })
 })
 
@@ -1302,6 +1387,112 @@ describe('/initiative — a Discord roll into the live encounter', () => {
     await expect(
       registry.initiative.execute(chatInteraction({ integers: { value: 17 } }) as never, deps),
     ).rejects.toThrowError(/couldn't reach the table/)
+  })
+
+  it("sets the signed-in member's own combatant by seat, whatever the names say", async () => {
+    const { deps, sentToTable } = tableDeps({
+      entries: [entry('e1', 'Zed'), { ...entry('e2', 'Nettle'), identityId: 'seat-aino' }],
+    })
+    deps.sessionRunner.seatOf = (campaignId, discordId) =>
+      campaignId === 'camp-1' && discordId === 'user-1' ? 'seat-aino' : undefined
+    // Their bot record says Zed — the seat is the fact, the name only a guess.
+    deps.characters.create({ discordId: 'user-1', campaignId: 'camp-1', name: 'Zed', className: 'Fighter', level: 1 })
+
+    await registry.initiative.execute(chatInteraction({ integers: { value: 15 } }) as never, deps)
+    expect(sentToTable[0].payload).toEqual({ key: 'e2', value: 15 })
+  })
+
+  it('never guesses by name for a signed-in member whose seat is not in the fight', async () => {
+    const { deps, sentToTable } = tableDeps({ entries: [entry('e1', 'Zed')] })
+    deps.sessionRunner.seatOf = () => 'seat-aino'
+    deps.characters.create({ discordId: 'user-1', campaignId: 'camp-1', name: 'Zed', className: 'Fighter', level: 1 })
+    await expect(
+      registry.initiative.execute(chatInteraction({ integers: { value: 15 } }) as never, deps),
+    ).rejects.toThrowError(/not in this fight/)
+    expect(sentToTable).toEqual([])
+  })
+})
+
+describe('/session start — card 4', () => {
+  function started(dmLink: Deps['goblin']['dmLink']) {
+    const asked: unknown[][] = []
+    const { deps } = seededDeps({
+      goblin: {
+        ...stubGoblin(),
+        mintServiceToken: async (_pass, campaignId, role) => ({ token: `${role}-token`, campaignId, role, name: 'Goblin Bot' }),
+        dmLink: async (...args) => {
+          asked.push(args)
+          return dmLink(...args)
+        },
+      },
+      sessionRunner: {
+        ...stubRunner(),
+        start: async () => ({ session: {} as never, joinLink: 'https://table.example/join/AB2CD3' }),
+      },
+    })
+    return { deps, asked }
+  }
+
+  it("opens the table for the DM with a link that signs them in, asked for the member who ran it", async () => {
+    const { deps, asked } = started(async () => 'https://table.example/host?signin=abc')
+    const interaction = chatInteraction({ subcommand: 'start', userId: 'dm-1' })
+    await registry.session.execute(interaction as never, deps)
+
+    expect(asked).toEqual([['dm-token', 'camp-1', 'dm-1']])
+    const reply = payloadText(interaction.calls[0][1])
+    expect(reply).toContain('-# SESSION · THE SUNKEN KEEP\n## The table is open')
+    expect(reply).toContain('Players join from the board in <#player-chan> and sign in with Discord.')
+    expect(reply).toContain('written to a thread in <#dm-chan>')
+    const json = JSON.stringify((interaction.calls[0][1] as { components: { toJSON: () => unknown }[] }).components[0].toJSON())
+    expect(json).toContain('"label":"Open the table"')
+    expect(json).toContain('https://table.example/host?signin=abc')
+  })
+
+  it('falls back to the plain table address when the table cannot sign the DM in', async () => {
+    const { deps } = started(() => Promise.reject(new Error('not-linked')))
+    const interaction = chatInteraction({ subcommand: 'start', userId: 'dm-1' })
+    await registry.session.execute(interaction as never, deps)
+    const json = JSON.stringify((interaction.calls[0][1] as { components: { toJSON: () => unknown }[] }).components[0].toJSON())
+    expect(json).toContain('"url":"https://table.example"')
+  })
+})
+
+describe('/ping — card 6', () => {
+  const pinged = (deps: Deps, channelId = 'player-chan') => {
+    const interaction = {
+      ...chatInteraction({ channelId }),
+      client: { user: { tag: 'Eye#6885' }, ws: { ping: 42 } },
+      guild: { name: 'Good Goblin' },
+    }
+    return registry.ping.execute(interaction as never, deps).then(() => payloadText(interaction.calls[0][1]))
+  }
+
+  it('reads healthy in plain words, naming the table by its public address', async () => {
+    const { deps } = seededDeps({ goblin: { ...stubGoblin(), health: async () => 4 } })
+    const text = await pinged(deps)
+    expect(text).toContain('## Ready to play')
+    expect(text).toContain('**The table** · table.example is up')
+    expect(text).toContain('**Campaign** · The Sunken Keep')
+    expect(text).not.toMatch(/goblin\.test|MB|node|build|seat/i)
+  })
+
+  it("says the table can't be reached, since the first time it found it down", async () => {
+    let up = false
+    const { deps } = seededDeps({ goblin: { ...stubGoblin(), health: async () => (up ? 4 : null) } })
+    vi.useFakeTimers({ now: 1_700_000_000_000 })
+    try {
+      const first = await pinged(deps)
+      expect(first).toContain("## The table can't be reached")
+      expect(first).toContain('not answering since <t:1700000000:t>')
+      vi.setSystemTime(1_700_000_120_000)
+      expect(await pinged(deps)).toContain('not answering since <t:1700000000:t>')
+      up = true
+      expect(await pinged(deps)).toContain('## Ready to play')
+      up = false
+      expect(await pinged(deps)).toContain('not answering since <t:1700000120:t>')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

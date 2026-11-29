@@ -76,7 +76,11 @@ function harness(
       },
       getMap: over.getMap ?? unused,
       getAsset: unused,
-      ping: unused,
+      health: unused,
+      listCampaigns: unused,
+      createCampaign: unused,
+      linkDiscord: unused,
+      dmLink: unused,
       baseUrl: 'http://goblin.test',
     },
     sessions,
@@ -218,7 +222,7 @@ describe('session runner', () => {
     await runner.start(campaign)
     expect(posted[0].spec.header).toBe('Previously on…')
     expect(text(posted[0].spec)).toContain('The Vault')
-    expect(posted[1].spec.eyebrow).toContain('Live session')
+    expect(posted[1].spec.eyebrow).toBe('Live · The Sunken Keep')
   })
 
   it('edits the board in place, at most once per window', async () => {
@@ -246,7 +250,7 @@ describe('session runner', () => {
     // live message id is known, which is exactly the race the fix has to survive.
     const { runner, campaign, edited, observers } = harness({
       onAnnounce: (spec) => {
-        if (spec.eyebrow?.startsWith('Live session')) observers[0]?.emit(snapshot)
+        if (spec.eyebrow?.startsWith('Live ·')) observers[0]?.emit(snapshot)
       },
     })
     await runner.start(campaign) // no sceneId option passed
@@ -535,6 +539,50 @@ describe('session runner', () => {
     expect(threadPosts).toHaveLength(1)
     expect(text(threadPosts[0].spec)).toContain('**Zed**')
     expect(text(threadPosts[0].spec)).toContain('**17**')
+    // Lines close on a member's mention; the thread must not ping them for it.
+    expect(threadPosts[0].spec.noPing).toBe(true)
+  })
+
+  it("shows each seat's member, PC token and record on the board, with no thumbnail file", async () => {
+    const { runner, campaign, characters, posted, edited, observers } = harness()
+    characters.create({ discordId: 'd-aino', campaignId: 'camp-1', name: 'Nettle', className: 'Rogue', level: 3 })
+    await runner.start(campaign)
+    // The board itself goes up bare: no thumbnail, so nothing for an edit to keep attached.
+    expect(posted[0].files ?? []).toEqual([])
+    expect(posted[0].spec.thumb).toBeUndefined()
+
+    const aino = { identityId: 'p1', name: 'Aino', role: 'player' as const, connected: true, discord: { id: 'd-aino', name: 'Aino' } }
+    const state = (snapshot as Extract<GoblinEvent, { type: 'session-state' }>).state
+    observers[0].emit({
+      ...snapshot,
+      state: {
+        ...state,
+        players: [aino],
+        modules: {
+          tokens: {
+            byScene: {
+              'scene-1': {
+                t1: {
+                  id: 't1', name: 'Nettle', x: 1, y: 1, size: 'medium', disposition: 'friendly', hidden: false,
+                  kind: 'pc', ownerId: 'p1', hp: { current: 14, max: 22 }, showHp: 'all',
+                },
+              },
+            },
+          },
+        },
+      },
+    })
+    const board = text(edited.at(-1)!.spec)
+    expect(board).toContain('**Nettle** · Rogue 3')
+    expect(board).toContain('Played by <@d-aino>')
+    expect(board).toContain('14/22 HP')
+
+    // The member's seat is what `/initiative` asks for; a stranger has none.
+    expect(runner.seatOf('camp-1', 'd-aino')).toBe('p1')
+    expect(runner.seatOf('camp-1', 'd-nobody')).toBeUndefined()
+
+    observers[0].emit({ type: 'player-left', player: { ...aino, connected: false } })
+    expect(runner.health()[0]).toMatchObject({ players: 0, seats: 1 })
   })
 
   it('never replays the campaign tail the join snapshot carries', async () => {

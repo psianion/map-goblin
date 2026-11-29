@@ -33,6 +33,7 @@ const table: TableHealth = {
   campaignName: 'The Sunken Keep',
   sceneName: 'Cragmaw Hideout',
   players: 2,
+  seats: 2,
   dmConnected: true,
   connected: true,
   attempts: 0,

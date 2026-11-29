@@ -55,7 +55,11 @@ function harness(over: Partial<GoblinRest> = {}) {
     endSession: unused,
     getMap: unused,
     getAsset: unused,
-    ping: unused,
+    health: unused,
+    listCampaigns: unused,
+    createCampaign: unused,
+    linkDiscord: unused,
+    dmLink: unused,
     baseUrl: 'http://goblin.test',
     ...over,
   }

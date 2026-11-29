@@ -14,18 +14,55 @@ import type {
   DoorsState,
   FogState,
   GoblinEvent,
+  InitiativeState,
+  PlayerInfo,
   SessionState,
   TokensState,
+  WireInitiativeEntry,
   WireToken,
 } from './observer'
 
+/** The PC a seat plays, read off the token it owns — the table's live state, not a profile. */
+export interface SeatCharacter {
+  name: string
+  /** Present only when the token shows its hit points to everyone. */
+  hp?: { current: number; max: number }
+  conditions: string[]
+  /** The linked sheet's picture, when it is a real image address. */
+  avatar?: string
+}
+
+/** One player seat at the table, here or stepped away. */
+export interface SeatView {
+  identityId: string
+  /** The roster's name for the seat. */
+  name: string
+  /** Absent for a guest. */
+  discord?: { id: string; name: string; avatar?: string }
+  connected: boolean
+  /** When the bot saw the seat leave; absent when it is here, or left before the bot looked. */
+  awaySince?: number
+  character?: SeatCharacter
+}
+
+/** A running encounter. `entries` is the turn order and `turn` indexes into it. */
+export interface FightView {
+  round: number
+  turn: number
+  /** When the bot first saw it running. */
+  startedAt: number
+  entries: WireInitiativeEntry[]
+}
+
 export interface LiveView {
-  /** Connected players, in join order. The DM is not one of them. */
-  players: string[]
+  /** Every player seat of this session, in join order. The DM is not one of them. */
+  players: SeatView[]
   sceneName: string | null
   /** The scene the recap snapshot defaults to (plan §7). */
   sceneId: string | null
   dmConnected: boolean
+  /** Null outside a running fight. */
+  fight: FightView | null
 }
 
 export interface RecapStats {
@@ -72,7 +109,30 @@ const DISPOSITIONS = new Set(['friendly', 'neutral', 'hostile'])
 const BOT_SEAT_NAME = 'Goblin Bot'
 
 /** Prefix, not equality: any seat the server names after the stem is the bot's. */
-const isBotSeat = (name: string): boolean => name.startsWith(BOT_SEAT_NAME)
+export const isBotSeat = (name: string): boolean => name.startsWith(BOT_SEAT_NAME)
+
+/** An image address Discord can fetch — anything else is dropped rather than sent. */
+const imageUrl = (value: unknown): string | undefined =>
+  typeof value === 'string' && /^https?:\/\//.test(value) ? value : undefined
+
+/** The PC token a seat owns among one scene's tokens. */
+export function pcTokenOf(tokens: Iterable<WireToken> | undefined, identityId: string): WireToken | undefined {
+  for (const token of tokens ?? []) if (token.kind === 'pc' && token.ownerId === identityId) return token
+  return undefined
+}
+
+/** A token, read for the board. Hit points ride along only when everyone may see them. */
+function characterOf(token: WireToken): SeatCharacter {
+  const hp = token.hp
+  const shown = token.showHp === 'all' && hp && Number.isFinite(hp.current) && Number.isFinite(hp.max) && hp.max > 0
+  const avatar = imageUrl(token.sheet?.avatar)
+  return {
+    name: String(token.name ?? ''),
+    ...(shown ? { hp: { current: hp.current, max: hp.max } } : {}),
+    conditions: Array.isArray(token.conditions) ? token.conditions.filter((c) => typeof c === 'string') : [],
+    ...(avatar ? { avatar } : {}),
+  }
+}
 
 /** Wire token → what the schematic draws. Hidden tokens are *kept*: the bot watches with the
  * DM's seat, and the renderer is what drops them from a player-facing sheet (map-svg.ts). */
@@ -95,15 +155,20 @@ export type StatsSeed = Omit<RecapStats, 'durationMs'>
 /**
  * `seed` resumes an evening the bot was watching before it restarted. Only the cumulative
  * counters seed — who is here now and which scene is live are replaced by the next
- * `session-state` snapshot, exactly as a reconnect already does.
+ * `session-state` snapshot, exactly as a reconnect already does. `now` dates the two things
+ * the wire does not: when a seat stepped away and when a fight was first seen running.
  */
-export function createSessionStats(startedAt: number, seed?: StatsSeed): SessionStats {
+export function createSessionStats(startedAt: number, seed?: StatsSeed, now: () => number = Date.now): SessionStats {
   const sceneNames = new Map<string, string>()
   // Insertion-ordered sets: a recap reads as the evening did, not alphabetically.
   const scenesVisited = new Set<string>(seed?.scenes)
   const everPresent = new Set<string>(seed?.players)
-  let present = new Set<string>()
+  /** Player seats by identity, in join order — the board's roster. */
+  let seats = new Map<string, { player: PlayerInfo; awaySince?: number }>()
   let peakPlayers = seed?.peakPlayers ?? 0
+  /** Latest whole tokens per scene, for the board: the PC each seat owns. */
+  const rawTokensByScene = new Map<string, WireToken[]>()
+  let fight: FightView | null = null
   let doorsOpened = seed?.doorsOpened ?? 0
   let sceneName: string | null = null
   let sceneId: string | null = null
@@ -125,9 +190,40 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed): Session
   }
 
   function ingestTokens(state: TokensState | undefined): void {
-    for (const [scene, tokens] of Object.entries(state?.byScene ?? {}))
+    for (const [scene, tokens] of Object.entries(state?.byScene ?? {})) {
       tokensByScene.set(scene, toMapTokens(tokens))
+      rawTokensByScene.set(scene, Object.values(tokens ?? {}))
+    }
   }
+
+  /** Only a running encounter is a fight; its start is the first state the bot saw running. */
+  function ingestInitiative(state: InitiativeState | undefined): void {
+    if (state?.status !== 'running') {
+      fight = null
+      return
+    }
+    fight = {
+      round: Number(state.round) || 0,
+      turn: Number(state.turn) || 0,
+      startedAt: fight?.startedAt ?? now(),
+      entries: Array.isArray(state.entries) ? state.entries : [],
+    }
+  }
+
+  function seatView(seat: { player: PlayerInfo; awaySince?: number }): SeatView {
+    const { identityId, name, connected, discord } = seat.player
+    const token = pcTokenOf(sceneId ? rawTokensByScene.get(sceneId) : undefined, identityId)
+    return {
+      identityId,
+      name,
+      ...(discord ? { discord } : {}),
+      connected,
+      ...(!connected && seat.awaySince !== undefined ? { awaySince: seat.awaySince } : {}),
+      ...(token ? { character: characterOf(token) } : {}),
+    }
+  }
+
+  const connectedCount = (): number => [...seats.values()].filter((s) => s.player.connected).length
 
   /** A scene whose entry has stopped carrying a region *loses* the one it had: a stale mask
    * is the one way this record could show a player ground the table no longer counts seen. */
@@ -138,15 +234,20 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed): Session
     }
   }
 
-  function join(name: string): void {
-    present.add(name)
-    everPresent.add(name)
-    peakPlayers = Math.max(peakPlayers, present.size)
+  function join(player: PlayerInfo): void {
+    seats.set(player.identityId, { player: { ...player, connected: true } })
+    everPresent.add(player.name)
+    peakPlayers = Math.max(peakPlayers, connectedCount())
+  }
+
+  function leave(player: PlayerInfo): void {
+    seats.set(player.identityId, { player: { ...player, connected: false }, awaySince: now() })
   }
 
   function resync(state: SessionState): void {
     for (const scene of state.scenes ?? []) sceneNames.set(scene.id, scene.name)
-    present = new Set()
+    const before = seats
+    seats = new Map()
     dmConnected = false
     for (const player of state.players ?? []) {
       if (isBotSeat(player.name)) continue
@@ -154,7 +255,9 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed): Session
         dmConnected ||= player.connected
         continue
       }
-      if (player.connected) join(player.name)
+      if (player.connected) join(player)
+      // Still away: keep the time the bot saw them go, if it did.
+      else seats.set(player.identityId, { player, awaySince: before.get(player.identityId)?.awaySince })
     }
     visit(state.activeSceneId)
     // Whatever doors did while the socket was down is unknowable, so the snapshot's door
@@ -165,6 +268,7 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed): Session
     // Positions, unlike door counts, are pure "latest wins" — a snapshot is simply the truth.
     if (hasByScene(state.modules?.tokens)) ingestTokens(state.modules!.tokens as TokensState)
     if (hasByScene(state.modules?.fog)) ingestFog(state.modules!.fog as FogState)
+    if (state.modules && 'initiative' in state.modules) ingestInitiative(state.modules.initiative as InitiativeState)
   }
 
   function countOpens(state: DoorsState): void {
@@ -190,12 +294,15 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed): Session
         case 'player-joined':
           if (isBotSeat(event.player.name)) return
           if (event.player.role === 'dm') dmConnected = true
-          else join(event.player.name)
+          else join(event.player)
           return
         case 'player-left':
           if (isBotSeat(event.player.name)) return
           if (event.player.role === 'dm') dmConnected = false
-          else present.delete(event.player.name)
+          else leave(event.player)
+          return
+        case 'initiative':
+          ingestInitiative(event.state)
           return
         case 'scene-changed':
           visit(event.sceneId)
@@ -221,7 +328,7 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed): Session
       }
     },
 
-    live: () => ({ players: [...present], sceneName, sceneId, dmConnected }),
+    live: () => ({ players: [...seats.values()].map(seatView), sceneName, sceneId, dmConnected, fight }),
 
     tokens: (scene) => tokensByScene.get(scene) ?? [],
 

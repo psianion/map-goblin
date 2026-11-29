@@ -17,6 +17,8 @@ export interface PlayerInfo {
   name: string
   role: 'dm' | 'player'
   connected: boolean
+  /** The Discord account this seat signed in with; absent for a guest (protocol.ts). */
+  discord?: { id: string; name: string; avatar?: string }
 }
 
 export interface SceneRef {
@@ -64,6 +66,8 @@ export interface DoorsState {
 export interface WireRollEvent {
   id: string
   at: number
+  /** The seat that rolled, stamped server-side. */
+  identityId?: string
   playerName?: string
   characterName?: string
   title?: string
@@ -113,28 +117,34 @@ export interface TriggersState {
   journal?: WireJournalEntry[]
 }
 
-/** A combatant, narrowed to what `/initiative` needs to find the right one. */
+/** A combatant: what `/initiative` finds the right one by, and what the board lists. */
 export interface WireInitiativeEntry {
   key: string
   name: string
+  /** `pc` belongs to a seat; `npc` to the DM. */
+  kind?: 'pc' | 'npc'
   /** The table seat that owns it, when a linked player claimed the token. */
   identityId?: string
+  /** The table token the turn ring is drawn on. */
+  tokenId?: string
   initiative: number | null
 }
 
 /**
- * The initiative tracker, narrowed to what the bot reads: the sentences it mirrors into the
- * thread, and the roster `/initiative` resolves a Discord member against. The sentences are
- * composed server-side for exactly this reason — the table's log and this thread say the same
- * words because neither of them writes any.
+ * The initiative tracker as it arrives: the sentences the thread mirrors, the roster
+ * `/initiative` resolves a Discord member against, and the round and turn the board shows.
+ * Once running, `entries` *is* the turn order and `turn` indexes into it.
  */
 export interface InitiativeState {
   status?: 'idle' | 'gathering' | 'running'
+  /** 0 while gathering; 1 on the first locked round. */
+  round?: number
+  turn?: number
   entries?: WireInitiativeEntry[]
   log?: WireTriggerEntry[]
 }
 
-/** A placed token, narrowed to the fields the map snapshot draws (plan §5). */
+/** A placed token: what the map snapshot draws, plus what the board reads off a PC. */
 export interface WireToken {
   id: string
   name: string
@@ -145,6 +155,16 @@ export interface WireToken {
   disposition: string
   /** DM-only. The bot's observer holds the DM's seat, so these do arrive here. */
   hidden: boolean
+  /** `pc` belongs to a seat. Absent reads as `npc`. */
+  kind?: 'pc' | 'npc' | 'monster'
+  /** identityId of the seat that owns it. */
+  ownerId?: string | null
+  hp?: { current: number; max: number }
+  /** Who may see the hit points: the DM, the owner too, or everyone. */
+  showHp?: 'dm' | 'owner' | 'all'
+  conditions?: string[]
+  /** The linked D&D Beyond sheet — display data only. */
+  sheet?: { name: string; id?: string; url?: string; avatar?: string }
 }
 
 /** The `tokens` module's whole state, keyed scene → token id. */

@@ -30,7 +30,7 @@ import { rasterize } from '../render/raster'
 import type { DoorFlags, InitiativeState, Observer } from './observer'
 import type { GoblinRest } from './rest'
 import { chunkLines, createSessionLog, mapNames, type LogLine } from './session-log'
-import { createSessionStats, type SessionStats } from './session-stats'
+import { createSessionStats, type SeatView, type SessionStats } from './session-stats'
 
 /** Plan §8: at most one edit per five seconds, so a busy table cannot spend the rate limit. */
 export const EMBED_EDIT_MS = 5_000
@@ -80,6 +80,8 @@ export interface SessionRunner {
     | undefined
   /** The encounter the table is running, if any — what `/initiative` resolves a name against. */
   encounter: (campaignId: string) => InitiativeState | undefined
+  /** The table seat a Discord member signed in to, if they did — its identityId. */
+  seatOf: (campaignId: string, discordId: string) => string | undefined
   /** Runs a command on that campaign's table through the seat the observer holds. False means
    * there was nothing live to say it through, so the caller must not claim it landed. */
   command: (campaignId: string, module: string, action: string, payload: unknown) => boolean
@@ -93,7 +95,10 @@ export interface TableHealth {
   joinUrl: string
   campaignName: string
   sceneName: string | null
+  /** Player seats at the table right now. */
   players: number
+  /** Every player seat of this session, here or stepped away. */
+  seats: number
   dmConnected: boolean
   connected: boolean
   attempts: number
@@ -156,9 +161,20 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       startedAt: row.startedAt,
       calendarLine: calendarLine(deps.calendar.get(campaign.goblinCampaignId)),
       live: stats.live(),
-      // Attached once by start(); every later edit passes no files, so it stays on the message.
-      thumb: placeholderThumb('campaign').url,
+      profileOf: (seat) => profileOf(campaign, seat),
     })
+  }
+
+  /**
+   * Class and level off the bot's own record for the seat's member — the one whose name is the
+   * token's, else their only character here (how `/roll` picks one). A guest has no member.
+   */
+  function profileOf(campaign: Campaign, seat: SeatView): { className: string; level: number } | undefined {
+    if (!seat.discord) return undefined
+    const mine = deps.characters.byOwner(campaign.goblinCampaignId, seat.discord.id)
+    const named = seat.character && mine.find((c) => c.name.toLowerCase() === seat.character!.name.toLowerCase())
+    const record = named ?? (mine.length === 1 ? mine[0] : undefined)
+    return record ? { className: record.className, level: record.level } : undefined
   }
 
   function attach(campaign: Campaign, row: BotSession, resumed: boolean): Running {
@@ -205,9 +221,10 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     }
     const sessionLog = createSessionLog((id) => names.get(id))
     const logBuffer: LogLine[] = []
+    // Lines close on the member's mention, so the thread is posted with pings off.
     const postLogLines = async (threadId: string, lines: LogLine[]): Promise<void> => {
       const texts = lines.sort((a, b) => a.at - b.at).map((line) => line.text)
-      for (const block of chunkLines(texts)) await deps.announce(threadId, { blocks: [block] })
+      for (const block of chunkLines(texts)) await deps.announce(threadId, { blocks: [block], noPing: true })
     }
     // A shared Journal card is the one line the party is meant to read, and the thread lives
     // under the DM channel — so the card also goes to the campaign channel, one container each,
@@ -402,9 +419,10 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     )
     if (sent) deps.sessions.setRecapMessageId(sessionId, sent.messageId)
     // The board stops claiming a table that is over — a stub, not a second copy of the recap.
+    // No thumbnail: the board was posted without an attachment for one to point at.
     if (row.liveMessageId) {
       await deps
-        .edit(campaign.channelId, row.liveMessageId, sessionClosedBoard(campaign.name, recap, banner.url))
+        .edit(campaign.channelId, row.liveMessageId, sessionClosedBoard(campaign.name, recap))
         .catch((error: unknown) => logger.warn('live board close-out failed', { error: String(error) }))
     }
     return recap
@@ -442,7 +460,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         )
 
       const entry = attach(campaign, row, false)
-      const sent = await deps.announce(campaign.channelId, boardFor(campaign, row, entry.stats), [banner.file])
+      const sent = await deps.announce(campaign.channelId, boardFor(campaign, row, entry.stats))
       if (sent) {
         deps.sessions.setLiveMessageId(row.goblinSessionId, sent.messageId)
         entry.flushIfMissed()
@@ -507,6 +525,11 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
 
     encounter: (campaignId) => watching(campaignId)?.encounter,
 
+    seatOf: (campaignId, discordId) =>
+      watching(campaignId)
+        ?.stats.live()
+        .players.find((seat) => seat.discord?.id === discordId)?.identityId,
+
     command: (campaignId, module, action, payload) =>
       watching(campaignId)?.observer.command(module, action, payload) ?? false,
 
@@ -518,7 +541,8 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
           joinUrl: entry.joinUrl,
           campaignName: entry.campaign.name,
           sceneName: live.sceneName,
-          players: live.players.length,
+          players: live.players.filter((seat) => seat.connected).length,
+          seats: live.players.length,
           dmConnected: live.dmConnected,
           ...entry.observer.state(),
           startedAt: entry.startedAt,

@@ -1,83 +1,89 @@
 import { describe, expect, it } from 'vitest'
-import { HEALTH_ACCENT_BAD, HEALTH_ACCENT_OK, healthBoard, type HealthInput } from './health'
+import { HEALTH_ACCENT_BAD, HEALTH_ACCENT_OK, statusCard, tableHost, type StatusInput } from './health'
 import { cardText } from '../lib/card'
+import type { TableHealth } from '../goblin/live-session'
 
 const NOW = 1_700_000_000_000
-const DAY = 24 * 60 * 60 * 1000
+const MINUTE = 60_000
 
-const base: HealthInput = {
-  botTag: 'Eye#6885',
-  commit: 'abc1234',
-  bootAt: NOW - 3 * 60 * 60 * 1000 - 12 * 60 * 1000,
-  gatewayMs: 292,
-  commandCount: 18,
-  guildName: 'Goblin Den',
-  serverMs: 8,
-  serverUrl: 'http://127.0.0.1:5600',
-  seats: [{ campaignName: 'Fieldstone Keep', expiresAt: NOW + 6 * DAY + 1000 }],
-  tables: [
-    {
-      campaignId: 'camp-1',
-      joinUrl: 'https://table.example/join/AB2CD3',
-      campaignName: 'Fieldstone Keep',
-      sceneName: 'Riverside Mill',
-      players: 1,
-      dmConnected: true,
-      connected: true,
-      attempts: 0,
-      startedAt: NOW - 42 * 60 * 1000,
-    },
-  ],
-  dbOk: true,
-  rssBytes: 34 * 1048576,
-  nodeVersion: 'v22.14.0',
+const table: TableHealth = {
+  campaignId: 'camp-1',
+  joinUrl: 'https://table.goodgobl.in/join/AB2CD3',
+  campaignName: 'Testing 01',
+  sceneName: 'Goblin Warren',
+  players: 3,
+  seats: 4,
+  dmConnected: true,
+  connected: true,
+  attempts: 0,
+  startedAt: NOW - 44 * MINUTE,
+}
+
+const base: StatusInput = {
+  tableHost: 'table.goodgobl.in',
+  tableUp: true,
+  downSince: null,
+  campaign: { name: 'Testing 01', setUp: true },
+  table,
+  commandIds: new Map([['ping', '333']]),
   now: NOW,
 }
 
-const text = (input: HealthInput): string => cardText(healthBoard(input))
-
-describe('healthBoard', () => {
-  it('renders every line green when everything answers', () => {
-    const board = healthBoard(base)
-    expect(board.accent).toBe(HEALTH_ACCENT_OK)
-    expect(board.eyebrow).toBe('Health · Eye#6885')
-    expect(board.header).toBe('All systems steady')
-    expect(board.footer).toBe('Up 3h 12m · build abc1234')
-    expect(text(base)).toBe(
-      [
-        'Health · Eye#6885',
-        'All systems steady',
-        '**Discord**  gateway 292ms · 18 commands · Goblin Den',
-        '**Server**  http://127.0.0.1:5600 reachable 8ms · seats fresh (6d)',
-        '**Table**  Fieldstone Keep · Riverside Mill · 1 player · observer ok · 42m',
-        '**Storage**  db ok · 34 MB rss · node v22.14.0',
-        'Up 3h 12m · build abc1234',
-      ].join('\n'),
-    )
+describe('statusCard — card 6', () => {
+  it('reads healthy as four plain lines, one per thing a DM cares about', () => {
+    const card = statusCard(base)
+    expect(card).toEqual({
+      accent: HEALTH_ACCENT_OK,
+      eyebrow: 'Status · Testing 01',
+      header: 'Ready to play',
+      subhead: 'Checked <t:1700000000:R>',
+      blocks: [
+        [
+          '**Discord** · connected',
+          '**The table** · table.goodgobl.in is up',
+          '**Campaign** · Testing 01 is set up',
+          '**Session** · open for 44 minutes · 3 of 4 players at the table',
+        ].join('\n'),
+      ],
+    })
   })
 
-  it('goes red and names the cause for a dead server, dead seats, or a reconnecting observer', () => {
-    expect(healthBoard({ ...base, serverMs: null }).accent).toBe(HEALTH_ACCENT_BAD)
-    expect(text({ ...base, serverMs: null })).toContain('http://127.0.0.1:5600 UNREACHABLE')
-
-    const dead = { ...base, seats: [{ campaignName: 'Fieldstone Keep', expiresAt: NOW - 1 }] }
-    expect(healthBoard(dead).accent).toBe(HEALTH_ACCENT_BAD)
-    expect(text(dead)).toContain('seats EXPIRED: Fieldstone Keep')
-
-    const flapping = { ...base, tables: [{ ...base.tables[0]!, connected: false, attempts: 3 }] }
-    expect(healthBoard(flapping).accent).toBe(HEALTH_ACCENT_BAD)
-    expect(text(flapping)).toContain('observer reconnecting, attempt 3')
+  it("names what is wrong when the table can't be reached, and what that means for the players", () => {
+    const card = statusCard({ ...base, tableUp: false, downSince: NOW - 5 * MINUTE })
+    expect(card).toEqual({
+      accent: HEALTH_ACCENT_BAD,
+      eyebrow: 'Status · Testing 01',
+      header: "The table can't be reached",
+      subhead: "table.goodgobl.in isn't answering. Players can't join or see the map until it's back.",
+      blocks: [
+        [
+          '**Discord** · connected',
+          '**The table** · not answering since <t:1699999700:t>',
+          '**Campaign** · Testing 01 is set up',
+          '**Session** · open, but players are cut off',
+        ].join('\n'),
+      ],
+      footer: 'Run </ping:333> again in a minute to check.',
+    })
   })
 
-  it('flags seats inside the refresh margin without going red, and says when nothing runs', () => {
-    const soon = {
-      ...base,
-      seats: [{ campaignName: 'Fieldstone Keep', expiresAt: NOW + 4 * 60 * 60 * 1000 }],
-      tables: [],
-    }
-    const board = healthBoard(soon)
-    expect(board.accent).toBe(HEALTH_ACCENT_OK)
-    expect(text(soon)).toContain('seats renew on next use (4h)')
-    expect(text(soon)).toContain('**Tables**  none running')
+  it('says so when no session is open, or the channel has no campaign', () => {
+    const quiet = cardText(statusCard({ ...base, table: undefined }))
+    expect(quiet).toContain('**Session** · none open right now')
+    const elsewhere = statusCard({ ...base, campaign: null, table: undefined })
+    expect(elsewhere.eyebrow).toBe('Status')
+    expect(cardText(elsewhere)).toContain('**Campaign** · none in this channel')
+    const unfinished = cardText(statusCard({ ...base, campaign: { name: 'Testing 01', setUp: false } }))
+    expect(unfinished).toContain("**Campaign** · Testing 01 isn't finished — run `/campaign setup` again")
+  })
+
+  it('never shows an address, a port, memory, versions or a build', () => {
+    const all = [statusCard(base), statusCard({ ...base, tableUp: false, downSince: NOW })].map(cardText).join('\n')
+    expect(all).not.toMatch(/https?:|127\.0\.0\.1|:\d{4}\b|MB|node|build|seat|observer|db\b/i)
+  })
+
+  it('names the table by its public host only', () => {
+    expect(tableHost('https://table.goodgobl.in/')).toBe('table.goodgobl.in')
+    expect(tableHost('http://localhost:5602')).toBe('localhost:5602')
   })
 })

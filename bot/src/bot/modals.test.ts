@@ -3,7 +3,7 @@ import { ComponentType, type APILabelComponent } from 'discord.js'
 import {
   APPLY_FIELDS,
   campaignSettingsFields,
-  CAMPAIGN_SETUP_FIELDS,
+  campaignSetupFields,
   characterFields,
   FEEDBACK_FIELDS,
   HANDOUT_FIELDS,
@@ -16,13 +16,18 @@ import { FEEDBACK_CATEGORIES } from '../features/feedback'
 import { EXPERIENCE_LEVELS, RECRUIT_TAGS } from '../features/lfg'
 import type { Character } from '../db/stores'
 
+const SETUP = campaignSetupFields([
+  { label: 'New campaign', value: 'new', default: true },
+  { label: 'Emberhold', value: 'c1' },
+])
+
 const json = (fields: readonly ModalField[]) => modal('ns:action:user-1', 'A form', fields).toJSON()
 /** Every field is a Label — that is the thing under test, so the cast says it out loud. */
 const labels = (fields: readonly ModalField[]) => json(fields).components as APILabelComponent[]
 
 describe('modal', () => {
   it('wraps every field in a Label that carries the description — never a bare input', () => {
-    const built = json(CAMPAIGN_SETUP_FIELDS)
+    const built = json(SETUP)
     expect(built.custom_id).toBe('ns:action:user-1')
     for (const label of built.components as APILabelComponent[]) {
       expect(label.type).toBe(ComponentType.Label)
@@ -33,8 +38,29 @@ describe('modal', () => {
   })
 
   it('refuses to build past Discord’s five top-level components', () => {
-    const six = [...CAMPAIGN_SETUP_FIELDS, { id: 'extra', label: 'One too many', kind: 'short' } as const]
+    const six = [...SETUP, { id: 'extra', label: 'One too many', kind: 'short' } as const]
     expect(() => json(six)).toThrowError(/max 5/)
+  })
+
+  it('asks /campaign setup for a campaign by name, never an id, and answers with the id', () => {
+    const [name, pick, channel, dmChannel, dm] = labels(SETUP)
+    expect(name.component).toMatchObject({ type: ComponentType.TextInput, custom_id: 'name' })
+    expect(name.component).not.toHaveProperty('value')
+    expect(pick.component).toMatchObject({ type: ComponentType.StringSelect, custom_id: 'campaign' })
+    expect((pick.component as { options: unknown[] }).options).toEqual([
+      { label: 'New campaign', value: 'new', default: true },
+      { label: 'Emberhold', value: 'c1', default: false },
+    ])
+    expect([channel, dmChannel, dm].map((l) => l.component.type)).toEqual([
+      ComponentType.ChannelSelect,
+      ComponentType.ChannelSelect,
+      ComponentType.UserSelect,
+    ])
+    expect(JSON.stringify(labels(SETUP))).not.toMatch(/uuid|game server/i)
+    // Re-run in a campaign's own channel: the name arrives filled in.
+    expect(labels(campaignSetupFields([{ label: 'Emberhold', value: 'c1', default: true }], 'Emberhold'))[0].component).toMatchObject({
+      value: 'Emberhold',
+    })
   })
 
   it('offers all thirteen classes, and a portrait upload that may be left empty', () => {

@@ -10,13 +10,18 @@
 
 import type {
   GoblinEvent,
+  InitiativeState,
+  PlayerInfo,
   SessionState,
+  TokensState,
   TriggersState,
   WireJournalEntry,
   WireLogEntry,
   WireRollEvent,
+  WireToken,
   WireTriggerEntry,
 } from './observer'
+import { isBotSeat, pcTokenOf } from './session-stats'
 
 export interface LogLine {
   at: number
@@ -48,23 +53,69 @@ const quoted = (body: string): string =>
     .map((line) => `> ${line}`)
     .join('\n')
 
-/** GameLog's lead-in: the player, with the character riding along when it adds anything. */
-const withCharacter = (player: string, character: string | undefined): string =>
-  character && character !== player ? `${player} (${character})` : player
+/** A bold chapter mark: the scene, the fight, the round. */
+const marked = (at: number, text: string): LogLine => ({ at, text: `${stamp(at)} **${text}**`, to: 'thread' })
 
-function rollLine(event: WireRollEvent): LogLine {
-  const who = withCharacter(event.playerName ?? 'Someone', event.characterName)
-  const parts = [`${stamp(event.at)} 🎲 **${who}**`]
-  if (event.title) parts.push(event.title)
-  if (event.text) parts.push(event.text)
-  if (event.total !== undefined) parts.push(`— **${event.total}**`)
+/**
+ * Who is at the table, as the thread names them: a Discord member by mention (the thread is
+ * posted with pings off), a guest by their seat's name.
+ */
+interface Roster {
+  seat: (identityId: string | undefined) => PlayerInfo | undefined
+  /** The seat the roster knows by this name, when exactly one has it. */
+  named: (name: string) => PlayerInfo | undefined
+  /** The PC the seat plays on the active scene. */
+  pcName: (identityId: string) => string | undefined
+}
+
+const memberOf = (seat: PlayerInfo): string => (seat.discord ? `<@${seat.discord.id}>` : seat.name)
+
+/** " · @member" closing a line, or nothing when it would only repeat who leads it. */
+function closing(seat: PlayerInfo | undefined, fallbackName: string | undefined, who: string): string {
+  // The bot's own seat forwards `/roll`s from Discord; it is nobody's member.
+  const seatName = seat?.name ?? fallbackName
+  if (seatName && isBotSeat(seatName)) return ''
+  const member = seat ? memberOf(seat) : fallbackName
+  if (!member || member === who) return ''
+  return ` · ${member}`
+}
+
+/** Time, mark, who, what, result, member. Text with no dice is quoted under its lead, with no die. */
+function rollLine(event: WireRollEvent, roster: Roster): LogLine {
+  // A `/roll` forwarded from Discord arrives on the bot's own seat, which plays no one.
+  const found = roster.seat(event.identityId)
+  const seat = found && !isBotSeat(found.name) ? found : undefined
+  const who =
+    event.characterName ||
+    (seat && roster.pcName(seat.identityId)) ||
+    (seat?.role === 'dm' ? 'DM' : (event.playerName ?? 'Someone'))
+  const member = closing(seat, event.playerName, who)
+  const secret = event.visibility === 'private'
   const math = [event.formula, event.breakdown].filter(Boolean).join(' = ')
-  if (math) parts.push(`\`${math}\``)
-  if (event.visibility === 'private') parts.push('🔒')
+  const said = event.text && event.total === undefined && !math
   // The spell/item card the table log prints under the roll.
   const card = event.description ? `\n${quoted(event.description)}` : ''
-  return { at: event.at, text: `${parts.join(' ')}${card}`, to: 'thread' }
+
+  if (said) {
+    const lead = [stamp(event.at), ...(secret ? ['🔒'] : []), `**${who}**${event.title ? ` ${event.title}` : ''}`]
+    return { at: event.at, text: `${lead.join(' ')}${member}\n${quoted(event.text!)}${card}`, to: 'thread' }
+  }
+  const what = [event.title, event.text].filter(Boolean).join(' ')
+  const label = secret ? (what ? `${what}, private` : 'private') : what
+  const parts = [`${stamp(event.at)} ${secret ? '🔒' : '🎲'} **${who}**${label ? ` ${label}` : ''}`]
+  if (event.total !== undefined) parts.push(`· **${event.total}**`)
+  if (math) parts.push(`\`${math}\``)
+  return { at: event.at, text: `${parts.join(' ')}${member}${card}`, to: 'thread' }
 }
+
+/** "Fenwick's turn", "Goblins' turn". */
+export const turnOf = (name: string): string => `${name}${name.endsWith('s') ? "'" : "'s"} turn`
+
+/**
+ * The server writes a sentence for these two moments too; the thread writes its own, from the
+ * state, so the fight reads as chapter marks — and drops the server's twin of each.
+ */
+const BOT_WRITES = [/^Initiative order:/, /^Round \d+ — /]
 
 /** JournalSidebar.tsx's own labels — the card reads the same in Discord as on the table. */
 const KICKER_LABEL: Record<string, string> = {
@@ -127,6 +178,72 @@ export function createSessionLog(nameOf: NameOf): SessionLog {
   const seen = new Set<string>()
   let seeded = false
   const sceneNames = new Map<string, string>()
+  /** Every seat the table has named this session, bot seats included — a roll needs its roller. */
+  const seats = new Map<string, PlayerInfo>()
+  let activeSceneId: string | null = null
+  let tokensByScene: Record<string, Record<string, WireToken>> = {}
+  /** The last initiative state, for the two lines the thread writes itself. */
+  let fight = { running: false, round: 0 }
+
+  const roster: Roster = {
+    seat: (identityId) => (identityId ? seats.get(identityId) : undefined),
+    named: (name) => {
+      const matches = [...seats.values()].filter((s) => s.name === name)
+      return matches.length === 1 ? matches[0] : undefined
+    },
+    pcName: (identityId) => {
+      const onScene = activeSceneId ? tokensByScene[activeSceneId] : undefined
+      const token =
+        pcTokenOf(Object.values(onScene ?? {}), identityId) ??
+        pcTokenOf(Object.values(tokensByScene).flatMap((scene) => Object.values(scene ?? {})), identityId)
+      return token?.name || undefined
+    },
+  }
+
+  /** The module sends its whole state, so the latest one simply replaces the last. */
+  const takeTokens = (state: TokensState | undefined): void => {
+    if (state && typeof state === 'object' && 'byScene' in state) tokensByScene = state.byScene ?? {}
+  }
+
+  /** "@Aino joined as Nettle" — the member and the character, or whichever the seat has. */
+  function presence(player: PlayerInfo, joined: boolean): LogLine[] {
+    if (isBotSeat(player.name)) return []
+    const known = seats.get(player.identityId)
+    seats.set(player.identityId, { ...known, ...player })
+    const who = memberOf(player)
+    if (player.role === 'dm') {
+      if (!joined) return [quiet(Date.now(), `${who} stepped away`)]
+      return [quiet(Date.now(), who === 'DM' ? 'DM joined the table' : `${who} joined as DM`)]
+    }
+    const pc = roster.pcName(player.identityId)
+    const as = pc && pc !== player.name ? pc : undefined
+    const sentence = joined
+      ? as ? `${who} joined as ${as}` : `${who} joined the table`
+      : as ? `${who} stepped away from ${as}` : `${who} stepped away`
+    return [quiet(Date.now(), sentence)]
+  }
+
+  /** Fight start and each new round, from the state; everything else the server wrote. */
+  function fromInitiative(state: InitiativeState | undefined, speak: boolean): LogLine[] {
+    const running = state?.status === 'running'
+    const round = Number(state?.round) || 0
+    const entries = Array.isArray(state?.entries) ? state.entries : []
+    const lines: LogLine[] = []
+    const now = Date.now()
+    if (speak && running && !fight.running) {
+      const order = entries.map((e) => (e.initiative === null ? e.name : `${e.name} ${e.initiative}`)).join(' · ')
+      lines.push({ at: now, text: `${stamp(now)} **Fight started.** ${order}`, to: 'thread' })
+    } else if (speak && running && round > fight.round) {
+      const current = entries[Number(state?.turn) || 0]
+      lines.push(current ? { at: now, text: `${stamp(now)} **Round ${round}** · ${turnOf(current.name)}`, to: 'thread' } : marked(now, `Round ${round}`))
+    }
+    fight = { running, round: running ? round : 0 }
+    const written = diff(
+      listOf<WireTriggerEntry>(state?.log),
+      speak ? (e) => (BOT_WRITES.some((re) => re.test(e.text)) ? null : writtenLine(e)) : null,
+    )
+    return [...written, ...lines]
+  }
 
   /** Emit the entries not yet seen — or swallow them all, which is what seeding is. */
   function diff<T extends { id: string; at: number }>(
@@ -153,27 +270,34 @@ export function createSessionLog(nameOf: NameOf): SessionLog {
     ...diff(listOf<WireJournalEntry>(state.journal), speak ? journalLine : null),
   ]
 
+  /** The actor is a roster name; the member closes the line when that seat signed in. */
   const doorFogLine = (entry: WireLogEntry): LogLine | null => {
     const sentence = logSentence(entry.action, entry.targetId ? nameOf(entry.targetId) : undefined)
-    return sentence ? quiet(entry.at, `${entry.actor || 'Someone'} ${sentence}`) : null
+    if (!sentence) return null
+    const actor = entry.actor || 'Someone'
+    const seat = roster.named(actor)
+    const line = quiet(entry.at, `${actor} ${sentence}`)
+    return seat?.discord ? { ...line, text: `${line.text} · ${memberOf(seat)}` } : line
   }
+
+  const speakRoll = (entry: WireRollEvent): LogLine => rollLine(entry, roster)
 
   function fromModules(modules: Record<string, unknown> | undefined, speak: boolean): LogLine[] {
     const of = (module: string): unknown => (modules?.[module] as { log?: unknown } | undefined)?.log
+    takeTokens(modules?.tokens as TokensState | undefined)
     return [
-      ...diff(listOf<WireRollEvent>(of('rolls')), speak ? rollLine : null),
+      ...diff(listOf<WireRollEvent>(of('rolls')), speak ? speakRoll : null),
       ...diff(listOf<WireLogEntry>(of('doors')), speak ? doorFogLine : null),
       ...diff(listOf<WireLogEntry>(of('fog')), speak ? doorFogLine : null),
       ...fromTriggers((modules?.triggers as TriggersState | undefined) ?? {}, speak),
-      ...diff(
-        listOf<WireTriggerEntry>((modules?.initiative as { log?: unknown })?.log),
-        speak ? writtenLine : null,
-      ),
+      ...(modules && 'initiative' in modules ? fromInitiative(modules.initiative as InitiativeState, speak) : []),
     ].sort((a, b) => a.at - b.at)
   }
 
   function fromSnapshot(state: SessionState): LogLine[] {
     for (const scene of state.scenes ?? []) sceneNames.set(scene.id, scene.name)
+    for (const player of state.players ?? []) seats.set(player.identityId, player)
+    activeSceneId = state.activeSceneId
     // The first snapshot is the campaign's history, not this session's news. Later snapshots
     // are resyncs, and their unseen tail is what a brief disconnect would otherwise have eaten.
     const speak = seeded
@@ -187,13 +311,17 @@ export function createSessionLog(nameOf: NameOf): SessionLog {
         case 'session-state':
           return fromSnapshot(event.state)
         case 'player-joined':
-          return [quiet(Date.now(), `${event.player.name} joined the table`)]
+          return presence(event.player, true)
         case 'player-left':
-          return [quiet(Date.now(), `${event.player.name} left the table`)]
+          return presence(event.player, false)
         case 'scene-changed':
-          return [quiet(Date.now(), `Scene: ${sceneNames.get(event.sceneId) ?? event.sceneId}`)]
+          activeSceneId = event.sceneId
+          return [marked(Date.now(), `Scene: ${sceneNames.get(event.sceneId) ?? event.sceneId}`)]
+        case 'tokens':
+          takeTokens(event.state)
+          return []
         case 'rolls':
-          return diff(listOf<WireRollEvent>(event.state.log), rollLine)
+          return diff(listOf<WireRollEvent>(event.state.log), speakRoll)
         case 'doors':
           return diff(listOf<WireLogEntry>(event.state.log), doorFogLine)
         case 'fog':
@@ -201,7 +329,7 @@ export function createSessionLog(nameOf: NameOf): SessionLog {
         case 'triggers':
           return fromTriggers(event.state, true)
         case 'initiative':
-          return diff(listOf<WireTriggerEntry>(event.state.log), writtenLine)
+          return fromInitiative(event.state, true)
         default:
           return []
       }

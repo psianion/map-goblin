@@ -1,85 +1,82 @@
-// Pure assembly for /ping — the owner's health board. command-registry.ts gathers the
-// numbers and hands them here; nothing in this file talks to Discord or the server.
+// Pure assembly for /ping — card 6, worded for a DM: Discord, the table by its public address,
+// the campaign, the session. command-registry.ts gathers the facts (and writes the machine
+// details to the log instead); nothing in this file talks to Discord or the server.
 
-import { TONE, type ContainerSpec } from '../lib/card'
-import { SEAT_REFRESH_MARGIN_MS } from '../goblin/seat'
+import { slashMention, TONE, type ContainerSpec } from '../lib/card'
 import type { TableHealth } from '../goblin/live-session'
-import { durationLabel } from './session'
 
 export const HEALTH_ACCENT_OK = TONE.live
 export const HEALTH_ACCENT_BAD = TONE.alert
 
-export interface HealthInput {
-  botTag: string
-  commit: string
-  bootAt: number
-  gatewayMs: number
-  commandCount: number
-  guildName: string | null
-  /** Round-trip to the game server, null when it did not answer. */
-  serverMs: number | null
-  serverUrl: string
-  /** Seat expiry per campaign; 0 = unreadable, counts as expired. */
-  seats: { campaignName: string; expiresAt: number }[]
-  tables: TableHealth[]
-  dbOk: boolean
-  rssBytes: number
-  nodeVersion: string
+export interface StatusInput {
+  /** The table's public address, host only — `table.goodgobl.in`. */
+  tableHost: string
+  /** The table's health route answered. */
+  tableUp: boolean
+  /** When the table was first found not answering, while it still is. */
+  downSince: number | null
+  /** The campaign this channel runs, if any; `setUp` once the bot holds its seats. */
+  campaign: { name: string; setUp: boolean } | null
+  /** That campaign's open session, when one is running. */
+  table?: TableHealth
+  commandIds: ReadonlyMap<string, string>
   now?: number
 }
 
-const DAY = 24 * 60 * 60 * 1000
-
-function seatLine(seats: HealthInput['seats'], now: number): { text: string; ok: boolean } {
-  if (seats.length === 0) return { text: 'no campaigns registered', ok: true }
-  const soonest = Math.min(...seats.map((s) => s.expiresAt))
-  const left = soonest - now
-  if (left <= 0) {
-    const dead = seats.filter((s) => s.expiresAt <= now).map((s) => s.campaignName)
-    return { text: `seats EXPIRED: ${dead.join(', ')}`, ok: false }
-  }
-  const label = left < DAY ? durationLabel(left) : `${Math.floor(left / DAY)}d`
-  // Under the refresh margin the next server call re-mints — flag it, it is not yet a failure.
-  return {
-    text: left < SEAT_REFRESH_MARGIN_MS ? `seats renew on next use (${label})` : `seats fresh (${label})`,
-    ok: true,
+/** `https://table.goodgobl.in/` → `table.goodgobl.in`: how the table is named to people. */
+export function tableHost(publicTableUrl: string): string {
+  try {
+    return new URL(publicTableUrl).host
+  } catch {
+    return publicTableUrl
   }
 }
 
-function tableLine(t: TableHealth, now: number): { text: string; ok: boolean } {
-  const obs = t.connected ? 'observer ok' : `observer reconnecting, attempt ${t.attempts}`
-  const parts = [
-    t.campaignName,
-    t.sceneName ?? 'no scene',
-    `${t.players} player${t.players === 1 ? '' : 's'}${t.dmConnected ? '' : ', DM away'}`,
-    obs,
-    durationLabel(now - t.startedAt),
-  ]
-  return { text: parts.join(' · '), ok: t.connected }
+/** "44 minutes", "2 hours 5 minutes" — said, not abbreviated. */
+function spoken(ms: number): string {
+  const minutes = Math.floor(ms / 60_000)
+  if (minutes < 1) return 'under a minute'
+  const unit = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  if (hours === 0) return unit(minutes, 'minute')
+  return rest === 0 ? unit(hours, 'hour') : `${unit(hours, 'hour')} ${unit(rest, 'minute')}`
 }
 
-export function healthBoard(input: HealthInput): ContainerSpec {
+function sessionLine(input: StatusInput, now: number): string {
+  const table = input.table
+  if (!table) return '**Session** · none open right now'
+  if (!input.tableUp) return '**Session** · open, but players are cut off'
+  const seated = `${table.players} of ${table.seats} player${table.seats === 1 ? '' : 's'} at the table`
+  return `**Session** · open for ${spoken(now - table.startedAt)} · ${seated}`
+}
+
+function campaignLine(campaign: StatusInput['campaign']): string {
+  if (!campaign) return '**Campaign** · none in this channel'
+  return campaign.setUp
+    ? `**Campaign** · ${campaign.name} is set up`
+    : `**Campaign** · ${campaign.name} isn't finished — run \`/campaign setup\` again`
+}
+
+export function statusCard(input: StatusInput): ContainerSpec {
   const now = input.now ?? Date.now()
-  const seats = seatLine(input.seats, now)
-  const tables = input.tables.map((t) => tableLine(t, now))
-  const server =
-    input.serverMs === null
-      ? { text: `${input.serverUrl} UNREACHABLE`, ok: false }
-      : { text: `${input.serverUrl} reachable ${input.serverMs}ms`, ok: true }
-  const gateway = input.gatewayMs < 0 ? 'gateway n/a' : `gateway ${input.gatewayMs}ms`
-  const ok = input.dbOk && seats.ok && server.ok && tables.every((t) => t.ok)
-
+  const stamp = (ms: number, style: 't' | 'R'): string => `<t:${Math.floor(ms / 1000)}:${style}>`
+  const lines = [
+    '**Discord** · connected',
+    input.tableUp
+      ? `**The table** · ${input.tableHost} is up`
+      : `**The table** · not answering since ${stamp(input.downSince ?? now, 't')}`,
+    campaignLine(input.campaign),
+    sessionLine(input, now),
+  ].join('\n')
   return {
-    accent: ok ? HEALTH_ACCENT_OK : HEALTH_ACCENT_BAD,
-    eyebrow: `Health · ${input.botTag}`,
-    header: ok ? 'All systems steady' : 'Something needs a look',
-    blocks: [
-      `**Discord**  ${gateway} · ${input.commandCount} commands · ${input.guildName ?? 'no guild'}\n**Server**  ${server.text} · ${seats.text}`,
-      { rule: 'line' },
-      tables.length ? tables.map((t) => `**Table**  ${t.text}`).join('\n') : '**Tables**  none running',
-      { rule: 'line' },
-      `**Storage**  db ${input.dbOk ? 'ok' : 'UNREACHABLE'} · ${Math.round(input.rssBytes / 1048576)} MB rss · node ${input.nodeVersion}`,
-    ],
-    footer: `Up ${durationLabel(now - input.bootAt)} · build ${input.commit}`,
+    accent: input.tableUp ? HEALTH_ACCENT_OK : HEALTH_ACCENT_BAD,
+    eyebrow: input.campaign ? `Status · ${input.campaign.name}` : 'Status',
+    header: input.tableUp ? 'Ready to play' : "The table can't be reached",
+    subhead: input.tableUp
+      ? `Checked ${stamp(now, 'R')}`
+      : `${input.tableHost} isn't answering. Players can't join or see the map until it's back.`,
+    blocks: [lines],
+    ...(input.tableUp ? {} : { footer: `Run ${slashMention(input.commandIds, 'ping')} again in a minute to check.` }),
   }
 }

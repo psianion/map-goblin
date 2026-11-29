@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PROTOCOL_VERSION, type GoblinEvent } from './observer'
 import { chunkLines, createSessionLog, mapNames } from './session-log'
 
@@ -74,11 +74,8 @@ describe('createSessionLog', () => {
         ],
       },
     })
-    expect(line.text).toContain('**Willow (Karlach)**')
-    expect(line.text).toContain('Stealth')
-    expect(line.text).toContain('`1d20+3 = 11+3`')
-    expect(line.text).toContain('🔒')
-    expect(line.text).toContain('<t:1:t>')
+    // A seat the roster never named: the character leads and the player's name closes the line.
+    expect(line.text).toBe('<t:1:t> 🔒 **Karlach** Stealth, private · **14** `1d20+3 = 11+3` · Willow')
   })
 
   it('quotes the spell card under the roll, line by line', () => {
@@ -126,7 +123,7 @@ describe('createSessionLog', () => {
     })
     expect(joined.text).toContain('*Zed joined the table*')
     const [scene] = log.apply({ type: 'scene-changed', sceneId: 'scene-1' })
-    expect(scene.text).toContain('*Scene: Cragmaw Hideout*')
+    expect(scene.text).toContain('**Scene: Cragmaw Hideout**')
     // A scene the snapshot never named still prints, by id.
     expect(log.apply({ type: 'scene-changed', sceneId: 'scene-9' })[0].text).toContain('scene-9')
   })
@@ -184,6 +181,212 @@ describe('createSessionLog', () => {
       '<t:1:t> 📜 **Missive — Ransom**',
       '<t:1:t> 📜 **Lore — The Spellforge**',
     ])
+  })
+})
+
+describe('createSessionLog — the line grammar: time, mark, who, what, result, member', () => {
+  const T = 1_700_000_000_000
+  const at = '<t:1700000000:t>'
+  const mikko = {
+    identityId: 'id-dm',
+    name: 'DM',
+    role: 'dm' as const,
+    connected: true,
+    discord: { id: 'd-mikko', name: 'Mikko' },
+  }
+  const aino = {
+    identityId: 'id-aino',
+    name: 'Aino',
+    role: 'player' as const,
+    connected: true,
+    discord: { id: 'd-aino', name: 'Aino' },
+  }
+  const leena = { ...aino, identityId: 'id-leena', name: 'Leena', discord: { id: 'd-leena', name: 'Leena' } }
+  const moss = { identityId: 'id-moss', name: 'Moss', role: 'player' as const, connected: true }
+  const pcToken = (id: string, name: string, ownerId: string) => ({
+    id,
+    name,
+    x: 0,
+    y: 0,
+    size: 'medium',
+    disposition: 'friendly',
+    hidden: false,
+    kind: 'pc' as const,
+    ownerId,
+  })
+  const tokens = {
+    byScene: {
+      'scene-1': {
+        t1: pcToken('t1', 'Nettle', 'id-aino'),
+        t2: pcToken('t2', 'Willow', 'id-leena'),
+        t3: pcToken('t3', 'Bramble', 'id-moss'),
+      },
+    },
+  }
+
+  /** A log already past its first snapshot, with Mikko, Aino and Moss seated. */
+  function seated() {
+    vi.useFakeTimers({ now: T })
+    const log = createSessionLog((id) => (id === 'door-1' ? 'Chief Door' : undefined))
+    log.apply({
+      type: 'session-state',
+      state: {
+        protocolVersion: PROTOCOL_VERSION,
+        sessionId: 'sess-1',
+        campaignId: 'camp-1',
+        activeSceneId: 'scene-1',
+        scenes: [{ id: 'scene-1', name: 'Goblin Warren', mapId: 'map-1' }],
+        players: [mikko, aino, moss],
+        modules: { tokens },
+      },
+    })
+    return log
+  }
+  afterEach(() => vi.useRealTimers())
+
+  const text = (lines: { text: string }[]): string[] => lines.map((line) => line.text)
+
+  it('names who came and went by member, and the character they play', () => {
+    const log = seated()
+    expect(text(log.apply({ type: 'player-joined', player: mikko }))).toEqual([`${at} *<@d-mikko> joined as DM*`])
+    expect(text(log.apply({ type: 'player-joined', player: aino }))).toEqual([`${at} *<@d-aino> joined as Nettle*`])
+    expect(text(log.apply({ type: 'player-left', player: { ...leena, connected: false } }))).toEqual([
+      `${at} *<@d-leena> stepped away from Willow*`,
+    ])
+    // A guest is named by their seat; a member with no character yet just joins.
+    expect(text(log.apply({ type: 'player-joined', player: moss }))).toEqual([`${at} *Moss joined as Bramble*`])
+    const newcomer = { ...aino, identityId: 'id-new', name: 'Ravi', discord: { id: 'd-ravi', name: 'Ravi' } }
+    expect(text(log.apply({ type: 'player-joined', player: newcomer }))).toEqual([`${at} *<@d-ravi> joined the table*`])
+    expect(text(log.apply({ type: 'player-left', player: { ...newcomer, connected: false } }))).toEqual([
+      `${at} *<@d-ravi> stepped away*`,
+    ])
+  })
+
+  it("never announces the bot's own seats", () => {
+    const log = seated()
+    const bot = { identityId: 'bot', name: 'Goblin Bot', role: 'dm' as const, connected: true }
+    expect(log.apply({ type: 'player-joined', player: bot })).toEqual([])
+    expect(log.apply({ type: 'player-left', player: bot })).toEqual([])
+  })
+
+  it('writes the scene as a chapter mark', () => {
+    const log = seated()
+    expect(text(log.apply({ type: 'scene-changed', sceneId: 'scene-1' }))).toEqual([`${at} **Scene: Goblin Warren**`])
+  })
+
+  it('leads a roll with the character and its label, and closes it with the member', () => {
+    const log = seated()
+    const rolled = log.apply({
+      type: 'rolls',
+      state: {
+        log: [
+          { id: 'r1', at: T, identityId: 'id-aino', playerName: 'Aino', title: 'Stealth', total: 17, formula: '1d20+5', breakdown: '12 + 5', visibility: 'public' },
+          // The PC's name comes off the token when the roll carries none.
+          { id: 'r2', at: T, identityId: 'id-aino', playerName: 'Aino', total: 9, formula: '1d20', visibility: 'public' },
+          // A private roll swaps the die for the lock, in the same spot.
+          { id: 'r3', at: T, identityId: 'id-dm', playerName: 'DM', title: 'Perception', total: 4, formula: '1d20+2', breakdown: '2 + 2', visibility: 'private' },
+          // A guest's line closes on their seat's name.
+          { id: 'r4', at: T, identityId: 'id-moss', playerName: 'Moss', characterName: 'Bramble', title: 'Athletics', total: 11, formula: '1d20+1', visibility: 'public' },
+        ],
+      },
+    })
+    expect(text(rolled)).toEqual([
+      `${at} 🎲 **Nettle** Stealth · **17** \`1d20+5 = 12 + 5\` · <@d-aino>`,
+      `${at} 🎲 **Nettle** · **9** \`1d20\` · <@d-aino>`,
+      `${at} 🔒 **DM** Perception, private · **4** \`1d20+2 = 2 + 2\` · <@d-mikko>`,
+      `${at} 🎲 **Bramble** Athletics · **11** \`1d20+1\` · Moss`,
+    ])
+  })
+
+  it('quotes a line of text with no dice, and carries no die', () => {
+    const log = seated()
+    const [said] = log.apply({
+      type: 'rolls',
+      state: {
+        log: [
+          {
+            id: 'r1',
+            at: T,
+            identityId: 'id-dm',
+            playerName: 'DM',
+            text: 'Torchlight dies ten feet in. Somewhere ahead, something is chewing.',
+            visibility: 'public',
+          },
+        ],
+      },
+    })
+    expect(said.text).toBe(`${at} **DM** · <@d-mikko>\n> Torchlight dies ten feet in. Somewhere ahead, something is chewing.`)
+  })
+
+  it('closes a door line with the member who opened it', () => {
+    const log = seated()
+    const [opened] = log.apply({
+      type: 'doors',
+      state: { byScene: {}, log: [{ id: 'l1', at: T, actor: 'DM', action: 'opened', sceneId: 'scene-1', targetId: 'door-1' }] },
+    })
+    expect(opened.text).toBe(`${at} *DM opened Chief Door* · <@d-mikko>`)
+  })
+
+  it('writes the fight start and each new round from the initiative state, and nothing twice', () => {
+    const log = seated()
+    const entries = [
+      { key: 'e1', name: 'Nettle', kind: 'pc' as const, identityId: 'id-aino', initiative: 19 },
+      { key: 'e2', name: 'Fenwick', kind: 'pc' as const, initiative: 17 },
+      { key: 'e3', name: 'Goblins', kind: 'npc' as const, initiative: 12 },
+    ]
+    const serverLine = (id: string, words: string) => ({ id, at: T, text: words })
+    // Gathering says only what the server wrote.
+    expect(
+      text(
+        log.apply({
+          type: 'initiative',
+          state: { status: 'gathering', round: 0, turn: 0, entries, log: [serverLine('i1', 'An encounter begins — roll initiative.')] },
+        }),
+      ),
+    ).toEqual([`${at} *An encounter begins — roll initiative.*`])
+    // The order locks: the bot's own line, and not the server's sentence for the same moment.
+    expect(
+      text(
+        log.apply({
+          type: 'initiative',
+          state: {
+            status: 'running',
+            round: 1,
+            turn: 0,
+            entries,
+            log: [serverLine('i2', 'Initiative order: Nettle, Fenwick and Goblins. Round 1 — Nettle\'s turn.')],
+          },
+        }),
+      ),
+    ).toEqual([`${at} **Fight started.** Nettle 19 · Fenwick 17 · Goblins 12`])
+    // A turn inside the round is the server's quiet line.
+    expect(
+      text(
+        log.apply({
+          type: 'initiative',
+          state: { status: 'running', round: 1, turn: 1, entries, log: [serverLine('i3', "Fenwick's turn.")] },
+        }),
+      ),
+    ).toEqual([`${at} *Fenwick's turn.*`])
+    // A new round is a chapter mark, with whose turn it is.
+    expect(
+      text(
+        log.apply({
+          type: 'initiative',
+          state: { status: 'running', round: 2, turn: 1, entries, log: [serverLine('i4', "Round 2 — Fenwick's turn.")] },
+        }),
+      ),
+    ).toEqual([`${at} **Round 2** · Fenwick's turn`])
+    // The same state again says nothing.
+    expect(log.apply({ type: 'initiative', state: { status: 'running', round: 2, turn: 1, entries } })).toEqual([])
+  })
+
+  it('does not announce a fight that was already running when the bot sat down', () => {
+    vi.useFakeTimers({ now: T })
+    const log = createSessionLog(noNames)
+    const running = { status: 'running' as const, round: 3, turn: 0, entries: [{ key: 'e1', name: 'Nettle', initiative: 19 }] }
+    expect(log.apply(snapshot({ initiative: running }))).toEqual([])
+    expect(log.apply({ type: 'initiative', state: running })).toEqual([])
   })
 })
 

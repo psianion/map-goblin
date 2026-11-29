@@ -7,6 +7,7 @@ import { WebSocket } from 'ws'
 import { createClient } from './bot/client'
 import { registry } from './bot/command-registry'
 import { routeInteraction, type RouterDeps } from './bot/interaction-router'
+import { deployedCommandIds } from './bot/sync-commands'
 import { openDb } from './db/db'
 import {
   createCalendar,
@@ -111,6 +112,9 @@ const sessionRunner = createSessionRunner({
   campaignById: campaigns.byId,
 })
 
+/** Filled once the gateway is up; until then a card prints its commands as code. */
+const commandIds = new Map<string, string>()
+
 const deps: RouterDeps = {
   ownerId: env.DISCORD_OWNER_ID,
   botData: env.BOT_DATA,
@@ -127,6 +131,8 @@ const deps: RouterDeps = {
   feedback: createFeedback(db),
   sessions,
   lfgChannelId: env.LFG_CHANNEL_ID,
+  publicTableUrl: env.PUBLIC_TABLE_URL,
+  commandIds,
   goblin,
   goblinAdminPass: env.GOBLIN_ADMIN_PASS,
   sessionRunner,
@@ -146,6 +152,10 @@ client.once(Events.ClientReady, (ready) => {
   log.info('bot ready', { user: ready.user.tag, guild: env.DISCORD_GUILD_ID })
   // One line in the log channel per boot, so a restart is visible from Discord itself.
   channelLog.audit(`🟢 Online as ${ready.user.tag}`)
+  // The deployed command ids, once: cards name their next step as a chip to click.
+  void deployedCommandIds(env)
+    .then((ids) => ids.forEach((id, name) => commandIds.set(name, id)))
+    .catch((error: unknown) => log.warn('command id lookup failed', { error: String(error) }))
   // A table the bot was watching when it went down is still running — or was closed while
   // it was away, which the runner discovers and finalizes. Either way it is picked back up
   // here, after the gateway is live, because resuming edits a message.

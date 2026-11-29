@@ -52,6 +52,8 @@ export interface ContainerSpec {
   media?: (string | MediaItem)[]
   /** Subtext under a hairline at the foot of the card. */
   footer?: string
+  /** The card's one main action: a link button on its own row at the very foot. */
+  action?: { label: string; url: string }
   rows?: ActionRowBuilder<ButtonBuilder | StringSelectMenuBuilder>[]
   /** Blurs the whole card until clicked. */
   spoiler?: boolean
@@ -73,7 +75,15 @@ export function cardText(spec: ContainerSpec): string {
     if ('button' in block) return `${block.text}\n[${block.button.label}]`
     return 'text' in block ? block.text : 'file' in block ? block.file : ''
   })
-  return [spec.eyebrow, spec.header, spec.subhead, ...blocks, spec.footer].filter(Boolean).join('\n')
+  const action = spec.action && `[${spec.action.label}] ${spec.action.url}`
+  return [spec.eyebrow, spec.header, spec.subhead, ...blocks, spec.footer, action].filter(Boolean).join('\n')
+}
+
+/** A clickable command chip, `</session start:123>`, once the deployed id is known; the
+ * command as code until then, so a card never prints a broken mention. */
+export function slashMention(commandIds: ReadonlyMap<string, string>, command: string): string {
+  const id = commandIds.get(command.split(' ')[0])
+  return id ? `</${command}:${id}>` : `\`/${command}\``
 }
 
 /** Discord allows 40 components in one message, nested ones included. */
@@ -88,5 +98,5 @@ export function componentCount(spec: ContainerSpec): number {
     0,
   )
   const rows = (spec.rows ?? []).reduce((sum, row) => sum + 1 + row.components.length, 0)
-  return 1 + head + blocks + (spec.media?.length ? 1 : 0) + (spec.footer ? 2 : 0) + rows
+  return 1 + head + blocks + (spec.media?.length ? 1 : 0) + (spec.footer ? 2 : 0) + (spec.action ? 2 : 0) + rows
 }

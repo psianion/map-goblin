@@ -54,6 +54,17 @@ describe('container', () => {
     expect(componentCount(FULL)).toBe(count(container(FULL).toJSON() as never))
   })
 
+  it("puts the card's one main action on its own row at the foot, as a link button", () => {
+    const spec: ContainerSpec = { ...FULL, action: { label: 'Join the table', url: 'https://table.example/join/AB' } }
+    const json = container(spec).toJSON()
+    const row = json.components.at(-1) as { type: number; components: { style: number; url: string; label: string }[] }
+    expect(row.type).toBe(ComponentType.ActionRow)
+    expect(row.components).toEqual([expect.objectContaining({ style: ButtonStyle.Link, label: 'Join the table', url: 'https://table.example/join/AB' })])
+    const count = (node: { components?: unknown[]; accessory?: unknown }): number =>
+      1 + (node.components ?? []).reduce((sum: number, child) => sum + count(child as never), 0) + (node.accessory ? 1 : 0)
+    expect(componentCount(spec)).toBe(count(json as never))
+  })
+
   it('names the card that outgrew one message instead of letting Discord answer 400', () => {
     const tooBig: ContainerSpec = { header: 'Roster', blocks: Array.from({ length: 14 }, () => ({ text: 'x', thumb: 'attachment://x.png' })) }
     expect(() => container(tooBig)).toThrow(/Roster/)

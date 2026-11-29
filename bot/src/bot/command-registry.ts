@@ -27,7 +27,13 @@ import type { SessionRunner } from '../goblin/live-session'
 import type { WireInitiativeEntry } from '../goblin/observer'
 import type { GoblinRest } from '../goblin/rest'
 import { calendarAdvanceAnnouncement, calendarSetConfirmation, calendarShow } from '../features/calendar'
-import { campaignSetupConfirmation, campaignSetupTokenFailure, readCampaignDraft } from '../features/campaign'
+import {
+  campaignChoices,
+  campaignSetupConfirmation,
+  campaignSetupTokenFailure,
+  NEW_CAMPAIGN,
+  readCampaignDraft,
+} from '../features/campaign'
 import {
   characterCreatedReply,
   characterSubhead,
@@ -80,7 +86,8 @@ import {
   winningOption,
 } from '../features/schedule'
 import { sessionEndedReply, sessionStartedReply } from '../features/session'
-import { healthBoard } from '../features/health'
+import { statusCard, tableHost } from '../features/health'
+import { log } from '../lib/log'
 import { campaignStatus } from '../features/status'
 import { build, SHARED_OWNER, type CustomId } from '../lib/custom-id'
 import { internal, notAuthorized, notFound, userInput, wrongChannel } from '../lib/errors'
@@ -113,7 +120,7 @@ import {
 import {
   APPLY_FIELDS,
   campaignSettingsFields,
-  CAMPAIGN_SETUP_FIELDS,
+  campaignSetupFields,
   characterFields,
   FEEDBACK_FIELDS,
   HANDOUT_FIELDS,
@@ -173,6 +180,11 @@ export interface Deps {
   db: Database
   /** LFG_CHANNEL_ID — the one fixed cross-campaign recruiting board. */
   lfgChannelId: string
+  /** PUBLIC_TABLE_URL — the table as people reach it, and how it is named to them. */
+  publicTableUrl: string
+  /** Deployed command name → id, read once at start-up so a card's next step is a chip to
+   * click. Empty until then; a card prints the command as code meanwhile. */
+  commandIds: ReadonlyMap<string, string>
   /** The game server's REST surface (plan §4). */
   goblin: GoblinRest
   /** GOBLIN_ADMIN_PASS — the one credential that mints service tokens. */
@@ -277,6 +289,10 @@ function requireCampaign(interaction: { channelId: string | null }, deps: Deps):
 /** Discord draws this in each reader's own timezone and keeps it counting. Store times are ms. */
 const stampR = (ms: number): string => `<t:${Math.floor(ms / 1000)}:R>`
 
+/** When `/ping` first found the table not answering, until it answers again — "not answering
+ * since 8:41 PM". Keyed by the deps the bot runs on, so tests never share one. */
+const tableDownSince = new WeakMap<Deps, number>()
+
 /** Fetches a full GuildMember (not the partial the gateway sometimes hands the interaction)
  * so `.manageable` and `.setNickname` are reliably available. Never throws. */
 async function guildMemberOf(
@@ -325,23 +341,39 @@ export const registry: Registry = {
     ephemeral: true,
     authorize: ownerOnly,
     execute: async (interaction, deps) => {
+      const serverMs = await deps.goblin.health()
+      const now = Date.now()
+      const up = serverMs !== null
+      if (up) tableDownSince.delete(deps)
+      else if (!tableDownSince.has(deps)) tableDownSince.set(deps, now)
+
+      // The machine's side of the same check goes to the log, where whoever runs it reads it.
       const dbOk = deps.db.prepare<[], { ok: number }>('SELECT 1 AS ok').get()?.ok === 1
-      const board = healthBoard({
-        botTag: interaction.client.user.tag,
-        commit: COMMIT,
-        bootAt: BOOT_AT,
+      log.info('status check', {
+        bot: interaction.client.user.tag,
+        build: COMMIT,
+        upMs: now - BOOT_AT,
         gatewayMs: Math.round(interaction.client.ws.ping),
-        commandCount: Object.keys(registry).length,
-        guildName: interaction.guild?.name ?? null,
-        serverMs: await deps.goblin.ping(),
-        serverUrl: deps.goblin.baseUrl,
-        seats: deps.campaigns
-          .all()
-          .map((c) => ({ campaignName: c.name, expiresAt: seatExpiresAt(c.serviceToken) })),
+        commands: Object.keys(registry).length,
+        guild: interaction.guild?.name ?? null,
+        server: deps.goblin.baseUrl,
+        serverMs,
+        seats: deps.campaigns.all().map((c) => ({ campaign: c.name, expiresAt: seatExpiresAt(c.serviceToken) })),
         tables: deps.sessionRunner.health(),
         dbOk,
-        rssBytes: process.memoryUsage().rss,
-        nodeVersion: process.version,
+        rssMb: Math.round(process.memoryUsage().rss / 1048576),
+        node: process.version,
+      })
+
+      const campaign = interaction.channelId ? deps.campaigns.byChannel(interaction.channelId) : undefined
+      const board = statusCard({
+        tableHost: tableHost(deps.publicTableUrl),
+        tableUp: up,
+        downSince: tableDownSince.get(deps) ?? null,
+        campaign: campaign ? { name: campaign.name, setUp: !!campaign.serviceToken } : null,
+        table: campaign && deps.sessionRunner.health().find((row) => row.campaignId === campaign.goblinCampaignId),
+        commandIds: deps.commandIds,
+        now,
       })
       await interaction.editReply(card(board))
     },
@@ -356,8 +388,12 @@ export const registry: Registry = {
     execute: async (interaction, deps) => {
       const sub = interaction.options.getSubcommand()
       if (sub === 'setup') {
+        // Offered by name, read from the table with the admin pass. Run in a campaign's own
+        // channel, that campaign comes pre-picked, so a re-run never makes a second one.
+        const here = interaction.channelId ? deps.campaigns.byChannel(interaction.channelId) : undefined
+        const choices = campaignChoices(await deps.goblin.listCampaigns(deps.goblinAdminPass), here?.goblinCampaignId)
         await interaction.showModal(
-          modal(build('campaign', 'setup', interaction.user.id), 'Register a campaign', CAMPAIGN_SETUP_FIELDS),
+          modal(build('campaign', 'setup', interaction.user.id), 'Register a campaign', campaignSetupFields(choices, here?.name)),
         )
         return
       }
@@ -592,14 +628,15 @@ export const registry: Registry = {
 
       // The seat wins when there is one: a claimed token says which combatant is this person's,
       // and no name has to agree with any other name for that to be true.
-      const seat = tableIdentityOf(interaction.user.id)
+      const seat = tableIdentityOf(deps, campaign, interaction.user.id)
       // A `character:` picked off the autocomplete carries an entry key, which names one
       // combatant and nothing else — so it answers before any name has to agree with a name.
       const chosen = interaction.options.getString('character')
       const entry =
         entries.find((e) => seat !== undefined && e.identityId === seat) ??
         entries.find((e) => e.key === chosen) ??
-        namedBy(entries, interaction, deps, campaign)
+        // Names are matched only for a member with no signed-in seat — a guest, or nobody yet.
+        (seat === undefined ? namedBy(entries, interaction, deps, campaign) : notInFight())
       if (!deps.sessionRunner.command(campaign.goblinCampaignId, 'initiative', 'set', { key: entry.key, value }))
         throw internal("I couldn't reach the table — say the number out loud and try again.")
 
@@ -745,11 +782,15 @@ export const registry: Registry = {
       const campaign = await freshSeats(requireCampaign(interaction, deps), deps)
       const sub = interaction.options.getSubcommand()
       if (sub === 'start') {
-        const { joinLink } = await deps.sessionRunner.start(
-          campaign,
-          interaction.options.getString('scene') ?? undefined,
+        await deps.sessionRunner.start(campaign, interaction.options.getString('scene') ?? undefined)
+        // The DM's own way in, already signed in as the DM. Not linked, sign-in off, or not the
+        // campaign's DM: the plain table address, which still works with the admin pass.
+        const tableUrl = await deps.goblin
+          .dmLink(campaign.serviceToken ?? '', campaign.goblinCampaignId, interaction.user.id)
+          .catch(() => deps.publicTableUrl)
+        await interaction.editReply(
+          card(sessionStartedReply(campaign.name, campaign.channelId, campaign.dmChannelId, tableUrl)),
         )
-        await interaction.editReply(card(sessionStartedReply(joinLink, campaign.channelId)))
         return
       }
       if (sub === 'end') {
@@ -900,17 +941,16 @@ const cap = (text: string, max: number): string => (text.length <= max ? text : 
 
 /**
  * The table identity a Discord member holds, if any — the seam `/initiative` prefers over a
- * name match, because a claimed combatant is a fact and a matching name is a guess.
- *
- * ponytail: always undefined. Binding a Discord id to a table seat is a protocol change (the
- * id travels on the seat, or a bind command sets it) plus a client affordance — its own
- * workstream, not part of finishing the commands. Ceiling until then: the bot can only ask,
- * so same-named combatants are answered by picking a key off the autocomplete rather than
- * resolved for the player. When the seat carries the id, this becomes that lookup and returns
- * the seat's `identityId`; nothing else here changes.
+ * name match, because a claimed combatant is a fact and a matching name is a guess. It is the
+ * seat that signed in with this member's Discord account (`PlayerInfo.discord.id`).
  */
-function tableIdentityOf(_discordId: string): string | undefined {
-  return undefined
+function tableIdentityOf(deps: Deps, campaign: Campaign, discordId: string): string | undefined {
+  return deps.sessionRunner.seatOf(campaign.goblinCampaignId, discordId)
+}
+
+/** A signed-in member whose seat holds no combatant: no name is guessed on their behalf. */
+function notInFight(): never {
+  throw notFound("You're at the table, but not in this fight — ask the DM to add your character.")
 }
 
 /** The combatant whose name is the member's character's. Throws saying which of the three
@@ -1256,15 +1296,24 @@ function readDdbUrl(raw: string | null): string | null {
 }
 
 async function campaignSetup(interaction: ModalSubmitInteraction, deps: Deps): Promise<void> {
-  const values = modalValues(interaction, CAMPAIGN_SETUP_FIELDS)
+  // The form's options only gate the shape of the answer; reading it back needs the field ids.
+  const values = modalValues(interaction, campaignSetupFields([]))
   const draft = readCampaignDraft(values)
+  // "New campaign" in a player channel the bot already routes is that campaign set up again —
+  // re-running setup is the retry, and it must not leave a second campaign on the table.
+  const already = draft.pick === NEW_CAMPAIGN ? deps.campaigns.byChannel(values.channel) : undefined
+  const goblinCampaignId =
+    draft.pick !== NEW_CAMPAIGN
+      ? draft.pick
+      : (already?.goblinCampaignId ?? (await deps.goblin.createCampaign(deps.goblinAdminPass, draft.name)).campaignId)
+
   // Role and the D&D Beyond link are `/campaign settings` — five labels is a modal's cap, and
   // these five are the ones nothing routes without. Re-running setup keeps the role already
   // set; a brand-new campaign starts on @everyone, whose id is the guild's, so it is open to
   // the server until the settings form narrows it.
-  const existing = deps.campaigns.byId(draft.goblinCampaignId)
+  const existing = deps.campaigns.byId(goblinCampaignId)
   const campaign = deps.campaigns.upsert({
-    goblinCampaignId: draft.goblinCampaignId,
+    goblinCampaignId,
     name: draft.name,
     channelId: values.channel,
     dmChannelId: values.dmChannel,
@@ -1272,21 +1321,28 @@ async function campaignSetup(interaction: ModalSubmitInteraction, deps: Deps): P
     roleId: existing?.roleId ?? interaction.guildId ?? '',
   })
 
-  // The row is saved before the mint, and deliberately not rolled back if the mint fails:
-  // re-running setup with the same options is the retry, and losing the channel mapping to
-  // a game server that happened to be down would make that retry harder, not safer.
+  // The row is saved before the mint, and deliberately not rolled back if the mint or the link
+  // fails: re-running setup with the same options is the retry, and losing the channel mapping
+  // to a server that happened to be down would make that retry harder, not safer. The link is
+  // what lets players sign in with Discord; it goes with the campaign's own DM seat.
   try {
     const [dm, player] = await Promise.all([
       deps.goblin.mintServiceToken(deps.goblinAdminPass, campaign.goblinCampaignId, 'dm'),
       deps.goblin.mintServiceToken(deps.goblinAdminPass, campaign.goblinCampaignId, 'player'),
     ])
     deps.campaigns.setTokens(campaign.goblinCampaignId, dm.token, player.token)
+    await deps.goblin.linkDiscord(dm.token, campaign.goblinCampaignId, {
+      guildId: interaction.guildId ?? '',
+      guildName: interaction.guild?.name ?? '',
+      dmDiscordId: campaign.dmDiscordId,
+    })
   } catch {
     throw internal(campaignSetupTokenFailure(campaign))
   }
 
-  const banner = placeholderThumb('campaign')
-  await interaction.editReply(card(campaignSetupConfirmation(campaign, banner.url), [banner.file]))
+  await interaction.editReply(
+    card(campaignSetupConfirmation(campaign, { commandIds: deps.commandIds, guildId: interaction.guildId })),
+  )
 }
 
 /** The half `/campaign setup` had to leave behind. Same upsert, same read-back card — only
@@ -1304,9 +1360,14 @@ async function campaignSettings(interaction: ModalSubmitInteraction, deps: Deps)
     // A blank link keeps the stored one (the upsert coalesces) rather than clearing it.
     ddbUrl: readDdbUrl(values.dndbeyond),
   })
-  const banner = placeholderThumb('campaign')
   await interaction.editReply(
-    card(campaignSetupConfirmation(campaign, banner.url, `${campaign.name} is set`), [banner.file]),
+    card(
+      campaignSetupConfirmation(campaign, {
+        commandIds: deps.commandIds,
+        guildId: interaction.guildId,
+        headline: `${campaign.name} is set`,
+      }),
+    ),
   )
 }
 

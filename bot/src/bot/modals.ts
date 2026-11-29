@@ -49,10 +49,18 @@ interface FieldBase {
   required?: boolean
 }
 
+/** A choice shown by one name and answered with another — a campaign by its name, read back as its id. */
+export interface SelectOption {
+  label: string
+  value: string
+  default?: boolean
+}
+
 /** One field: what it is called, what it accepts, and the id it is read back under. */
 export type ModalField =
   | (FieldBase & { kind: 'short' | 'paragraph'; placeholder?: string; maxLength?: number; value?: string })
-  | (FieldBase & { kind: 'select' | 'radio'; options: readonly string[]; value?: string })
+  | (FieldBase & { kind: 'select'; options: readonly (string | SelectOption)[]; value?: string })
+  | (FieldBase & { kind: 'radio'; options: readonly string[]; value?: string })
   | (FieldBase & { kind: 'checkboxes'; options: readonly string[] })
   | (FieldBase & { kind: 'checkbox' })
   | (FieldBase & { kind: 'channel' | 'user' | 'role' })
@@ -89,9 +97,11 @@ function labelFor(field: ModalField): LabelBuilder {
   if (field.kind === 'select') {
     return built.setStringSelectMenuComponent(
       new StringSelectMenuBuilder().setCustomId(field.id).setRequired(required).addOptions(
-        field.options.map((option) =>
-          new StringSelectMenuOptionBuilder().setLabel(option).setValue(option).setDefault(option === field.value),
-        ),
+        field.options.map((option) => {
+          const { label, value, default: picked } =
+            typeof option === 'string' ? { label: option, value: option, default: option === field.value } : option
+          return new StringSelectMenuOptionBuilder().setLabel(label).setValue(value).setDefault(picked === true)
+        }),
       ),
     )
   }
@@ -170,25 +180,36 @@ export function modalValues(
 
 // ── the forms ────────────────────────────────────────────────────────────────────────────
 
-/** Everything the bot routes by. Role and the D&D Beyond link are `/campaign settings`:
- * these five are already the cap, and these five are what nothing works without. */
-export const CAMPAIGN_SETUP_FIELDS: readonly ModalField[] = [
-  {
-    id: 'name',
-    label: 'Campaign name',
-    description: 'What the party calls it. It heads every card the bot sends.',
-    kind: 'short',
-    placeholder: 'The Sunken Keep',
-    maxLength: 60,
-  },
-  {
-    id: 'id',
-    label: 'Goblin campaign id',
-    description: 'The uuid the game server knows it by — 8-4-4-4-12 characters.',
-    kind: 'short',
-    placeholder: '18358431-cfeb-46c8-b72b-9a9ac33f0eb8',
-    maxLength: 60,
-  },
+/**
+ * Everything the bot routes by. Role and the D&D Beyond link are `/campaign settings`: these
+ * five are already the cap, and these five are what nothing works without. The campaign is a
+ * pick by name — a string select lives in a modal's Label, so no id is ever typed — and
+ * `name` arrives filled in when this channel already runs one.
+ */
+export function campaignSetupFields(choices: readonly SelectOption[], name?: string): ModalField[] {
+  return [
+    {
+      id: 'name',
+      label: 'Campaign name',
+      description: 'What the party calls it. It heads every card the bot sends.',
+      kind: 'short',
+      placeholder: 'The Sunken Keep',
+      maxLength: 60,
+      ...(name ? { value: name } : {}),
+    },
+    {
+      id: 'campaign',
+      label: 'Campaign on the table',
+      description: 'Start a new one, or pick one the table already has.',
+      kind: 'select',
+      options: choices,
+    },
+    ...CAMPAIGN_ROUTING_FIELDS,
+  ]
+}
+
+/** The three pickers the form ends on: where the party plays, where the DM reads, who the DM is. */
+const CAMPAIGN_ROUTING_FIELDS: readonly ModalField[] = [
   {
     id: 'channel',
     label: 'Player channel',

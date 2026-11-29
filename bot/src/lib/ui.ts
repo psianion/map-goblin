@@ -2,6 +2,7 @@
 // the accent, the header weight and the separator rhythm stay one decision, not thirty.
 
 import {
+  ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   ContainerBuilder,
@@ -116,6 +117,13 @@ export function container(spec: ContainerSpec): ContainerBuilder {
     built.addSeparatorComponents(RULES.line())
     built.addTextDisplayComponents(text(`-# ${spec.footer}`))
   }
+
+  if (spec.action)
+    built.addActionRowComponents(
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(spec.action.label).setURL(spec.action.url),
+      ),
+    )
 
   spec.rows?.forEach((row) => built.addActionRowComponents(row))
   return built
