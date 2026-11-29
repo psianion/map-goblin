@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { RollsState } from '@dnd/mechanics/rolls';
 import { useDetectedSheet } from '../../session/detectedSheet';
+import { closeSheet, openSheet } from '../../shell/sheets/registry';
 import { BRAM, DM, def, seat, sent, token, tokensState } from '../tokens/playTestSeat';
 import { CharacterSheet } from './CharacterSheet';
 import { PlayOverlays } from './PlayOverlays';
@@ -164,8 +165,34 @@ describe('Character sheet', () => {
   });
 
   it('beyond20State: linked, seen, or not connected', () => {
-    expect(beyond20State('Bram', 'x').label).toBe('Beyond20: Bram');
-    expect(beyond20State(undefined, undefined)).toEqual({ label: 'Beyond20 not connected', live: false });
+    expect(beyond20State('Bram', 'x', true).label).toBe('Beyond20: Bram');
+    expect(beyond20State(undefined, 'x', true).label).toBe('Beyond20 sees x');
+    expect(beyond20State(undefined, undefined, false)).toEqual({ label: 'Beyond20 not connected', live: false });
+  });
+
+  it('beyond20State: a linked sheet this browser is not hearing is said as it is, not shown live', () => {
+    expect(beyond20State('Bram', undefined, false)).toEqual({
+      label: 'Linked to Bram, but Beyond20 is not connected in this browser',
+      live: false,
+      wide: true,
+    });
+  });
+
+  it('tells a linked player whether Beyond20 is connected in this tab: a hollow dot when it is not', () => {
+    seat({ tokens: tokensState([token({ id: 'b', name: 'Bram', kind: 'pc', ownerId: BRAM.identityId, sheet: { name: 'Thalia', id: '4711' } })]) }, BRAM);
+    useDetectedSheet.setState({ sheet: null, connected: false });
+    const { unmount } = render(<CharacterSheet />);
+    const chip = screen.getByTestId('character-beyond20');
+    expect(chip.textContent).toBe('Linked to Thalia, but Beyond20 is not connected in this browser');
+    expect(chip.getAttribute('data-live')).toBeNull();
+    expect(chip.querySelector('span')?.className).not.toContain('bg-text-2');
+    unmount();
+    act(() => useDetectedSheet.setState({ connected: true }));
+    render(<CharacterSheet />);
+    expect(screen.getByTestId('character-beyond20').textContent).toBe('Beyond20: Thalia');
+    expect(screen.getByTestId('character-beyond20').getAttribute('data-live')).toBe('true');
+    expect(screen.getByTestId('character-beyond20').querySelector('span')?.className).toContain('bg-text-2');
+    useDetectedSheet.setState({ connected: false });
   });
 });
 
@@ -233,5 +260,19 @@ describe('the prompt stack (F23)', () => {
     expect(cards).toEqual(['initiative-prompt', 'roll-prompt']);
     // Neither card places itself: the stack does, so they cannot land on each other.
     for (const card of stack.querySelectorAll('[role="dialog"]')) expect(card.className).not.toMatch(/\babsolute\b/);
+  });
+
+  it('stands clear of the open right-hand sheet, and comes back to the corner when it closes', () => {
+    seat({ rolls: asked }, BRAM);
+    render(<PlayOverlays />);
+    const stack = screen.getByTestId('prompt-stack');
+    expect(stack.className).toContain('right-3');
+    act(() => openSheet('character'));
+    // The sheet's frame is 20rem wide with the 4rem tab column beside it: the stack sits left of both.
+    expect(stack.className).toContain('right-[24.75rem]');
+    expect(stack.className).not.toMatch(/(^|\s)right-3(\s|$)/);
+    expect(screen.getByTestId('roll-prompt')).toBeTruthy();
+    act(() => closeSheet());
+    expect(stack.className).toContain('right-3');
   });
 });

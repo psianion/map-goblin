@@ -4,7 +4,7 @@ import type { ClientMessage, MarkEvent, PlayerInfo, SessionState } from '@dnd/co
 import type { CommandError, Viewer } from '@dnd/mechanics/contract'
 import { TABLE_NOT_STARTED_ERROR, TABLE_PAUSED_ERROR } from '@dnd/mechanics/table'
 import type { TableFlags } from '@dnd/mechanics/tokens'
-import { PROTOCOL_VERSION, SEAT_TAKEN_CLOSE_CODE } from '../config'
+import { PROTOCOL_VERSION, SEAT_TAKEN_CLOSE_CODE, SERVICE_IDENTITY_NAME } from '../config'
 import type { Vision } from '../fog/vision'
 import type { Journal } from '../modules/journal'
 import type { ModuleRegistry } from '../modules/registry'
@@ -293,7 +293,14 @@ export class SessionManager {
       }
     }
 
-    const player: PlayerInfo = { identityId, name, role, connected: true, ...(discord ? { discord } : {}) }
+    const player: PlayerInfo = {
+      identityId,
+      name,
+      role,
+      connected: true,
+      ...(discord ? { discord } : {}),
+      ...(name === SERVICE_IDENTITY_NAME ? { service: true as const } : {}),
+    }
     // A second tab, or a snapshot refresh on the same socket, is not a seat joining.
     if (!session.players.get(identityId)?.connected) this.journal?.seat(sessionId, campaignId, player, 'join')
     session.players.set(identityId, player)

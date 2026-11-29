@@ -18,6 +18,10 @@ export const PROTOCOL_VERSION: typeof Protocol.PROTOCOL_VERSION = 7
 /** The close code of a superseded socket, pinned to core's the same way. */
 export const SEAT_TAKEN_CLOSE_CODE: typeof Protocol.SEAT_TAKEN_CLOSE_CODE = 4001
 
+/** The Discord bot's seat at a campaign. Named, so a second mint reuses it rather than
+ * leaving a new permanent credential behind on every call. The roster marks it by this name. */
+export const SERVICE_IDENTITY_NAME = 'Goblin Bot'
+
 export interface Secrets {
   /** Signs session tokens (D6). Rotating it invalidates every token ever issued. */
   hmacSecret: string

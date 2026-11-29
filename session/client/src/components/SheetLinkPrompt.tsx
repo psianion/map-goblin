@@ -15,10 +15,10 @@ import { useSessionStore } from '../session/store';
 
 // A character follows its sheet by `pc-link-sheet`, the lobby's own command, with everything the
 // sheet last said; any other claimed token (a familiar) keeps the older per-token link.
-function link(target: Token, sheet: DetectedSheet): void {
+function link(target: Token, sheet: DetectedSheet, replace = false): void {
   if (target.kind === 'pc' && sheet.id) {
     const heard = useDetectedSheet.getState().character;
-    linkSheet(heard?.sheet.id === sheet.id ? heard : { sheet: { ...sheet, id: sheet.id } });
+    linkSheet(heard?.sheet.id === sheet.id ? heard : { sheet: { ...sheet, id: sheet.id } }, replace);
     return;
   }
   useSessionStore.getState().sendCommand('tokens', 'update', { id: target.id, sheet });
@@ -38,8 +38,13 @@ export function SheetLinkPrompt() {
   const alreadyLinked =
     !!sheet && claimed.some((t) => t.sheet && sheetKey(t.sheet) === sheetKey(sheet));
   // First-sheet-sticks: only a claimed token with no binding yet is offered one.
-  const target = claimed.find((t) => !t.sheet);
+  const unlinked = claimed.find((t) => !t.sheet);
+  // A character that follows one sheet while another is open is offered the other, never moved
+  // to it. Only a player character with a sheet id on both sides can be told apart this way.
+  const following = sheet?.id ? claimed.find((t) => t.kind === 'pc' && t.sheet?.id && t.sheet.id !== sheet.id) : undefined;
+  const target = unlinked ?? following;
   if (!sheet || !target || alreadyLinked || dismissed.has(sheetKey(sheet))) return null;
+  const switching = target === following;
 
   const entrance = prefersReducedMotion() ? '' : '';
 
@@ -57,7 +62,7 @@ export function SheetLinkPrompt() {
         className={`pointer-events-auto flex w-full max-w-sm items-center gap-3 rounded border border-line bg-panel-2 px-3 py-2 text-sm text-text shadow-lg shadow-black/50 ${entrance}`}
       >
         <p className="min-w-0 flex-1 break-words">
-          Link {sheet.name} to {target.name}?
+          {switching ? `Switch ${target.name} to ${sheet.name}'s sheet?` : `Link ${sheet.name} to ${target.name}?`}
         </p>
         <button
           type="button"
@@ -70,10 +75,10 @@ export function SheetLinkPrompt() {
         <button
           type="button"
           data-testid="sheet-link-confirm"
-          onClick={() => link(target, sheet)}
+          onClick={() => link(target, sheet, switching)}
           className="shrink-0 rounded-key border border-ink bg-ink px-2 py-1 text-xs font-medium text-on-ink transition-colors duration-150 ease-out hover:bg-ink/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none"
         >
-          Link
+          {switching ? 'Switch' : 'Link'}
         </button>
       </div>
     </div>

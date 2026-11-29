@@ -16,6 +16,12 @@ describe('a handout from a card', () => {
     expect(handoutText({ facts: [] }, 'x'.repeat(3000))).toHaveLength(2000);
   });
 
+  it('says each fact once, with a capital, and nothing at all when there are none', () => {
+    expect(handoutText({ facts: ['action', 'action'] }, 'You exhale fire.')).toBe('Action.\n\nYou exhale fire.');
+    expect(handoutText({ facts: ['', ' '] }, 'You exhale fire.')).toBe('You exhale fire.');
+    expect(handoutText({ facts: ['action', 'Action'] }, undefined)).toBe('Action.');
+  });
+
   it('names the sheet it came from, and fits the story module’s limits', () => {
     expect(handoutOf({ what: 'spell', name: 'Web', facts: [] }, 'd', 'Willow')).toEqual({ caption: 'Web', text: 'd', from: "From Willow's sheet" });
     expect(handoutOf({ what: 'trait', name: 'N'.repeat(200), facts: [] }, 'd', 'W'.repeat(100))).toMatchObject({ caption: 'N'.repeat(80), from: expect.stringMatching(/^From W+/) });

@@ -195,6 +195,30 @@ describe('the lobby header', () => {
     expect(screen.getByTestId('lobby-waiting').textContent).toBe(`Waiting for ${DM.name} to start`);
   });
 
+  it('names the human DM, not the bot’s service seat, in either order', () => {
+    const bot = { identityId: 'bot', name: 'Goblin Bot', role: 'dm' as const, connected: true, service: true as const };
+    for (const players of [[bot, DM, BRAM], [DM, bot, BRAM]]) {
+      seat({ table: lobbyTable }, BRAM, players);
+      render(<Lobby />);
+      expect(screen.getByTestId('lobby-waiting').textContent).toBe(`Waiting for ${DM.name} to start`);
+      cleanup();
+    }
+  });
+
+  it('prefers a connected human DM seat', () => {
+    const away = { ...DM, identityId: 'dm-away', name: 'Rhys', connected: false };
+    seat({ table: lobbyTable }, BRAM, [away, DM, BRAM]);
+    render(<Lobby />);
+    expect(screen.getByTestId('lobby-waiting').textContent).toBe(`Waiting for ${DM.name} to start`);
+  });
+
+  it('says the DM when only the bot’s service seat holds a DM role', () => {
+    const bot = { identityId: 'bot', name: 'Goblin Bot', role: 'dm' as const, connected: true, service: true as const };
+    seat({ table: lobbyTable }, BRAM, [bot, BRAM]);
+    render(<Lobby />);
+    expect(screen.getByTestId('lobby-waiting').textContent).toBe('Waiting for the DM to start');
+  });
+
   it('falls back to the DM’s table on a server that does not send the name', () => {
     seat({ table: lobbyTable }, BRAM, [DM, BRAM]);
     render(<Lobby />);
@@ -231,6 +255,26 @@ describe('the D&D Beyond link in the lobby', () => {
       expect(screen.queryByTestId(id)).toBeNull();
     }
     expect(sent(spy)).not.toContainEqual(expect.arrayContaining(['pc-link-sheet']));
+  });
+
+  it('tells a new player what Beyond20 needs for this site: the exact line to add, with a button that copies it', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    seat({ table: lobbyTable, tokens: tokensState([], [bram]) }, BRAM);
+    render(<Lobby />);
+    const setup = screen.getByTestId('lobby-beyond20-setup');
+    expect(setup.textContent).toContain('Beyond20 Options');
+    expect(setup.textContent).toContain('custom domains');
+    expect(setup.textContent).toContain('Apply');
+    expect(setup.textContent).toContain('reload');
+    const line = `${window.location.origin}/*`;
+    expect(screen.getByTestId('lobby-beyond20-line').textContent).toBe(line);
+    expect(screen.getByTestId('lobby-beyond20-line').className).toContain('font-mono');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('lobby-beyond20-copy'));
+    });
+    expect(writeText).toHaveBeenCalledWith(line);
+    expect(screen.getByTestId('lobby-beyond20-copy').textContent).toBe('Copied');
   });
 
   it('with no signal, a seat that holds a character sees exactly what it saw before', () => {

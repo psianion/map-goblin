@@ -80,12 +80,24 @@ function readSpell(v: unknown): RollSpell | undefined {
   return Object.keys(spell).length > 0 ? spell : undefined;
 }
 
+/** A card's facts for a reader: no blanks, none said twice (whatever the case), each starting with a capital. */
+export function cleanFacts(facts: readonly string[]): string[] {
+  const seen = new Set<string>();
+  return facts.flatMap((raw) => {
+    const fact = raw.trim();
+    const key = fact.toLowerCase();
+    if (!fact || seen.has(key)) return [];
+    seen.add(key);
+    return [fact[0].toUpperCase() + fact.slice(1)];
+  });
+}
+
 function readCard(v: unknown): RollCard | undefined {
   const o = rec(v);
   const name = text(o.name);
   const what = CARD_WHATS.find((w) => w === o.what);
   if (!name || !what) return undefined;
-  const facts = (Array.isArray(o.facts) ? o.facts : []).filter((f): f is string => typeof f === 'string' && f !== '');
+  const facts = cleanFacts((Array.isArray(o.facts) ? o.facts : []).filter((f): f is string => typeof f === 'string'));
   const image = text(o.image);
   return { what, name, facts, ...(image && dndBeyondAddress(image, 300) ? { image } : {}) };
 }

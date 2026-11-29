@@ -35,10 +35,18 @@ const LOAD_WORDS: Record<LobbyLoad['state'], string> = {
 
 const PANEL = 'rounded-float border border-line bg-panel';
 
+/** The human DM the table waits for: never the bot's service seat, a connected seat first. */
+function useDmName(): string | undefined {
+  return useSessionStore((s) => {
+    const dms = s.session?.players.filter((p) => p.role === 'dm' && !p.service) ?? [];
+    return (dms.find((p) => p.connected) ?? dms[0])?.name;
+  });
+}
+
 function YourCharacter() {
   const tokens = useModuleState<TokensState>('tokens');
   const you = useSessionStore((s) => s.you?.identityId);
-  const dm = useSessionStore((s) => s.session?.players.find((p) => p.role === 'dm')?.name);
+  const dm = useDmName();
   const connected = useDetectedSheet((s) => s.connected);
   const character = useDetectedSheet((s) => s.character);
   const { playersMakePcs } = useTable();
@@ -202,7 +210,7 @@ function Footer({ load }: { load: LobbyLoad }) {
 
 /** A player's page on a table that has not started. */
 export function Lobby() {
-  const dm = useSessionStore((s) => s.session?.players.find((p) => p.role === 'dm')?.name);
+  const dm = useDmName();
   const campaign = useSessionStore((s) => s.session?.campaignName);
   const scene = useSessionStore((s) => s.session?.scenes.find((sc) => sc.id === s.session?.activeSceneId) ?? null);
   const { lobbyShowsScene } = useTable();

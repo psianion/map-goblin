@@ -4,8 +4,8 @@
 // for anything, so with Beyond20 absent the panel says how to bring it and gets out of the way.
 
 import { useState } from 'react';
-import { PrimaryButton, SecondaryButton, cn } from '@dnd/ui';
-import { Link, Puzzle, Unlink } from '@dnd/ui/icons';
+import { Button, PrimaryButton, SecondaryButton, cn } from '@dnd/ui';
+import { Copy, Link, Puzzle, Unlink } from '@dnd/ui/icons';
 import { dndBeyondAddress, type TokenDef } from '@dnd/mechanics/tokens';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { initials } from '../../modules/tokens/TokenRenderer';
@@ -41,6 +41,35 @@ export function BeyondStatus() {
   );
 }
 
+/** The line a player adds to Beyond20's "List of custom domains": this table's address, then `/*`. */
+function CopyLine({ line }: { line: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="mt-1 flex items-center gap-2">
+      <code className="min-w-0 truncate rounded-control border border-line bg-panel px-2 py-1 font-mono text-xs text-text" data-testid="lobby-beyond20-line">
+        {line}
+      </code>
+      <Button
+        variant="outline"
+        size="sm"
+        data-testid="lobby-beyond20-copy"
+        onClick={() => {
+          void navigator.clipboard?.writeText(line).then(
+            () => {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            },
+            () => setCopied(false),
+          );
+        }}
+      >
+        <Copy aria-hidden strokeWidth={1.75} className="size-3.5" />
+        {copied ? 'Copied' : 'Copy'}
+      </Button>
+    </div>
+  );
+}
+
 /** Beyond20 is not here: the two things a player does, and the way on without it. */
 export function SetupSteps() {
   return (
@@ -60,7 +89,10 @@ export function SetupSteps() {
           </li>
           <li className="flex flex-col">
             Allow it on this site
-            <span className="text-xs text-text-3">Click Beyond20&apos;s icon in your toolbar, then allow this page.</span>
+            <span className="text-xs text-text-3">
+              Open Beyond20 Options from its toolbar icon. Add this line to the list of custom domains, press Apply and allow the permission your browser asks for. Then reload this page.
+            </span>
+            <CopyLine line={`${window.location.origin}/*`} />
           </li>
         </ol>
       </div>

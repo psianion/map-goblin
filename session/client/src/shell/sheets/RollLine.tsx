@@ -132,7 +132,8 @@ export function RollLine({ e, time, canApply, onApply, canPin }: { e: Entry; tim
   const mark = e.whisper && r.kind !== 'sheet-hp' ? PRIVATE_MARK : KIND_MARK[r.kind];
   const Icon = mark.icon;
   const who = r.character ?? r.player;
-  const detail = [e.formula, e.breakdown].filter(Boolean).join(' = ');
+  // What was rolled ("d20 15 +4"); the formula only when the roll told nothing of its dice.
+  const detail = e.breakdown || e.formula;
   const carries = r.damage.length > 0;
   const casts = r.kind === 'spell' && r.toHit === undefined && !carries && e.total === undefined;
   const dice = (() => {
@@ -198,7 +199,6 @@ export function RollLine({ e, time, canApply, onApply, canPin }: { e: Entry; tim
         {detail && r.kind !== 'sheet-hp' && <span className="ml-1 font-mono text-text-3">{detail}</span>}
         {r.character && r.character !== r.player && <span className="ml-1 text-text-3">{r.player}</span>}
         {e.whisper && r.kind !== 'sheet-hp' && MODE_TAG[r.mode] && <span className="ml-1 text-text-3">{MODE_TAG[r.mode]}</span>}
-        {e.description && r.kind !== 'shown' && <span className="mt-0.5 block whitespace-pre-wrap text-text-3">{e.description}</span>}
         {r.kind === 'shown' && r.card && <ShownCard e={e} card={r.card} character={r.character} canPin={canPin} />}
         {canApply && carries && (
           <span className="mt-1 block">

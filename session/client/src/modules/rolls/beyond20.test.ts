@@ -10,6 +10,8 @@ import {
   ABILITY_ROLL,
   ATTACK_ROLL,
   CHAT_MESSAGE,
+  DAGGER_ATTACK,
+  DAGGER_DAMAGE,
   DAMAGE_ROLL,
   DEATH_SAVE_ROLL,
   HIDDEN_NAMES_EMPTY_ROLL,
@@ -25,6 +27,7 @@ import {
   SAVE_ROLL,
   SHEET_CHARACTER,
   SHORTSWORD_ATTACK,
+  SHOWN_ACTION,
   SHOWN_ITEM,
   SHOWN_PORTRAIT,
   SHOWN_SPELL,
@@ -40,6 +43,9 @@ import {
   sheetRoll,
 } from './beyond20.fixtures';
 
+/** The same roll with no `type`: one the table has no kind for, which keeps the line it always had. */
+const untyped = (detail: { request: object }[]) => detail.map((r) => ({ ...r, request: { ...r.request, type: undefined } }));
+
 const resetSheetStore = () =>
   useDetectedSheet.setState({ sheet: null, dismissed: new Set(), connected: false, character: null, heardAt: null });
 
@@ -50,8 +56,7 @@ describe('Beyond20 → rolls:post translation', () => {
       characterName: 'Thalia Brightwood',
       title: 'Longsword: Attack',
       formula: '1d20 + 7',
-      breakdown: 'Damage 9',
-      description: 'Melee Weapon Attack',
+      breakdown: 'd20 17 +7',
       total: 24,
       visibility: 'public',
       kind: 'attack',
@@ -62,13 +67,26 @@ describe('Beyond20 → rolls:post translation', () => {
   });
 
   it('takes the kept d20 on an advantage roll, not the discarded one, and marks the formula', () => {
-    const post = translateRenderedRoll(SKILL_CHECK_ADVANTAGE);
+    const post = translateRenderedRoll(untyped(SKILL_CHECK_ADVANTAGE));
     expect(post).toMatchObject({
       total: 27,
       title: 'Stealth Check',
       formula: '1d20 + 9 (adv)',
       breakdown: '12 ✗ / 27',
     });
+  });
+
+  it('writes the dice of a kept roll and the one it dropped, so the line shows both', () => {
+    const die = (face: number, discarded: boolean) => ({
+      formula: '1d20 + 9',
+      total: face + 9,
+      discarded,
+      parts: [{ formula: '1d20', total: face, faces: 20, rolls: [{ roll: face }] }, '+', 9],
+    });
+    const adv = sheetRoll({ type: 'skill', name: 'Stealth', advantage: 3 }, { title: 'Stealth Check', attack_rolls: [die(6, true), die(18, false)] });
+    expect(translateRenderedRoll(adv)).toMatchObject({ total: 27, breakdown: 'd20 18 ✗6 +9' });
+    const both = sheetRoll({ type: 'skill', name: 'Stealth', advantage: 1 }, { title: 'Stealth Check', attack_rolls: [die(6, false), die(18, false)] });
+    expect(translateRenderedRoll(both)?.breakdown).toBe('d20 6 +9 / d20 18 +9');
   });
 
   it('marks a whispered roll private', () => {
@@ -87,11 +105,11 @@ describe('Beyond20 → rolls:post translation', () => {
     expect(post?.characterName).toBeUndefined();
   });
 
-  it('falls back to the damage roll when there is no attack roll, and folds roll_info in', () => {
-    expect(translateRenderedRoll(DAMAGE_ROLL)).toMatchObject({
+  it('falls back to the damage roll when there is no attack roll, and leaves roll_info out of the result', () => {
+    expect(translateRenderedRoll(untyped(DAMAGE_ROLL))).toMatchObject({
       formula: '8d6',
       total: 31,
-      breakdown: 'Damage 31, Critical Damage 58 · Save DC: 15',
+      breakdown: 'Damage 31, Critical Damage 58',
     });
   });
 
@@ -138,11 +156,11 @@ describe('Beyond20 → rolls:post translation', () => {
   it('reads total_damages Roll objects into the breakdown (regression: bug 2)', () => {
     // total_damages values are rolled Roll JSON objects, not strings — this is the fixture
     // that would have produced an empty breakdown before the fix.
-    expect(translateRenderedRoll(ATTACK_ROLL)?.breakdown).toBe('Damage 9');
+    expect(translateRenderedRoll(untyped(ATTACK_ROLL))?.breakdown).toBe('Damage 9');
   });
 
   it('marks a natural 20 in the breakdown', () => {
-    expect(translateRenderedRoll(NAT20_ROLL)?.breakdown).toBe('nat 20!');
+    expect(translateRenderedRoll(untyped(NAT20_ROLL))?.breakdown).toBe('nat 20!');
   });
 
   it('suppresses total for a DOUBLE roll (two non-discarded d20s, no single "kept" one)', () => {
@@ -505,12 +523,60 @@ describe('Beyond20 roll kinds and what rides with them', () => {
       },
       description: 'You bless up to three creatures of your choice within range.',
     });
-    expect(translateRenderedRoll(SHOWN_ITEM)).toMatchObject({ kind: 'shown', card: { what: 'item', name: 'Potion of Healing', facts: ['Potion', 'Quantity 2', 'consumable, heal'] } });
+    expect(translateRenderedRoll(SHOWN_ITEM)).toMatchObject({ kind: 'shown', card: { what: 'item', name: 'Potion of Healing', facts: ['Potion', 'Quantity 2', 'Consumable, heal'] } });
     expect(translateRenderedRoll(SHOWN_TRAIT)).toMatchObject({ kind: 'shown', card: { what: 'trait', name: 'Sneak Attack', facts: ['Rogue 1', 'Class'] } });
     expect(translateRenderedRoll(SHOWN_PORTRAIT)).toMatchObject({
       kind: 'shown',
       card: { what: 'portrait', name: 'Nettle', facts: [], image: 'https://www.dndbeyond.com/avatars/1/2/nettle.jpeg' },
     });
+  });
+
+  it('reads a real weapon attack as its dice, with neither roll_info nor the rules text on the line', () => {
+    const post = translateRenderedRoll(DAGGER_ATTACK);
+    expect(post).toMatchObject({ kind: 'attack', subject: 'Dagger', toHit: 19, formula: '1d20 + 4', breakdown: 'd20 15 +4' });
+    expect(post?.breakdown).not.toContain('Mastery');
+    expect(post).not.toHaveProperty('description');
+  });
+
+  it('reads a real damage-only roll as the damage by type and its dice', () => {
+    const post = translateRenderedRoll(DAGGER_DAMAGE);
+    expect(post).toMatchObject({ kind: 'attack', total: 4, damage: [{ amount: 4, type: 'piercing' }], breakdown: '1d4 2 +2' });
+    expect(post).not.toHaveProperty('description');
+  });
+
+  it('writes the dice of an attack and its damage together, and drops a zero bonus', () => {
+    const both = sheetRoll(
+      { type: 'attack', name: 'Dagger' },
+      {
+        title: 'Dagger',
+        attack_rolls: [{ formula: '1d20 + 0', total: 9, discarded: false, parts: [{ formula: '1d20', total: 9, faces: 20, rolls: [{ roll: 9 }] }, '+', 0] }],
+        damage_rolls: [['Fire Damage', { formula: '2d6 - 1', total: 6, parts: [{ formula: '2d6', total: 7, faces: 6, rolls: [{ roll: 3 }, { roll: 4 }] }, '-', 1] }, 0]],
+      },
+    );
+    expect(translateRenderedRoll(both)).toMatchObject({ breakdown: 'd20 9, 2d6 3,4 -1', damage: [{ amount: 6, type: 'fire' }] });
+  });
+
+  it('keeps the description only on a shown card, and drops it from every other kind', () => {
+    expect(translateRenderedRoll(SHOWN_SPELL)?.description).toBe('You bless up to three creatures of your choice within range.');
+    const spellWithRules = sheetRoll(
+      { type: 'spell-attack', name: 'Fire Bolt' },
+      { title: 'Fire Bolt', description: 'A mote of fire.', attack_rolls: [{ total: 14, discarded: false }] },
+    );
+    expect(translateRenderedRoll(spellWithRules)).toMatchObject({ kind: 'spell' });
+    expect(translateRenderedRoll(spellWithRules)).not.toHaveProperty('description');
+    // A roll with no kind is a plain line, and keeps what it had.
+    expect(translateRenderedRoll(untyped(sheetRoll({}, { title: 'Fire Bolt', description: 'A mote of fire.' })))?.description).toBe('A mote of fire.');
+  });
+
+  it('gives a shown action one fact, worded for a reader, and does not say it twice in the description', () => {
+    const post = translateRenderedRoll(SHOWN_ACTION);
+    expect(post?.card).toEqual({ what: 'trait', name: 'Breath Weapon', facts: ['Action'] });
+    expect(post?.description).toBe('You exhale destructive energy in a 15-foot cone.');
+  });
+
+  it('gives a shown card no facts when there is nothing to say', () => {
+    const bare = sheetRoll({ type: 'trait', name: 'Darkvision', 'source-type': ' ' }, { title: 'Darkvision', source: '', description: 'See in the dark.' });
+    expect(translateRenderedRoll(bare)?.card).toEqual({ what: 'trait', name: 'Darkvision', facts: [] });
   });
 
   it('sends a picture only from D&D Beyond, and a spell with rolls as a spell, not a card', () => {
@@ -626,7 +692,7 @@ describe('a sheet roll that answers the DM’s request', () => {
   it('answers with the rolled total instead of posting a second line, and remembers it for the prompt', () => {
     const spy = seat({ rolls: ask() }, BRAM);
     fire(SKILL_ROLL);
-    expect(answers(spy)).toEqual([['rolls', 'roll-result', { requestId: 'q1', total: 17, formula: '1d20 + 5' }]]);
+    expect(answers(spy)).toEqual([['rolls', 'roll-result', { requestId: 'q1', total: 17, formula: '1d20 + 5', breakdown: 'd20 12 +5' }]]);
     expect(posts(spy)).toEqual([]);
     expect(useSheetAnswer.getState().answer).toEqual({ requestId: 'q1', total: 17, formula: '1d20 + 5' });
   });

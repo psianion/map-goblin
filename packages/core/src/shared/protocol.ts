@@ -41,6 +41,8 @@ export interface PlayerInfo {
   connected: boolean;
   /** The Discord account this seat signed in with; absent for a guest. Additive: absent from a server before it. */
   discord?: { id: string; name: string; avatar?: string };
+  /** The Discord bot's service seat, not a person. Additive: absent from a server before it. */
+  service?: true;
 }
 
 export interface SessionState {

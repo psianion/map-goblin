@@ -123,6 +123,74 @@ describe('SheetLinkPrompt', () => {
     expect(screen.queryByTestId('sheet-link-prompt')).toBeNull();
   });
 
+  // ── A character that follows one sheet hears another ───────────────────────
+
+  const followsA = (): SessionState['modules'] => ({
+    tokens: {
+      library: {},
+      byScene: { 'sc-1': { a: { id: 'a', name: 'Moss', kind: 'pc', x: 1, y: 1, ownerId: 'me', sheet: { name: 'Thalia', id: 'A' } } } },
+    },
+  });
+
+  it('offers to switch a character to another open sheet, and sends the link with replace on confirm', () => {
+    const sendCommand = vi.fn();
+    const heard = parseSheetCharacter({ ...SHEET_CHARACTER, name: 'Nettle', id: 'B' })!;
+    useDetectedSheet.setState({ sheet: { name: 'Nettle', id: 'B' }, character: heard });
+    useSessionStore.setState({ session: session(followsA()), sendCommand });
+    render(<SheetLinkPrompt />);
+    expect(screen.getByText("Switch Moss to Nettle's sheet?")).toBeTruthy();
+    expect(screen.getByTestId('sheet-link-confirm').textContent).toBe('Switch');
+
+    fireEvent.click(screen.getByTestId('sheet-link-confirm'));
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+    expect(sendCommand).toHaveBeenCalledWith('tokens', 'pc-link-sheet', expect.objectContaining({ sheet: heard.sheet, replace: true }));
+  });
+
+  it('switches on a roll alone, with the sheet and nothing it did not say', () => {
+    const sendCommand = vi.fn();
+    useDetectedSheet.getState().stash({ name: 'Nettle', id: 'B' });
+    useSessionStore.setState({ session: session(followsA()), sendCommand });
+    render(<SheetLinkPrompt />);
+    fireEvent.click(screen.getByTestId('sheet-link-confirm'));
+    expect(sendCommand).toHaveBeenCalledWith('tokens', 'pc-link-sheet', { sheet: { name: 'Nettle', id: 'B' }, replace: true });
+  });
+
+  it('says nothing for the sheet the character already follows, or a sheet with no id to tell it by', () => {
+    useSessionStore.setState({ session: session(followsA()) });
+    useDetectedSheet.getState().stash({ name: 'Thalia', id: 'A' });
+    const { rerender } = render(<SheetLinkPrompt />);
+    expect(screen.queryByTestId('sheet-link-prompt')).toBeNull();
+    useDetectedSheet.getState().stash({ name: 'Nettle' });
+    rerender(<SheetLinkPrompt />);
+    expect(screen.queryByTestId('sheet-link-prompt')).toBeNull();
+  });
+
+  it('"Not now" puts the switch away for that sheet for the visit, and sends nothing', () => {
+    const sendCommand = vi.fn();
+    useDetectedSheet.getState().stash({ name: 'Nettle', id: 'B' });
+    useSessionStore.setState({ session: session(followsA()), sendCommand });
+    const { rerender } = render(<SheetLinkPrompt />);
+    fireEvent.click(screen.getByTestId('sheet-link-dismiss'));
+    expect(sendCommand).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('sheet-link-prompt')).toBeNull();
+    // Hearing the same sheet again does not bring it back; another sheet does.
+    useDetectedSheet.getState().stash({ name: 'Nettle', id: 'B' });
+    rerender(<SheetLinkPrompt />);
+    expect(screen.queryByTestId('sheet-link-prompt')).toBeNull();
+    useDetectedSheet.getState().stash({ name: 'Grum', id: 'C' });
+    rerender(<SheetLinkPrompt />);
+    expect(screen.getByText("Switch Moss to Grum's sheet?")).toBeTruthy();
+  });
+
+  it('leaves a familiar with an older link alone', () => {
+    useDetectedSheet.getState().stash({ name: 'Nettle', id: 'B' });
+    useSessionStore.setState({
+      session: session({ tokens: { library: {}, byScene: { 'sc-1': { a: { id: 'a', name: 'Karlach', x: 1, y: 1, ownerId: 'me', sheet: { name: 'Thalia', id: 'A' } } } } } }),
+    });
+    render(<SheetLinkPrompt />);
+    expect(screen.queryByTestId('sheet-link-prompt')).toBeNull();
+  });
+
   // ── Two claimed tokens (PC + familiar) — the review-found loop ────────────
 
   const twoTokens = (aSheet?: typeof SHEET): SessionState['modules'] => ({

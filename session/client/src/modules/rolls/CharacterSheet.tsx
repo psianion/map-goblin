@@ -36,7 +36,8 @@ export function CharacterSheet() {
   const detected = useDetectedSheet((s) => s.sheet?.name);
   const mine = useMemo(() => sceneTokens(state, sceneId).filter((t) => t.ownerId === you), [state, sceneId, you]);
   const token = mine.find((t) => t.kind === 'pc') ?? mine[0];
-  const b20 = beyond20State(token?.sheet?.name, detected);
+  const connected = useDetectedSheet((s) => s.connected);
+  const b20 = beyond20State(token?.sheet?.name, detected, connected);
   // The way back to the "Pick your character" card after "Not now" (finishing pass 12.3).
   const needsCharacter = useNeedsCharacter();
 
@@ -114,9 +115,13 @@ export function CharacterSheet() {
               </span>
             ))}
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <StatusChip data-testid="character-beyond20" data-live={b20.live ? 'true' : undefined}>
-              <span aria-hidden className={cn('size-2 rounded-pill border border-line-strong', b20.live && 'bg-text-2')} />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <StatusChip
+              className={cn(b20.wide && 'h-auto basis-full items-start whitespace-normal py-1')}
+              data-testid="character-beyond20"
+              data-live={b20.live ? 'true' : undefined}
+            >
+              <span aria-hidden className={cn('size-2 shrink-0 rounded-pill border border-line-strong', b20.wide && 'mt-1', b20.live && 'bg-text-2')} />
               {b20.label}
             </StatusChip>
             <SecondaryButton icon={LocateFixed} data-testid="character-find" onClick={() => findMyToken()}>

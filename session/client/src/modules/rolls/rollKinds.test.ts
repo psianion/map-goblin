@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ROLL_KINDS } from '@dnd/mechanics/rolls';
-import { KIND_MARK, damageWord, isTempHp, readSheetRoll, rollLabel, spellLevel } from './rollKinds';
+import { KIND_MARK, cleanFacts, damageWord, isTempHp, readSheetRoll, rollLabel, spellLevel } from './rollKinds';
 
 describe('readSheetRoll', () => {
   it('reads a row saved before kinds as nothing at all', () => {
@@ -50,6 +50,19 @@ describe('readSheetRoll', () => {
     expect(readSheetRoll({ kind: 'shown', card: { ...card, image: 'https://evil.example/a.png' } })?.card).not.toHaveProperty('image');
     expect(readSheetRoll({ kind: 'attack', card })).not.toHaveProperty('card');
     expect(readSheetRoll({ kind: 'shown', card: { what: 'other', name: 'x', facts: [] } })).not.toHaveProperty('card');
+  });
+});
+
+describe('cleanFacts', () => {
+  it('drops blanks and repeats whatever their case, and starts each fact with a capital', () => {
+    expect(cleanFacts(['action', 'action'])).toEqual(['Action']);
+    expect(cleanFacts([' ', '', 'Rogue 1', 'class', 'CLASS', 'consumable, heal'])).toEqual(['Rogue 1', 'Class', 'Consumable, heal']);
+    expect(cleanFacts([])).toEqual([]);
+  });
+
+  it('reads a card saved with the repeats as one fact', () => {
+    const card = { what: 'trait', name: 'Breath Weapon', facts: ['action', 'action'] };
+    expect(readSheetRoll({ kind: 'shown', card })?.card?.facts).toEqual(['Action']);
   });
 });
 

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import type { Role, ServerMessage } from '@dnd/core/src/shared/protocol'
-import { PROTOCOL_VERSION, SEAT_TAKEN_CLOSE_CODE } from '../config'
+import { PROTOCOL_VERSION, SEAT_TAKEN_CLOSE_CODE, SERVICE_IDENTITY_NAME } from '../config'
 import { ANY_ROLE, type GameModule } from '@dnd/mechanics/contract'
 import { issueToken, startSession } from '../auth'
 import type { SessionRow } from '../db/stores'
@@ -160,6 +160,21 @@ describe('session lifecycle', () => {
       expect(second.state.players.map((p) => p.name)).toEqual(['Ann', 'Bob'])
       expect(second.you.role).toBe('player')
       expect((await announced).player).toMatchObject({ name: 'Bob', connected: true })
+    })
+  })
+
+  it("marks the bot's service seat in the roster and no other", async () => {
+    await withServer({}, async (server) => {
+      const dm = await connect(server, { role: 'dm', name: 'Ann', session: 'S' })
+      sendJoin(dm)
+      await next(dm, 'session-state')
+
+      const bot = await connect(server, { role: 'dm', name: SERVICE_IDENTITY_NAME, session: 'S' })
+      sendJoin(bot)
+      const state = await next(bot, 'session-state')
+      expect(state.you.service).toBe(true)
+      const seats = Object.fromEntries(state.state.players.map((p) => [p.name, p.service]))
+      expect(seats).toEqual({ Ann: undefined, [SERVICE_IDENTITY_NAME]: true })
     })
   })
 

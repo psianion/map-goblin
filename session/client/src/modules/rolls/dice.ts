@@ -147,8 +147,17 @@ export function recentResults(log: readonly RollEvent[] | undefined, now: number
 /** The dock row's context while the Dice tab is open. */
 export const diceContext = (): string => modeContext(useDiceSettings.getState().mode);
 
-/** What the sheet says about Beyond20: linked, seen but not linked, or not heard from. */
-export function beyond20State(linked: string | undefined, detected: string | undefined): { label: string; live: boolean } {
+/**
+ * What the sheet says about Beyond20: linked, seen but not linked, or not heard from. A character
+ * can follow a sheet that this browser is not hearing (the extension is not loaded here), which
+ * is said as it is. `wide` marks the words that need a row to themselves.
+ */
+export function beyond20State(
+  linked: string | undefined,
+  detected: string | undefined,
+  connected: boolean,
+): { label: string; live: boolean; wide?: true } {
+  if (linked && !connected) return { label: `Linked to ${linked}, but Beyond20 is not connected in this browser`, live: false, wide: true };
   if (linked) return { label: `Beyond20: ${linked}`, live: true };
   if (detected) return { label: `Beyond20 sees ${detected}`, live: true };
   return { label: 'Beyond20 not connected', live: false };

@@ -36,7 +36,7 @@ import { writeCampaignExport } from './export'
 import { fetchSheetPicture, lookupHost, type FetchLike, type LookupLike } from './sheetPicture'
 import { slug, type Mirror } from './mirror'
 import { ensurePartyStart, fillTokenDefaults, reattachPc, storePartyStart } from './party'
-import { PROTOCOL_VERSION } from './config'
+import { PROTOCOL_VERSION, SERVICE_IDENTITY_NAME } from './config'
 import {
   MAX_ASSET_BYTES,
   MAX_MAP_BYTES,
@@ -770,10 +770,6 @@ function exportCampaign(deps: RouteDeps, req: IncomingMessage, res: ServerRespon
     },
   })
 }
-
-/** The Discord bot's seat at a campaign. Named, so a second mint reuses it rather than
- * leaving a new permanent credential behind on every call. */
-const SERVICE_IDENTITY_NAME = 'Goblin Bot'
 
 /**
  * POST /api/campaigns/:id/service-token — admin pass in, a long-lived token for the Discord

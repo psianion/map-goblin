@@ -376,3 +376,52 @@ export const SHOWN_PORTRAIT = sheetRoll(
   { type: 'avatar', name: 'Nettle' },
   { title: 'Nettle' },
 );
+
+/** Shapes captured off a live sheet through the extension, with invented names: a weapon's rules
+ *  text rides on both the roll and its request, `roll_info` holds label/value pairs (not a result),
+ *  and a damage label reads "Piercing Damage". The dice parts carry no `amount`. */
+const DAGGER_RULES =
+  'Melee Weapon Attack\n\nYou can use this weapon to make a ranged attack with a range of 20/60 feet.\n\n' +
+  'Nick. When you make the extra attack of the Light property, you can make it as part of the Attack action instead of as a Bonus Action.'
+
+const daggerRequest = { type: 'attack', name: 'Dagger', 'attack-source': 'item', description: DAGGER_RULES, mastery: 'Nick (Dagger)' }
+
+export const DAGGER_ATTACK = sheetRoll(
+  { ...daggerRequest, rollAttack: true, rollDamage: false },
+  {
+    title: 'Dagger',
+    description: DAGGER_RULES,
+    attack_rolls: [
+      {
+        formula: '1d20 + 4',
+        total: 19,
+        discarded: false,
+        'critical-success': false,
+        parts: [{ formula: '1d20', total: 15, faces: 20, rolls: [{ roll: 15 }] }, '+', 4],
+      },
+    ],
+    roll_info: [['Mastery', 'Nick (Dagger)']],
+  },
+)
+
+export const DAGGER_DAMAGE = sheetRoll(
+  { ...daggerRequest, rollAttack: false, rollDamage: true },
+  {
+    title: 'Dagger',
+    description: DAGGER_RULES,
+    roll_info: [['Mastery', 'Nick (Dagger)']],
+    damage_rolls: [
+      [
+        'Piercing Damage',
+        { formula: '1d4 + 2', total: 4, discarded: false, parts: [{ formula: '1d4', total: 2, faces: 4, rolls: [{ roll: 2 }] }, '+', 2] },
+        1,
+      ],
+    ],
+  },
+)
+
+/** A racial action sent with "Display in VTT": its source and its source type are both "action". */
+export const SHOWN_ACTION = sheetRoll(
+  { type: 'trait', name: 'Breath Weapon', 'source-type': 'action' },
+  { title: 'Breath Weapon', source: 'action', description: 'You exhale destructive energy in a 15-foot cone.' },
+)

@@ -18,6 +18,7 @@ import { type DetectedSheet, useDetectedSheet } from '../../session/detectedShee
 import { captureFromRoll } from '../../session/initiativeView'
 import { useSessionStore } from '../../session/store'
 import { requestAnsweredBy, useSheetAnswer } from './dice'
+import { cleanFacts } from './rollKinds'
 import { parseSheetCharacter, type SheetCharacter } from './sheetCharacter'
 import { syncSheet } from './sheetLink'
 
@@ -141,6 +142,48 @@ export function deathSaveOf(detail: unknown): { total: number; nat1: boolean } |
   return { total, nat1: die === 1 || (die === undefined && kept?.['critical-failure'] === true) }
 }
 
+/** The dice a roll's `parts` rolled, as "d20 15 +4": each die with what it showed, the numbers
+ *  between them with their sign (a +0 says nothing). `short` writes a lone die as "d20". `dropped`
+ *  are the faces of a d20 the roll did not keep, shown struck after the kept one as "✗6". */
+function partsText(roll: Record<string, unknown> | undefined, short: boolean, dropped: number[] = []): string | undefined {
+  const out: string[] = []
+  let sign = ''
+  for (const part of arr(roll?.parts)) {
+    if (typeof part === 'string') {
+      sign = part.trim()
+      continue
+    }
+    const n = num(part)
+    if (n !== undefined) {
+      if (n !== 0 || sign === '*' || sign === '/') out.push(`${sign}${n}`)
+    } else {
+      const die = obj(part)
+      const faces = arr(die.rolls).flatMap((r) => num(obj(r).roll) ?? [])
+      if (faces.length === 0) {
+        sign = ''
+        continue
+      }
+      const label = cap(die.formula, 20) ?? `${faces.length}d${num(die.faces) ?? '?'}`
+      const struck = dropped.length > 0 && out.length === 0 ? ` ✗${dropped.join(',')}` : ''
+      out.push(`${sign}${short ? label.replace(/^1d/, 'd') : label} ${faces.join(',')}${struck}`)
+    }
+    sign = ''
+  }
+  return out.length > 0 ? out.join(' ') : undefined
+}
+
+/** What was rolled, for the line: the attack's dice, then each damage roll's, "d20 15 +4, 1d4 2 +2". */
+function diceDetail(rolls: Record<string, unknown>[], kept: Record<string, unknown> | undefined, noSingleTotal: boolean, damageRolls: unknown[]): string | undefined {
+  const dropped = rolls
+    .filter((r) => r.discarded === true)
+    .flatMap((r) => arr(obj(arr(r.parts).find((p) => typeof p === 'object')).rolls).flatMap((x) => num(obj(x).roll) ?? []))
+  const attack = noSingleTotal
+    ? rolls.flatMap((r) => partsText(r, true) ?? []).join(' / ')
+    : partsText(kept, true, dropped)
+  const damage = damageRolls.flatMap((entry) => partsText(obj(arr(entry)[1]), false) ?? []).join(', ')
+  return [attack, damage].filter(Boolean).join(', ') || undefined
+}
+
 function damageOf(entries: unknown[]): RollDamage[] {
   const out: RollDamage[] = []
   for (const entry of entries) {
@@ -150,7 +193,8 @@ function damageOf(entries: unknown[]): RollDamage[] {
     if (amount === undefined || !Number.isInteger(amount) || amount < 0 || amount > 9999) continue
     const raw = cap(label, 40)?.toLowerCase() ?? ''
     const crit = /^critical\s+/.test(raw)
-    const word = raw.replace(/^critical\s+/, '')
+    // The sheet labels a type "Piercing Damage"; the line says "piercing" and adds "damage" itself.
+    const word = raw.replace(/^critical\s+/, '').replace(/\s+damage$/, '')
     const healing = word === 'healing' || word === 'temp hp' || word === 'temporary hit points'
     const type = !word || word === 'damage' || word === 'healing' ? undefined : word.slice(0, KIND_CAPS.damageType)
     out.push({ amount, ...(type ? { type } : {}), ...(crit ? { crit } : {}), ...(healing ? { healing } : {}) })
@@ -189,7 +233,7 @@ function cardOf(what: RollCard['what'], req: Record<string, unknown>, request: R
         : what === 'trait'
           ? [typeof req.source === 'string' ? req.source : undefined, request['source-type']]
           : []
-  const facts = picks.flatMap((p) => fact(p) ?? []).slice(0, 6)
+  const facts = cleanFacts(picks.flatMap((p) => fact(p) ?? [])).slice(0, 6)
   const avatar = what === 'portrait' ? obj(request.character).avatar : undefined
   const image = dndBeyondAddress(avatar, KIND_CAPS.image) ? (avatar as string) : undefined
   return { what, name, facts, ...(image ? { image } : {}) }
@@ -305,12 +349,6 @@ export function translateRenderedRoll(detail: unknown): RollPost | null {
     .map(([label, total]) => (label ? `${label} ${total}` : total))
     .join(', ')
   const damage = damageFromTotals || damageFromRolls || undefined
-  const rollInfo =
-    arr(req.roll_info)
-      .map((pair) => arr(pair))
-      .filter(([name, value]) => typeof name === 'string' && typeof value === 'string')
-      .map(([name, value]) => `${name}: ${value}`)
-      .join(', ') || undefined
 
   // Hide-names (whisper 3): `title` and the top-level `character` string are already the
   // censored replacement — but `hidden-monster-replacement` is free text and can be set to
@@ -343,8 +381,12 @@ export function translateRenderedRoll(detail: unknown): RollPost | null {
   const attributeLines = Object.entries(obj(req.attributes))
     .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1] !== '')
     .map(([key, value]) => `${key}: ${value}`)
+  const kindPart = kindFields(req, kept, rolls.length > 0 || arr(req.damage_rolls).length > 0, noSingleTotal, hideNames)
+  // A shown card already lists its source among its facts; saying it again above the description is noise.
+  const sourceLine = typeof req.source === 'string' && req.source ? req.source : undefined
+  const sourceIsFact = sourceLine && kindPart.card?.facts.some((f) => f.toLowerCase() === sourceLine.trim().toLowerCase())
   const description = [
-    typeof req.source === 'string' && req.source ? req.source : undefined,
+    sourceIsFact ? undefined : sourceLine,
     ...attributeLines,
     typeof req.description === 'string' && req.description ? req.description : undefined,
   ].filter((part): part is string => Boolean(part))
@@ -363,13 +405,15 @@ export function translateRenderedRoll(detail: unknown): RollPost | null {
     characterName,
     title,
     formula,
-    breakdown: cap([dice, critMarker, damage, rollInfo].filter(Boolean).join(' · '), CAPS.breakdown),
-    description: descriptionText,
+    // A roll with a kind shows what was rolled; a plain one keeps what it always listed.
+    breakdown: cap(kindPart.kind ? diceDetail(rolls, kept, noSingleTotal, arr(req.damage_rolls)) : [dice, critMarker, damage].filter(Boolean).join(' · '), CAPS.breakdown),
+    // Rules text is for a shown card, behind its "Description" control; no other line carries it.
+    ...(kindPart.kind && kindPart.kind !== 'shown' ? {} : { description: descriptionText }),
     total,
     text,
     // WhisperType: 0 no · 1 whisper · 2 query · 3 public-but-names-hidden. Only 1 is secret.
     visibility: req.whisper === 1 ? 'private' : 'public',
-    ...kindFields(req, kept, rolls.length > 0 || arr(req.damage_rolls).length > 0, noSingleTotal, hideNames),
+    ...kindPart,
   }
 }
 

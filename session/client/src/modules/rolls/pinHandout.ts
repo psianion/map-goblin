@@ -5,6 +5,7 @@
 import type { RollCard } from '@dnd/mechanics/rolls';
 import type { StoryState } from '@dnd/mechanics/story';
 import { useSessionStore } from '../../session/store';
+import { cleanFacts } from './rollKinds';
 import { copySheetPortrait } from './sheetLink';
 
 const CAPTION_MAX = 80;
@@ -15,7 +16,8 @@ const sendStory = (action: string, payload: unknown): void => useSessionStore.ge
 
 /** The handout's words: the card's facts as sentences, then the description under them. */
 export function handoutText(card: Pick<RollCard, 'facts'>, description: string | undefined): string {
-  const facts = card.facts.length > 0 ? `${card.facts.join('. ')}.` : '';
+  const said = cleanFacts(card.facts);
+  const facts = said.length > 0 ? `${said.join('. ')}.` : '';
   return [facts, description?.trim()].filter(Boolean).join('\n\n').slice(0, TEXT_MAX);
 }
 

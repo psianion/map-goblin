@@ -85,7 +85,7 @@ describe('a log line with a kind', () => {
 
   it('reads a skill, an ability check and a save by what was rolled, with the player in grey', () => {
     open([
-      row({ id: 'a', kind: 'skill', subject: 'Stealth', total: 17, formula: '1d20+5', breakdown: '12 + 5' }),
+      row({ id: 'a', kind: 'skill', subject: 'Stealth', total: 17, formula: '1d20+5', breakdown: 'd20 12 +5' }),
       row({ id: 'b', kind: 'ability', subject: 'Strength', total: 15, characterName: 'Fenwick', playerName: 'Ravi' }),
       row({ id: 'c', kind: 'save', subject: 'Constitution', total: 3, nat: 1, characterName: 'Moss', playerName: 'Jonas' }),
     ]);
@@ -93,11 +93,28 @@ describe('a log line with a kind', () => {
     expect(skill.textContent).toContain(`${clock(AT)}`);
     expect(skill.textContent).toContain('Nettle Stealth');
     expect(skill.textContent).toContain('17');
-    expect(skill.textContent).toContain('1d20+5 = 12 + 5');
+    expect(skill.textContent).toContain('d20 12 +5');
+    expect(skill.textContent).not.toContain('=');
     expect(skill.textContent).toContain('Aino');
     expect(line('ability').textContent).toContain('Fenwick Strength check');
     expect(line('save').textContent).toContain('Moss Constitution save');
     expect(line('save').textContent).toContain('natural 1');
+  });
+
+  it('reads an attack by the dice it rolled, shows the formula only when there are none, and never the rules text', () => {
+    open([
+      row({ id: 'a', kind: 'attack', subject: 'Dagger', toHit: 19, formula: '1d20 + 4', breakdown: 'd20 15 +4', description: 'Melee Weapon Attack. Nick.' }),
+      row({ id: 'b', kind: 'attack', subject: 'Dagger', damage: [{ amount: 4, type: 'piercing' }], formula: '1d4 + 2', breakdown: '1d4 2 +2' }),
+      row({ id: 'c', kind: 'skill', subject: 'Stealth', total: 9, formula: '1d20 + 4' }),
+    ]);
+    const [hit, dmg] = Array.from(document.querySelectorAll('li[data-kind="attack"]')) as HTMLElement[];
+    expect(hit.textContent).toContain('Nettle Dagger 19 to hit');
+    expect(hit.textContent).toContain('d20 15 +4');
+    expect(hit.textContent).not.toContain('1d20 + 4');
+    expect(hit.textContent).not.toContain('Melee Weapon Attack');
+    expect(dmg.textContent).toContain('Nettle Dagger 4 piercing');
+    expect(dmg.textContent).toContain('1d4 2 +2');
+    expect(line('skill').textContent).toContain('1d20 + 4');
   });
 
   it('rings a natural 20 and a natural 1 on the total, each named on hover and on focus', async () => {
@@ -350,6 +367,13 @@ describe('a card shown from the sheet', () => {
     expect(details.textContent).toContain('You conjure a mass of thick, sticky webbing.');
     // The plain description block of an ordinary line is not repeated under a card.
     expect(li.querySelectorAll('.whitespace-pre-wrap')).toHaveLength(1);
+  });
+
+  it('says nothing of facts when a card has none, and each fact once with a capital when it has', () => {
+    open([row({ id: 'b', kind: 'shown', card: { what: 'trait', name: 'Breath Weapon', facts: ['action', 'Action', ''] } }), row({ id: 'n', kind: 'shown', card: { what: 'trait', name: 'Darkvision', facts: [' ', ''] } })], BRAM);
+    const [breath, dark] = Array.from(document.querySelectorAll('li[data-kind="shown"]')) as HTMLElement[];
+    expect(within(breath).getByTestId('shown-card').textContent).toBe('Breath WeaponAction');
+    expect(within(dark).getByTestId('shown-card').textContent).toBe('Darkvision');
   });
 
   it('shows a portrait from D&D Beyond’s own address, with no pin for a player', () => {
