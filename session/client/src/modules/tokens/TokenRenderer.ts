@@ -19,6 +19,8 @@ import { endpoints } from '../../endpoints';
 import { addScreenOverlay, mountWhenEngineReady, sightMaskOf } from '../../renderer/overlayLayer';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { useAsPlayers } from '../fog/asPlayers';
+import { glyphTexture, type GlyphName } from './tokenGlyphs';
+import { badgeKeys, badgeSlots, deathSavesOf, isDown, tempShare } from './tokenMarks';
 import { isReplaying } from '../../replay/replaying';
 import {
   SETTLE_MS,
@@ -144,7 +146,7 @@ interface View {
   pending: { x: number; y: number; until: number } | null;
 }
 
-const signature = (t: Token, isDm: boolean): string =>
+export const signature = (t: Token, isDm: boolean): string =>
   [
     t.name,
     t.size,
@@ -157,9 +159,13 @@ const signature = (t: Token, isDm: boolean): string =>
     ownerName(t.ownerId),
     isDm,
     // Table v2: the pool, the conditions and the nameplate rule all draw on the sprite.
-    t.hp ? `${t.hp.current}/${t.hp.max}` : '',
+    t.hp ? `${t.hp.current}/${t.hp.max}/${t.hp.temp ?? 0}` : '',
     (t.conditions ?? []).join(','),
     t.nameplate ?? 'hover',
+    // The sheet link: whether there is one, and what the marks read off it.
+    t.sheet ? '1' : '',
+    t.concentration ?? '',
+    t.deathSaves ? `${t.deathSaves.passed}/${t.deathSaves.failed}` : '',
   ].join('|');
 
 /** How faint a hidden token draws on the DM's seat (board 3: ghosted, with its badge). */
@@ -195,28 +201,108 @@ function hpBar(token: Token, r: number): Graphics | null {
   return g;
 }
 
-/** Up to four condition badges along the top edge, each its condition's first letter. */
+/** Pixels a badge glyph is painted at: one texture per glyph, shared by every token. */
+const GLYPH_PX = 32;
+
+/** A glyph sprite `size` world units square, centred on the origin. */
+function glyphSprite(name: GlyphName, size: number, tint = 0xffffff): Sprite {
+  const sprite = new Sprite(glyphTexture(name, GLYPH_PX));
+  sprite.anchor.set(0.5);
+  sprite.setSize(size);
+  sprite.tint = tint;
+  return sprite;
+}
+
+/**
+ * Up to three badges along the top edge (a "+N" in the third slot when there are more), each a
+ * Lucide glyph on the same dark disc with a white edge. Built when the token's signature
+ * changes and not again: nothing here is touched per frame. Down is not a badge on the map, it
+ * is the grey disc and the heart in the middle (`downMark`).
+ */
 function conditionBadges(token: Token, r: number): Container | null {
-  const conditions = token.conditions ?? [];
-  if (conditions.length === 0) return null;
+  const { shown, hidden } = badgeSlots(badgeKeys(token).filter((key) => key !== 'down'));
+  if (shown.length === 0) return null;
   const row = new Container();
   row.label = 'conditions';
   const d = r * 0.42;
-  const shown = conditions.slice(0, 4);
-  shown.forEach((c, i) => {
+  const disc = (): Container => {
     const badge = new Container();
     badge.addChild(new Graphics().circle(0, 0, d / 2).fill({ color: 0x111827 }).stroke({ width: d * 0.08, color: 0xffffff }));
-    const letter = new Text({
-      text: (conditions.length > 4 && i === 3 ? '+' : c.charAt(0)).toUpperCase(),
-      style: { fill: 0xffffff, fontFamily: 'sans-serif', fontSize: 32, fontWeight: 'bold' },
-    });
-    letter.anchor.set(0.5);
-    letter.scale.set((d * 0.62) / (letter.height || 32));
-    badge.addChild(letter);
-    badge.position.set((i - (shown.length - 1) / 2) * d * 1.05, -r * 0.95);
+    return badge;
+  };
+  const slots = shown.length + (hidden.length > 0 ? 1 : 0);
+  const place = (badge: Container, i: number) => {
+    badge.position.set((i - (slots - 1) / 2) * d * 1.05, -r * 0.95);
     row.addChild(badge);
+  };
+  shown.forEach((key, i) => {
+    const badge = disc();
+    badge.addChild(glyphSprite(key, d * 0.62));
+    place(badge, i);
   });
+  if (hidden.length > 0) {
+    const badge = disc();
+    const count = new Text({ text: `+${hidden.length}`, style: { fill: 0xffffff, fontFamily: 'sans-serif', fontSize: 32, fontWeight: 'bold' } });
+    count.anchor.set(0.5);
+    count.scale.set((d * 0.55) / (count.height || 32));
+    badge.addChild(count);
+    place(badge, shown.length);
+  }
   return row;
+}
+
+/** Temporary hit points: a dotted strip on top of the bar, as long as their share of the maximum. */
+function tempStrip(token: Token, r: number): Graphics | null {
+  const share = tempShare(token);
+  if (share <= 0) return null;
+  const w = r * 1.6;
+  const h = Math.max(0.06, r * 0.14);
+  const dots = Math.max(2, Math.round(share * 10));
+  const dot = (w * share) / dots;
+  const g = new Graphics();
+  for (let i = 0; i < dots; i += 1) g.rect(-w / 2 + i * dot, 0, dot * 0.62, h * 0.55).fill({ color: 0xf5f5f5 });
+  g.position.set(0, r * 0.82 - h * 0.75);
+  g.label = 'temp-strip';
+  return g;
+}
+
+/** Down: the disc greyed, the cracked heart in the middle. */
+function downMark(r: number): Container {
+  const mark = new Container();
+  mark.label = 'down';
+  mark.addChild(new Graphics().circle(0, 0, r).fill({ color: 0x6b7280, alpha: 0.62 }));
+  mark.addChild(glyphSprite('down', r * 0.9));
+  return mark;
+}
+
+/** The white link mark on the right edge: inverted, so it never reads as a condition. */
+function linkMark(r: number): Container {
+  const d = r * 0.4;
+  const mark = new Container();
+  mark.label = 'sheet-link';
+  mark.addChild(new Graphics().circle(0, 0, d / 2).fill({ color: 0xf5f5f5 }));
+  mark.addChild(glyphSprite('link', d * 0.64, 0x111827));
+  mark.position.set(r * 0.98, 0);
+  return mark;
+}
+
+/** The death saves of a downed token under its bar: passes to the left, fails to the right. */
+function deathDots(token: Token, r: number, hasBar: boolean): Graphics | null {
+  const saves = deathSavesOf(token);
+  if (!saves) return null;
+  const size = Math.max(0.05, r * 0.11);
+  const gap = size * 2.4;
+  const g = new Graphics();
+  const dot = (x: number, filled: boolean, color: number) => {
+    g.circle(x, 0, size);
+    if (filled) g.fill({ color });
+    else g.stroke({ width: size * 0.4, color, alpha: 0.7 });
+  };
+  for (let i = 0; i < 3; i += 1) dot(-gap * (i + 1.2), i < saves.passed, 0xf5f5f5);
+  for (let i = 0; i < 3; i += 1) dot(gap * (i + 1.2), i < saves.failed, 0xdc2626);
+  g.position.set(0, r * 0.82 + (hasBar ? Math.max(0.06, r * 0.14) + size * 1.8 : size));
+  g.label = 'death-saves';
+  return g;
 }
 
 function buildView(token: Token, isDm: boolean): View {
@@ -285,8 +371,14 @@ function buildView(token: Token, isDm: boolean): View {
 
   const bar = hpBar(token, r);
   if (bar) container.addChild(bar);
+  const temp = tempStrip(token, r);
+  if (temp) container.addChild(temp);
+  if (isDown(token)) container.addChild(downMark(r));
+  const dots = deathDots(token, r, !!bar);
+  if (dots) container.addChild(dots);
   const badges = conditionBadges(token, r);
   if (badges) container.addChild(badges);
+  if (token.sheet) container.addChild(linkMark(r));
 
   const owner = ownerName(token.ownerId);
   const label = new Text({

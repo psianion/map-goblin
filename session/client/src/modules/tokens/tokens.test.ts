@@ -30,7 +30,8 @@ import {
   type TokenLayer,
 } from './drag';
 import { mapScale, toCells, toUnits } from './sight';
-import { DISPOSITION_COLOR, HIDDEN_ALPHA, initials, nameplateShown, tokenAppearance, tokensOf } from './TokenRenderer';
+import { DISPOSITION_COLOR, HIDDEN_ALPHA, initials, nameplateShown, signature, tokenAppearance, tokensOf } from './TokenRenderer';
+import { glyphRasterCount, glyphTexture } from './tokenGlyphs';
 
 const token = (over: Partial<Token> = {}): Token => ({
   id: 't1',
@@ -662,5 +663,35 @@ describe('table fix pass B3: a sentence for every refusal a move can get', () =>
     expect(doorRefusal(`${DOORS_DM_ONLY} door-1: only the DM opens doors at this table`)).toBe(
       'Only the DM opens doors at this table.',
     );
+  });
+});
+
+describe('the marks on a map token cost nothing per frame', () => {
+  it('paints each glyph once, however many tokens wear it and however often they are rebuilt', () => {
+    const before = glyphRasterCount();
+    for (let i = 0; i < 200; i += 1) {
+      glyphTexture('poisoned', 32);
+      glyphTexture('link', 32);
+      glyphTexture('concentrating', 32);
+    }
+    expect(glyphRasterCount() - before).toBe(3);
+    glyphTexture('poisoned', 32);
+    expect(glyphRasterCount() - before).toBe(3);
+  });
+
+  it('rebuilds a token only when what its marks draw changes, never when it moves', () => {
+    const base = token({ hp: { current: 9, max: 22 }, conditions: ['prone'] });
+    const same = signature(base, false);
+    expect(signature({ ...base, x: 9.5, y: 4.5 }, false)).toBe(same);
+    expect(signature({ ...base, hp: { current: 9, max: 22, temp: 4 } }, false)).not.toBe(same);
+    expect(signature({ ...base, concentration: 'Bless' }, false)).not.toBe(same);
+    expect(signature({ ...base, deathSaves: { passed: 1, failed: 0 } }, false)).not.toBe(same);
+    expect(signature({ ...base, sheet: { name: 'Nettle', id: '1' } }, false)).not.toBe(same);
+  });
+
+  it('reads a token saved before the sheet link as it always did', () => {
+    const old = token({ hp: { current: 9, max: 22 }, conditions: ['prone'] });
+    expect(() => signature(old, true)).not.toThrow();
+    expect(signature(old, true)).toBe(signature({ ...old, sheet: undefined, concentration: undefined, deathSaves: undefined }, true));
   });
 });

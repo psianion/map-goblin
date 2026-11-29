@@ -2,6 +2,8 @@ import { PROTOCOL_VERSION } from '@dnd/core/src/shared/protocol';
 import type { PlayerInfo, SessionState } from '@dnd/core/src/shared/protocol';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SHEET_CHARACTER } from '../modules/rolls/beyond20.fixtures';
+import { parseSheetCharacter } from '../modules/rolls/sheetCharacter';
 import { useDetectedSheet } from '../session/detectedSheet';
 import { useSessionStore } from '../session/store';
 import { SheetLinkPrompt } from './SheetLinkPrompt';
@@ -31,7 +33,7 @@ const unbound = (): SessionState['modules'] => ({
 });
 
 beforeEach(() => {
-  useDetectedSheet.setState({ sheet: null, dismissed: new Set() });
+  useDetectedSheet.setState({ sheet: null, dismissed: new Set(), character: null });
   useSessionStore.setState({ session: null, you: ME, sendCommand: vi.fn() });
 });
 afterEach(() => cleanup());
@@ -74,6 +76,40 @@ describe('SheetLinkPrompt', () => {
 
     fireEvent.click(screen.getByTestId('sheet-link-confirm'));
     expect(sendCommand).toHaveBeenCalledWith('tokens', 'update', { id: 'a', sheet: SHEET });
+  });
+
+  it('links a player character with the lobby’s own command, and everything the sheet last said', () => {
+    const sendCommand = vi.fn();
+    const heard = parseSheetCharacter(SHEET_CHARACTER)!;
+    useDetectedSheet.setState({ sheet: { name: 'Nettle', id: '4711', url: 'https://www.dndbeyond.com/characters/4711' }, character: heard });
+    useSessionStore.setState({
+      session: session({
+        tokens: { library: {}, byScene: { 'sc-1': { a: { id: 'a', name: 'Nettle', kind: 'pc', x: 1, y: 1, ownerId: 'me' } } } },
+      }),
+      sendCommand,
+    });
+    render(<SheetLinkPrompt />);
+    fireEvent.click(screen.getByTestId('sheet-link-confirm'));
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+    expect(sendCommand).toHaveBeenCalledWith(
+      'tokens',
+      'pc-link-sheet',
+      expect.objectContaining({ sheet: heard.sheet, hp: { max: 22, current: 22 }, ac: 15, speed: 25 }),
+    );
+  });
+
+  it('links a player character from a roll alone, with the sheet and nothing it did not say', () => {
+    const sendCommand = vi.fn();
+    useDetectedSheet.getState().stash({ name: 'Nettle', id: '4711' });
+    useSessionStore.setState({
+      session: session({
+        tokens: { library: {}, byScene: { 'sc-1': { a: { id: 'a', name: 'Nettle', kind: 'pc', x: 1, y: 1, ownerId: 'me' } } } },
+      }),
+      sendCommand,
+    });
+    render(<SheetLinkPrompt />);
+    fireEvent.click(screen.getByTestId('sheet-link-confirm'));
+    expect(sendCommand).toHaveBeenCalledWith('tokens', 'pc-link-sheet', { sheet: { name: 'Nettle', id: '4711' } });
   });
 
   it('dismisses without sending anything on "Not now", and stays gone', () => {

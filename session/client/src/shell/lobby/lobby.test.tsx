@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { TABLE_INITIAL } from '@dnd/mechanics/table';
+import { useDetectedSheet } from '../../session/detectedSheet';
 import { useSessionStore } from '../../session/store';
+import { SHEET_CHARACTER } from '../../modules/rolls/beyond20.fixtures';
+import { parseSheetCharacter } from '../../modules/rolls/sheetCharacter';
 import { BRAM, DM, SCENE, YARA, def, seat, sent, token, tokensState } from '../../modules/tokens/playTestSeat';
 import { isFrozen } from '../pause';
 import { isInLobby } from './lobbyState';
@@ -196,5 +199,148 @@ describe('the lobby header', () => {
     seat({ table: lobbyTable }, BRAM, [DM, BRAM]);
     render(<Lobby />);
     expect(screen.getByTestId('lobby-table').textContent).toBe(`${DM.name}'s table`);
+  });
+});
+
+describe('the D&D Beyond link in the lobby', () => {
+  const heard = parseSheetCharacter(SHEET_CHARACTER)!;
+  const quiet = () => useDetectedSheet.setState({ connected: false, character: null, heardAt: null, sheet: null });
+  const hear = (character = heard) => useDetectedSheet.setState({ connected: true, character, heardAt: Date.now() });
+  const followsNettle = def({
+    id: 'd-nettle',
+    name: 'Nettle',
+    kind: 'pc',
+    ownerIdentityId: BRAM.identityId,
+    ownerName: BRAM.name,
+    sheet: { name: 'Nettle', id: '4711', race: 'Halfling', classes: [{ name: 'Rogue', level: 3 }], level: 3 },
+  });
+  const plain = def({ id: 'd-nettle', name: 'Nettle', kind: 'pc', ownerIdentityId: BRAM.identityId, ownerName: BRAM.name });
+
+  beforeEach(quiet);
+  afterEach(quiet);
+
+  it('with no signal from Beyond20 says how to bring it, and leaves the character picker as it was', () => {
+    const spy = seat({ table: lobbyTable, tokens: tokensState([], [bram, saved]) }, BRAM);
+    render(<Lobby />);
+    expect(screen.getByTestId('lobby-beyond20').textContent).toBe('Beyond20 not found');
+    expect(screen.getByTestId('lobby-beyond20-setup').textContent).toContain('Install Beyond20');
+    expect(screen.getByTestId('lobby-beyond20-setup').textContent).toContain('Allow it on this site');
+    expect(screen.getAllByTestId('lobby-pc').map((t) => t.textContent)).toEqual(['BRBramFree', 'KEKellSaved for Ola']);
+    expect(screen.getByTestId('lobby-make-own')).toBeTruthy();
+    for (const id of ['lobby-sheet-card', 'lobby-sheet-waiting', 'lobby-link-offer', 'lobby-linked', 'lobby-returning']) {
+      expect(screen.queryByTestId(id)).toBeNull();
+    }
+    expect(sent(spy)).not.toContainEqual(expect.arrayContaining(['pc-link-sheet']));
+  });
+
+  it('with no signal, a seat that holds a character sees exactly what it saw before', () => {
+    seat({ table: lobbyTable, tokens: tokensState([], [plain]) }, BRAM);
+    render(<Lobby />);
+    expect(screen.getByTestId('lobby-mine').textContent).toBe('Nettle');
+    expect(screen.getByTestId('token-art-editor')).toBeTruthy();
+    expect(screen.getByTestId('lobby-character').textContent).not.toContain('Beyond20');
+    expect(screen.queryByTestId('lobby-beyond20')).toBeNull();
+  });
+
+  it('waits for the sheet once Beyond20 is connected and none has loaded', () => {
+    seat({ table: lobbyTable, tokens: tokensState([], [bram]) }, BRAM);
+    useDetectedSheet.setState({ connected: true });
+    render(<Lobby />);
+    expect(screen.getByTestId('lobby-beyond20').textContent).toBe('Beyond20 connected');
+    expect(screen.getByTestId('lobby-sheet-waiting').textContent).toContain('Open or refresh your D&D Beyond sheet');
+    expect(screen.queryByTestId('lobby-beyond20-setup')).toBeNull();
+    expect(screen.getAllByTestId('lobby-pc')).toHaveLength(1);
+  });
+
+  it('shows the sheet as a card, and "Play as" makes the character from it, portrait address and all', () => {
+    const spy = seat({ table: lobbyTable, tokens: tokensState([], [bram]) }, BRAM);
+    hear();
+    render(<Lobby />);
+    const card = screen.getByTestId('lobby-sheet-card');
+    expect(card.textContent).toContain('From D&D Beyond');
+    expect(card.textContent).toContain('Nettle');
+    expect(card.textContent).toContain('Halfling Rogue 3');
+    expect(card.textContent).toContain('22 / 22');
+    expect(card.textContent).toContain('15');
+    expect(card.textContent).toContain('25 ft');
+    expect(card.textContent).toContain('never changes it');
+    // The DM's characters stay beside it, unchanged.
+    expect(screen.getAllByTestId('lobby-pc')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('lobby-play-as'));
+    const [, action, payload] = sent(spy).find(([, a]) => a === 'pc-link-sheet')!;
+    expect(action).toBe('pc-link-sheet');
+    expect(payload).toMatchObject({ sheet: { name: 'Nettle', id: '4711', avatar: SHEET_CHARACTER.avatar }, hp: { max: 22, current: 22 }, ac: 15, speed: 25 });
+    expect(payload).not.toHaveProperty('name');
+    expect(payload).not.toHaveProperty('replace');
+  });
+
+  it('cannot make a character from the sheet when the DM has turned that off, but can still pick one', () => {
+    const spy = seat({ table: { ...lobbyTable, playersMakePcs: false }, tokens: tokensState([], [bram]) }, BRAM);
+    hear();
+    render(<Lobby />);
+    expect(screen.queryByTestId('lobby-play-as')).toBeNull();
+    expect(screen.getByTestId('lobby-sheet-closed').textContent).toContain('turned off');
+    fireEvent.click(screen.getByTestId('lobby-pc'));
+    expect(sent(spy)).toContainEqual(['tokens', 'pc-claim', { defId: 'd-bram' }]);
+  });
+
+  it('offers to link a character the seat already holds, rather than making a second one', () => {
+    const spy = seat({ table: lobbyTable, tokens: tokensState([], [plain]) }, BRAM);
+    hear();
+    render(<Lobby />);
+    expect(screen.queryByTestId('lobby-sheet-card')).toBeNull();
+    const offer = screen.getByTestId('lobby-link-offer');
+    expect(offer.textContent).toContain('Hit points, armour class, speed and conditions will follow the sheet.');
+    fireEvent.click(screen.getByTestId('lobby-link-sheet'));
+    expect(screen.getByTestId('lobby-link-sheet').textContent).toBe('Link this sheet to Nettle');
+    const [, , payload] = sent(spy).find(([, a]) => a === 'pc-link-sheet')!;
+    expect(payload).not.toHaveProperty('name');
+    expect(payload).toMatchObject({ sheet: { id: '4711', avatar: SHEET_CHARACTER.avatar } });
+    // The picture and ring stay the player's own to set.
+    expect(screen.getByTestId('token-art-editor')).toBeTruthy();
+  });
+
+  it('says a linked character is linked, and Unlink lets it go', () => {
+    const spy = seat({ table: lobbyTable, tokens: tokensState([], [followsNettle]) }, BRAM);
+    render(<Lobby />);
+    expect(screen.getByTestId('lobby-linked').textContent).toBe('Linked to D&D Beyond');
+    expect(screen.getByTestId('lobby-character').textContent).toContain('Halfling Rogue 3');
+    expect(screen.getByTestId('token-art-editor')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('lobby-unlink'));
+    expect(sent(spy)).toContainEqual(['tokens', 'pc-unlink-sheet', {}]);
+  });
+
+  it('on a return visit with the same sheet open and a picture set, says who you are and stops', () => {
+    seat({ table: lobbyTable, tokens: tokensState([], [{ ...followsNettle, imageAssetId: 'art-1' }]) }, BRAM);
+    hear();
+    render(<Lobby />);
+    expect(screen.getByTestId('lobby-returning').textContent).toContain("You're Nettle");
+    expect(screen.getByTestId('lobby-returning').textContent).toContain(`Your sheet is linked. Waiting for ${DM.name} to start.`);
+    expect(screen.queryByTestId('token-art-editor')).toBeNull();
+    expect(screen.queryByTestId('lobby-link-offer')).toBeNull();
+    fireEvent.click(screen.getByTestId('lobby-edit-token'));
+    expect(screen.getByTestId('token-art-editor')).toBeTruthy();
+  });
+
+  it('offers, and never takes, a different sheet for a character that already follows one', () => {
+    const spy = seat({ table: lobbyTable, tokens: tokensState([], [followsNettle]) }, BRAM);
+    hear(parseSheetCharacter({ ...SHEET_CHARACTER, id: '99', name: 'Moss' })!);
+    render(<Lobby />);
+    expect(spy).not.toHaveBeenCalled();
+    expect(screen.getByTestId('lobby-switch-offer').textContent).toContain('Moss is open');
+    fireEvent.click(screen.getByTestId('lobby-switch-sheet'));
+    expect(sent(spy)).toContainEqual(['tokens', 'pc-link-sheet', expect.objectContaining({ replace: true, sheet: expect.objectContaining({ id: '99' }) })]);
+  });
+
+  it('marks a linked seat with its class and level and the link, and leaves the others as they were', () => {
+    seat({ table: lobbyTable, tokens: tokensState([], [{ ...followsNettle, ownerIdentityId: YARA.identityId }, def({ id: 'd-b', name: 'Bram', kind: 'pc', ownerIdentityId: BRAM.identityId })]) }, BRAM);
+    render(<Lobby />);
+    const seats = screen.getAllByTestId('lobby-seat');
+    const yara = seats.find((s) => s.textContent?.includes('Ola'))!;
+    expect(yara.textContent).toContain('Nettle, Rogue 3');
+    expect(yara.querySelector('[role="img"]')!.getAttribute('aria-label')).toBe("Follows Nettle's D&D Beyond sheet");
+    const bram = seats.find((s) => s.textContent?.includes('Sam'))!;
+    expect(bram.textContent).toContain('Bram');
+    expect(bram.querySelector('[role="img"]')).toBeNull();
   });
 });

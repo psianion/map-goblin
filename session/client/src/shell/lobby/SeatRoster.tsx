@@ -10,6 +10,8 @@ import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { TokenDef, TokensState } from '@dnd/mechanics/tokens';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { sceneTokens } from '../../modules/tokens/play';
+import { LinkMark } from '../../modules/tokens/SheetMarks';
+import { classLevel } from '../../modules/tokens/tokenMarks';
 import { TokenArtEditor } from '../../modules/tokens/TokenArtEditor';
 import { TokenPortrait } from '../../modules/tokens/TokenPortrait';
 import { seatColour } from '../seatColour';
@@ -144,8 +146,13 @@ function SeatRow({ seat, pcs, readyKey, guest }: { seat: PlayerInfo; pcs: TokenD
             <span aria-hidden className="size-9 shrink-0 rounded-pill border border-dashed border-line-strong" />
           )}
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className={cn('truncate text-[13px]', pc ? 'text-text' : 'text-text-2')}>{pc ? pc.name : 'No character'}</span>
-            <span className="truncate text-[11px] text-text-3">{pc ? 'Change character' : 'Choose a character'}</span>
+            <span className="flex min-w-0 items-center gap-1">
+              <span className={cn('truncate text-[13px]', pc ? 'text-text' : 'text-text-2')}>{pc ? pc.name : 'No character'}</span>
+              {pc?.sheet && <LinkMark sheet={pc.sheet} />}
+            </span>
+            <span className="truncate text-[11px] text-text-3">
+              {pc ? `${pc.sheet && classLevel(pc.sheet) ? `${classLevel(pc.sheet)} · ` : ''}Change character` : 'Choose a character'}
+            </span>
           </span>
           <ChevronDown aria-hidden strokeWidth={1.75} className={cn('size-4 shrink-0 text-text-3 transition-transform duration-150', picking && 'rotate-180')} />
         </button>

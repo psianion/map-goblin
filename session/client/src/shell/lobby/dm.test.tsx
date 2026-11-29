@@ -143,3 +143,25 @@ describe('Back to lobby', () => {
     expect(sent(spy)).toEqual([['table', 'start', { on: false }]]);
   });
 });
+
+describe('the DM’s roster, for a seat whose character follows a sheet', () => {
+  const nettle = def({
+    id: 'd-nettle',
+    name: 'Nettle',
+    kind: 'pc',
+    ownerIdentityId: BRAM.identityId,
+    ownerName: BRAM.name,
+    sheet: { name: 'Nettle', id: '4711', classes: [{ name: 'Rogue', level: 3 }] },
+  });
+
+  it('marks it with its class and level and the link, and says nothing new of a seat without one', () => {
+    seat({ table: notStarted, tokens: tokensState([], [nettle, yara]) }, DM, players);
+    render(<SeatRoster />);
+    const linked = screen.getByTestId(`roster-pc-${BRAM.identityId}`);
+    expect(linked.textContent).toContain('Rogue 3 · Change character');
+    expect(linked.querySelector('[role="img"]')!.getAttribute('aria-label')).toBe("Follows Nettle's D&D Beyond sheet");
+    const plain = screen.getByTestId(`roster-pc-${KIT.identityId}`);
+    expect(plain.textContent).toBe('YAYaraChange character');
+    expect(plain.querySelector('[role="img"]')).toBeNull();
+  });
+});

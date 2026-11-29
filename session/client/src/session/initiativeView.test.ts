@@ -148,6 +148,13 @@ describe('captureFromRoll', () => {
     });
   });
 
+  it('goes by the roll kind first: a kind-initiative roll counts whatever its title, and any other kind never does', () => {
+    expect(captureFromRoll(state, 'me', { kind: 'initiative', title: 'Roll for Dexterity', total: 15 })).toEqual({ key: 'a', value: 15 });
+    expect(captureFromRoll(state, 'me', { kind: 'attack', title: 'Initiative Strike: Attack', total: 22 })).toBeNull();
+    // A roll with no kind (an older client, a hand-typed line) still goes by its title.
+    expect(captureFromRoll(state, 'me', { title: 'Initiative', total: 17 })).toEqual({ key: 'a', value: 17 });
+  });
+
   it('ignores a roll that is not an initiative roll', () => {
     expect(captureFromRoll(state, 'me', { title: 'Stealth Check', total: 17 })).toBeNull();
   });

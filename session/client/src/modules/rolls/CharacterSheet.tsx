@@ -13,9 +13,12 @@ import { reopenPickCharacter, useNeedsCharacter } from '../../shell/lobby/pickCh
 import { SheetFrame } from '../../shell/sheets/SheetFrame';
 import { closeSheet } from '../../shell/sheets/registry';
 import { conditionLabel, hpDanger, hpFraction, sceneTokens } from '../tokens/play';
+import { ConcentrationRow, ConditionMarks, DeathDots, LinkMark, TempStrip } from '../tokens/SheetMarks';
+import { classLevel } from '../tokens/tokenMarks';
 import { HpControls } from '../tokens/TokenCard';
 import { TokenPortrait } from '../tokens/TokenPortrait';
 import { beyond20State } from './dice';
+import { endConcentration } from './sheetLink';
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -53,10 +56,19 @@ export function CharacterSheet() {
           <div className="flex items-center gap-3">
             <TokenPortrait name={token.name} assetId={token.imageAssetId} ring={token.ring} className="size-14" />
             <div className="flex flex-col">
-              <span className="text-sm font-medium text-text">{token.name}</span>
+              <span className="flex items-center gap-1.5 text-sm font-medium text-text">
+                {token.name}
+                {token.sheet && <LinkMark sheet={token.sheet} />}
+              </span>
+              {token.sheet && [token.sheet.race, classLevel(token.sheet)].some(Boolean) && (
+                <span className="text-xs text-text-3" data-testid="character-class">
+                  {[token.sheet.race, classLevel(token.sheet)].filter(Boolean).join(' ')}
+                </span>
+              )}
               {token.hp ? (
                 <span className={cn('font-mono text-sm tabular-nums', hpDanger(token) ? 'text-danger' : 'text-text-2')} data-testid="character-hp">
                   {token.hp.current} / {token.hp.max} HP
+                  {token.hp.temp ? <span className="text-text-3" data-testid="character-temp">{` +${token.hp.temp} temp`}</span> : null}
                 </span>
               ) : (
                 <span className="text-xs text-text-3">HP kept by the DM</span>
@@ -65,9 +77,13 @@ export function CharacterSheet() {
           </div>
           {token.hp && (
             <>
-              <span className="h-1 overflow-hidden rounded-pill bg-panel-3">
-                <span className={cn('block h-full', hpDanger(token) ? 'bg-danger' : 'bg-text-2')} style={{ width: `${(hpFraction(token) ?? 0) * 100}%` }} />
+              <span className="relative h-1 rounded-pill bg-panel-3">
+                <span className="block h-full overflow-hidden rounded-pill">
+                  <span className={cn('block h-full', hpDanger(token) ? 'bg-danger' : 'bg-text-2')} style={{ width: `${(hpFraction(token) ?? 0) * 100}%` }} />
+                </span>
+                <TempStrip token={token} />
               </span>
+              <DeathDots token={token} />
               <HpControls targets={[token]} testId="character" />
             </>
           )}
@@ -78,9 +94,20 @@ export function CharacterSheet() {
           </div>
           <div className="flex flex-col gap-1">
             <Caption>Conditions</Caption>
-            <span className="text-xs text-text-2" data-testid="character-conditions">
-              {(token.conditions ?? []).length ? (token.conditions ?? []).map(conditionLabel).join(', ') : 'None'}
+            <span className="flex items-center gap-1.5 text-xs text-text-2" data-testid="character-conditions">
+              <ConditionMarks token={{ ...token, concentration: undefined }} />
+              {(token.conditions ?? []).length
+                ? (token.conditions ?? []).map((c) => (c === 'exhaustion' && token.sheet?.exhaustion ? `Exhaustion ${token.sheet.exhaustion}` : conditionLabel(c))).join(', ')
+                : 'None'}
             </span>
+            {token.concentration && (
+              <ConcentrationRow
+                testId="character-concentration"
+                concentration={token.concentration}
+                endLabel="End"
+                onEnd={() => token.sheet?.id && endConcentration(token.sheet.id)}
+              />
+            )}
             {(token.effects ?? []).map((e) => (
               <span key={e.name} className="text-xs text-text-3">
                 {e.name}: {e.roundsLeft} round{e.roundsLeft === 1 ? '' : 's'} left

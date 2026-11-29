@@ -1,22 +1,46 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RollCard } from '@dnd/mechanics/rolls';
+import type { TokenDef } from '@dnd/mechanics/tokens';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { useSessionStore } from '../../session/store';
+import { BRAM, def, seat, sent, tokensState } from '../tokens/playTestSeat';
 import { translateRenderedRoll } from './beyond20';
 import {
+  ABILITY_ROLL,
   ATTACK_ROLL,
   CHAT_MESSAGE,
   DAMAGE_ROLL,
+  DEATH_SAVE_ROLL,
   HIDDEN_NAMES_EMPTY_ROLL,
   HIDDEN_NAMES_ROLL,
+  HIT_DICE_ROLL,
+  INITIATIVE_ROLL,
   MALFORMED,
+  NAT1_ATTACK,
   NAT20_ROLL,
+  NAT20_SPELL_ATTACK,
   OBJECT_CHARACTER_ROLL,
   OVERLONG_ROLL,
+  SAVE_ROLL,
+  SHEET_CHARACTER,
+  SHORTSWORD_ATTACK,
+  SHOWN_ITEM,
+  SHOWN_PORTRAIT,
+  SHOWN_SPELL,
+  SHOWN_TRAIT,
   SKILL_CHECK_ADVANTAGE,
+  SKILL_ROLL,
+  TABLE_ROLL,
   UPDATE_CONDITIONS_DETAIL,
   UPDATE_HP_DETAIL,
   WHISPER_ROLL,
+  sheetConditionsDetail,
+  sheetHpDetail,
+  sheetRoll,
 } from './beyond20.fixtures';
+
+const resetSheetStore = () =>
+  useDetectedSheet.setState({ sheet: null, dismissed: new Set(), connected: false, character: null, heardAt: null });
 
 describe('Beyond20 → rolls:post translation', () => {
   it('reads an attack roll', () => {
@@ -29,6 +53,10 @@ describe('Beyond20 → rolls:post translation', () => {
       description: 'Melee Weapon Attack',
       total: 24,
       visibility: 'public',
+      kind: 'attack',
+      subject: 'Longsword',
+      toHit: 24,
+      damage: [{ amount: 9, type: 'slashing' }],
     });
   });
 
@@ -405,5 +433,306 @@ describe('Beyond20 sheet detection (link-a-character-sheet)', () => {
       ).not.toThrow();
       expect(useDetectedSheet.getState().sheet).toBeNull();
     }
+  });
+});
+
+describe('Beyond20 roll kinds and what rides with them', () => {
+  it.each([
+    [SKILL_ROLL, { kind: 'skill', subject: 'Perception', total: 17 }],
+    [ABILITY_ROLL, { kind: 'ability', subject: 'Strength', total: 9 }],
+    [SAVE_ROLL, { kind: 'save', subject: 'Wisdom', total: 9 }],
+    [INITIATIVE_ROLL, { kind: 'initiative', total: 17 }],
+    [DEATH_SAVE_ROLL(11), { kind: 'death-save', total: 11 }],
+    [TABLE_ROLL, { kind: 'table', subject: 'Treasure Chest' }],
+    [CHAT_MESSAGE, { kind: 'chat' }],
+  ])('names the kind and the subject of %#', (detail, expected) => {
+    expect(translateRenderedRoll(detail)).toMatchObject(expected);
+  });
+
+  it('leaves a plain roll type with no kind at all', () => {
+    const custom = sheetRoll({ type: 'custom' }, { title: '2d6', attack_rolls: [{ formula: '2d6', total: 7, discarded: false }] });
+    expect(translateRenderedRoll(custom)?.kind).toBeUndefined();
+    expect(translateRenderedRoll(OVERLONG_ROLL)?.kind).toBeUndefined();
+  });
+
+  it('reads hit dice as healing', () => {
+    expect(translateRenderedRoll(HIT_DICE_ROLL)).toMatchObject({ kind: 'hit-dice', damage: [{ amount: 6, healing: true }] });
+  });
+
+  it('puts the to-hit, the damage by type and a critical on an attack', () => {
+    expect(translateRenderedRoll(SHORTSWORD_ATTACK)).toMatchObject({
+      kind: 'attack',
+      subject: 'Shortsword',
+      toHit: 22,
+      total: 22,
+      damage: [{ amount: 7, type: 'piercing' }, { amount: 4, type: 'piercing', crit: true }],
+    });
+  });
+
+  it('puts a spell attack’s facts, its natural 20 and its damage on the line', () => {
+    expect(translateRenderedRoll(NAT20_SPELL_ATTACK)).toMatchObject({
+      kind: 'spell',
+      subject: 'Guiding Bolt',
+      nat: 20,
+      toHit: 26,
+      damage: [{ amount: 14, type: 'radiant' }],
+      spell: { levelSchool: '1st Level Evocation', castAt: '3rd', range: '120 feet', duration: '1 round', concentration: true },
+    });
+    expect(translateRenderedRoll(NAT20_SPELL_ATTACK)?.spell).not.toHaveProperty('ritual');
+  });
+
+  it('marks a natural 1, and trusts the die over the flag when the die is known', () => {
+    expect(translateRenderedRoll(NAT1_ATTACK)).toMatchObject({ nat: 1 });
+    // A crit range of 19 flags a 19 as a critical success; it is not a natural 20.
+    const nineteen = sheetRoll(
+      { type: 'attack', name: 'Shortsword' },
+      { title: 'Shortsword: Attack', attack_rolls: [{ ...(SHORTSWORD_ATTACK[0].attack_rolls[0] as object), parts: [{ amount: 1, faces: 20, total: 19, rolls: [{ roll: 19 }] }], 'critical-success': true }] },
+    );
+    expect(translateRenderedRoll(nineteen)?.nat).toBeUndefined();
+    // No die to read: the flag decides, as the breakdown marker always did.
+    expect(translateRenderedRoll(NAT20_ROLL)?.nat).toBe(20);
+  });
+
+  it('turns Display to VTT into a shown card, one kind of card per type', () => {
+    expect(translateRenderedRoll(SHOWN_SPELL)).toMatchObject({
+      kind: 'shown',
+      subject: 'Bless',
+      card: {
+        what: 'spell',
+        name: 'Bless',
+        facts: ['1st Level Enchantment', '1 action', '30 feet', 'Concentration, up to 1 minute', 'V, S, M (a sprinkling of holy water)'],
+      },
+      description: 'You bless up to three creatures of your choice within range.',
+    });
+    expect(translateRenderedRoll(SHOWN_ITEM)).toMatchObject({ kind: 'shown', card: { what: 'item', name: 'Potion of Healing', facts: ['Potion', 'Quantity 2', 'consumable, heal'] } });
+    expect(translateRenderedRoll(SHOWN_TRAIT)).toMatchObject({ kind: 'shown', card: { what: 'trait', name: 'Sneak Attack', facts: ['Rogue 1', 'Class'] } });
+    expect(translateRenderedRoll(SHOWN_PORTRAIT)).toMatchObject({
+      kind: 'shown',
+      card: { what: 'portrait', name: 'Nettle', facts: [], image: 'https://www.dndbeyond.com/avatars/1/2/nettle.jpeg' },
+    });
+  });
+
+  it('sends a picture only from D&D Beyond, and a spell with rolls as a spell, not a card', () => {
+    const elsewhere = sheetRoll(
+      { type: 'avatar', name: 'Nettle', character: { ...SHEET_CHARACTER, avatar: 'https://dndbeyond.com.evil.test/a.png' } },
+      { title: 'Nettle' },
+    );
+    expect(translateRenderedRoll(elsewhere)?.card).toEqual({ what: 'portrait', name: 'Nettle', facts: [] });
+    const withRolls = sheetRoll(
+      { type: 'spell-card', name: 'Fire Bolt' },
+      { title: 'Fire Bolt', damage_rolls: [['Fire', { total: 5 }, {}]] },
+    );
+    expect(translateRenderedRoll(withRolls)).toMatchObject({ kind: 'spell', damage: [{ amount: 5, type: 'fire' }] });
+    expect(translateRenderedRoll(withRolls)?.card).toBeUndefined();
+  });
+
+  it('keeps the kind and the numbers of a hide-names roll but never the names it hides', () => {
+    const hidden = sheetRoll(
+      { type: 'spell-attack', name: 'Bandit Captain’s Curse', 'level-school': 'Necromancy Cantrip', concentration: true },
+      { title: '???', character: '???', whisper: 3, attack_rolls: [{ total: 18, discarded: false, parts: [] }], damage_rolls: [['Necrotic', { total: 6 }, {}]] },
+    );
+    const post = translateRenderedRoll(hidden);
+    expect(post).toMatchObject({ kind: 'spell', toHit: 18, damage: [{ amount: 6, type: 'necrotic' }] });
+    expect(post).not.toHaveProperty('subject');
+    expect(post).not.toHaveProperty('spell');
+    const shown = translateRenderedRoll(sheetRoll({ type: 'item', name: 'Secret Key' }, { title: '???', whisper: 3 }));
+    expect(shown?.kind).toBeUndefined();
+    expect(shown).not.toHaveProperty('card');
+  });
+
+  it('cuts every new field to the length the server accepts', () => {
+    const long = sheetRoll(
+      { type: 'spell-card', name: 'N'.repeat(300), 'level-school': 'L'.repeat(300), tags: ['t'] },
+      { title: 'T', damage_rolls: Array.from({ length: 12 }, () => ['X'.repeat(90), { total: 3 }, {}]) },
+    );
+    const post = translateRenderedRoll(long);
+    expect(post?.subject).toHaveLength(40);
+    expect(post?.spell?.levelSchool).toHaveLength(40);
+    expect(post?.damage).toHaveLength(8);
+    expect(post?.damage?.[0].type).toHaveLength(20);
+    const card = translateRenderedRoll(sheetRoll({ type: 'item', name: 'N'.repeat(300), 'item-type': 'I'.repeat(300) }, { title: 'T' }))?.card as RollCard;
+    expect(card.name).toHaveLength(100);
+    expect(card.facts[0]).toHaveLength(60);
+  });
+
+  it('drops a damage line that is not a whole number the server accepts', () => {
+    const odd = sheetRoll(
+      { type: 'attack', name: 'Odd' },
+      { title: 'Odd', damage_rolls: [['Fire', { total: 4.5 }, {}], ['Cold', { total: -1 }, {}], ['Acid', { total: 99999 }, {}], ['Force', { total: 3 }, {}]] },
+    );
+    expect(translateRenderedRoll(odd)?.damage).toEqual([{ amount: 3, type: 'force' }]);
+  });
+
+  it('adds nothing for a roll with no type: the line is what it always was', () => {
+    const post = translateRenderedRoll(HIDDEN_NAMES_ROLL.map((r) => ({ ...r, request: { ...r.request, type: undefined } })));
+    expect(post).not.toHaveProperty('kind');
+    expect(post).not.toHaveProperty('damage');
+  });
+});
+
+describe('Beyond20 is optional', () => {
+  beforeEach(() => resetSheetStore());
+
+  it('hears nothing, sends nothing and leaves the sheet store untouched until Beyond20 says something', () => {
+    const spy = seat({ tokens: tokensState([], []) }, BRAM);
+    const { connected, character, heardAt, sheet } = useDetectedSheet.getState();
+    expect({ connected, character, heardAt, sheet }).toEqual({ connected: false, character: null, heardAt: null, sheet: null });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it.each(['Beyond20_Loaded', 'Beyond20_NewSettings'])('%s says it is connected, and sends nothing', (name) => {
+    const spy = seat({ tokens: tokensState([], []) }, BRAM);
+    document.dispatchEvent(new CustomEvent(name, { detail: [{}] }));
+    expect(useDetectedSheet.getState().connected).toBe(true);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('keeps the whole character of a sheet update for the lobby', () => {
+    seat({ tokens: tokensState([], []) }, BRAM);
+    document.dispatchEvent(new CustomEvent('Beyond20_UpdateHP', { detail: sheetHpDetail({ id: 'k-hear' }) }));
+    const { connected, character, heardAt } = useDetectedSheet.getState();
+    expect(connected).toBe(true);
+    expect(heardAt).not.toBeNull();
+    expect(character).toMatchObject({
+      sheet: { name: 'Nettle', id: 'k-hear', race: 'Halfling', classes: [{ name: 'Rogue', level: 3 }], level: 3 },
+      hp: { current: 22, max: 22 },
+      ac: 15,
+      speed: 25,
+    });
+  });
+});
+
+describe('a character that follows a sheet', () => {
+  const linked = (id: string, over: Partial<TokenDef> = {}) =>
+    def({
+      id: 'd-nettle',
+      name: 'Nettle',
+      kind: 'pc',
+      ownerIdentityId: BRAM.identityId,
+      sheet: { name: 'Nettle', id },
+      hp: { current: 22, max: 22 },
+      ...over,
+    });
+  const hp = (id: string, current: number, extra: Record<string, unknown> = {}) =>
+    document.dispatchEvent(new CustomEvent('Beyond20_UpdateHP', { detail: sheetHpDetail({ id, hp: current, ...extra }) }));
+  const syncs = (spy: ReturnType<typeof seat>) => sent(spy).filter(([, action]) => action === 'pc-sync-sheet');
+  const lines = (spy: ReturnType<typeof seat>) => sent(spy).filter(([m, a]) => m === 'rolls' && a === 'post');
+
+  beforeEach(() => resetSheetStore());
+
+  it('syncs what the sheet says, and nothing it did not say', () => {
+    const spy = seat({ tokens: tokensState([], [linked('k-sync')]) }, BRAM);
+    hp('k-sync', 22, { conditions: ['Poisoned', 'Homebrewed'], exhaustion: 2, speed: 30 });
+    expect(syncs(spy)).toEqual([
+      [
+        'tokens',
+        'pc-sync-sheet',
+        {
+          sheetId: 'k-sync',
+          hp: { max: 22, current: 22 },
+          ac: 15,
+          speed: 30,
+          conditions: ['poisoned', 'exhaustion'],
+          exhaustion: 2,
+          classes: [{ name: 'Rogue', level: 3 }],
+          level: 3,
+        },
+      ],
+    ]);
+    // The old private "HP 22/22" line is the unlinked sheet's; a linked one does not repeat itself.
+    expect(lines(spy)).toEqual([]);
+  });
+
+  it('posts one DM-only line when the hit points moved, and none when they did not', () => {
+    const spy = seat({ tokens: tokensState([], [linked('k-line')]) }, BRAM);
+    hp('k-line', 22);
+    expect(lines(spy)).toEqual([]);
+    hp('k-line', 14);
+    expect(lines(spy)).toEqual([
+      ['rolls', 'post', { source: 'dndbeyond', characterName: 'Nettle', kind: 'sheet-hp', text: "Nettle's sheet now reads 14/22, down 8", mode: 'gmonly' }],
+    ]);
+    // The conditions event of the same load carries the same character: no second line.
+    document.dispatchEvent(new CustomEvent('Beyond20_UpdateConditions', { detail: sheetConditionsDetail({ id: 'k-line', hp: 14 }) }));
+    expect(lines(spy)).toHaveLength(1);
+    hp('k-line', 17);
+    expect(lines(spy)[1][2]).toMatchObject({ text: "Nettle's sheet now reads 17/22, up 3" });
+    expect(syncs(spy)).toHaveLength(4);
+  });
+
+  it('compares the first reading with what the table holds, so a reset of the DM’s change is told', () => {
+    const spy = seat({ tokens: tokensState([], [linked('k-first', { hp: { current: 9, max: 22 } })]) }, BRAM);
+    hp('k-first', 22);
+    expect(lines(spy)[0][2]).toMatchObject({ text: "Nettle's sheet now reads 22/22, up 13" });
+  });
+
+  it('leaves a sheet the character does not follow to the old private line, with no sync', () => {
+    const spy = seat({ tokens: tokensState([], [linked('somebody-else')]) }, BRAM);
+    hp('k-other', 22);
+    expect(syncs(spy)).toEqual([]);
+    expect(lines(spy)).toEqual([['rolls', 'post', expect.objectContaining({ text: 'HP 22/22', visibility: 'private' })]]);
+  });
+
+  it('never syncs a monster, or a seat with no character', () => {
+    const spy = seat({ tokens: tokensState([], [linked('k-mon')]) }, BRAM);
+    document.dispatchEvent(
+      new CustomEvent('Beyond20_UpdateHP', { detail: [{ character: { ...SHEET_CHARACTER, type: 'Monster', id: 'k-mon' } }, 'Owlbear', 40, 40, 0] }),
+    );
+    expect(syncs(spy)).toEqual([]);
+    const none = seat({ tokens: tokensState([], []) }, BRAM);
+    hp('k-mon', 10);
+    expect(syncs(none)).toEqual([]);
+  });
+
+  it('counts death saves at 0 hit points: a pass from 10, a fail under it, a natural 1 twice, three at most', () => {
+    const roll = (spy: ReturnType<typeof seat>, face: number, id: string) => {
+      document.dispatchEvent(
+        new CustomEvent('Beyond20_RenderedRoll', {
+          detail: DEATH_SAVE_ROLL(face).map((r) => ({ ...r, request: { ...r.request, character: { ...SHEET_CHARACTER, id } } })),
+        }),
+      );
+      return syncs(spy).at(-1)?.[2];
+    };
+    const down = (id: string, over: Partial<TokenDef> = {}) => linked(id, { hp: { current: 0, max: 22 }, ...over });
+    let spy = seat({ tokens: tokensState([], [down('k-ds1')]) }, BRAM);
+    expect(roll(spy, 10, 'k-ds1')).toEqual({ sheetId: 'k-ds1', deathSaves: { passed: 1, failed: 0 } });
+    // The next roll lands before the table has echoed the first: it adds to what was just counted.
+    expect(roll(spy, 4, 'k-ds1')).toEqual({ sheetId: 'k-ds1', deathSaves: { passed: 1, failed: 1 } });
+    expect(roll(spy, 1, 'k-ds1')).toEqual({ sheetId: 'k-ds1', deathSaves: { passed: 1, failed: 3 } });
+    expect(roll(spy, 2, 'k-ds1')).toEqual({ sheetId: 'k-ds1', deathSaves: { passed: 1, failed: 3 } });
+    // From what the table holds.
+    spy = seat({ tokens: tokensState([], [down('k-ds2', { deathSaves: { passed: 2, failed: 1 } })]) }, BRAM);
+    expect(roll(spy, 15, 'k-ds2')).toEqual({ sheetId: 'k-ds2', deathSaves: { passed: 3, failed: 1 } });
+  });
+
+  it('ignores a death save above 0 hit points, from another sheet, or under hide-names', () => {
+    const fire = (detail: unknown) => document.dispatchEvent(new CustomEvent('Beyond20_RenderedRoll', { detail }));
+    let spy = seat({ tokens: tokensState([], [linked('k-ds3')]) }, BRAM);
+    fire(DEATH_SAVE_ROLL(3).map((r) => ({ ...r, request: { ...r.request, character: { ...SHEET_CHARACTER, id: 'k-ds3' } } })));
+    expect(syncs(spy)).toEqual([]);
+    spy = seat({ tokens: tokensState([], [linked('k-ds4', { hp: { current: 0, max: 22 } })]) }, BRAM);
+    fire(DEATH_SAVE_ROLL(3));
+    fire(DEATH_SAVE_ROLL(3).map((r) => ({ ...r, whisper: 3, request: { ...r.request, character: { ...SHEET_CHARACTER, id: 'k-ds4' } } })));
+    expect(syncs(spy)).toEqual([]);
+  });
+
+  it('names the spell it concentrates on when a concentration spell is rolled, and only then', () => {
+    const fire = (detail: unknown) => document.dispatchEvent(new CustomEvent('Beyond20_RenderedRoll', { detail }));
+    const from = (detail: typeof NAT20_SPELL_ATTACK, id: string) =>
+      detail.map((r) => ({ ...r, request: { ...r.request, character: { ...SHEET_CHARACTER, id } } }));
+    const spy = seat({ tokens: tokensState([], [linked('k-con')]) }, BRAM);
+    fire(from(NAT20_SPELL_ATTACK, 'k-con'));
+    expect(syncs(spy)).toEqual([['tokens', 'pc-sync-sheet', { sheetId: 'k-con', concentration: 'Guiding Bolt' }]]);
+    // A spell with no concentration, a spell only shown, and a roll from another sheet name nothing.
+    fire(from(sheetRoll({ type: 'spell-attack', name: 'Fire Bolt' }, { title: 'Fire Bolt', attack_rolls: [{ total: 9, discarded: false }] }) as typeof NAT20_SPELL_ATTACK, 'k-con'));
+    fire(from(SHOWN_SPELL as typeof NAT20_SPELL_ATTACK, 'k-con'));
+    fire(NAT20_SPELL_ATTACK);
+    expect(syncs(spy)).toHaveLength(1);
+  });
+
+  it('fills the initiative tracker by the roll kind, whatever the roll was titled', () => {
+    const initiative = { status: 'gathering', sceneId: 's', round: 0, turn: 0, entries: [{ key: 'e1', name: 'Nettle', kind: 'pc', initiative: null, identityId: BRAM.identityId }], log: [] };
+    const spy = seat({ tokens: tokensState([], []), initiative }, BRAM);
+    document.dispatchEvent(new CustomEvent('Beyond20_RenderedRoll', { detail: sheetRoll({ type: 'initiative' }, { title: 'Dexterity', attack_rolls: [{ total: 15, discarded: false }] }) }));
+    expect(sent(spy)).toContainEqual(['initiative', 'set', { key: 'e1', value: 15 }]);
   });
 });

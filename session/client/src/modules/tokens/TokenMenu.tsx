@@ -3,11 +3,13 @@
 // chips by each roller's token, and for players the roll bar and the roll prompt card.
 import { PlayOverlays } from '../rolls/PlayOverlays';
 import { TokenCards } from './TokenCard';
+import { TokenMarkTips } from './TokenMarkTips';
 
 export function TokenMenu() {
   return (
     <>
       <TokenCards />
+      <TokenMarkTips />
       <PlayOverlays />
     </>
   );

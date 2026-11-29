@@ -12,7 +12,7 @@ import {
   type InitiativeEntry,
   type InitiativeState,
 } from '@dnd/mechanics/initiative';
-import type { RollEvent } from '@dnd/mechanics/rolls';
+import type { RollEvent, RollKind } from '@dnd/mechanics/rolls';
 import type { Token, TokensState } from '@dnd/mechanics/tokens';
 
 /** A token the DM can put in the fight. `identityId` is set exactly when `kind` is `pc`. */
@@ -108,10 +108,11 @@ export function lastRollTotal(
 export function captureFromRoll(
   state: InitiativeState | undefined,
   identityId: string | undefined,
-  roll: { title?: string; text?: string; total?: number },
+  roll: { kind?: RollKind; title?: string; text?: string; total?: number },
 ): { key: string; value: number } | null {
   if (!state || state.status !== 'gathering' || !identityId) return null;
-  if (!isInitiativeRoll(roll)) return null;
+  // The roll's own kind first; its title only when it has none (hand-typed, or an older client).
+  if (roll.kind ? roll.kind !== 'initiative' : !isInitiativeRoll(roll)) return null;
   const mine = entriesOf(state).filter((e) => e.identityId === identityId);
   const entry = mine.find((e) => e.initiative === null) ?? mine[0];
   if (!entry) return null;

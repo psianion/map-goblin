@@ -236,3 +236,143 @@ export const MALFORMED = [
   [{ action: 'rendered-roll', title: 42, character: 'nope' }],
   [{ action: 'rendered-roll', attack_rolls: [{ total: Number.NaN }] }],
 ]
+
+/** The whole `Character` a sheet update carries (Beyond20's Character Format): `ac` and `level`
+ *  are strings, `classes` maps a class to its level, hit points sit in `hp`/`max-hp`/`temp-hp`. */
+export const SHEET_CHARACTER = {
+  type: 'Character',
+  name: 'Nettle',
+  id: '4711',
+  url: 'https://www.dndbeyond.com/characters/4711',
+  avatar: 'https://www.dndbeyond.com/avatars/1/2/nettle.jpeg',
+  race: 'Halfling',
+  classes: { Rogue: '3' },
+  level: '3',
+  ac: '15',
+  speed: 25,
+  hp: 22,
+  'max-hp': 22,
+  'temp-hp': 0,
+  exhaustion: 0,
+  conditions: [],
+};
+
+/** `Beyond20_UpdateHP` for that character: `[request, name, hp, maxHp, tempHp]`, the request holding the whole character. */
+export const sheetHpDetail = (patch: Record<string, unknown> = {}) => {
+  const character = { ...SHEET_CHARACTER, ...patch };
+  return [{ action: 'hp-update', character }, character.name, character.hp, character['max-hp'], character['temp-hp']];
+};
+
+/** `Beyond20_UpdateConditions`: `[request, name, conditions, exhaustion]`. */
+export const sheetConditionsDetail = (patch: Record<string, unknown> = {}) => {
+  const character = { ...SHEET_CHARACTER, ...patch };
+  return [{ action: 'conditions-update', character }, character.name, character.conditions, character.exhaustion];
+};
+
+/** A rendered roll made from that sheet: `type` on the request, the character on the request. */
+export const sheetRoll = (request: Record<string, unknown>, rest: Record<string, unknown> = {}) => [
+  {
+    action: 'rendered-roll',
+    request: { action: 'roll', whisper: 0, character: SHEET_CHARACTER, ...request },
+    title: 'Roll',
+    character: 'Nettle',
+    whisper: 0,
+    attack_rolls: [],
+    roll_info: [],
+    damage_rolls: [],
+    total_damages: {},
+    ...rest,
+  },
+];
+
+const d20 = (face: number, bonus: number, extra: Record<string, unknown> = {}) => ({
+  formula: `1d20 + ${bonus}`,
+  total: face + bonus,
+  discarded: false,
+  parts: [{ formula: '1d20', amount: 1, faces: 20, total: face, rolls: [{ roll: face }] }, '+', bonus],
+  ...extra,
+});
+
+export const SKILL_ROLL = sheetRoll(
+  { type: 'skill', name: 'Perception', skill: 'Perception', ability: 'WIS' },
+  { title: 'Perception Check', attack_rolls: [d20(12, 5, { type: 'skill' })] },
+);
+export const ABILITY_ROLL = sheetRoll(
+  { type: 'ability', name: 'Strength Check', ability: 'STR' },
+  { title: 'Strength Check', attack_rolls: [d20(9, 0, { type: 'ability-check' })] },
+);
+export const SAVE_ROLL = sheetRoll(
+  { type: 'saving-throw', name: 'Wisdom Saving Throw', ability: 'WIS' },
+  { title: 'Wisdom Saving Throw', attack_rolls: [d20(8, 1, { type: 'saving-throw' })] },
+);
+export const INITIATIVE_ROLL = sheetRoll(
+  { type: 'initiative', initiative: 3 },
+  { title: 'Roll for Initiative!', attack_rolls: [d20(14, 3, { type: 'initiative' })] },
+);
+export const DEATH_SAVE_ROLL = (face: number) =>
+  sheetRoll({ type: 'death-save' }, { title: 'Death Saving Throw', attack_rolls: [d20(face, 0, { type: 'death-save' })] });
+export const HIT_DICE_ROLL = sheetRoll(
+  { type: 'hit-dice', name: 'd8' },
+  { title: 'Hit Dice', damage_rolls: [['Healing', { formula: '1d8 + 2', total: 6, type: 'damage' }, {}]] },
+);
+export const SHORTSWORD_ATTACK = sheetRoll(
+  { type: 'attack', name: 'Shortsword', 'attack-source': 'item' },
+  {
+    title: 'Shortsword: Attack',
+    attack_rolls: [d20(17, 5, { type: 'to-hit' })],
+    damage_rolls: [
+      ['Piercing', { formula: '1d6 + 3', total: 7, type: 'damage' }, {}],
+      ['Critical Piercing', { formula: '1d6', total: 4, type: 'damage' }, {}],
+    ],
+  },
+);
+export const NAT20_SPELL_ATTACK = sheetRoll(
+  {
+    type: 'spell-attack',
+    name: 'Guiding Bolt',
+    'level-school': '1st Level Evocation',
+    'cast-at': '3rd',
+    range: '120 feet',
+    duration: '1 round',
+    concentration: true,
+    ritual: false,
+  },
+  {
+    title: 'Guiding Bolt: Spell Attack',
+    attack_rolls: [d20(20, 6, { type: 'to-hit', 'critical-success': true })],
+    damage_rolls: [['Radiant', { formula: '4d6', total: 14, type: 'damage' }, {}]],
+  },
+);
+export const NAT1_ATTACK = sheetRoll(
+  { type: 'attack', name: 'Shortsword' },
+  { title: 'Shortsword: Attack', attack_rolls: [d20(1, 5, { type: 'to-hit', 'critical-failure': true })] },
+);
+export const TABLE_ROLL = sheetRoll(
+  { type: 'roll-table', name: 'Treasure Chest' },
+  { title: 'Treasure Chest', attack_rolls: [d20(3, 0)] },
+);
+export const SHOWN_SPELL = sheetRoll(
+  {
+    type: 'spell-card',
+    name: 'Bless',
+    'level-school': '1st Level Enchantment',
+    'casting-time': '1 action',
+    range: '30 feet',
+    duration: 'Concentration, up to 1 minute',
+    components: 'V, S, M (a sprinkling of holy water)',
+    concentration: true,
+  },
+  { title: 'Bless', description: 'You bless up to three creatures of your choice within range.' },
+);
+export const SHOWN_ITEM = sheetRoll(
+  { type: 'item', name: 'Potion of Healing', 'item-type': 'Potion', quantity: 2, tags: ['consumable', 'heal'] },
+  { title: 'Potion of Healing', description: 'You regain 2d4 + 2 hit points.' },
+);
+export const SHOWN_TRAIT = sheetRoll(
+  { type: 'trait', name: 'Sneak Attack', 'source-type': 'Class' },
+  { title: 'Sneak Attack', source: 'Rogue 1', description: 'Once per turn, extra damage.' },
+);
+export const SHOWN_PORTRAIT = sheetRoll(
+  { type: 'avatar', name: 'Nettle' },
+  { title: 'Nettle' },
+);

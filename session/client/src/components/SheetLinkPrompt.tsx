@@ -7,12 +7,22 @@
 // again unless the player unlinks it (MePanel) first.
 
 import { useClaimedTokens } from '../modules/tokens/TokenRenderer';
-import { sheetKey, useDetectedSheet } from '../session/detectedSheet';
+import type { Token } from '@dnd/mechanics/tokens';
+import { linkSheet } from '../modules/rolls/sheetLink';
+import { sheetKey, useDetectedSheet, type DetectedSheet } from '../session/detectedSheet';
 import { prefersReducedMotion } from '../session/motion';
 import { useSessionStore } from '../session/store';
 
-const link = (tokenId: string, sheet: unknown): void =>
-  useSessionStore.getState().sendCommand('tokens', 'update', { id: tokenId, sheet });
+// A character follows its sheet by `pc-link-sheet`, the lobby's own command, with everything the
+// sheet last said; any other claimed token (a familiar) keeps the older per-token link.
+function link(target: Token, sheet: DetectedSheet): void {
+  if (target.kind === 'pc' && sheet.id) {
+    const heard = useDetectedSheet.getState().character;
+    linkSheet(heard?.sheet.id === sheet.id ? heard : { sheet: { ...sheet, id: sheet.id } });
+    return;
+  }
+  useSessionStore.getState().sendCommand('tokens', 'update', { id: target.id, sheet });
+}
 
 export function SheetLinkPrompt() {
   const sheet = useDetectedSheet((s) => s.sheet);
@@ -60,7 +70,7 @@ export function SheetLinkPrompt() {
         <button
           type="button"
           data-testid="sheet-link-confirm"
-          onClick={() => link(target.id, sheet)}
+          onClick={() => link(target, sheet)}
           className="shrink-0 rounded-key border border-ink bg-ink px-2 py-1 text-xs font-medium text-on-ink transition-colors duration-150 ease-out hover:bg-ink/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none"
         >
           Link

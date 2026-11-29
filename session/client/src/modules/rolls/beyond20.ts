@@ -12,10 +12,13 @@
  */
 
 import type { InitiativeState } from '@dnd/mechanics/initiative'
-import type { RollPost } from '@dnd/mechanics/rolls'
+import type { RollCard, RollDamage, RollKind, RollPost, RollSpell } from '@dnd/mechanics/rolls'
+import { dndBeyondAddress, ownPcOf, type TokenDef, type TokensState } from '@dnd/mechanics/tokens'
 import { type DetectedSheet, useDetectedSheet } from '../../session/detectedSheet'
 import { captureFromRoll } from '../../session/initiativeView'
 import { useSessionStore } from '../../session/store'
+import { parseSheetCharacter, type SheetCharacter } from './sheetCharacter'
+import { syncSheet } from './sheetLink'
 
 /** Mirrors the server's caps (§2.2) so an overlong roll is trimmed, not rejected. */
 const CAPS = {
@@ -82,6 +85,176 @@ function sheetFromCharacter(value: unknown): DetectedSheet | undefined {
   const url = dropIfOverlong(c.url, 300)
   const avatar = dropIfOverlong(c.avatar, 300)
   return { name, ...(id ? { id } : {}), ...(url ? { url } : {}), ...(avatar ? { avatar } : {}) }
+}
+
+/** Beyond20's roll `type` → what the table calls it. Types that only show a card (spell-card,
+ *  item, trait, avatar) are `shown` unless they carry rolls, and the rest (digital-dice,
+ *  custom, anything new) stay plain rolls. */
+const KIND_OF_TYPE: Record<string, RollKind> = {
+  skill: 'skill',
+  'saving-throw': 'save',
+  ability: 'ability',
+  attack: 'attack',
+  'spell-attack': 'spell',
+  initiative: 'initiative',
+  'death-save': 'death-save',
+  'hit-dice': 'hit-dice',
+  'roll-table': 'table',
+  'chat-message': 'chat',
+}
+const CARD_OF_TYPE: Record<string, { what: RollCard['what']; rolled: RollKind | null }> = {
+  'spell-card': { what: 'spell', rolled: 'spell' },
+  item: { what: 'item', rolled: 'item' },
+  trait: { what: 'trait', rolled: 'trait' },
+  avatar: { what: 'portrait', rolled: null },
+}
+const ABILITY_NAMES: Record<string, string> = {
+  STR: 'Strength',
+  DEX: 'Dexterity',
+  CON: 'Constitution',
+  INT: 'Intelligence',
+  WIS: 'Wisdom',
+  CHA: 'Charisma',
+}
+/** The caps the server enforces on the new fields; over-long is refused there, so it is cut here. */
+const KIND_CAPS = { subject: 40, damageType: 20, spellFact: 40, cardName: 100, cardFact: 60, image: 300 } as const
+
+/** "Strength Check" → "Strength", "Wisdom Saving Throw" → "Wisdom": the name of the thing rolled. */
+const plainName = (value: unknown, max: number): string | undefined =>
+  cap(typeof value === 'string' ? value.replace(/\s+(check|saving throw|save)$/i, '') : undefined, max)
+
+/** The natural d20 of a kept roll when Beyond20 says which die it was (the `parts` of the roll). */
+function naturalDie(kept: Record<string, unknown> | undefined): number | undefined {
+  const part = obj(arr(kept?.parts)[0])
+  if (part.faces !== 20 || part.amount !== 1) return undefined
+  return num(obj(arr(part.rolls)[0]).roll)
+}
+
+/** The d20 a roll kept, for the death-save count: its natural face, else the total. */
+export function keptD20(detail: unknown): number | undefined {
+  const rolls = arr(obj(Array.isArray(detail) ? detail[0] : detail).attack_rolls).map(obj)
+  const kept = rolls.find((r) => r.discarded !== true && num(r.total) !== undefined) ?? rolls[0]
+  return naturalDie(kept) ?? num(kept?.total)
+}
+
+function damageOf(entries: unknown[]): RollDamage[] {
+  const out: RollDamage[] = []
+  for (const entry of entries) {
+    if (out.length >= 8) break
+    const [label, roll] = arr(entry)
+    const amount = num(obj(roll).total) ?? num(roll)
+    if (amount === undefined || !Number.isInteger(amount) || amount < 0 || amount > 9999) continue
+    const raw = cap(label, 40)?.toLowerCase() ?? ''
+    const crit = /^critical\s+/.test(raw)
+    const word = raw.replace(/^critical\s+/, '')
+    const healing = word === 'healing' || word === 'temp hp' || word === 'temporary hit points'
+    const type = !word || word === 'damage' || word === 'healing' ? undefined : word.slice(0, KIND_CAPS.damageType)
+    out.push({ amount, ...(type ? { type } : {}), ...(crit ? { crit } : {}), ...(healing ? { healing } : {}) })
+  }
+  return out
+}
+
+function spellOf(request: Record<string, unknown>): RollSpell | undefined {
+  const spell: RollSpell = {}
+  const fact = (value: unknown) => cap(value, KIND_CAPS.spellFact)
+  const levelSchool = fact(request['level-school'])
+  const castAt = fact(request['cast-at'])
+  const range = fact(request.range)
+  const duration = fact(request.duration)
+  if (levelSchool) spell.levelSchool = levelSchool
+  if (castAt) spell.castAt = castAt
+  if (range) spell.range = range
+  if (duration) spell.duration = duration
+  if (request.concentration === true) spell.concentration = true
+  if (request.ritual === true) spell.ritual = true
+  return Object.keys(spell).length > 0 ? spell : undefined
+}
+
+/** The card a "Display to VTT" message becomes: a name, up to six short facts, a picture. */
+function cardOf(what: RollCard['what'], req: Record<string, unknown>, request: Record<string, unknown>): RollCard | undefined {
+  const name = cap(request.name, KIND_CAPS.cardName) ?? cap(req.title, KIND_CAPS.cardName)
+  if (!name) return undefined
+  const fact = (value: unknown) => cap(value, KIND_CAPS.cardFact)
+  const quantity = num(request.quantity)
+  const tags = arr(request.tags).filter((t): t is string => typeof t === 'string' && t !== '')
+  const picks =
+    what === 'spell'
+      ? [request['level-school'], request['casting-time'], request.range, request.duration, request.components]
+      : what === 'item'
+        ? [request['item-type'], quantity !== undefined && quantity > 0 ? `Quantity ${quantity}` : undefined, tags.join(', ')]
+        : what === 'trait'
+          ? [typeof req.source === 'string' ? req.source : undefined, request['source-type']]
+          : []
+  const facts = picks.flatMap((p) => fact(p) ?? []).slice(0, 6)
+  const avatar = what === 'portrait' ? obj(request.character).avatar : undefined
+  const image = dndBeyondAddress(avatar, KIND_CAPS.image) ? (avatar as string) : undefined
+  return { what, name, facts, ...(image ? { image } : {}) }
+}
+
+/**
+ * What the roll's `type` says it is, and the facts that ride with it. Hide-names (whisper 3)
+ * keeps the kind and the numbers but never the subject, the spell or a card: those are the
+ * names it exists to hide.
+ */
+function kindFields(
+  req: Record<string, unknown>,
+  kept: Record<string, unknown> | undefined,
+  hasRolls: boolean,
+  noSingleTotal: boolean,
+  hideNames: boolean,
+): Partial<RollPost> {
+  const request = obj(req.request)
+  const type = typeof request.type === 'string' ? request.type : ''
+  const card = CARD_OF_TYPE[type]
+  let kind: RollKind | undefined = KIND_OF_TYPE[type]
+  let shown: RollCard | undefined
+  if (card) {
+    if (hasRolls && card.rolled) kind = card.rolled
+    else if (!hideNames) {
+      shown = cardOf(card.what, req, request)
+      if (shown) kind = 'shown'
+    }
+  }
+  if (!kind) return {}
+
+  const subject = hideNames
+    ? undefined
+    : kind === 'skill'
+      ? cap(request.skill ?? request.name, KIND_CAPS.subject)
+      : kind === 'ability'
+        ? (plainName(request.name, KIND_CAPS.subject) ?? cap(ABILITY_NAMES[String(request.ability).toUpperCase()], KIND_CAPS.subject))
+        : kind === 'save'
+          ? (plainName(request.name, KIND_CAPS.subject) ?? cap(ABILITY_NAMES[String(request.ability).toUpperCase()], KIND_CAPS.subject))
+          : ['attack', 'spell', 'item', 'trait', 'table', 'shown'].includes(kind)
+            ? cap(request.name, KIND_CAPS.subject)
+            : undefined
+
+  const rolled = ['attack', 'spell', 'item', 'trait'].includes(kind)
+  const die = naturalDie(kept)
+  const nat: 20 | 1 | undefined =
+    die !== undefined
+      ? die === 20
+        ? 20
+        : die === 1
+          ? 1
+          : undefined
+      : kept?.['critical-success'] === true
+        ? 20
+        : kept?.['critical-failure'] === true
+          ? 1
+          : undefined
+  const toHit = rolled && kept && !noSingleTotal ? num(kept.total) : undefined
+  const damage = damageOf(arr(req.damage_rolls))
+  const spell = !hideNames && kind === 'spell' ? spellOf(request) : undefined
+  return {
+    kind,
+    ...(subject ? { subject } : {}),
+    ...(nat ? { nat } : {}),
+    ...(toHit !== undefined ? { toHit } : {}),
+    ...(damage.length > 0 ? { damage } : {}),
+    ...(spell ? { spell } : {}),
+    ...(shown ? { card: shown } : {}),
+  }
 }
 
 /**
@@ -192,10 +365,120 @@ export function translateRenderedRoll(detail: unknown): RollPost | null {
     text,
     // WhisperType: 0 no · 1 whisper · 2 query · 3 public-but-names-hidden. Only 1 is secret.
     visibility: req.whisper === 1 ? 'private' : 'public',
+    ...kindFields(req, kept, rolls.length > 0 || arr(req.damage_rolls).length > 0, noSingleTotal, hideNames),
   }
 }
 
+// ─── the linked sheet ───────────────────────────────────────────────────────────
+
+/** The seat's own character, when it follows the sheet with this id. */
+function linkedDef(sheetId: string): TokenDef | undefined {
+  const { session, you } = useSessionStore.getState()
+  const tokens = session?.modules?.tokens as TokensState | undefined
+  if (!tokens?.library || !you?.identityId) return undefined
+  const def = ownPcOf(tokens, you.identityId)
+  return def?.sheet?.id === sheetId ? def : undefined
+}
+
+/** The hit points this tab last read off each sheet, so a line is posted for a change on the
+ *  sheet and not once per event (hit points and conditions both arrive on every sheet load). */
+const lastHp = new Map<string, number>()
+
+/** Death saves counted here and not yet echoed back, for a roll that follows another quickly. */
+let counted: { sheetId: string; saves: { passed: number; failed: number } } | null = null
+
+/** Everything the sheet just said that the character keeps, as `pc-sync-sheet` takes it. */
+function syncPayload(character: SheetCharacter): Record<string, unknown> {
+  const { sheet, hp, ac, speed, conditions } = character
+  return {
+    sheetId: sheet.id,
+    ...(hp ? { hp } : {}),
+    ...(ac !== undefined ? { ac } : {}),
+    ...(speed !== undefined ? { speed } : {}),
+    conditions,
+    ...(sheet.exhaustion !== undefined ? { exhaustion: sheet.exhaustion } : {}),
+    ...(sheet.classes ? { classes: sheet.classes } : {}),
+    ...(sheet.level !== undefined ? { level: sheet.level } : {}),
+  }
+}
+
+/** One DM-only line when the sheet's hit points moved: "Nettle's sheet now reads 14/22, down 8". */
+function noteSheetHp(def: TokenDef, character: SheetCharacter): void {
+  const { hp, sheet } = character
+  if (!hp) return
+  const before = lastHp.has(sheet.id) ? lastHp.get(sheet.id) : def.hp?.current
+  lastHp.set(sheet.id, hp.current)
+  if (before === undefined || before === hp.current) return
+  const change = hp.current - before
+  const text = `${sheet.name}'s sheet now reads ${hp.current}/${hp.max}, ${change < 0 ? 'down' : 'up'} ${Math.abs(change)}`
+  useSessionStore.getState().sendCommand('rolls', 'post', {
+    source: 'dndbeyond',
+    characterName: cap(sheet.name, CAPS.characterName),
+    kind: 'sheet-hp',
+    text: cap(text, CAPS.text),
+    mode: 'gmonly',
+  })
+}
+
+/** A sheet update for a character this seat follows: sync it, and tell the DM of a change in hit points. */
+function followSheet(def: TokenDef, character: SheetCharacter): void {
+  syncSheet(syncPayload(character))
+  noteSheetHp(def, character)
+  if (character.hp && character.hp.current > 0) counted = null
+}
+
+/**
+ * What a roll from the linked sheet changes on the character, which the sheet never says:
+ * a death save while at 0 hit points adds a pass (10 or more) or a fail (under 10, a natural 1
+ * twice), and a concentration spell names what the character now concentrates on. Sent as a
+ * sync of its own, since the roll is the only moment the table hears of either.
+ */
+function trackRoll(detail: unknown, post: RollPost): void {
+  const req = obj(Array.isArray(detail) ? detail[0] : detail)
+  if (req.whisper === 3) return
+  const character = parseSheetCharacter(obj(req.request).character)
+  const def = character && linkedDef(character.sheet.id)
+  if (!def) return
+  const sheetId = def.sheet?.id as string
+  if (post.kind === 'death-save') {
+    if (def.hp?.current !== 0) return
+    const die = keptD20(detail)
+    if (die === undefined) return
+    const was = def.deathSaves ?? (counted?.sheetId === sheetId ? counted.saves : { passed: 0, failed: 0 })
+    const saves =
+      die >= 10
+        ? { passed: Math.min(3, was.passed + 1), failed: was.failed }
+        : { passed: was.passed, failed: Math.min(3, was.failed + (die === 1 ? 2 : 1)) }
+    counted = { sheetId, saves }
+    syncSheet({ sheetId, deathSaves: saves })
+  } else if (post.kind === 'spell' && post.spell?.concentration && post.subject) {
+    syncSheet({ sheetId, concentration: post.subject.slice(0, 60) })
+  }
+}
+
+/**
+ * A sheet update's whole character: kept for the lobby, and, when it is the sheet this seat's
+ * character follows, synced to the table. True when it was synced, which stands in for the
+ * private "HP 24/38" line a sheet the table does not follow still gets.
+ */
+function hearSheet(request: unknown): boolean {
+  useDetectedSheet.getState().markConnected()
+  const character = parseSheetCharacter(obj(request).character)
+  if (!character) return false
+  useDetectedSheet.getState().hear(character)
+  const def = linkedDef(character.sheet.id)
+  if (!def) return false
+  followSheet(def, character)
+  return true
+}
+
+const onHeard = () => useDetectedSheet.getState().markConnected()
+// Beyond20's own signals: it is loaded on this page, and its settings reached it.
+window.addEventListener('Beyond20_Loaded', onHeard, true)
+window.addEventListener('Beyond20_NewSettings', onHeard, true)
+
 const onRenderedRoll = (event: Event) => {
+  onHeard()
   const detail = (event as CustomEvent).detail
   // The full character object rides in `request.character` (§3/§13) — `translateRenderedRoll`
   // only sees the top-level `character` string, so this reads the raw detail on its own.
@@ -220,6 +503,7 @@ const onRenderedRoll = (event: Event) => {
     post,
   )
   if (set) store.sendCommand('initiative', 'set', set)
+  trackRoll(detail, post)
 }
 
 // Beyond20 dispatches a *non-bubbling* CustomEvent on `document`, so a default window
@@ -242,6 +526,7 @@ const onUpdateHP = (event: Event) => {
   const detail = arr((event as CustomEvent).detail)
   const sheet = sheetFromCharacter(obj(detail[0]).character)
   if (sheet) useDetectedSheet.getState().stash(sheet)
+  if (hearSheet(detail[0])) return
   const name = cap(detail[1], CAPS.characterName)
   const hp = num(detail[2])
   if (!name || hp === undefined) return
@@ -264,6 +549,7 @@ const onUpdateConditions = (event: Event) => {
   const detail = arr((event as CustomEvent).detail)
   const sheet = sheetFromCharacter(obj(detail[0]).character)
   if (sheet) useDetectedSheet.getState().stash(sheet)
+  if (hearSheet(detail[0])) return
   const name = cap(detail[1], CAPS.characterName)
   if (!name) return
   const conditions = arr(detail[2]).filter((c): c is string => typeof c === 'string' && c !== '')
