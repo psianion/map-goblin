@@ -19,7 +19,7 @@ import { readScene } from '../src/render/map-svg'
 
 const CAMP = '18358431-cfeb-46c8-b72b-9a9ac33f0eb8'
 const SCENE_NAME = 'Goblin Warren'
-const MAP_FILE = '../session/testdata/goblin-warren-recovered.mapbuilder'
+const MAP_FILE = 'check-live/goblin-warren-recovered.mapbuilder'
 const TABLE_URL = 'http://localhost:5602'
 const OUT = 'check-live/out'
 
