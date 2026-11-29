@@ -21,6 +21,7 @@ import {
 } from '../session/auth';
 import { forgetDmToken, freshDmToken, saveDmToken, storedCampaigns, type StoredCampaign } from '../session/dmTokens';
 import { SceneThumb } from '../modules/scene/SceneThumb';
+import { Recordings } from '../replay/Recordings';
 import { readMapFile } from '../session/mapFile';
 import { useSessionStore } from '../session/store';
 import { inviteLink } from '../shell/top/inviteCode';
@@ -531,6 +532,7 @@ export default function HostSetup() {
             </p>
           )}
         </FloatBox>
+        {campaign && step !== 'connect' && step !== 'campaign' && <Recordings campaignId={campaign.campaignId} token={campaign.token} />}
       </div>
     </div>
   );

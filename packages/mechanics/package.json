@@ -13,6 +13,7 @@
     "./levelGrid": "./src/tokens/levelGrid.ts",
     "./log": "./src/log.ts",
     "./pins": "./src/pins/module.ts",
+    "./record": "./src/record/record.ts",
     "./rolls": "./src/rolls/module.ts",
     "./story": "./src/story/module.ts",
     "./table": "./src/table/module.ts",

@@ -3,6 +3,7 @@ import { ChevronLeft } from '@dnd/ui/icons';
 import { useCombatBar } from '../../modules/initiative/useCombatBar';
 import { useTokenInteraction } from '../../modules/tokens/drag';
 import { useRole } from '../../session/store';
+import { useReplaying } from '../../replay/replaying';
 import { TokenPortrait } from '../../modules/tokens/TokenPortrait';
 import { seatColour } from '../seatColour';
 
@@ -14,7 +15,10 @@ import { seatColour } from '../seatColour';
  */
 export function CombatBar() {
   const bar = useCombatBar();
-  const dm = useRole() === 'dm';
+  // A replay shows the order and the round, and none of the buttons that would run the fight.
+  const replaying = useReplaying();
+  const dm = useRole() === 'dm' && !replaying;
+  const canAdvance = bar.canAdvance && !replaying;
   if (!bar.active) return null;
   return (
     <FloatBox
@@ -24,7 +28,7 @@ export function CombatBar() {
       role="region"
       aria-label="Combat"
     >
-      {bar.canAdvance && !bar.gathering && (
+      {canAdvance && !bar.gathering && (
         <IconKeyButton size={28} icon={ChevronLeft} label="Previous turn" data-testid="combat-previous" onClick={bar.previous} />
       )}
       <ol className="flex min-w-0 items-center gap-1.5 overflow-x-auto" aria-label="Turn order">
@@ -58,12 +62,12 @@ export function CombatBar() {
       <span className="px-1 font-mono text-xs whitespace-nowrap text-text-2" data-testid="combat-round">
         {bar.gathering ? 'Rolling initiative' : `Round ${bar.round}`}
       </span>
-      {bar.canAdvance && !bar.gathering && (
+      {canAdvance && !bar.gathering && (
         <PrimaryButton className="h-8 px-3 text-xs" data-testid="combat-next" onClick={bar.next}>
           Next
         </PrimaryButton>
       )}
-      {bar.isMyTurn && (
+      {bar.isMyTurn && !replaying && (
         <PrimaryButton className="h-8 px-3 text-xs" data-testid="combat-end-turn" onClick={bar.endTurn}>
           End turn
         </PrimaryButton>

@@ -26,6 +26,7 @@ import { clientAddress, createRequestHandler } from './http'
 import { createMirror, mirrorRootFor } from './mirror'
 import { ensurePartyStart, partyPlacement, partyStartOnSwitch } from './party'
 import { afterWrites, effectsClear, effectsTick, hiddenCombatants } from './modules/effectsTick'
+import { Journal } from './modules/journal'
 import { pingModule } from './modules/ping'
 import { ModuleRegistry } from './modules/registry'
 import { scenesModule } from './modules/scenes'
@@ -89,6 +90,8 @@ export interface RunningServer {
   sessions: SessionManager
   stores: Stores
   config: Config
+  /** The session record; `flush` saves the rows still waiting. */
+  journal: Pick<Journal, 'flush'>
   close(): Promise<void>
 }
 
@@ -116,9 +119,19 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   // puts the party on the map (`partyPlacement`), and a scene switched to gets a party start
   // area when it has none (`partyStartOnSwitch`).
   const table = sessionTable(stores)
-  const modules = new ModuleRegistry(
+  // The session record: every write the registry reports, and the seats, marks and scene changes
+  // the session manager sees. Bound late to both, which are built from it below.
+  let sessionsRef: SessionManager | null = null
+  const journal = new Journal({
+    stores,
+    statesOf: (campaignId) => modules.readAll(campaignId),
+    playersOf: (sessionId) => sessionsRef?.seatsOf(sessionId) ?? [],
+  })
+  const modules: ModuleRegistry = new ModuleRegistry(
     stores.moduleState,
     afterWrites(
+      // First, so a scene switch is recorded before anything the switch itself writes.
+      journal.afterWrite,
       autoExplore(vision),
       effectsTick,
       effectsClear,
@@ -128,10 +141,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       backToLobby(table.flagsOf),
     ),
     table.seatGate,
+    journal.written,
   )
   modules.register(pingModule)
   // Bound late: the session manager is built from the finished registry below.
-  let sessionsRef: SessionManager | null = null
   modules.register(scenesModule(stores, (campaignId) => sessionsRef?.refreshScenes(campaignId)))
   modules.register(rollsModule)
   // Plateaus (plan §7): a token's height off the ground under it, and the raised edges a
@@ -243,6 +256,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     // party start area if it has none; a scene switch gets it through `partyStartOnSwitch`.
     sceneLive: (at) => ensurePartyStart(modules, vision, at),
     campaignName: (campaignId) => stores.campaigns.get(campaignId)?.name ?? null,
+    journal,
     ...options,
   })
   sessionsRef = sessions
@@ -261,6 +275,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     triggerDeps,
     trusted,
     mirror: mirrorRoot === null ? null : createMirror(mirrorRoot, stores),
+    journal,
   })
   const http = createServer(handler)
   const trustedPort = options.trustedPort ?? config.trustedPort
@@ -299,6 +314,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     sessions,
     stores,
     config,
+    journal,
     close: async () => {
       sessions.close() // terminates live sockets so http.close() can actually settle
       wss.close()
@@ -307,6 +323,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         server.closeAllConnections() // ...and so does a keep-alive socket nobody is using
         await new Promise<void>((done) => server.close(() => done()))
       }
+      journal.flush()
       db.close()
     },
   }

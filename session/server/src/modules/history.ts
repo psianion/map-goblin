@@ -7,6 +7,7 @@
 // a 200-token scene walks the scene's keys and one token, not the whole slice.
 
 import { fogHistory } from '@dnd/mechanics/fog'
+import { getIn, setIn, type Path } from '@dnd/mechanics/record'
 
 /**
  * The modules a DM's command is recorded for (§5.2). Everything else (table, rolls, ping,
@@ -25,8 +26,6 @@ export const RECORDED_MODULES: ReadonlySet<string> = new Set([
 
 /** The modules that put a leaf back their own way. */
 export const MERGE_RULES: Readonly<Record<string, MergeRule>> = { fog: fogHistory }
-
-export type Path = readonly string[]
 
 /** One changed leaf. `undefined` on either side is "absent". */
 export interface Change {
@@ -122,35 +121,6 @@ function walk(a: unknown, b: unknown, path: string[], out: Change[], rule?: Merg
     }
   }
   out.push({ path: [...path], before: a, after: b })
-}
-
-/** The value at `path`, or undefined where any step of it is missing. */
-export function getIn(root: unknown, path: Path): unknown {
-  let node = root
-  for (const key of path) {
-    if (!isPlain(node)) return undefined
-    node = node[key]
-  }
-  return node
-}
-
-/**
- * `root` with `value` at `path`, copying only the objects on the way down. `undefined` deletes
- * the key; a missing or non-object parent becomes an object.
- */
-export function setIn(root: unknown, path: Path, value: unknown, i = 0): unknown {
-  if (i === path.length) return value
-  const node = isPlain(root) ? root : {}
-  const key = path[i]
-  const next = setIn(node[key], path, value, i + 1)
-  if (next === undefined) {
-    if (!has(node, key)) return node
-    const rest = { ...node }
-    delete rest[key]
-    return rest
-  }
-  if (node[key] === next && has(node, key)) return node
-  return { ...node, [key]: next }
 }
 
 /** One side of each change put back onto the current state, leaf by leaf. */

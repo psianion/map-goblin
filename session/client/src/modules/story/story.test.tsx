@@ -7,6 +7,7 @@ import { useStoryAudience } from './audience';
 import { JournalSheet } from './JournalSheet';
 import { StoryOverlay } from './StoryOverlay';
 import { StoryBody, StoryStrip } from './StoryTab';
+import { setReplaying } from '../../replay/replaying';
 
 vi.mock('../triggers/scenePrep', () => ({
   useScenePrep: () => ({ prep: { rooms: [{ roomId: 'r1', readAloud: 'Webs hang thick.', notes: '', treasure: '', traps: [], checks: [] }] }, inertById: {}, roomVerdicts: {}, error: null }),
@@ -174,5 +175,49 @@ describe('player side', () => {
     useSessionStore.setState({ you: pia, session: session({ ...story, handouts: [{ id: 'h1', caption: 'Map', assetId: 'a1' }] as never }) });
     render(<JournalSheet />);
     expect(screen.getByTestId('journal-handout-image').getAttribute('src')).toBe('blob:a1');
+  });
+});
+
+describe('a replay', () => {
+  it('draws the handout and the title card on its DM seat, with nothing to hide them', () => {
+    setReplaying(true);
+    try {
+      useSessionStore.setState({
+        you: dm,
+        session: session({
+          ...story,
+          shown: { handoutId: 'h1', audience: 'all', mode: 'card', shownAt: 7, dismissed: [] },
+          titleCard: { text: 'Night falls', mode: 'over', shownAt: 3, dismissed: [] },
+        }),
+      });
+      render(<StoryOverlay />);
+      expect(screen.getByTestId('story-handout').textContent).toContain('Letter');
+      expect(screen.getByTestId('story-title-card').textContent).toContain('Night falls');
+      expect(screen.queryByTestId('story-hide-for-me')).toBeNull();
+      expect(screen.queryByTestId('story-title-hide-for-me')).toBeNull();
+    } finally {
+      setReplaying(false);
+    }
+  });
+
+  it('leaves out a handout and a title card shown before the recording began, and draws ones shown after', () => {
+    setReplaying(true, 5);
+    try {
+      const showing = (handoutAt: number, titleAt: number) =>
+        session({
+          ...story,
+          shown: { handoutId: 'h1', audience: 'all', mode: 'card', shownAt: handoutAt, dismissed: [] },
+          titleCard: { text: 'Night falls', mode: 'full', shownAt: titleAt, dismissed: [] },
+        });
+      useSessionStore.setState({ you: dm, session: showing(4, 3) });
+      render(<StoryOverlay />);
+      expect(screen.queryByTestId('story-handout')).toBeNull();
+      expect(screen.queryByTestId('story-title-card')).toBeNull();
+      act(() => useSessionStore.setState({ session: showing(6, 5) }));
+      expect(screen.getByTestId('story-handout').textContent).toContain('Letter');
+      expect(screen.getByTestId('story-title-card').textContent).toContain('Night falls');
+    } finally {
+      setReplaying(false);
+    }
   });
 });

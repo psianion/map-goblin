@@ -27,6 +27,7 @@ import {
 import { useSessionStore } from '../../session/store';
 import { isToolActive } from '../../session/tools';
 import { useAsPlayers } from '../fog/asPlayers';
+import { isReplaying } from '../../replay/replaying';
 import { REVEAL_MS, easeOutQuart, revealDurationMs } from '../fog/FogRenderer';
 import { doorAt, doorLook, liveDoors, type LiveDoor } from './doors';
 import { useDoorSelection } from './selection';
@@ -368,7 +369,8 @@ export function mountDoorLayer(engine: RenderEngine, sceneGraph: SceneGraph): ()
     lastClick = { point, time: now };
   };
 
-  canvas.addEventListener('pointerdown', onDown);
+  // A replay is watched, not played: no door card, no swing.
+  if (!isReplaying()) canvas.addEventListener('pointerdown', onDown);
   const ticker = engine.ticker();
   ticker.add(tick);
   // Same feed the lighting lane will read, so there is one answer to "what are the doors
