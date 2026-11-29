@@ -745,6 +745,13 @@ function changeHp(p: Payload, ctx: Ctx, sign: 1 | -1): void {
   const delta = sign * (half ? Math.floor(amount / 2) : amount)
   const changed = tokens.flatMap((t) => {
     if (!t.hp) return []
+    if (delta < 0 && t.hp.temp) {
+      // Temporary hit points soak the hit first; none left means the field is absent.
+      const left = t.hp.temp + delta
+      const { temp: _temp, ...pool } = t.hp
+      const current = Math.max(0, pool.current + Math.min(0, left))
+      return [{ ...t, hp: { ...pool, current, ...(left > 0 ? { temp: left } : {}) } }]
+    }
     const current = Math.max(0, Math.min(t.hp.max, t.hp.current + delta))
     return [{ ...t, hp: { ...t.hp, current } }]
   })
