@@ -52,6 +52,7 @@ vi.mock('./sceneGraph', () => {
   };
   return {
     addLayerToScene: vi.fn(),
+    clearAllLayers: vi.fn(),
     removeLayerFromScene: vi.fn(),
     reorderLayers: vi.fn(),
     getLayerEntries: vi.fn(() => new Map([['*', entry]])),

@@ -4,6 +4,7 @@ import { notify } from '../shared/notify';
 import type { SceneGraph, LayerEntry } from './sceneGraph';
 import {
   addLayerToScene,
+  clearAllLayers,
   removeLayerFromScene,
   reorderLayers,
   getLayerEntries,
@@ -1201,9 +1202,13 @@ export function subscribeToStore(
     for (const unsub of unsubscribers) {
       unsub();
     }
-    // Engine teardown destroys everything wholesale (clearAllLayers); nothing parked may
-    // survive into a next mount, where its ids would shadow a fresh document's layers.
+    // Engine teardown destroys everything wholesale; nothing parked may survive into a next
+    // mount, where its ids would shadow a fresh document's layers. Nor may the layer entries:
+    // the registry is the module's, the map outlives the engine, and a next engine on the
+    // page (the table's lobby, then Start) would find every layer "already built" and draw
+    // into containers this engine is about to destroy.
     pendingRemoval.clear();
+    clearAllLayers(sceneGraph);
     removalSceneGraph = null;
   };
 }
