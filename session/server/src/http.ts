@@ -33,6 +33,7 @@ import {
   type SignInStore,
 } from './signin'
 import { writeCampaignExport } from './export'
+import { fetchSheetPicture, type FetchLike } from './sheetPicture'
 import { slug, type Mirror } from './mirror'
 import { ensurePartyStart, fillTokenDefaults, reattachPc, storePartyStart } from './party'
 import { PROTOCOL_VERSION } from './config'
@@ -82,6 +83,8 @@ export interface HttpDeps {
   journal: Pick<Journal, 'flush'>
   /** The Discord application players sign in through; null = sign-in is off (see `signInOn`). */
   discord?: { clientId: string; api: DiscordApi } | null
+  /** How the sheet portrait copy fetches; absent = the real `fetch`. Tests pass a fake. */
+  sheetFetch?: FetchLike
 }
 
 /** Everything but a map upload is a handful of fields. */
@@ -101,6 +104,7 @@ export function createRequestHandler(deps: HttpDeps) {
     admin: createBudget('admin', MISSES, MISS_WINDOW_MS),
     waitlist: createBudget('waitlist', MISSES, MISS_WINDOW_MS),
     signin: createBudget('signin', MISSES, MISS_WINDOW_MS),
+    sheet: createBudget('sheet', MISSES, MISS_WINDOW_MS),
   }
   // Per handler for the same reason, and in memory on purpose: a code lives for a minute.
   const handoffs = createHandoffStore()
@@ -171,6 +175,8 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
     return mintServiceToken(deps, req, res, id)
   if (method === 'POST' && resource === 'campaigns' && id && sub === 'maps')
     return uploadMap(deps, req, res, id)
+  if (method === 'POST' && resource === 'campaigns' && id && sub === 'assets' && sub2 === 'from-sheet' && !sub3)
+    return copySheetPicture(deps, req, res, id)
   if (method === 'POST' && resource === 'campaigns' && id && sub === 'assets')
     return uploadAsset(deps, req, res, id)
   if (method === 'PUT' && resource === 'campaigns' && id && sub === 'scenes' && sub2 === 'order')
@@ -1217,6 +1223,28 @@ async function uploadAsset(
   json(res, 201, { id: asset.id })
 }
 
+/**
+ * POST /api/campaigns/:id/assets/from-sheet {url} — any seat of the campaign. The server copies
+ * a D&D Beyond portrait once, so the map can draw it, and stores it like an uploaded asset. An
+ * address it refuses (another host, or a redirect off D&D Beyond) spends a miss: the route makes
+ * the server fetch, so trying addresses on it must stay slow. See `sheetPicture.ts`.
+ */
+async function copySheetPicture(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): Promise<void> {
+  if (!requireSession(deps, req, res, { campaignId })) return
+  if (overBudget(deps, req, res, deps.budgets.sheet, 'from-sheet')) return
+  const body = await readJson(req, res)
+  if (!body) return
+  const picture = await fetchSheetPicture(body.url, deps.sheetFetch ?? fetch, MAX_ASSET_BYTES)
+  if (!picture.ok) {
+    if (picture.refused) miss(deps, req, deps.budgets.sheet, 'from-sheet')
+    return json(res, picture.status, { error: picture.error })
+  }
+  const mime = sniffImage(picture.bytes)
+  if (!mime) return json(res, 400, { error: 'expected a png, jpeg or webp image' })
+  const asset = deps.stores.assets.insert(randomUUID(), campaignId, mime, picture.bytes)
+  json(res, 201, { id: asset.id })
+}
+
 /** GET /api/assets/:id — any valid token for the campaign that owns it. */
 function getAsset(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, assetId: string): void {
   const identity = requireSession(deps, req, res)
@@ -1945,6 +1973,8 @@ interface Budgets {
   waitlist: Budget
   /** Discord sign-in codes (`POST /api/auth/discord/redeem`). */
   signin: Budget
+  /** Refused addresses on the sheet portrait copy (`POST .../assets/from-sheet`). */
+  sheet: Budget
 }
 
 /**

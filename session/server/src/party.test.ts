@@ -196,6 +196,23 @@ describe('the party at Start (table lobby pass §3.5)', () => {
     })
   })
 
+  it('a seat that makes its character from a sheet after Start lands beside the party too', async () => {
+    await withScene(async (fixture) => {
+      const t = await lobby(fixture, { Pim: 'bram' })
+      await t.start(1)
+      const bram = t.onScene()[0]!
+      const late = await call(fixture.base, 'POST', '/api/join', { body: { code: t.opened.body.inviteCode, name: 'Late' } })
+      const seated = await seat(fixture.server.port, late.body.token as string)
+      seated.command('tokens', 'pc-link-sheet', { sheet: { name: 'Thalia', id: '12345' }, hp: { max: 22 } })
+      await t.dm.until(() => t.onScene().length === 2)
+      const made = t.onScene().find((tok) => tok.id !== bram.id)!
+      expect(made).toMatchObject({ name: 'Thalia', ownerId: late.body.identityId, sheet: { name: 'Thalia', id: '12345' } })
+      expect(Math.max(Math.abs(made.x - bram.x), Math.abs(made.y - bram.y))).toBeLessThanOrEqual(1)
+      seated.socket.close()
+      t.close()
+    })
+  })
+
   it('the DM puts a character on the map, or hands one to a seat, beside the party (finishing pass 12.1)', async () => {
     await withScene(async (fixture) => {
       const t = await lobby(fixture, { Pim: 'bram' })

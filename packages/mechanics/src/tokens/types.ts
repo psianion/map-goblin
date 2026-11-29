@@ -32,6 +32,27 @@ export interface TokenEffect {
   roundsLeft: number
 }
 
+/**
+ * The player's D&D Beyond character sheet, captured off a Beyond20 payload and linked by
+ * player confirmation (never silent auto-bind). Display/link data only — untrusted, never
+ * re-derived from or used for anything but showing it. Every field past `name` is optional
+ * and dropped on its own when bad.
+ */
+export interface TokenSheet {
+  name: string
+  id?: string
+  url?: string
+  avatar?: string
+  /** At most 6; `name` ≤ 40, `level` 1..20. */
+  classes?: { name: string; level: number }[]
+  /** 1..20. */
+  level?: number
+  /** ≤ 40. */
+  race?: string
+  /** 0..10. */
+  exhaustion?: number
+}
+
 /** Library entry (campaign-scoped). */
 export interface TokenDef {
   id: string
@@ -61,8 +82,8 @@ export interface TokenDef {
    */
   /** Default `npc`. */
   kind?: TokenKind
-  /** Absent = no hit points tracked. `current` is clamped to `0..max`. */
-  hp?: { current: number; max: number }
+  /** Absent = no hit points tracked. `current` is clamped to `0..max`; `temp` 1..9999, absent = none. */
+  hp?: { current: number; max: number; temp?: number }
   ac?: number
   /** Feet per round. */
   speed?: number
@@ -82,6 +103,16 @@ export interface TokenDef {
   ownerName?: string
   /** The token's ring: `#rrggbb`, or `none` for no ring. Absent draws the disposition ring. */
   ring?: string
+  /**
+   * The sheet this character follows (`pc-link-sheet`). On the character, so it exists in the
+   * lobby before a token is placed; placed tokens carry it like every def field. A token saved
+   * with its own `sheet` (the older per-token link) keeps it.
+   */
+  sheet?: TokenSheet
+  /** The spell this character is concentrating on, ≤ 60. Seen by everyone. */
+  concentration?: string
+  /** Death saves while at 0 hit points, each 0..3. Hidden wherever `hp` is. */
+  deathSaves?: { passed: number; failed: number }
 }
 
 /** Placed instance (scene-scoped). */
@@ -110,13 +141,6 @@ export interface Token extends TokenDef {
    * lives on the instance and never on the def a token was placed from.
    */
   sharesSightWith?: string[]
-  /**
-   * The player's D&D Beyond character sheet, captured off a Beyond20 payload and linked by
-   * player confirmation (never silent auto-bind). Display/link data only — untrusted, never
-   * re-derived from or used for anything but showing a name and a link. Scene-scoped like the
-   * rest of the instance: a sheet is claimed once per placed token, never on the def.
-   */
-  sheet?: { name: string; id?: string; url?: string; avatar?: string }
   /**
    * The map level the token stands on (`set-token-level`). Absent = the map's first level.
    * A seat sees the level its token stands on, and only the tokens on that level.
@@ -147,6 +171,10 @@ export const PLAYER_PCS_OFF = 'player-pcs-off'
 export const NO_OWN_PC = 'no-own-pc'
 /** The DM's `place-pc` found no free ground near the party or its start area. */
 export const NO_PC_SPOT = 'no-pc-spot'
+/** `pc-link-sheet`: the character already follows another sheet; resend with `replace: true`. */
+export const PC_OTHER_SHEET = 'pc-other-sheet'
+/** `pc-sync-sheet`: the character does not follow that sheet. */
+export const SHEET_NOT_LINKED = 'sheet-not-linked'
 
 /**
  * What the fog rules say about one scene (S3 D3/D6/D8). The sets are the server's — it

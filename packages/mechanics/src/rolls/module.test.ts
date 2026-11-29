@@ -200,3 +200,80 @@ describe('rolls redact', () => {
     expect(state.log).toHaveLength(3)
   })
 })
+
+describe('rolls.post sheet fields (Beyond20 kind and what it carries)', () => {
+  const ATTACK = {
+    source: 'dndbeyond',
+    visibility: 'public',
+    title: 'Longsword: Attack',
+    total: 17,
+    kind: 'attack',
+    subject: 'Longsword',
+    nat: 20,
+    toHit: 17,
+    damage: [
+      { amount: 9, type: 'slashing', crit: true },
+      { amount: 3, type: 'fire' },
+    ],
+  }
+
+  it('keeps kind, subject, nat, toHit and damage on the line', () => {
+    const { post, ctx } = harness()
+    expect(post(ATTACK)).toBeUndefined()
+    expect(ctx.state.log[0]).toMatchObject({
+      kind: 'attack',
+      subject: 'Longsword',
+      nat: 20,
+      toHit: 17,
+      damage: [{ amount: 9, type: 'slashing', crit: true }, { amount: 3, type: 'fire' }],
+    })
+  })
+
+  it('keeps a spell’s facts and a shown card', () => {
+    const { post, ctx } = harness()
+    const spell = { levelSchool: '1st-level Enchantment', castAt: '2nd', range: '90 ft', duration: '1 minute', concentration: true, ritual: false }
+    expect(post({ source: 'dndbeyond', visibility: 'public', kind: 'spell', subject: 'Bless', spell })).toBeUndefined()
+    // A false flag is left out, like an empty string.
+    expect(ctx.state.log[0]!.spell).toEqual({ levelSchool: '1st-level Enchantment', castAt: '2nd', range: '90 ft', duration: '1 minute', concentration: true })
+    const card = { what: 'item', name: 'Bag of Holding', facts: ['Wondrous item', 'Uncommon'], image: 'https://www.dndbeyond.com/avatars/1/2.png' }
+    expect(post({ source: 'dndbeyond', visibility: 'public', kind: 'shown', card })).toBeUndefined()
+    expect(ctx.state.log[1]!.card).toEqual(card)
+  })
+
+  it.each([
+    ['an unknown kind', { kind: 'cantrip' }],
+    ['a subject over 40', { subject: 'x'.repeat(41) }],
+    ['nat other than 20 or 1', { nat: 19 }],
+    ['a toHit that is not a number', { toHit: '17' }],
+    ['more than 8 damage lines', { damage: Array.from({ length: 9 }, () => ({ amount: 1 })) }],
+    ['a damage amount that is not whole', { damage: [{ amount: 2.5 }] }],
+    ['a damage type over 20', { damage: [{ amount: 2, type: 'x'.repeat(21) }] }],
+    ['a spell fact over 40', { spell: { range: 'x'.repeat(41) } }],
+    ['a card off kind shown', { kind: 'spell', card: { what: 'spell', name: 'Bless', facts: [] } }],
+    ['a card name over 100', { kind: 'shown', card: { what: 'spell', name: 'x'.repeat(101), facts: [] } }],
+    ['more than 6 card facts', { kind: 'shown', card: { what: 'spell', name: 'Bless', facts: Array(7).fill('a') } }],
+    ['a card fact over 60', { kind: 'shown', card: { what: 'spell', name: 'Bless', facts: ['x'.repeat(61)] } }],
+    ['a card picture off D&D Beyond', { kind: 'shown', card: { what: 'item', name: 'Bag', facts: [], image: 'https://dndbeyond.com.evil.test/a.png' } }],
+    ['a card picture over http', { kind: 'shown', card: { what: 'item', name: 'Bag', facts: [], image: 'http://www.dndbeyond.com/a.png' } }],
+  ])('refuses %s, and posts nothing', (_name, extra) => {
+    const { post, ctx } = harness()
+    expect(post({ ...PUBLIC_MANUAL, ...extra })).toMatchObject({ code: 'invalid-command' })
+    expect(ctx.state.log).toHaveLength(0)
+  })
+
+  it('a blind roll keeps what was rolled and cuts the results', () => {
+    const { post, ctx } = harness()
+    post({ ...ATTACK, visibility: undefined, mode: 'blind' })
+    const [mine] = rollsModule.redact!(ctx.state, { role: 'player', identityId: 'alice' }).log
+    expect(mine).toMatchObject({ blind: true, kind: 'attack', subject: 'Longsword' })
+    for (const cut of ['nat', 'toHit', 'damage', 'total'] as const) expect(mine![cut]).toBeUndefined()
+  })
+
+  it('reads a line saved before the fields existed', () => {
+    const old: RollEvent = { id: 'r1', at: 1, identityId: 'alice', playerName: 'Alice', source: 'dndbeyond', visibility: 'public', title: 'Stealth', total: 12 }
+    const { post, ctx } = harness(ALICE, { log: [old] })
+    expect(post(PUBLIC_MANUAL)).toBeUndefined()
+    expect(ctx.state.log[0]).toEqual(old)
+    expect(rollsModule.redact!(ctx.state, { role: 'player', identityId: 'bob' }).log[0]).toEqual(old)
+  })
+})

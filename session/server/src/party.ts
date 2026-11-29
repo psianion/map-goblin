@@ -82,7 +82,7 @@ export function placeParty(
 export function partyPlacement(vision: Pick<Vision, 'visionOf'>, flagsOf: (sessionId: string) => TableFlags | null): AfterWrite {
   return ({ module, action }, ctx, registry) => {
     const start = module === 'table' && action === 'start'
-    const pick = module === 'tokens' && (action === 'pc-claim' || action === 'pc-create')
+    const pick = module === 'tokens' && (action === 'pc-claim' || action === 'pc-create' || action === 'pc-link-sheet')
     if (!(start || pick) || !flagsOf(ctx.sessionId)?.started) return
     const sceneId = ctx.activeSceneId
     const state = registry.readState(ctx.campaignId, 'tokens') as TokensState | undefined

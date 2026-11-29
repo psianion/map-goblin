@@ -9,12 +9,27 @@
 import type { Viewer } from '../contract'
 import { ANY_ROLE, type CommandError, type GameModule, type ModuleContext } from '../contract'
 import { isValidFormula, roll, type RollResult } from '../dice/roll'
-import { ID_MAX, Reject, bad, denied, num, obj, oneOf, str } from '../tokens/validate'
-import type { RollEvent, RollMode, RollRequest, RollsState, RollTable, SavedRoll } from './types'
+import { HP_MAX } from '../initiative/types'
+import { ID_MAX, Reject, bad, bool, denied, dndBeyondAddress, num, obj, oneOf, str } from '../tokens/validate'
+import type {
+  RollCard,
+  RollEvent,
+  RollKind,
+  RollMode,
+  RollRequest,
+  RollSpell,
+  RollsState,
+  RollTable,
+  SavedRoll,
+} from './types'
 
 export type {
+  RollCard,
+  RollDamage,
   RollEvent,
+  RollKind,
   RollMode,
+  RollSpell,
   RollPost,
   RollRequest,
   RollRequestResult,
@@ -140,6 +155,11 @@ function seen(e: RollEvent, viewer: Viewer): RollEvent[] {
       delete cut.breakdown
       delete cut.text
       delete cut.description
+      // The sheet link's results go the same way; what was rolled (kind, subject, spell) stays.
+      delete cut.nat
+      delete cut.toHit
+      delete cut.damage
+      delete cut.card
       return [cut]
     }
   }
@@ -201,7 +221,115 @@ function post(payload: unknown, ctx: Ctx): CommandError | void {
     event.total = p.total
   }
 
+  try {
+    Object.assign(event, sheetRollFields(p))
+  } catch (err) {
+    if (err instanceof Reject) return invalid(`rolls.post ${err.message}`)
+    throw err
+  }
+
   append(ctx, event)
+}
+
+export const ROLL_KINDS: readonly RollKind[] = [
+  'skill',
+  'save',
+  'ability',
+  'attack',
+  'spell',
+  'initiative',
+  'death-save',
+  'hit-dice',
+  'item',
+  'trait',
+  'table',
+  'chat',
+  'sheet-hp',
+  'shown',
+]
+const CARD_WHATS: readonly RollCard['what'][] = ['spell', 'item', 'trait', 'portrait']
+export const SUBJECT_MAX = 40
+export const DAMAGE_MAX = 8
+export const DAMAGE_TYPE_MAX = 20
+export const SPELL_FACT_MAX = 40
+export const CARD_NAME_MAX = 100
+export const CARD_FACTS_MAX = 6
+export const CARD_FACT_MAX = 60
+export const CARD_IMAGE_MAX = 300
+
+const given = (v: unknown): boolean => v !== undefined && v !== null
+
+/** An optional string: absent, null and '' are left out, longer than `max` is refused. */
+function optionalString(v: unknown, field: string, max: number): string | undefined {
+  if (!given(v) || v === '') return undefined
+  if (typeof v !== 'string') bad(`${field} must be a string`)
+  if (v.length > max) bad(`${field} exceeds ${max} characters`)
+  return v
+}
+
+function optionalFlag(v: unknown, field: string): true | undefined {
+  return given(v) && bool(v, field) ? true : undefined
+}
+
+/**
+ * The sheet link's fields on `post` (Beyond20's roll `type` and what it carries), each optional
+ * and display data only: refused when malformed or over-long, never trimmed or recomputed.
+ */
+function sheetRollFields(p: Payload): Partial<RollEvent> {
+  const out: Partial<RollEvent> = {}
+  if (given(p.kind)) out.kind = oneOf(p.kind, ROLL_KINDS, 'kind')
+  const subject = optionalString(p.subject, 'subject', SUBJECT_MAX)
+  if (subject) out.subject = subject
+  if (given(p.nat)) {
+    if (p.nat !== 20 && p.nat !== 1) bad('nat must be 20 or 1')
+    out.nat = p.nat
+  }
+  if (given(p.toHit)) out.toHit = num(p.toHit, 'toHit')
+  if (given(p.damage)) {
+    if (!Array.isArray(p.damage) || p.damage.length > DAMAGE_MAX) bad(`damage must be an array of at most ${DAMAGE_MAX}`)
+    out.damage = p.damage.map((raw, i) => {
+      const o = obj(raw, `damage[${i}]`)
+      const amount = num(o.amount, `damage[${i}].amount`)
+      if (!Number.isInteger(amount) || amount < 0 || amount > HP_MAX) bad(`damage[${i}].amount must be a whole number in 0..${HP_MAX}`)
+      const type = optionalString(o.type, `damage[${i}].type`, DAMAGE_TYPE_MAX)
+      const crit = optionalFlag(o.crit, `damage[${i}].crit`)
+      const healing = optionalFlag(o.healing, `damage[${i}].healing`)
+      return { amount, ...(type ? { type } : {}), ...(crit ? { crit } : {}), ...(healing ? { healing } : {}) }
+    })
+  }
+  if (given(p.spell)) {
+    const o = obj(p.spell, 'spell')
+    const spell: RollSpell = {}
+    for (const key of ['levelSchool', 'castAt', 'range', 'duration'] as const) {
+      const value = optionalString(o[key], `spell.${key}`, SPELL_FACT_MAX)
+      if (value) spell[key] = value
+    }
+    if (optionalFlag(o.concentration, 'spell.concentration')) spell.concentration = true
+    if (optionalFlag(o.ritual, 'spell.ritual')) spell.ritual = true
+    out.spell = spell
+  }
+  if (given(p.card)) {
+    if (out.kind !== 'shown') bad("card goes only on kind 'shown'")
+    const o = obj(p.card, 'card')
+    if (!Array.isArray(o.facts) || o.facts.length > CARD_FACTS_MAX) bad(`card.facts must be an array of at most ${CARD_FACTS_MAX}`)
+    const facts = o.facts.map((f, i) => {
+      if (typeof f !== 'string' || f.length > CARD_FACT_MAX) bad(`card.facts[${i}] must be a string of at most ${CARD_FACT_MAX} characters`)
+      return f
+    })
+    // Every seat's browser loads it, so it is D&D Beyond's own picture or none.
+    let image: string | undefined
+    if (given(o.image)) {
+      if (!dndBeyondAddress(o.image, CARD_IMAGE_MAX)) bad('card.image must be an https address on dndbeyond.com')
+      image = o.image as string
+    }
+    out.card = {
+      what: oneOf(o.what, CARD_WHATS, 'card.what'),
+      name: str(o.name, 'card.name', CARD_NAME_MAX),
+      facts,
+      ...(image ? { image } : {}),
+    }
+  }
+  return out
 }
 
 function run(action: string, p: Payload, ctx: Ctx, rng: () => number): void {
