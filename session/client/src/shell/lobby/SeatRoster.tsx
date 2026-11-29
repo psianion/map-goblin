@@ -13,7 +13,8 @@ import { sceneTokens } from '../../modules/tokens/play';
 import { TokenArtEditor } from '../../modules/tokens/TokenArtEditor';
 import { TokenPortrait } from '../../modules/tokens/TokenPortrait';
 import { seatColour } from '../seatColour';
-import { withoutSupersededSeats } from '../top/roster';
+import { DiscordAvatar } from '../top/DiscordAvatar';
+import { isGuest, seatName, withoutSupersededSeats } from '../top/roster';
 import { handCharacter, pcDefs, pcStatus, sendCommand, useLiveSceneKey, useRoster, useTable, type PcStatus } from './lobbyState';
 
 /** Ready, still loading the live scene, or away: the same words in the roster and the lobby. */
@@ -97,7 +98,7 @@ function Picker({ seat, pcs, held, onPick, id }: { seat: PlayerInfo; pcs: TokenD
   );
 }
 
-function SeatRow({ seat, pcs, readyKey }: { seat: PlayerInfo; pcs: TokenDef[]; readyKey: string | null }) {
+function SeatRow({ seat, pcs, readyKey, guest }: { seat: PlayerInfo; pcs: TokenDef[]; readyKey: string | null; guest: boolean }) {
   const tokens = useModuleState<TokensState>('tokens');
   const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
   const { ready, started } = useTable();
@@ -115,8 +116,15 @@ function SeatRow({ seat, pcs, readyKey }: { seat: PlayerInfo; pcs: TokenDef[]; r
   return (
     <li className="flex flex-col gap-2 border-b border-line py-3 first:pt-1 last:border-b-0" data-testid="roster-seat" data-ready={isReady || undefined}>
       <div className="flex items-center gap-2">
-        <span aria-hidden className={cn('size-2.5 shrink-0 rounded-pill', !seat.connected && 'opacity-40')} style={{ backgroundColor: seatColour(seat.identityId) }} />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-text">{seat.name}</span>
+        <DiscordAvatar
+          src={seat.discord?.avatar}
+          className={cn('size-5', !seat.connected && 'opacity-40')}
+          fallback={<span aria-hidden className={cn('size-2.5 shrink-0 rounded-pill', !seat.connected && 'opacity-40')} style={{ backgroundColor: seatColour(seat.identityId) }} />}
+        />
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-text">
+          {seatName(seat)}
+          {guest && <span className="font-normal text-text-3"> · guest</span>}
+        </span>
         <SeatStatus seat={seat} ready={isReady} />
       </div>
       <div className="flex items-center gap-1.5">
@@ -216,7 +224,7 @@ export function SeatRoster() {
   return (
     <ul className="flex flex-col" data-testid="roster-seats">
       {seats.map((p) => (
-        <SeatRow key={p.identityId} seat={p} pcs={pcs} readyKey={key} />
+        <SeatRow key={p.identityId} seat={p} pcs={pcs} readyKey={key} guest={isGuest(p, roster)} />
       ))}
     </ul>
   );

@@ -6,6 +6,7 @@ import { ArrowLeft, FilePlus2, Flag, LocateFixed, Upload } from '@dnd/ui/icons';
 import { endpoints, setServerUrl } from '../endpoints';
 import { navigate } from '../router';
 import {
+  UNREACHABLE,
   createCampaignAsDm,
   fetchActiveSession,
   fetchMapDoc,
@@ -16,9 +17,12 @@ import {
   startSession,
   uploadMapFile,
   type CampaignSummary,
+  type DiscordDmSeat,
   type SceneMeta,
   type StartingPoint,
 } from '../session/auth';
+import { clearSignInReturn, readSignInReturn, redeemSignInOnce, type SignInReturn } from '../session/discordSignIn';
+import { dmRefusal } from './SignInRefusal';
 import { forgetDmToken, freshDmToken, saveDmToken, storedCampaigns, type StoredCampaign } from '../session/dmTokens';
 import { SceneThumb } from '../modules/scene/SceneThumb';
 import { Recordings } from '../replay/Recordings';
@@ -110,6 +114,18 @@ function RoomOutline({ ring }: { ring: [number, number][] }) {
   );
 }
 
+/** A DM's refused Discord sign-in, above the admin pass that is the other way in. */
+function DmRefusal({ refusal }: { refusal: NonNullable<SignInReturn['refusal']> }) {
+  const words = dmRefusal(refusal.reason, refusal.who);
+  return (
+    <div role="alert" className="flex flex-col gap-1 rounded-control border border-line p-3 text-xs text-text-2" data-testid="host-refused" data-reason={refusal.reason}>
+      <p className="text-sm font-medium text-text">{words.title}</p>
+      <p>{words.why}</p>
+      <p>{words.next}</p>
+    </div>
+  );
+}
+
 function Stepper({ step }: { step: Step }) {
   const at = STEPS.findIndex((s) => s.id === step);
   return (
@@ -166,6 +182,7 @@ export default function HostSetup() {
   const [resumed, setResumed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<SignInReturn['refusal']>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const handoff = useRef(false);
 
@@ -207,9 +224,31 @@ export default function HostSetup() {
   };
 
   // The canvas handed the DM over: redeem the code once, keep the token, open its library.
+  // A DM back from Discord (`?signin=`) lands the same way, in the same stored campaigns.
   useEffect(() => {
     if (handoff.current) return;
     handoff.current = true;
+    const back = readSignInReturn();
+    if (back.code || back.refusal) clearSignInReturn();
+    if (back.refusal) {
+      setRefusal(back.refusal);
+      setStep('connect');
+    }
+    if (back.code) {
+      const signIn = back.code;
+      void run(async () => {
+        const res = await redeemSignInOnce<DiscordDmSeat>(signIn);
+        if (res === 'unreachable') throw new Error(UNREACHABLE);
+        if (res === 'expired') {
+          setRefusal({ reason: 'expired' });
+          setStep('connect');
+          return;
+        }
+        saveDmToken({ campaignId: res.campaignId, name: res.campaignName, server: endpoints.httpBase }, res.token);
+        await enterCampaign({ campaignId: res.campaignId, name: res.campaignName, token: res.token });
+      });
+      return;
+    }
     const code = readHandoffCode();
     if (!code) return;
     void run(async () => {
@@ -237,6 +276,7 @@ export default function HostSetup() {
   const connect = () =>
     run(async () => {
       const { campaigns } = await listCampaignsAsAdmin(resolvedServer, adminPass);
+      setRefusal(null);
       setServerCampaigns(campaigns);
       setStep('campaign');
     });
@@ -354,6 +394,7 @@ export default function HostSetup() {
         <FloatBox className="flex flex-col gap-4 p-5">
           {step === 'connect' && (
             <Section title="Your server and pass" testId="host-connect" onBack={stored.length > 0 ? () => setStep('campaign') : undefined}>
+              {refusal && <DmRefusal refusal={refusal} />}
               <p className="text-xs text-text-2">
                 The game server prints an admin pass the first time it starts (<code className="font-mono">docker compose logs game-server</code>). It is
                 only asked for once: this browser keeps a DM pass per campaign for 30 days.

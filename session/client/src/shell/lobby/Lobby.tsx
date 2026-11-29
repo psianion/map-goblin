@@ -14,7 +14,8 @@ import { TokenPortrait } from '../../modules/tokens/TokenPortrait';
 import { ConnectionNotice } from '../Connection';
 import { seatColour } from '../seatColour';
 import { TableToaster } from '../TableToaster';
-import { withoutSupersededSeats } from '../top/roster';
+import { DiscordAvatar } from '../top/DiscordAvatar';
+import { isGuest, seatName, withoutSupersededSeats } from '../top/roster';
 import { leaveTable } from '../top/sessionActions';
 import { CharacterPicker } from './CharacterPicker';
 import { pcOf, sendCommand, useRoster, useTable } from './lobbyState';
@@ -94,7 +95,11 @@ function Seats({ load }: { load: LobbyLoad }) {
               data-testid="lobby-seat"
               data-ready={isReady || undefined}
             >
-              <span aria-hidden className={cn('size-2.5 shrink-0 rounded-pill', !p.connected && 'opacity-40')} style={{ backgroundColor: seatColour(p.identityId) }} />
+              <DiscordAvatar
+                src={p.discord?.avatar}
+                className={cn('size-5', !p.connected && 'opacity-40')}
+                fallback={<span aria-hidden className={cn('size-2.5 shrink-0 rounded-pill', !p.connected && 'opacity-40')} style={{ backgroundColor: seatColour(p.identityId) }} />}
+              />
               {pc ? (
                 <TokenPortrait name={pc.name} assetId={pc.imageAssetId} ring={pc.ring} className="size-8" />
               ) : (
@@ -102,8 +107,9 @@ function Seats({ load }: { load: LobbyLoad }) {
               )}
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-[13px] text-text">
-                  {p.name}
+                  {seatName(p)}
                   {p.identityId === you && <span className="text-text-3"> (you)</span>}
+                  {isGuest(p, roster) && <span className="text-text-3"> · guest</span>}
                 </span>
                 <span className="truncate text-[11px] text-text-3">{pc ? pc.name : 'Choosing a character'}</span>
               </span>

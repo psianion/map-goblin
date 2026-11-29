@@ -17,9 +17,11 @@ vi.mock('../session/auth', () => ({
   listScenes: vi.fn(),
   mintDmToken: vi.fn(),
   redeemHandoff: vi.fn(),
+  redeemDiscordSignIn: vi.fn(),
   refreshDmToken: vi.fn(),
   startSession: vi.fn(),
   uploadMapFile: vi.fn(),
+  UNREACHABLE: 'Could not reach the server. Check the address, and that it is running.',
 }));
 const auth = await import('../session/auth');
 
@@ -138,6 +140,51 @@ describe('HostSetup', () => {
     fireEvent.click(screen.getByText('Cragmaw'));
     expect(await screen.findByText('Your table is already open')).toBeTruthy();
     expect(screen.getByTestId('invite-code').textContent).toBe('LIVE42');
+  });
+});
+
+// C3: a DM back from Discord lands like a handoff, in the stored campaigns; a refusal says why.
+describe('HostSetup, Discord sign-in', () => {
+  beforeEach(() => {
+    vi.mocked(auth.redeemDiscordSignIn).mockReset();
+  });
+
+  it('redeems ?signin= once, even mounted twice, keeps the DM pass and opens the library', async () => {
+    window.history.replaceState(null, '', '/host?e2e=1&signin=dm-code-1');
+    vi.mocked(auth.redeemDiscordSignIn).mockResolvedValue({ campaignId: 'c1', campaignName: 'Cragmaw', token: tokenFor(Date.now() + 30 * DAY) });
+    render(
+      <StrictMode>
+        <HostSetup />
+      </StrictMode>,
+    );
+    expect(await screen.findByTestId('host-map')).toBeTruthy();
+    expect(vi.mocked(auth.redeemDiscordSignIn).mock.calls).toEqual([['dm-code-1']]);
+    expect(window.location.search).toBe('?e2e=1');
+    await waitFor(() => expect(localStorage.getItem('gg.table.dm.c1')).not.toBeNull());
+    expect(JSON.parse(localStorage.getItem('gg.table.dm.campaigns')!)).toEqual([{ campaignId: 'c1', name: 'Cragmaw', server: endpoints.httpBase }]);
+  });
+
+  it('says the sign-in ran out when the code is spent, above the admin pass', async () => {
+    window.history.replaceState(null, '', '/host?signin=dm-code-2');
+    vi.mocked(auth.redeemDiscordSignIn).mockResolvedValue('expired');
+    render(<HostSetup />);
+    const refused = await screen.findByTestId('host-refused');
+    expect(refused.getAttribute('data-reason')).toBe('expired');
+    expect(refused.textContent).toContain('The sign-in ran out of time before it finished.');
+    expect(screen.getByLabelText('Admin pass')).toBeTruthy();
+    expect(window.location.search).toBe('');
+  });
+
+  it('names the account that is not the DM, and offers the admin pass', () => {
+    window.history.replaceState(null, '', '/host?signin_error=not-the-dm&who=ravi.alt');
+    saveDmToken({ campaignId: 'c1', name: 'Cragmaw', server: endpoints.httpBase }, tokenFor(Date.now() + 20 * DAY));
+    render(<HostSetup />);
+    const refused = screen.getByTestId('host-refused');
+    expect(refused.textContent).toContain("You're signed in as ravi.alt, but this campaign is run from a different Discord account.");
+    expect(refused.textContent).toContain('or use the admin pass below.');
+    expect(screen.getByTestId('host-connect')).toBeTruthy();
+    expect(auth.redeemDiscordSignIn).not.toHaveBeenCalled();
+    expect(window.location.search).toBe('');
   });
 });
 

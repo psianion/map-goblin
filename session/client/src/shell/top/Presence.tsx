@@ -1,11 +1,14 @@
 import { cn } from '@dnd/ui';
 import { useSessionStore } from '../../session/store';
 import { seatColour } from '../seatColour';
-import { initials, withoutSupersededSeats } from './roster';
+import { DiscordAvatar } from './DiscordAvatar';
+import { initials, isGuest, seatName, withoutSupersededSeats } from './roster';
+
+const AVATAR = 'flex size-7 items-center justify-center rounded-pill border-2 border-panel text-xs font-medium text-white';
 
 /**
- * Who is at the table: one avatar per person in their seat colour, a filled dot while
- * online and a hollow one while away.
+ * Who is at the table: one avatar per person, their Discord picture when they signed in with
+ * Discord, else initials in their seat colour; a filled dot while online and a hollow one while away.
  */
 export function Presence() {
   const roster = useSessionStore((s) => s.session?.players);
@@ -19,15 +22,18 @@ export function Presence() {
           key={p.identityId}
           data-testid="presence-avatar"
           data-connected={p.connected ? 'true' : 'false'}
-          title={`${p.name}${p.identityId === youId ? ' (you)' : ''}${p.role === 'dm' ? ' · DM' : ''}${p.connected ? '' : ' · away'}`}
+          title={`${seatName(p)}${p.identityId === youId ? ' (you)' : ''}${p.role === 'dm' ? ' · DM' : ''}${isGuest(p, roster) ? ' · guest' : ''}${p.connected ? '' : ' · away'}`}
           className={cn('relative', !p.connected && 'opacity-60')}
         >
-          <span
-            className="flex size-7 items-center justify-center rounded-pill border-2 border-panel text-xs font-medium text-white"
-            style={{ backgroundColor: seatColour(p.identityId) }}
-          >
-            {initials(p.name)}
-          </span>
+          <DiscordAvatar
+            src={p.discord?.avatar}
+            className={cn(AVATAR, 'block')}
+            fallback={
+              <span className={AVATAR} style={{ backgroundColor: seatColour(p.identityId) }}>
+                {initials(seatName(p))}
+              </span>
+            }
+          />
           <span
             aria-hidden
             className={cn(

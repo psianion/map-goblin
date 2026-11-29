@@ -10,6 +10,20 @@ export function withoutSupersededSeats(players: readonly PlayerInfo[]): PlayerIn
   return players.filter((p) => p.connected || !here.has(p.name));
 }
 
+/** The name a seat is listed under: the Discord name it signed in with, else the name it joined by. */
+export function seatName(p: PlayerInfo): string {
+  return p.discord?.name ?? p.name;
+}
+
+/**
+ * A player seat that joined without Discord at a table where others signed in with it. The
+ * roster carries no word on whether the campaign is linked, and the table asks nothing more:
+ * a seat with Discord at the table is what says it is.
+ */
+export function isGuest(p: PlayerInfo, players: readonly PlayerInfo[]): boolean {
+  return p.role === 'player' && !p.discord && players.some((q) => !!q.discord);
+}
+
 /** Two letters for an avatar: initials of the first two words, or the first two letters. */
 export function initials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
