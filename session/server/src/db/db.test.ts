@@ -45,6 +45,7 @@ describe('migrations', () => {
       .map((t) => t.name)
     expect(tables).toEqual([
       'assets',
+      'campaign_discord',
       'campaigns',
       'identities',
       'map_thumbnails',

@@ -32,6 +32,8 @@ export interface PlayerInfo {
   name: string;
   role: Role;
   connected: boolean;
+  /** The Discord account this seat signed in with; absent for a guest. Additive: absent from a server before it. */
+  discord?: { id: string; name: string; avatar?: string };
 }
 
 export interface SessionState {

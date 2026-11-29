@@ -262,7 +262,7 @@ describe('the full join flow', () => {
 
       const resolved = await api(base, 'GET', `/api/resolve/${inviteCode}`)
       expect(resolved.status).toBe(200)
-      expect(resolved.body).toEqual({ campaignId, sessionId: started.body.sessionId })
+      expect(resolved.body).toEqual({ campaignId, sessionId: started.body.sessionId, signIn: 'none', campaignName: 'Lost Mine' })
 
       const joined = await api(base, 'POST', '/api/join', { body: { code: inviteCode, name: 'Bob' } })
       expect(joined.status).toBe(200)

@@ -267,7 +267,7 @@ export class SessionManager {
       return
     }
 
-    const { identityId, name, role, sessionId, campaignId } = conn.identity
+    const { identityId, name, role, sessionId, campaignId, discord } = conn.identity
     // A socket that upgraded while the table was open, then sat there through the DM
     // ending it, must not be able to `join` it back into existence: `sessionFor` creates
     // on miss, so without this the first frame after `endSession` resurrects the session.
@@ -292,7 +292,7 @@ export class SessionManager {
       }
     }
 
-    const player: PlayerInfo = { identityId, name, role, connected: true }
+    const player: PlayerInfo = { identityId, name, role, connected: true, ...(discord ? { discord } : {}) }
     // A second tab, or a snapshot refresh on the same socket, is not a seat joining.
     if (!session.players.get(identityId)?.connected) this.journal?.seat(sessionId, campaignId, player, 'join')
     session.players.set(identityId, player)

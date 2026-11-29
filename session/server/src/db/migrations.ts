@@ -181,4 +181,23 @@ export const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (session_id, map_id)
   ) WITHOUT ROWID;
   `,
+
+  // 011 — Discord sign-in: who a seat is on Discord, and which Discord server a campaign plays
+  // in. A guest seat keeps all three columns null. The avatar is a full image address.
+  `
+  ALTER TABLE identities ADD COLUMN discord_id TEXT;
+  ALTER TABLE identities ADD COLUMN discord_name TEXT;
+  ALTER TABLE identities ADD COLUMN discord_avatar TEXT;
+  CREATE UNIQUE INDEX idx_identities_discord ON identities(campaign_id, role, discord_id)
+    WHERE discord_id IS NOT NULL;
+
+  CREATE TABLE campaign_discord (
+    campaign_id   TEXT    PRIMARY KEY,
+    guild_id      TEXT    NOT NULL,
+    guild_name    TEXT    NOT NULL,
+    dm_discord_id TEXT    NOT NULL,
+    allow_guests  INTEGER NOT NULL DEFAULT 0,
+    updated_at    INTEGER NOT NULL
+  );
+  `,
 ]

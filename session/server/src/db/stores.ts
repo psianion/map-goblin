@@ -71,6 +71,22 @@ export interface Identity {
   role: Role
   banned: number
   last_seen: number | null
+  /** Migration 011: the Discord account this seat signed in with; all three null for a guest. */
+  discord_id: string | null
+  discord_name: string | null
+  /** A full image address, or null for an account with no picture. */
+  discord_avatar: string | null
+}
+
+/** Migration 011: the Discord server a campaign plays in. */
+export interface CampaignDiscordRow {
+  campaign_id: string
+  guild_id: string
+  guild_name: string
+  dm_discord_id: string
+  /** SQLite boolean: a player may still join by name alone. */
+  allow_guests: number
+  updated_at: number
 }
 
 export interface Pass {
@@ -422,10 +438,20 @@ export class IdentityStore {
   readonly #touch
   readonly #byCampaignAndRole
   readonly #list
+  readonly #byDiscord
+  readonly #setDiscord
+  readonly #rename
 
   constructor(db: Database) {
+    this.#rename = db.prepare<[string, string]>('UPDATE identities SET name = ? WHERE id = ?')
     this.#insert = db.prepare<[string, string, string, string]>(
       'INSERT INTO identities (id, campaign_id, name, role) VALUES (?, ?, ?, ?)',
+    )
+    this.#byDiscord = db.prepare<[string, string, string], Identity>(
+      'SELECT * FROM identities WHERE campaign_id = ? AND role = ? AND discord_id = ?',
+    )
+    this.#setDiscord = db.prepare<[string, string, string | null, string]>(
+      'UPDATE identities SET discord_id = ?, discord_name = ?, discord_avatar = ? WHERE id = ?',
     )
     this.#get = db.prepare<[string], Identity>('SELECT * FROM identities WHERE id = ?')
     this.#ban = db.prepare<[string]>('UPDATE identities SET banned = 1 WHERE id = ?')
@@ -441,11 +467,35 @@ export class IdentityStore {
   /** `id` comes from the caller because A4 signs it into the session token as it mints one. */
   mint(id: string, campaignId: string, name: string, role: Role): Identity {
     this.#insert.run(id, campaignId, name, role)
-    return { id, campaign_id: campaignId, name, role, banned: 0, last_seen: null }
+    return {
+      id,
+      campaign_id: campaignId,
+      name,
+      role,
+      banned: 0,
+      last_seen: null,
+      discord_id: null,
+      discord_name: null,
+      discord_avatar: null,
+    }
   }
 
   get(id: string): Identity | undefined {
     return this.#get.get(id)
+  }
+
+  /** The seat this Discord account holds in this role, banned or not (the caller refuses a ban). */
+  findByDiscord(campaignId: string, role: Role, discordId: string): Identity | undefined {
+    return this.#byDiscord.get(campaignId, role, discordId)
+  }
+
+  setDiscord(id: string, discord: { discordId: string; name: string; avatar: string | null }): void {
+    this.#setDiscord.run(discord.discordId, discord.name, discord.avatar, id)
+  }
+
+  /** A seat's display name, refreshed from Discord on every sign-in. */
+  rename(id: string, name: string): void {
+    this.#rename.run(name, id)
   }
 
   /** The campaign's existing, unbanned holder of this role, if any (N10 — dm-token reuse). */
@@ -737,6 +787,41 @@ export class JournalStore {
   }
 }
 
+/** Migration 011: which Discord server a campaign is linked to, and whether guests may join. */
+export class CampaignDiscordStore {
+  readonly #get
+  readonly #put
+  readonly #allowGuests
+
+  constructor(db: Database) {
+    this.#get = db.prepare<[string], CampaignDiscordRow>('SELECT * FROM campaign_discord WHERE campaign_id = ?')
+    // A relink keeps the DM's guest switch as it was.
+    this.#put = db.prepare<[string, string, string, string, number]>(
+      `INSERT INTO campaign_discord (campaign_id, guild_id, guild_name, dm_discord_id, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (campaign_id) DO UPDATE SET
+         guild_id = excluded.guild_id, guild_name = excluded.guild_name,
+         dm_discord_id = excluded.dm_discord_id, updated_at = excluded.updated_at`,
+    )
+    this.#allowGuests = db.prepare<[number, number, string]>(
+      'UPDATE campaign_discord SET allow_guests = ?, updated_at = ? WHERE campaign_id = ?',
+    )
+  }
+
+  get(campaignId: string): CampaignDiscordRow | undefined {
+    return this.#get.get(campaignId)
+  }
+
+  put(campaignId: string, link: { guildId: string; guildName: string; dmDiscordId: string }): void {
+    this.#put.run(campaignId, link.guildId, link.guildName, link.dmDiscordId, Date.now())
+  }
+
+  /** False when the campaign has no link to switch. */
+  setAllowGuests(campaignId: string, allow: boolean): boolean {
+    return this.#allowGuests.run(allow ? 1 : 0, Date.now(), campaignId).changes > 0
+  }
+}
+
 /** Landing-page waitlist (P5a) — email + when, nothing else. */
 export class WaitlistStore {
   readonly #insert
@@ -770,6 +855,7 @@ export interface Stores {
   moduleState: ModuleStateStore
   waitlist: WaitlistStore
   journal: JournalStore
+  campaignDiscord: CampaignDiscordStore
 }
 
 /** One prepared-statement set per open database — boot calls this once (src/index.ts). */
@@ -786,5 +872,6 @@ export function createStores(db: Database): Stores {
     moduleState: new ModuleStateStore(db),
     waitlist: new WaitlistStore(db),
     journal: new JournalStore(db),
+    campaignDiscord: new CampaignDiscordStore(db),
   }
 }
