@@ -21,11 +21,29 @@ beforeEach(() => useActiveTool.getState().setActiveTool(null));
 afterEach(cleanup);
 
 describe('the DM lobby strip', () => {
+  it('reads the ready count as text and opens the seats and switches from a control named Lobby settings', () => {
+    seat({ table: notStarted }, DM, players);
+    render(<LobbyStrip />);
+    const opener = screen.getByRole('button', { name: 'Lobby settings' });
+    expect(opener).toBe(screen.getByTestId('lobby-ready-count'));
+    expect(opener.textContent).toBe('Lobby settings');
+    expect(opener.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+    expect(screen.getByTestId('lobby-ready').textContent).toBe('1 of 2 ready');
+    expect(screen.getByTestId('lobby-ready').closest('button')).toBeNull();
+    // Its words also show as a tooltip on keyboard focus.
+    fireEvent.focus(opener);
+    expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toBe('Lobby settings');
+    cleanup();
+    seat({ table: notStarted }, DM, [DM]);
+    render(<LobbyStrip />);
+    expect(screen.getByTestId('lobby-ready').textContent).toBe('No players yet');
+  });
+
   it('says the table is not started, counts the seats ready for the live scene, and starts it', () => {
     const spy = seat({ table: notStarted, tokens: tokensState([], [bram]) }, DM, players);
     render(<LobbyStrip />);
     expect(screen.getByTestId('lobby-strip').textContent).toContain('Not started');
-    expect(screen.getByTestId('lobby-ready-count').textContent).toBe('1 of 2 ready');
+    expect(screen.getByTestId('lobby-ready').textContent).toBe('1 of 2 ready');
     fireEvent.click(screen.getByTestId('lobby-start'));
     expect(sent(spy)).toEqual([['table', 'start', { on: true }]]);
   });

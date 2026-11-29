@@ -9,6 +9,7 @@ import { Copy, Link, Puzzle, Unlink } from '@dnd/ui/icons';
 import { dndBeyondAddress, type TokenDef } from '@dnd/mechanics/tokens';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { initials } from '../../modules/tokens/TokenRenderer';
+import { LinkMark } from '../../modules/tokens/SheetMarks';
 import { classLevel } from '../../modules/tokens/tokenMarks';
 import { linkSheet, unlinkSheet } from '../../modules/rolls/sheetLink';
 import type { SheetCharacter } from '../../modules/rolls/sheetCharacter';
@@ -70,8 +71,8 @@ function CopyLine({ line }: { line: string }) {
   );
 }
 
-/** Beyond20 is not here: the two things a player does, and the way on without it. */
-export function SetupSteps() {
+/** Beyond20 is not here: the two things a player does, and the way on without it (said only to a seat with no character yet). */
+export function SetupSteps({ pickNote = true }: { pickNote?: boolean }) {
   return (
     <div className="flex flex-col gap-3" data-testid="lobby-beyond20-setup">
       <div className="flex flex-col gap-3 rounded-float border border-line bg-panel-2 p-3.5">
@@ -96,9 +97,52 @@ export function SetupSteps() {
           </li>
         </ol>
       </div>
-      <p className="text-xs text-text-3">No extension? Pick a character below and roll here.</p>
+      {pickNote && <p className="text-xs text-text-3">No extension? Pick a character below and roll here.</p>}
     </div>
   );
+}
+
+/**
+ * Beyond20's line for a seat that already holds a character: not found (its steps one press
+ * away), connected with no sheet heard yet, or, when asked for, linked to the sheet that is open.
+ * The link and switch offers are `LinkOffer` and `SwitchOffer`.
+ */
+export function BeyondLine({ mine, showLinked }: { mine: TokenDef; showLinked: boolean }) {
+  const connected = useDetectedSheet((s) => s.connected);
+  const character = useDetectedSheet((s) => s.character);
+  const [open, setOpen] = useState(false);
+  if (!connected) {
+    return (
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center gap-2">
+          <BeyondStatus />
+          <Button variant="ghost" size="sm" className="h-6 px-1.5 text-[11px] text-text-2" aria-expanded={open} data-testid="lobby-beyond20-steps" onClick={() => setOpen((v) => !v)}>
+            {open ? 'Hide steps' : 'Set up'}
+          </Button>
+        </div>
+        {open && <SetupSteps pickNote={false} />}
+      </div>
+    );
+  }
+  if (!character) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <BeyondStatus />
+        <span className="text-[11px] text-text-3" data-testid="lobby-beyond20-open">
+          Open or refresh your sheet
+        </span>
+      </div>
+    );
+  }
+  if (showLinked && mine.sheet && character.sheet.id === mine.sheet.id) {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] text-text-3" data-testid="lobby-beyond20-linked">
+        <LinkMark sheet={mine.sheet} />
+        Linked to {mine.sheet.name}&apos;s D&amp;D Beyond sheet
+      </span>
+    );
+  }
+  return null;
 }
 
 /** Beyond20 is here but no sheet has loaded yet; takes the place of the sheet card so the panel does not jump. */

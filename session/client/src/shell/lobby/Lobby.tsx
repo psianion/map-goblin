@@ -25,7 +25,7 @@ import { CharacterPicker } from './CharacterPicker';
 import { pcOf, sendCommand, useRoster, useTable } from './lobbyState';
 import { useLobbyLoading, type LobbyLoad } from './loading';
 import { SeatStatus } from './SeatRoster';
-import { BeyondStatus, LinkOffer, LinkedLine, SetupSteps, SheetCard, SwitchOffer, WaitingForSheet } from './SheetCard';
+import { BeyondLine, BeyondStatus, LinkOffer, LinkedLine, SetupSteps, SheetCard, SwitchOffer, WaitingForSheet } from './SheetCard';
 
 const LOAD_WORDS: Record<LobbyLoad['state'], string> = {
   loading: 'Getting the map ready',
@@ -51,9 +51,11 @@ function YourCharacter() {
   const character = useDetectedSheet((s) => s.character);
   const { playersMakePcs } = useTable();
   const [editing, setEditing] = useState(false);
+  // The character this seat has just saved the token of: from then on the summary, not the editor.
+  const [savedId, setSavedId] = useState<string | null>(null);
   const mine = pcOf(tokens, you);
-  // Linked, with the same sheet open and a picture already on the token: nothing is left to do.
-  const returning = !!mine?.sheet && !!character && character.sheet.id === mine.sheet.id && !!mine.imageAssetId;
+  // Saved here, or linked with the same sheet open and a picture already on the token: nothing is left to do.
+  const returning = !!mine && (savedId === mine.id || (!!mine.sheet && !!character && character.sheet.id === mine.sheet.id && !!mine.imageAssetId));
   return (
     <section className={cn(PANEL, 'flex flex-col gap-4 p-4 sm:p-5')} aria-labelledby="lobby-character" data-testid="lobby-character">
       <div className="flex items-baseline justify-between gap-3">
@@ -61,7 +63,13 @@ function YourCharacter() {
           Your character
         </h2>
         {mine ? (
-          <SecondaryButton data-testid="lobby-change" onClick={() => sendCommand('tokens', 'pc-release', {})}>
+          <SecondaryButton
+            data-testid="lobby-change"
+            onClick={() => {
+              setSavedId(null);
+              sendCommand('tokens', 'pc-release', {});
+            }}
+          >
             Choose a different one
           </SecondaryButton>
         ) : (
@@ -69,21 +77,24 @@ function YourCharacter() {
         )}
       </div>
       {mine && you ? (
-        returning && !editing ? (
-          <div className="flex items-center gap-3" data-testid="lobby-returning">
-            <TokenPortrait name={mine.name} assetId={mine.imageAssetId} ring={mine.ring} className="size-10" />
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-[15px] font-medium text-text">You&apos;re {mine.name}</span>
-              <span className="text-xs text-text-3">Your sheet is linked. Waiting for {dm ?? 'the DM'} to start.</span>
+        <div className="flex flex-col gap-4">
+          <BeyondLine mine={mine} showLinked={returning && !editing} />
+          {!mine.sheet && character && <LinkOffer mine={mine} character={character} />}
+          {mine.sheet && character && character.sheet.id !== mine.sheet.id && <SwitchOffer character={character} />}
+          {returning && !editing ? (
+            <div className="flex items-center gap-3" data-testid="lobby-returning">
+              <TokenPortrait name={mine.name} assetId={mine.imageAssetId} ring={mine.ring} className="size-10" />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-[15px] font-medium text-text">You&apos;re {mine.name}</span>
+                <span className="text-xs text-text-3">
+                  {mine.sheet ? 'Your sheet is linked. ' : ''}Waiting for {dm ?? 'the DM'} to start.
+                </span>
+              </div>
+              <SecondaryButton data-testid="lobby-edit-token" onClick={() => setEditing(true)}>
+                Edit token
+              </SecondaryButton>
             </div>
-            <SecondaryButton data-testid="lobby-edit-token" onClick={() => setEditing(true)}>
-              Edit token
-            </SecondaryButton>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-4">
-            {!mine.sheet && character && <LinkOffer mine={mine} character={character} />}
-            {mine.sheet && character && character.sheet.id !== mine.sheet.id && <SwitchOffer character={character} />}
+          ) : (
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-6">
               <div className="flex min-w-0 flex-col gap-1 sm:w-40 sm:pt-1">
                 <span className="truncate text-lg font-medium text-text" data-testid="lobby-mine">
@@ -100,12 +111,13 @@ function YourCharacter() {
                 onSave={(art) => {
                   sendCommand('tokens', 'pc-update', art);
                   notify.subtle('Token saved');
+                  setSavedId(mine.id);
                   setEditing(false);
                 }}
               />
             </div>
-          </div>
-        )
+          )}
+        </div>
       ) : (
         <>
           {!connected && <SetupSteps />}

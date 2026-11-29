@@ -57,7 +57,7 @@ test.describe('@play lobby', () => {
     // Both seats finish the download and say so; the DM's count follows.
     await expect(sam.getByTestId('lobby-loading')).toHaveAttribute('data-state', 'ready', { timeout: 60_000 });
     await expect(ola.getByTestId('lobby-loading')).toHaveAttribute('data-state', 'ready', { timeout: 60_000 });
-    await expect(dm.getByTestId('lobby-ready-count')).toHaveText('2 of 2 ready');
+    await expect(dm.getByTestId('lobby-ready')).toHaveText('2 of 2 ready');
     await expect(sam.getByTestId('lobby-seat').filter({ hasText: 'Ola' })).toHaveAttribute('data-ready', 'true');
 
     // The roster shows each seat's character as a picture, waiting for Start.

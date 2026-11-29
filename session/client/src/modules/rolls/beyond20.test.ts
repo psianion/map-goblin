@@ -4,7 +4,7 @@ import type { TokenDef } from '@dnd/mechanics/tokens';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { useSessionStore } from '../../session/store';
 import { BRAM, DM, def, seat, sent, tokensState } from '../tokens/playTestSeat';
-import { translateRenderedRoll } from './beyond20';
+import { forgetPostedLines, translateRenderedRoll } from './beyond20';
 import { useSheetAnswer } from './dice';
 import {
   ABILITY_ROLL,
@@ -212,6 +212,8 @@ describe('Beyond20 → rolls:post translation', () => {
 });
 
 describe('Beyond20 listener', () => {
+  beforeEach(forgetPostedLines);
+
   it('sends rolls:post for an event dispatched on document', () => {
     const sendCommand = vi.fn();
     useSessionStore.setState({ sendCommand });
@@ -320,6 +322,56 @@ describe('Beyond20 listener', () => {
       text: 'Conditions: Poisoned',
       visibility: 'private',
     });
+  });
+
+  it('posts the private HP line once for a sheet that loads again with the same numbers, and again when they change', () => {
+    const sendCommand = vi.fn();
+    useSessionStore.setState({ sendCommand });
+    const load = (hp: number) =>
+      document.dispatchEvent(new CustomEvent('Beyond20_UpdateHP', { detail: [{ character: { ...SHEET_CHARACTER, id: 'k-reload' } }, 'Nettle', hp, 23, 0] }));
+
+    load(23);
+    load(23);
+    load(23);
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+    expect(sendCommand.mock.calls[0][2]).toMatchObject({ text: 'HP 23/23', visibility: 'private' });
+    load(15);
+    expect(sendCommand).toHaveBeenCalledTimes(2);
+    expect(sendCommand.mock.calls[1][2]).toMatchObject({ text: 'HP 15/23' });
+    load(15);
+    expect(sendCommand).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps each sheet’s last HP line apart, and posts once more after the page loads again', () => {
+    const sendCommand = vi.fn();
+    useSessionStore.setState({ sendCommand });
+    const load = (id: string, name: string) =>
+      document.dispatchEvent(new CustomEvent('Beyond20_UpdateHP', { detail: [{ character: { ...SHEET_CHARACTER, id, name } }, name, 23, 23, 0] }));
+
+    load('k-one', 'Nettle');
+    load('k-two', 'Moss');
+    load('k-one', 'Nettle');
+    expect(sendCommand).toHaveBeenCalledTimes(2);
+    forgetPostedLines();
+    load('k-one', 'Nettle');
+    expect(sendCommand).toHaveBeenCalledTimes(3);
+  });
+
+  it('posts the private conditions line once for the same conditions, again when they change or come back after clearing', () => {
+    const sendCommand = vi.fn();
+    useSessionStore.setState({ sendCommand });
+    const load = (conditions: string[], exhaustion = 0) =>
+      document.dispatchEvent(new CustomEvent('Beyond20_UpdateConditions', { detail: [{ character: { ...SHEET_CHARACTER, id: 'k-cond' } }, 'Nettle', conditions, exhaustion] }));
+
+    load(['Poisoned']);
+    load(['Poisoned']);
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+    load(['Poisoned', 'Prone']);
+    expect(sendCommand).toHaveBeenCalledTimes(2);
+    load([]);
+    expect(sendCommand).toHaveBeenCalledTimes(2);
+    load(['Poisoned', 'Prone']);
+    expect(sendCommand).toHaveBeenCalledTimes(3);
   });
 
   it('caps an overlong conditions line instead of dropping the whole update', () => {

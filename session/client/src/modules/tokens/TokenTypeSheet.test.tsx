@@ -1,10 +1,42 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { notify } from '@dnd/ui/toast';
 import { TokenTypeSheet } from './TokenTypeSheet';
 import { PartySheet } from './PartySheet';
+import { uploadArt } from './portrait';
 import { BRAM, def, seat, sent, token, tokensState } from './playTestSeat';
 
-afterEach(cleanup);
+vi.mock('./portrait', () => ({ usePortrait: () => null, uploadArt: vi.fn(async () => 'new-art') }));
+vi.mock('./artCrop', async (orig) => ({ ...(await orig<typeof import('./artCrop')>()), encodeArt: vi.fn(async () => new Blob(['art'])) }));
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.mocked(uploadArt).mockReset().mockResolvedValue('new-art');
+});
+
+/** A picture that "loads" the moment it is given an address, as the editor needs. */
+function fakePictures() {
+  class FakeImage {
+    naturalWidth = 100;
+    naturalHeight = 100;
+    onload: (() => void) | null = null;
+    set src(_: string) {
+      queueMicrotask(() => this.onload?.());
+    }
+  }
+  vi.stubGlobal('Image', FakeImage);
+  URL.createObjectURL = () => 'blob:art';
+  URL.revokeObjectURL = () => {};
+}
+
+/** Opens the picture editor and chooses a picture, without pressing the editor's own Save. */
+async function choosePicture() {
+  fakePictures();
+  fireEvent.click(screen.getByTestId('token-type-art'));
+  fireEvent.change(screen.getByTestId('token-art-file'), { target: { files: [new File(['x'], 'bram.png', { type: 'image/png' })] } });
+  await screen.findByText('Choose another picture');
+}
 
 describe('Token type sheet', () => {
   it('saves a new type with the stats, as one library-upsert', () => {
@@ -27,6 +59,55 @@ describe('Token type sheet', () => {
     fireEvent.change(screen.getByTestId('token-type-hp'), { target: { value: '30' } });
     fireEvent.click(screen.getByTestId('token-type-save'));
     expect(sent(spy)[0][2]).toMatchObject({ id: 'd-bram', kind: 'pc', hp: { max: 30, current: 20 } });
+  });
+
+  it('keeps a picture chosen in the open editor when only the sheet Save is pressed', async () => {
+    const spy = seat({ tokens: tokensState([], [def({ id: 'd-bram', name: 'Bram', kind: 'pc', imageAssetId: null })]) });
+    render(<TokenTypeSheet defId="d-bram" />);
+    await choosePicture();
+    fireEvent.click(screen.getByTestId('token-type-save'));
+    await waitFor(() => expect(sent(spy)).toHaveLength(1));
+    expect(uploadArt).toHaveBeenCalledTimes(1);
+    expect(sent(spy)[0]).toEqual(['tokens', 'library-upsert', expect.objectContaining({ id: 'd-bram', imageAssetId: 'new-art' })]);
+  });
+
+  it('keeps a ring change made in the open editor when only the sheet Save is pressed', async () => {
+    const spy = seat({ tokens: tokensState([], [def({ id: 'd-bram', name: 'Bram', kind: 'pc', imageAssetId: 'old-art' })]) });
+    render(<TokenTypeSheet defId="d-bram" />);
+    fireEvent.click(screen.getByTestId('token-type-art'));
+    fireEvent.click(screen.getByTestId('token-art-ring-none'));
+    fireEvent.click(screen.getByTestId('token-type-save'));
+    await waitFor(() => expect(sent(spy)).toHaveLength(1));
+    expect(uploadArt).not.toHaveBeenCalled();
+    expect(sent(spy)[0][2]).toMatchObject({ id: 'd-bram', imageAssetId: 'old-art', ring: 'none' });
+  });
+
+  it('shows Saving and disables the sheet Save while the picture uploads', async () => {
+    let finish: (id: string) => void = () => {};
+    vi.mocked(uploadArt).mockImplementation(() => new Promise<string>((resolve) => (finish = resolve)));
+    const spy = seat({ tokens: tokensState([], [def({ id: 'd-bram', name: 'Bram', kind: 'pc', imageAssetId: null })]) });
+    render(<TokenTypeSheet defId="d-bram" />);
+    await choosePicture();
+    fireEvent.click(screen.getByTestId('token-type-save'));
+    await waitFor(() => expect(screen.getByTestId('token-type-save').textContent).toBe('Saving…'));
+    expect((screen.getByTestId('token-type-save') as HTMLButtonElement).disabled).toBe(true);
+    expect(spy).not.toHaveBeenCalled();
+    finish('late-art');
+    await waitFor(() => expect(sent(spy)).toHaveLength(1));
+    expect(sent(spy)[0][2]).toMatchObject({ imageAssetId: 'late-art' });
+  });
+
+  it('sends nothing and shows the error when the picture cannot be uploaded', async () => {
+    vi.mocked(uploadArt).mockRejectedValue(new Error('Upload failed (500).'));
+    const error = vi.spyOn(notify, 'error').mockImplementation(() => '');
+    const spy = seat({ tokens: tokensState([], [def({ id: 'd-bram', name: 'Bram', kind: 'pc', imageAssetId: null })]) });
+    render(<TokenTypeSheet defId="d-bram" />);
+    await choosePicture();
+    fireEvent.click(screen.getByTestId('token-type-save'));
+    await waitFor(() => expect(error).toHaveBeenCalledWith('Upload failed (500).'));
+    expect(spy).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByTestId('token-type-save').textContent).toBe('Save'));
+    error.mockRestore();
   });
 
   it('refuses to save without a name', () => {

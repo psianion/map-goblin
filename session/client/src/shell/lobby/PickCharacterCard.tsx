@@ -1,7 +1,10 @@
 import { createPortal } from 'react-dom';
 import { FloatBox, SecondaryButton } from '@dnd/ui';
+import { useDetectedSheet } from '../../session/detectedSheet';
 import { CharacterPicker } from './CharacterPicker';
+import { useTable } from './lobbyState';
 import { useNeedsCharacter, usePickCard } from './pickCharacter';
+import { SheetCard } from './SheetCard';
 
 /**
  * A seat with no character on a started table (a late joiner, or one who never picked): the
@@ -11,6 +14,8 @@ import { useNeedsCharacter, usePickCard } from './pickCharacter';
 export function PickCharacterCard() {
   const needed = useNeedsCharacter();
   const away = usePickCard((s) => s.away);
+  const character = useDetectedSheet((s) => s.character);
+  const { playersMakePcs } = useTable();
   if (!needed || away) return null;
   return createPortal(
     <div className="pointer-events-none fixed inset-0 z-[2147483001] grid place-items-center p-4" data-above-pause>
@@ -31,7 +36,17 @@ export function PickCharacterCard() {
             Not now
           </SecondaryButton>
         </div>
-        <CharacterPicker />
+        {character ? (
+          <>
+            <SheetCard character={character} canMake={playersMakePcs} />
+            <div className="flex min-w-0 flex-col gap-2">
+              <span className="text-[11px] text-text-3">Or pick one the DM made</span>
+              <CharacterPicker />
+            </div>
+          </>
+        ) : (
+          <CharacterPicker />
+        )}
       </FloatBox>
     </div>,
     document.body,
