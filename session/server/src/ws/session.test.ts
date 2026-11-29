@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import type { Role, ServerMessage } from '@dnd/core/src/shared/protocol'
-import { PROTOCOL_VERSION } from '../config'
+import { PROTOCOL_VERSION, SEAT_TAKEN_CLOSE_CODE } from '../config'
 import { ANY_ROLE, type GameModule } from '@dnd/mechanics/contract'
 import { issueToken, startSession } from '../auth'
 import type { SessionRow } from '../db/stores'
@@ -267,6 +267,24 @@ describe('session lifecycle', () => {
       secondTab.close()
       expect((await left).player).toMatchObject({ name: 'Ann', connected: false })
       await dmGone
+    })
+  })
+
+  it('closes the superseded socket with the seat-taken code, so its tab knows not to reconnect', async () => {
+    await withServer({}, async (server) => {
+      const first = await connect(server, { name: 'Bob', session: 'T', identity: 'id-bob-t' })
+      sendJoin(first)
+      await next(first, 'session-state')
+
+      const closed = once(first, 'close') as Promise<[number, Buffer]>
+      const second = await connect(server, { name: 'Bob', session: 'T', identity: 'id-bob-t' })
+      sendJoin(second)
+      await next(second, 'session-state')
+
+      const [code, reason] = await closed
+      expect(code).toBe(SEAT_TAKEN_CLOSE_CODE)
+      expect(reason.toString()).toBe('seat-taken')
+      expect(second.readyState).toBe(WebSocket.OPEN)
     })
   })
 

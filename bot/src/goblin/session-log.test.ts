@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PROTOCOL_VERSION, type GoblinEvent } from './observer'
-import { chunkLines, createSessionLog, mapNames } from './session-log'
+import { AWAY_GRACE_MS, chunkLines, createSessionLog, mapNames, type LogLine } from './session-log'
 
 const noNames = (): undefined => undefined
 
@@ -224,10 +224,15 @@ describe('createSessionLog — the line grammar: time, mark, who, what, result, 
     },
   }
 
-  /** A log already past its first snapshot, with Mikko, Aino and Moss seated. */
+  /** A log already past its first snapshot, with Mikko, Aino and Moss seated. Lines it writes
+   * later (a seat that stayed away past the grace) land in `later`. */
   function seated() {
     vi.useFakeTimers({ now: T })
-    const log = createSessionLog((id) => (id === 'door-1' ? 'Chief Door' : undefined))
+    const later: LogLine[] = []
+    const log = createSessionLog(
+      (id) => (id === 'door-1' ? 'Chief Door' : undefined),
+      (lines) => later.push(...lines),
+    )
     log.apply({
       type: 'session-state',
       state: {
@@ -240,26 +245,85 @@ describe('createSessionLog — the line grammar: time, mark, who, what, result, 
         modules: { tokens },
       },
     })
-    return log
+    return Object.assign(log, { later })
   }
   afterEach(() => vi.useRealTimers())
 
   const text = (lines: { text: string }[]): string[] => lines.map((line) => line.text)
+  const away = <P extends object>(player: P) => ({ ...player, connected: false })
 
   it('names who came and went by member, and the character they play', () => {
     const log = seated()
-    expect(text(log.apply({ type: 'player-joined', player: mikko }))).toEqual([`${at} *<@d-mikko> joined as DM*`])
-    expect(text(log.apply({ type: 'player-joined', player: aino }))).toEqual([`${at} *<@d-aino> joined as Nettle*`])
-    expect(text(log.apply({ type: 'player-left', player: { ...leena, connected: false } }))).toEqual([
-      `${at} *<@d-leena> stepped away from Willow*`,
+    expect(text(log.apply({ type: 'player-joined', player: leena }))).toEqual([`${at} *<@d-leena> joined as Willow*`])
+    // A leave waits out the grace, then reads at the time they went.
+    expect(log.apply({ type: 'player-left', player: away(leena) })).toEqual([])
+    vi.advanceTimersByTime(AWAY_GRACE_MS)
+    expect(text(log.later.splice(0))).toEqual([`${at} *<@d-leena> stepped away from Willow*`])
+
+    const stampAt = (ms: number) => `<t:${(T + ms) / 1000}:t>`
+    log.apply({ type: 'player-left', player: away(mikko) })
+    vi.advanceTimersByTime(AWAY_GRACE_MS)
+    expect(text(log.later.splice(0))).toEqual([`${stampAt(AWAY_GRACE_MS)} *<@d-mikko> stepped away*`])
+    expect(text(log.apply({ type: 'player-joined', player: mikko }))).toEqual([
+      `${stampAt(2 * AWAY_GRACE_MS)} *<@d-mikko> joined as DM*`,
     ])
+
     // A guest is named by their seat; a member with no character yet just joins.
-    expect(text(log.apply({ type: 'player-joined', player: moss }))).toEqual([`${at} *Moss joined as Bramble*`])
+    log.apply({ type: 'player-left', player: away(moss) })
+    vi.advanceTimersByTime(AWAY_GRACE_MS)
+    log.later.splice(0)
+    expect(text(log.apply({ type: 'player-joined', player: moss }))[0]).toContain('*Moss joined as Bramble*')
     const newcomer = { ...aino, identityId: 'id-new', name: 'Ravi', discord: { id: 'd-ravi', name: 'Ravi' } }
-    expect(text(log.apply({ type: 'player-joined', player: newcomer }))).toEqual([`${at} *<@d-ravi> joined the table*`])
-    expect(text(log.apply({ type: 'player-left', player: { ...newcomer, connected: false } }))).toEqual([
-      `${at} *<@d-ravi> stepped away*`,
-    ])
+    expect(text(log.apply({ type: 'player-joined', player: newcomer }))[0]).toContain('*<@d-ravi> joined the table*')
+    log.apply({ type: 'player-left', player: away(newcomer) })
+    vi.advanceTimersByTime(AWAY_GRACE_MS)
+    expect(text(log.later)[0]).toContain('*<@d-ravi> stepped away*')
+  })
+
+  it('writes no join for a seat already at the table — a second tab is not an arrival', () => {
+    const log = seated()
+    for (let i = 0; i < 100; i++) {
+      expect(log.apply({ type: 'player-joined', player: aino })).toEqual([])
+      expect(log.apply({ type: 'player-joined', player: mikko })).toEqual([])
+    }
+    vi.advanceTimersByTime(AWAY_GRACE_MS * 2)
+    expect(log.later).toEqual([])
+  })
+
+  it('writes neither the leave nor the return when the seat is back within the grace', () => {
+    const log = seated()
+    for (let i = 0; i < 50; i++) {
+      expect(log.apply({ type: 'player-left', player: away(aino) })).toEqual([])
+      vi.advanceTimersByTime(AWAY_GRACE_MS - 1)
+      expect(log.apply({ type: 'player-joined', player: aino })).toEqual([])
+    }
+    vi.advanceTimersByTime(AWAY_GRACE_MS * 2)
+    expect(log.later).toEqual([])
+
+    // Back by a resync snapshot rather than a join counts the same.
+    log.apply({ type: 'player-left', player: away(moss) })
+    log.apply({
+      type: 'session-state',
+      state: {
+        protocolVersion: PROTOCOL_VERSION,
+        sessionId: 'sess-1',
+        campaignId: 'camp-1',
+        activeSceneId: 'scene-1',
+        scenes: [],
+        players: [mikko, aino, moss],
+        modules: { tokens },
+      },
+    })
+    vi.advanceTimersByTime(AWAY_GRACE_MS)
+    expect(log.later).toEqual([])
+  })
+
+  it('drops a pending leave when stopped', () => {
+    const log = seated()
+    log.apply({ type: 'player-left', player: away(aino) })
+    log.stop()
+    vi.advanceTimersByTime(AWAY_GRACE_MS)
+    expect(log.later).toEqual([])
   })
 
   it("never announces the bot's own seats", () => {

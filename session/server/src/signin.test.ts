@@ -683,6 +683,38 @@ describe('the DM arriving from Discord', () => {
       })
     })
   })
+
+  it('puts the Discord account on the DM seat, and never over another account', async () => {
+    signInOn()
+    await withTable(async (t) => {
+      const service = await call(t.base, 'POST', `/api/campaigns/${t.campaignId}/service-token`, { token: t.adminPass, body: { role: 'dm' } })
+      const token = service.body.token as string
+      const path = `/api/campaigns/${t.campaignId}/discord/dm-link`
+      const dmSeat = verifyToken(t.secret, t.dmToken)!.identityId
+      const avatar = `https://cdn.discordapp.com/avatars/${DM_DISCORD}/abc.png`
+
+      // Only a full https address is taken as a picture.
+      for (const bad of ['http://cdn.discordapp.com/a.png', 'javascript:alert(1)', 'not a url', 42]) {
+        const refused = await call(t.base, 'POST', path, { token, body: { discordId: DM_DISCORD, name: 'Mikko', avatar: bad } })
+        expect(refused.status).toBe(400)
+      }
+      expect(t.server.stores.identities.get(dmSeat)).toMatchObject({ discord_id: null })
+
+      expect((await call(t.base, 'POST', path, { token, body: { discordId: DM_DISCORD, name: 'Mikko', avatar } })).status).toBe(200)
+      expect(t.server.stores.identities.get(dmSeat)).toMatchObject({ discord_id: DM_DISCORD, discord_name: 'Mikko', discord_avatar: avatar })
+
+      // The same account again refreshes its name and keeps the picture it did not resend.
+      expect((await call(t.base, 'POST', path, { token, body: { discordId: DM_DISCORD, name: 'Mikko the DM' } })).status).toBe(200)
+      expect(t.server.stores.identities.get(dmSeat)).toMatchObject({ discord_name: 'Mikko the DM', discord_avatar: avatar })
+
+      // The seat now belongs to that account: a link naming another DM is refused, nothing written.
+      t.server.stores.campaignDiscord.put(t.campaignId, { guildId: GUILD, guildName: 'The Warren', dmDiscordId: PEOPLE.alice!.id })
+      const other = await call(t.base, 'POST', path, { token, body: { discordId: PEOPLE.alice!.id, name: 'Alice' } })
+      expect(other.status).toBe(403)
+      expect(other.body.error).toBe('not-the-dm')
+      expect(t.server.stores.identities.get(dmSeat)).toMatchObject({ discord_id: DM_DISCORD, discord_name: 'Mikko the DM' })
+    })
+  })
 })
 
 describe('health', () => {

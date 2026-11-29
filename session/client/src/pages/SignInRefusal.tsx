@@ -60,15 +60,12 @@ export function playerRefusal(reason: SignInRefusal, who?: string, guildName?: s
 export function dmRefusal(reason: SignInRefusal, who?: string): RefusalWords {
   const account = who ?? 'that account';
   switch (reason) {
+    // Also the answer when no campaign was named (a sign-in from this page), so it names none.
     case 'not-the-dm':
       return {
-        title: "That isn't the DM's Discord account",
-        why: (
-          <>
-            You're signed in as {bold(who)}, but this campaign is run from a different Discord account.
-          </>
-        ),
-        next: 'Open the table from Discord with the account you run the campaign from, or use the admin pass below.',
+        title: "That Discord account doesn't run a campaign here",
+        why: <>You're signed in as {bold(who)}.</>,
+        next: 'Sign in with the account you run your campaign from, or use the admin pass below.',
       };
     case 'not-member':
       return {

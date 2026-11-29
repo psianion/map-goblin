@@ -69,6 +69,8 @@ export interface ConfirmationOptions {
   /** The server's id, which is also its @everyone role's. */
   guildId?: string | null
   headline?: string
+  /** Who ran the command and reads the card. Unless it is the DM, the DM channel is "the DM's". */
+  viewerId?: string
 }
 
 /**
@@ -78,6 +80,7 @@ export interface ConfirmationOptions {
 export function campaignSetupConfirmation(campaign: CampaignInput, options: ConfirmationOptions): ContainerSpec {
   const everyone = !!options.guildId && campaign.roleId === options.guildId
   const mention = (command: string): string => slashMention(options.commandIds, command)
+  const onlyWho = options.viewerId === campaign.dmDiscordId ? '**Only you** see' : '**Only the DM** sees'
   return {
     eyebrow: 'Campaign',
     header: options.headline ?? `${campaign.name} is ready`,
@@ -85,7 +88,7 @@ export function campaignSetupConfirmation(campaign: CampaignInput, options: Conf
     blocks: [
       [
         `**Players** meet in <#${campaign.channelId}>. The live board goes up there when a session starts.`,
-        `**Only you** see <#${campaign.dmChannelId}>. The table's running record goes there.`,
+        `${onlyWho} <#${campaign.dmChannelId}>. The table's running record goes there.`,
         `**Who can join:** ${everyone ? '@everyone' : `<@&${campaign.roleId}>`}`,
         ...(campaign.ddbUrl ? [`**D&D Beyond** · [the campaign page](${campaign.ddbUrl})`] : []),
       ].join('\n'),

@@ -81,8 +81,14 @@ export interface GoblinRest {
     campaignId: string,
     link: { guildId: string; guildName: string; dmDiscordId: string },
   ) => Promise<DiscordLink>
-  /** DM seat: a table address that signs this member in as the DM, when they are the DM. */
-  dmLink: (token: string, campaignId: string, discordId: string) => Promise<string>
+  /** DM seat: a table address that signs this member in as the DM, when they are the DM. Their
+   * name in the server and picture (an https address) go on the DM seat. */
+  dmLink: (
+    token: string,
+    campaignId: string,
+    discordId: string,
+    member?: { name: string; avatar?: string },
+  ) => Promise<string>
   /** Round-trip to the health route in ms when it answered `{ ok: true }` within 3s, else null. */
   health: () => Promise<number | null>
   baseUrl: string
@@ -156,8 +162,8 @@ export function createGoblinRest(options: GoblinRestOptions): GoblinRest {
     linkDiscord: (token, campaignId, link) =>
       json<DiscordLink>(token, 'PUT', `/api/campaigns/${enc(campaignId)}/discord`, link),
 
-    dmLink: async (token, campaignId, discordId) =>
-      (await json<{ url: string }>(token, 'POST', `/api/campaigns/${enc(campaignId)}/discord/dm-link`, { discordId })).url,
+    dmLink: async (token, campaignId, discordId, member) =>
+      (await json<{ url: string }>(token, 'POST', `/api/campaigns/${enc(campaignId)}/discord/dm-link`, { discordId, ...member })).url,
 
     baseUrl: base,
     // Not just "something answered": a proxy in front of a dead server answers too.

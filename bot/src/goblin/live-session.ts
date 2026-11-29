@@ -138,6 +138,8 @@ interface Running {
   flushLogIfMissed: () => void
   /** Everything still buffered, posted now — finalize's last write before archiving. */
   drainLog: () => Promise<void>
+  /** Drops the stepped-away lines still waiting out their grace. */
+  stopLog: () => void
 }
 
 export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
@@ -219,8 +221,15 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         logger.warn('log name lookup failed', { scene: sceneId, error: String(error) })
       }
     }
-    const sessionLog = createSessionLog((id) => names.get(id))
     const logBuffer: LogLine[] = []
+    // A seat that stayed away past the grace is written when the grace runs out, not on an event.
+    const sessionLog = createSessionLog(
+      (id) => names.get(id),
+      (lines) => {
+        logBuffer.push(...lines)
+        logFlush.call()
+      },
+    )
     // Lines close on the member's mention, so the thread is posted with pings off.
     const postLogLines = async (threadId: string, lines: LogLine[]): Promise<void> => {
       const texts = lines.sort((a, b) => a.at - b.at).map((line) => line.text)
@@ -282,6 +291,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         const threadId = deps.sessions.byId(row.goblinSessionId)?.logThreadId
         if (threadId && logBuffer.length) await postLogLines(threadId, logBuffer.splice(0))
       },
+      stopLog: () => sessionLog.stop(),
     }
     running.set(row.goblinSessionId, entry)
 
@@ -354,6 +364,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     const entry = running.get(sessionId)
     entry?.refresh.cancel()
     entry?.logFlush.cancel()
+    entry?.stopLog()
     entry?.observer.stop()
     running.delete(sessionId)
 

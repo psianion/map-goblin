@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION } from '@dnd/core/src/shared/protocol';
+import { PROTOCOL_VERSION, SEAT_TAKEN_CLOSE_CODE } from '@dnd/core/src/shared/protocol';
 import type { ClientMessage, ServerMessage } from '@dnd/core/src/shared/protocol';
 import { endpoints } from '../endpoints';
 
@@ -22,6 +22,12 @@ export interface WebSocketClientOptions {
   isRefused?: () => Promise<boolean>;
   /** Called once when `isRefused` says yes; the client has stopped for good by then. */
   onRefused?: () => void;
+  /**
+   * Called when a newer socket on the same seat (another tab or device) took it. The client has
+   * stopped by then: retrying would take the seat back and start the two fighting. `connect()`
+   * takes it back on purpose.
+   */
+  onSeatTaken?: () => void;
 }
 
 const BACKOFF_MIN_MS = 500;
@@ -102,10 +108,15 @@ export class WebSocketClient {
     };
     ws.onmessage = (ev: MessageEvent) => this.#receive(ev.data);
     // No onerror: browsers always follow error with close, and onclose does the retrying.
-    ws.onclose = () => {
+    ws.onclose = (ev?: CloseEvent) => {
       if (this.#ws !== ws) return; // superseded by close()/reconnect
       this.#ws = null;
       this.#stopPing();
+      if (ev?.code === SEAT_TAKEN_CLOSE_CODE) {
+        this.close();
+        this.#opts.onSeatTaken?.();
+        return;
+      }
       this.#scheduleRetry();
       if (!opened) this.#askIfRefused();
     };

@@ -57,7 +57,10 @@ describe('campaignChoices', () => {
 
 describe('campaignSetupConfirmation — card 5', () => {
   it('says what each channel is for, the role once, and the one next step', () => {
-    const spec = campaignSetupConfirmation({ ...input, roleId: 'guild-1' }, { commandIds: ids, guildId: 'guild-1' })
+    const spec = campaignSetupConfirmation(
+      { ...input, roleId: 'guild-1' },
+      { commandIds: ids, guildId: 'guild-1', viewerId: 'dm-user-1' },
+    )
     expect(spec).toEqual({
       eyebrow: 'Campaign',
       header: 'Testing 01 is ready',
@@ -83,6 +86,12 @@ describe('campaignSetupConfirmation — card 5', () => {
     expect(text).not.toContain('D&D Beyond')
     const linked = campaignSetupConfirmation({ ...input, ddbUrl: 'https://www.dndbeyond.com/campaigns/1' }, { commandIds: ids })
     expect(cardText(linked)).toContain('https://www.dndbeyond.com/campaigns/1')
+  })
+
+  it('says only the DM sees the DM channel when someone else ran setup', () => {
+    const text = cardText(campaignSetupConfirmation(input, { commandIds: ids, viewerId: 'admin-7' }))
+    expect(text).toContain("**Only the DM** sees <#dm-1>. The table's running record goes there.")
+    expect(text).not.toContain('Only you')
   })
 
   it('prints the commands as code until their ids are known', () => {

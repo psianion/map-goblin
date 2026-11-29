@@ -39,7 +39,15 @@ export type NameOf = (targetId: string) => string | undefined
 export interface SessionLog {
   /** Lines this event added, oldest first. Empty for anything already seen or unspeakable. */
   apply: (event: GoblinEvent) => LogLine[]
+  /** Drops the leaves still waiting out {@link AWAY_GRACE_MS}: the session is over. */
+  stop: () => void
 }
+
+/**
+ * How long a seat may be gone before the thread says it stepped away. A reload, a dropped
+ * socket or the same seat opened twice is back inside it, and then neither line is written.
+ */
+export const AWAY_GRACE_MS = 30_000
 
 /** Discord's own short-time render, so every reader sees the table's clock in their zone. */
 const stamp = (at: number): string => `<t:${Math.floor(at / 1000)}:t>`
@@ -174,8 +182,11 @@ const listOf = <T extends { id?: unknown }>(value: unknown): T[] =>
 const triggerLogsOf = (state: { byScene?: Record<string, { log?: unknown }> }): WireTriggerEntry[] =>
   Object.values(state.byScene ?? {}).flatMap((scene) => listOf<WireTriggerEntry>(scene?.log))
 
-export function createSessionLog(nameOf: NameOf): SessionLog {
+/** `later` receives the lines written after the event that caused them: a seat that stayed away. */
+export function createSessionLog(nameOf: NameOf, later: (lines: LogLine[]) => void = () => {}): SessionLog {
   const seen = new Set<string>()
+  /** Seats that left and may yet be back inside the grace, by identityId. */
+  const pendingLeaves = new Map<string, ReturnType<typeof setTimeout>>()
   let seeded = false
   const sceneNames = new Map<string, string>()
   /** Every seat the table has named this session, bot seats included — a roll needs its roller. */
@@ -206,21 +217,53 @@ export function createSessionLog(nameOf: NameOf): SessionLog {
   }
 
   /** "@Aino joined as Nettle" — the member and the character, or whichever the seat has. */
-  function presence(player: PlayerInfo, joined: boolean): LogLine[] {
-    if (isBotSeat(player.name)) return []
-    const known = seats.get(player.identityId)
-    seats.set(player.identityId, { ...known, ...player })
+  function presenceLine(player: PlayerInfo, joined: boolean, at: number): LogLine {
     const who = memberOf(player)
     if (player.role === 'dm') {
-      if (!joined) return [quiet(Date.now(), `${who} stepped away`)]
-      return [quiet(Date.now(), who === 'DM' ? 'DM joined the table' : `${who} joined as DM`)]
+      if (!joined) return quiet(at, `${who} stepped away`)
+      return quiet(at, who === 'DM' ? 'DM joined the table' : `${who} joined as DM`)
     }
     const pc = roster.pcName(player.identityId)
     const as = pc && pc !== player.name ? pc : undefined
     const sentence = joined
       ? as ? `${who} joined as ${as}` : `${who} joined the table`
       : as ? `${who} stepped away from ${as}` : `${who} stepped away`
-    return [quiet(Date.now(), sentence)]
+    return quiet(at, sentence)
+  }
+
+  /** True when the seat had a leave waiting, which is now never written. */
+  function cancelLeave(identityId: string): boolean {
+    const pending = pendingLeaves.get(identityId)
+    if (!pending) return false
+    clearTimeout(pending)
+    pendingLeaves.delete(identityId)
+    return true
+  }
+
+  /**
+   * A join is written only for a seat that was not at the table; a leave waits out the grace,
+   * and a seat back inside it writes neither line. The board's away state is session-stats'.
+   */
+  function presence(player: PlayerInfo, joined: boolean): LogLine[] {
+    if (isBotSeat(player.name)) return []
+    const id = player.identityId
+    const known = seats.get(id)
+    seats.set(id, { ...known, ...player })
+    if (joined) {
+      if (cancelLeave(id) || known?.connected) return []
+      return [presenceLine(player, true, Date.now())]
+    }
+    // Already gone, or already waiting: the first leave is the one that counts.
+    if (pendingLeaves.has(id) || known?.connected === false) return []
+    const leftAt = Date.now()
+    pendingLeaves.set(
+      id,
+      setTimeout(() => {
+        pendingLeaves.delete(id)
+        later([presenceLine(seats.get(id) ?? player, false, leftAt)])
+      }, AWAY_GRACE_MS),
+    )
+    return []
   }
 
   /** Fight start and each new round, from the state; everything else the server wrote. */
@@ -296,7 +339,11 @@ export function createSessionLog(nameOf: NameOf): SessionLog {
 
   function fromSnapshot(state: SessionState): LogLine[] {
     for (const scene of state.scenes ?? []) sceneNames.set(scene.id, scene.name)
-    for (const player of state.players ?? []) seats.set(player.identityId, player)
+    for (const player of state.players ?? []) {
+      seats.set(player.identityId, player)
+      // Back by the time the bot resynced: the same as a join inside the grace.
+      if (player.connected) cancelLeave(player.identityId)
+    }
     activeSceneId = state.activeSceneId
     // The first snapshot is the campaign's history, not this session's news. Later snapshots
     // are resyncs, and their unseen tail is what a brief disconnect would otherwise have eaten.
@@ -333,6 +380,10 @@ export function createSessionLog(nameOf: NameOf): SessionLog {
         default:
           return []
       }
+    },
+    stop: () => {
+      for (const pending of pendingLeaves.values()) clearTimeout(pending)
+      pendingLeaves.clear()
     },
   }
 }

@@ -134,6 +134,14 @@ describe('goblin rest client', () => {
     expect(await rest.dmLink('dm-token', 'camp-1', 'dm-1')).toBe('https://table.example/host?signin=abc')
     expect(calls[1]).toMatchObject({ url: 'http://localhost:5600/api/campaigns/camp-1/discord/dm-link', init: { method: 'POST' } })
     expect(JSON.parse(calls[1].init.body as string)).toEqual({ discordId: 'dm-1' })
+
+    // With the member's name and picture, both ride along for the DM seat.
+    await rest.dmLink('dm-token', 'camp-1', 'dm-1', { name: 'Mikko', avatar: 'https://cdn.discordapp.com/avatars/dm-1/a.png' })
+    expect(JSON.parse(calls[2].init.body as string)).toEqual({
+      discordId: 'dm-1',
+      name: 'Mikko',
+      avatar: 'https://cdn.discordapp.com/avatars/dm-1/a.png',
+    })
   })
 
   it('calls the table healthy only when the health route says so', async () => {

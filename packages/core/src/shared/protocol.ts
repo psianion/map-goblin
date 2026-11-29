@@ -1,10 +1,17 @@
 // src/shared/protocol.ts
 // Session wire protocol — shared by @dnd/server and @dnd/session-client.
-// Pure types + one constant; no runtime deps.
+// Pure types + two constants; no runtime deps.
 
 import type { AnyChild, Room, WallSegment } from './types';
 
 export const PROTOCOL_VERSION = 7;
+
+/**
+ * The close code of a socket whose seat was taken by a newer socket on the same identity (a
+ * second tab or device). The client must not reconnect on it: that would take the seat back
+ * and close the other one, which reconnects in turn, for ever.
+ */
+export const SEAT_TAKEN_CLOSE_CODE = 4001;
 // v7 (table lobby pass) — the `table` slice says whether the table has started, so a client
 // from before it would mount the map in a lobby and have every move refused. A command may
 // carry a `group` (steps the DM's undo merges into one); new `history` frames both ways.

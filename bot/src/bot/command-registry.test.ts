@@ -1435,10 +1435,28 @@ describe('/session start — card 4', () => {
 
   it("opens the table for the DM with a link that signs them in, asked for the member who ran it", async () => {
     const { deps, asked } = started(async () => 'https://table.example/host?signin=abc')
-    const interaction = chatInteraction({ subcommand: 'start', userId: 'dm-1' })
+    // The member as that server knows them: their nickname there and their picture there.
+    const member = {
+      displayName: 'Mikko the DM',
+      displayAvatarURL: (options?: unknown) =>
+        JSON.stringify(options) === JSON.stringify({ extension: 'png', size: 128 })
+          ? 'https://cdn.discordapp.com/guilds/guild-1/users/dm-1/avatars/abc.png?size=128'
+          : 'wrong-options',
+    }
+    const interaction = {
+      ...chatInteraction({ subcommand: 'start', userId: 'dm-1' }),
+      guild: { members: { fetch: async (id: string) => (id === 'dm-1' ? member : Promise.reject(new Error('unknown'))) } },
+    }
     await registry.session.execute(interaction as never, deps)
 
-    expect(asked).toEqual([['dm-token', 'camp-1', 'dm-1']])
+    expect(asked).toEqual([
+      [
+        'dm-token',
+        'camp-1',
+        'dm-1',
+        { name: 'Mikko the DM', avatar: 'https://cdn.discordapp.com/guilds/guild-1/users/dm-1/avatars/abc.png?size=128' },
+      ],
+    ])
     const reply = payloadText(interaction.calls[0][1])
     expect(reply).toContain('-# SESSION · THE SUNKEN KEEP\n## The table is open')
     expect(reply).toContain('Players join from the board in <#player-chan> and sign in with Discord.')
@@ -1446,6 +1464,14 @@ describe('/session start — card 4', () => {
     const json = JSON.stringify((interaction.calls[0][1] as { components: { toJSON: () => unknown }[] }).components[0].toJSON())
     expect(json).toContain('"label":"Open the table"')
     expect(json).toContain('https://table.example/host?signin=abc')
+  })
+
+  it('names the DM by their Discord account when the server member cannot be fetched', async () => {
+    const { deps, asked } = started(async () => 'https://table.example/host?signin=abc')
+    const base = chatInteraction({ subcommand: 'start', userId: 'dm-1' })
+    const interaction = { ...base, user: { ...base.user, displayName: 'Mikko' } }
+    await registry.session.execute(interaction as never, deps)
+    expect(asked).toEqual([['dm-token', 'camp-1', 'dm-1', { name: 'Mikko', avatar: 'https://cdn.example/avatar.png' }]])
   })
 
   it('falls back to the plain table address when the table cannot sign the DM in', async () => {

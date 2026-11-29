@@ -73,8 +73,8 @@ export class ClientConnection {
     this.socket.ping()
   }
 
-  close(): void {
-    this.socket.close()
+  close(code?: number, reason?: string): void {
+    this.socket.close(code, reason)
   }
 
   terminate(): void {

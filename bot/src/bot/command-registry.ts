@@ -785,8 +785,14 @@ export const registry: Registry = {
         await deps.sessionRunner.start(campaign, interaction.options.getString('scene') ?? undefined)
         // The DM's own way in, already signed in as the DM. Not linked, sign-in off, or not the
         // campaign's DM: the plain table address, which still works with the admin pass.
+        // Their name and picture in this server go on the DM seat, so the table and the thread
+        // know the DM by their Discord account.
+        const member = await guildMemberOf(interaction)
         const tableUrl = await deps.goblin
-          .dmLink(campaign.serviceToken ?? '', campaign.goblinCampaignId, interaction.user.id)
+          .dmLink(campaign.serviceToken ?? '', campaign.goblinCampaignId, interaction.user.id, {
+            name: member?.displayName ?? interaction.user.displayName,
+            avatar: (member ?? interaction.user).displayAvatarURL({ extension: 'png', size: 128 }),
+          })
           .catch(() => deps.publicTableUrl)
         await interaction.editReply(
           card(sessionStartedReply(campaign.name, campaign.channelId, campaign.dmChannelId, tableUrl)),
@@ -1341,7 +1347,7 @@ async function campaignSetup(interaction: ModalSubmitInteraction, deps: Deps): P
   }
 
   await interaction.editReply(
-    card(campaignSetupConfirmation(campaign, { commandIds: deps.commandIds, guildId: interaction.guildId })),
+    card(campaignSetupConfirmation(campaign, { commandIds: deps.commandIds, guildId: interaction.guildId, viewerId: interaction.user.id })),
   )
 }
 
@@ -1366,6 +1372,7 @@ async function campaignSettings(interaction: ModalSubmitInteraction, deps: Deps)
         commandIds: deps.commandIds,
         guildId: interaction.guildId,
         headline: `${campaign.name} is set`,
+        viewerId: interaction.user.id,
       }),
     ),
   )

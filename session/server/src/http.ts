@@ -657,9 +657,20 @@ async function redeemDiscordSignIn(deps: RouteDeps, req: IncomingMessage, res: S
   })
 }
 
+/** A full https address, or null: the only picture a seat may carry. */
+function httpsAddress(value: string): string | null {
+  try {
+    return new URL(value).protocol === 'https:' ? value : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * POST /api/campaigns/:id/discord/dm-link — the bot's DM service token in, `{discordId}` of the
- * member who asked; for the campaign's Discord DM, a table address that signs them in (10 minutes).
+ * member who asked, with their `name` in that server and `avatar` (an https address) when known;
+ * for the campaign's Discord DM, a table address that signs them in (10 minutes). The name and
+ * picture go on the DM seat, which is refused when it belongs to another Discord account.
  */
 async function mintDmLink(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): Promise<void> {
   const on = signInOn(deps)
@@ -669,11 +680,20 @@ async function mintDmLink(deps: RouteDeps, req: IncomingMessage, res: ServerResp
   if (!body) return
   const discordId = text(body.discordId)
   if (!discordId) return json(res, 400, { error: 'discordId is required' })
+  const name = text(body.name)
+  const avatar = body.avatar === undefined ? null : httpsAddress(text(body.avatar) ?? '')
+  if (body.avatar !== undefined && !avatar) return json(res, 400, { error: 'avatar must be an https address' })
   const link = deps.stores.campaignDiscord.get(campaignId)
   if (!link) return json(res, 404, { error: 'not-linked' })
   if (discordId !== link.dm_discord_id) return json(res, 403, { error: 'not-the-dm' })
   const dm = humanDmSeat(deps, campaignId, discordId)
   if (typeof dm === 'string') return json(res, 403, { error: dm })
+  // humanDmSeat has refused a seat that carries another account, so this one is empty or theirs.
+  // A picture not resent is kept; a seat with no name to give it gets no Discord fields.
+  if (name) {
+    const keep = dm.discord_id === discordId ? dm.discord_avatar : null
+    deps.stores.identities.setDiscord(dm.id, { discordId, name, avatar: avatar ?? keep })
+  }
   const code = deps.signIns.mint({ role: 'dm', seats: [{ campaignId, identityId: dm.id }] }, DM_LINK_TTL_MS)
   json(res, 200, { url: `${on.base}/host?signin=${encodeURIComponent(code)}` })
 }

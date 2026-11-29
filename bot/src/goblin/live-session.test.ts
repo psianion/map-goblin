@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSessionRunner, throttle, EMBED_EDIT_MS } from './live-session'
+import { AWAY_GRACE_MS } from './session-log'
 import { PROTOCOL_VERSION, type GoblinEvent, type Observer } from './observer'
 import type { GoblinRest } from './rest'
 import { openDb } from '../db/db'
@@ -616,6 +617,28 @@ describe('session runner', () => {
     // The trailing post carries both lines that landed inside the window, in table order.
     expect(text(threadPosts[1].spec)).toContain('**3**')
     expect(text(threadPosts[1].spec)).toContain('**9**')
+  })
+
+  it('posts a stepped-away line once the grace has passed, and nothing for a quick return', async () => {
+    const { runner, campaign, posted, observers } = harness()
+    await runner.start(campaign)
+    observers[0].emit(snapshot)
+    const zed = { identityId: 'p1', name: 'Zed', role: 'player' as const, connected: true }
+    const threadText = () => posted.filter((p) => p.channelId === 'thread-1').map((p) => text(p.spec)).join('\n')
+
+    // Two tabs fighting over one seat: a hundred leaves and joins, all inside the grace.
+    for (let i = 0; i < 100; i++) {
+      observers[0].emit({ type: 'player-left', player: { ...zed, connected: false } })
+      observers[0].emit({ type: 'player-joined', player: zed })
+    }
+    vi.advanceTimersByTime(AWAY_GRACE_MS + EMBED_EDIT_MS)
+    await settle()
+    expect(threadText()).not.toContain('Zed')
+
+    observers[0].emit({ type: 'player-left', player: { ...zed, connected: false } })
+    vi.advanceTimersByTime(AWAY_GRACE_MS)
+    await settle()
+    expect(threadText()).toContain('*Zed stepped away*')
   })
 
   it('posts a shared Journal card to the party channel and the thread', async () => {

@@ -73,6 +73,11 @@ export interface SessionStore {
    */
   seatRefused: boolean;
   /**
+   * This seat was opened in another tab or device, which now holds it. Not terminal: the seat
+   * stays saved, and `takeSeatBack` reconnects here (and so closes the other one).
+   */
+  seatTaken: boolean;
+  /**
    * The server answered `join` with `protocol-mismatch`: it was updated past this page. Terminal
    * until a reload, which fetches the new client; the seat stays saved so the reload takes it back.
    */
@@ -129,6 +134,8 @@ export interface SessionStore {
   history: { undo: HistoryStep | null; redo: HistoryStep | null };
 
   connect: (token: string, url?: string) => void;
+  /** After `seatTaken`: reconnect this tab, which takes the seat back from the other. */
+  takeSeatBack: () => void;
   disconnect: () => void;
   setMapData: (
     data: unknown,
@@ -218,6 +225,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
   connection: 'closed',
   sessionEnded: false,
   seatRefused: false,
+  seatTaken: false,
   tableUpdated: false,
   you: null,
   session: null,
@@ -251,16 +259,23 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
         clearSeat();
         set({ client: null, seatRefused: true, connection: 'closed' });
       },
+      // The client stays, stopped, so "Use it here" can reopen it; the seat stays saved.
+      onSeatTaken: () => set({ seatTaken: true, connection: 'closed' }),
     });
-    set({ client, token, connection: 'connecting', sessionEnded: false, seatRefused: false });
+    set({ client, token, connection: 'connecting', sessionEnded: false, seatRefused: false, seatTaken: false });
     saveSeat({ token, url, inviteCode: get().inviteCode });
     client.connect();
+  },
+
+  takeSeatBack: () => {
+    set({ seatTaken: false });
+    get().client?.connect();
   },
 
   disconnect: () => {
     get().client?.close();
     clearSeat();
-    set({ client: null, token: null, connection: 'closed' });
+    set({ client: null, token: null, connection: 'closed', seatTaken: false });
   },
 
   setMapData: (mapData, splatPngs, loadedScene) => {

@@ -43,13 +43,14 @@ function rejoinPath(token: string | null): string {
 
 /**
  * Nothing while the connection is healthy; a chip with a count while it reconnects, a banner
- * once it has been gone a while (board 5); the end of the table once the DM ends it; and a
- * way back in once the server refuses the seat.
+ * once it has been gone a while (board 5); the end of the table once the DM ends it; a
+ * way back in once the server refuses the seat; and a way to take the seat back from another tab.
  */
 export function ConnectionNotice() {
   const seconds = useSecondsDown();
   const ended = useSessionStore((s) => s.sessionEnded);
   const refused = useSessionStore((s) => s.seatRefused);
+  const taken = useSessionStore((s) => s.seatTaken);
   const token = useSessionStore((s) => s.token);
   if (ended) {
     return (
@@ -75,6 +76,20 @@ export function ConnectionNotice() {
         Your seat here has run out.
         <Button variant="outline" size="sm" onClick={() => navigate(rejoinPath(token))}>
           Join again
+        </Button>
+      </FloatBox>
+    );
+  }
+  if (taken) {
+    return (
+      <FloatBox
+        role="status"
+        data-testid="seat-taken"
+        className="absolute top-16 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 px-3 py-2 text-sm text-text"
+      >
+        This seat is open in another tab or device.
+        <Button variant="outline" size="sm" onClick={() => useSessionStore.getState().takeSeatBack()}>
+          Use it here
         </Button>
       </FloatBox>
     );

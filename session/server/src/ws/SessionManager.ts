@@ -4,7 +4,7 @@ import type { ClientMessage, MarkEvent, PlayerInfo, SessionState } from '@dnd/co
 import type { CommandError, Viewer } from '@dnd/mechanics/contract'
 import { TABLE_NOT_STARTED_ERROR, TABLE_PAUSED_ERROR } from '@dnd/mechanics/table'
 import type { TableFlags } from '@dnd/mechanics/tokens'
-import { PROTOCOL_VERSION } from '../config'
+import { PROTOCOL_VERSION, SEAT_TAKEN_CLOSE_CODE } from '../config'
 import type { Vision } from '../fog/vision'
 import type { Journal } from '../modules/journal'
 import type { ModuleRegistry } from '../modules/registry'
@@ -285,10 +285,11 @@ export class SessionManager {
     // socket's close — supersedes the previous one, which leaves the roster *before* it is
     // closed so `leave()` finds nothing to announce: the identity never went anywhere.
     // Re-joining on the same socket is a snapshot refresh (§2.4.3) and skips all of this.
+    // Its own close code tells the old tab not to reconnect, which would take the seat back.
     for (const other of session.clients) {
       if (other !== conn && other.identity.identityId === identityId) {
         session.clients.delete(other)
-        other.close()
+        other.close(SEAT_TAKEN_CLOSE_CODE, 'seat-taken')
       }
     }
 

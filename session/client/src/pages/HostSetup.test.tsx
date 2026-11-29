@@ -184,8 +184,12 @@ describe('HostSetup, Discord sign-in', () => {
     saveDmToken({ campaignId: 'c1', name: 'Cragmaw', server: endpoints.httpBase }, tokenFor(Date.now() + 20 * DAY));
     render(<HostSetup />);
     const refused = screen.getByTestId('host-refused');
-    expect(refused.textContent).toContain("You're signed in as ravi.alt, but this campaign is run from a different Discord account.");
-    expect(refused.textContent).toContain('or use the admin pass below.');
+    // Reads true whether or not the sign-in named a campaign.
+    expect(refused.textContent).toContain(
+      "That Discord account doesn't run a campaign here" +
+        "You're signed in as ravi.alt." +
+        'Sign in with the account you run your campaign from, or use the admin pass below.',
+    );
     expect(screen.getByTestId('host-connect')).toBeTruthy();
     expect(auth.redeemDiscordSignIn).not.toHaveBeenCalled();
     expect(window.location.search).toBe('');
