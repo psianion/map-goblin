@@ -3,8 +3,9 @@ import type { RollCard } from '@dnd/mechanics/rolls';
 import type { TokenDef } from '@dnd/mechanics/tokens';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { useSessionStore } from '../../session/store';
-import { BRAM, def, seat, sent, tokensState } from '../tokens/playTestSeat';
+import { BRAM, DM, def, seat, sent, tokensState } from '../tokens/playTestSeat';
 import { translateRenderedRoll } from './beyond20';
+import { useSheetAnswer } from './dice';
 import {
   ABILITY_ROLL,
   ATTACK_ROLL,
@@ -599,6 +600,87 @@ describe('Beyond20 is optional', () => {
       ac: 15,
       speed: 25,
     });
+  });
+});
+
+describe('a sheet roll that answers the DM’s request', () => {
+  const ask = (over: Record<string, unknown> = {}) => ({
+    log: [],
+    requests: [{ id: 'q1', at: 0, label: 'Perception check', ability: 'perception', dc: 14, targets: [BRAM.identityId], results: [], shared: false, ...over }],
+  });
+  const fire = (detail: unknown) => document.dispatchEvent(new CustomEvent('Beyond20_RenderedRoll', { detail }));
+  const d20 = (face: number, bonus: number) => ({
+    formula: `1d20 + ${bonus}`,
+    total: face + bonus,
+    discarded: false,
+    parts: [{ formula: '1d20', amount: 1, faces: 20, total: face, rolls: [{ roll: face }] }, '+', bonus],
+  });
+  const answers = (spy: ReturnType<typeof seat>) => sent(spy).filter(([m, a]) => m === 'rolls' && a === 'roll-result');
+  const posts = (spy: ReturnType<typeof seat>) => sent(spy).filter(([m, a]) => m === 'rolls' && a === 'post');
+
+  beforeEach(() => {
+    resetSheetStore();
+    useSheetAnswer.setState({ answer: null });
+  });
+
+  it('answers with the rolled total instead of posting a second line, and remembers it for the prompt', () => {
+    const spy = seat({ rolls: ask() }, BRAM);
+    fire(SKILL_ROLL);
+    expect(answers(spy)).toEqual([['rolls', 'roll-result', { requestId: 'q1', total: 17, formula: '1d20 + 5' }]]);
+    expect(posts(spy)).toEqual([]);
+    expect(useSheetAnswer.getState().answer).toEqual({ requestId: 'q1', total: 17, formula: '1d20 + 5' });
+  });
+
+  it('answers an ability check and a save the same way, each for its own kind', () => {
+    let spy = seat({ rolls: ask({ id: 'q2', label: 'Strength check', ability: 'strength' }) }, BRAM);
+    fire(ABILITY_ROLL);
+    expect(answers(spy)).toEqual([['rolls', 'roll-result', expect.objectContaining({ requestId: 'q2', total: 9 })]]);
+    spy = seat({ rolls: ask({ id: 'q3', label: 'Wisdom save', ability: 'wisdom' }) }, BRAM);
+    fire(sheetRoll({ type: 'saving-throw', name: 'Wisdom Saving Throw', ability: 'WIS' }, { title: 'Wisdom Save', attack_rolls: [d20(8, 2)] }));
+    expect(answers(spy)).toEqual([['rolls', 'roll-result', expect.objectContaining({ requestId: 'q3', total: 10 })]]);
+    // A check asked for as a save is not answered by an ability check of the same name.
+    spy = seat({ rolls: ask({ id: 'q4', label: 'Wisdom save', ability: 'wisdom' }) }, BRAM);
+    fire(sheetRoll({ type: 'ability', name: 'Wisdom Check', ability: 'WIS' }, { title: 'Wisdom Check', attack_rolls: [d20(8, 2)] }));
+    expect(answers(spy)).toEqual([]);
+    expect(posts(spy)).toHaveLength(1);
+  });
+
+  it('posts as usual a roll of another check, another kind, or a double roll with no single total', () => {
+    const spy = seat({ rolls: ask() }, BRAM);
+    fire(sheetRoll({ type: 'skill', name: 'Stealth', skill: 'Stealth', ability: 'DEX' }, { title: 'Stealth Check', attack_rolls: [d20(12, 5)] }));
+    fire(sheetRoll({ type: 'skill', name: 'Perception', skill: 'Perception', ability: 'WIS' }, { title: 'Perception Check', attack_rolls: [d20(3, 5), d20(18, 5)] }));
+    fire(sheetRoll({ type: 'attack', name: 'Perception' }, { title: 'Perception', attack_rolls: [d20(12, 5)] }));
+    expect(answers(spy)).toEqual([]);
+    expect(posts(spy)).toHaveLength(3);
+    expect(useSheetAnswer.getState().answer).toBeNull();
+  });
+
+  it('posts as usual when the request is already answered, is for someone else, or the roll hides names', () => {
+    let spy = seat({ rolls: ask({ results: [{ identityId: BRAM.identityId, playerName: 'Sam', total: 12, at: 1 }] }) }, BRAM);
+    fire(SKILL_ROLL);
+    expect(answers(spy)).toEqual([]);
+    expect(posts(spy)).toHaveLength(1);
+    spy = seat({ rolls: ask({ targets: ['p-yara'] }) }, BRAM);
+    fire(SKILL_ROLL);
+    expect(answers(spy)).toEqual([]);
+    spy = seat({ rolls: ask() }, BRAM);
+    fire(SKILL_ROLL.map((r) => ({ ...r, whisper: 3 })));
+    expect(answers(spy)).toEqual([]);
+    expect(posts(spy)).toHaveLength(1);
+  });
+
+  it('is only for a player: the DM rolling a check is never answering', () => {
+    const spy = seat({ rolls: ask({ targets: null }) }, DM);
+    fire(SKILL_ROLL);
+    expect(answers(spy)).toEqual([]);
+    expect(posts(spy)).toHaveLength(1);
+  });
+
+  it('changes nothing about a roll when no request is open', () => {
+    const spy = seat({ rolls: { log: [] } }, BRAM);
+    fire(SKILL_ROLL);
+    expect(posts(spy)).toHaveLength(1);
+    expect(posts(spy)[0][2]).toMatchObject({ kind: 'skill', subject: 'Perception', total: 17 });
   });
 });
 

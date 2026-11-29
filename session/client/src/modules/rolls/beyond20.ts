@@ -12,11 +12,12 @@
  */
 
 import type { InitiativeState } from '@dnd/mechanics/initiative'
-import type { RollCard, RollDamage, RollKind, RollPost, RollSpell } from '@dnd/mechanics/rolls'
+import type { RollCard, RollDamage, RollKind, RollPost, RollSpell, RollsState } from '@dnd/mechanics/rolls'
 import { dndBeyondAddress, ownPcOf, type TokenDef, type TokensState } from '@dnd/mechanics/tokens'
 import { type DetectedSheet, useDetectedSheet } from '../../session/detectedSheet'
 import { captureFromRoll } from '../../session/initiativeView'
 import { useSessionStore } from '../../session/store'
+import { requestAnsweredBy, useSheetAnswer } from './dice'
 import { parseSheetCharacter, type SheetCharacter } from './sheetCharacter'
 import { syncSheet } from './sheetLink'
 
@@ -493,7 +494,23 @@ const onRenderedRoll = (event: Event) => {
   const post = translateRenderedRoll(detail)
   if (!post) return
   const store = useSessionStore.getState()
-  store.sendCommand('rolls', 'post', post)
+  // A skill, ability check or save the DM asked for answers the request, and only that: the
+  // answer is its own line in the DM's log, so the roll is not posted a second time.
+  const asked =
+    store.you?.role === 'player'
+      ? requestAnsweredBy(store.session?.modules?.rolls as RollsState | undefined, store.you.identityId, post)
+      : undefined
+  if (asked && post.total !== undefined) {
+    store.sendCommand('rolls', 'roll-result', {
+      requestId: asked.id,
+      total: post.total,
+      ...(post.formula ? { formula: post.formula } : {}),
+      ...(post.breakdown ? { breakdown: post.breakdown } : {}),
+    })
+    useSheetAnswer.getState().set({ requestId: asked.id, total: post.total, ...(post.formula ? { formula: post.formula } : {}) })
+  } else {
+    store.sendCommand('rolls', 'post', post)
+  }
   // Auto-track: Beyond20 already titles the roll "Initiative", so a party rolling on D&D
   // Beyond fills the tracker without touching the table at all. Capture belongs at the
   // sender, not in the initiative module — and the rule for what counts is that module's.

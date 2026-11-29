@@ -139,14 +139,20 @@ function RequestCard({ req }: { req: RollRequest }) {
   const [onFail, setOnFail] = useState<string>('restrained');
   const asked = req.targets ?? players.filter((p) => p.role === 'player').map((p) => p.identityId);
   const waiting = asked.filter((id) => !req.results.some((r) => r.identityId === id));
+  // Passes first, then fails, then answers with nothing to judge; each group in the order it came.
+  const rank = (total: number) => (verdict(req, total) === 'pass' ? 0 : verdict(req, total) === 'fail' ? 1 : 2);
+  const answers = [...req.results].sort((a, b) => rank(a.total) - rank(b.total));
   return (
     <div className="flex w-60 shrink-0 flex-col gap-1.5 rounded-control border border-line p-2" data-testid="request-card">
       <div className="flex items-center gap-1">
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-text">{requestTitle(req)}</span>
         <IconKeyButton size={26} icon={X} label="Close request" onClick={() => sendRolls('close-request', { requestId: req.id })} />
       </div>
+      <span className="text-xs text-text-3" data-testid="request-count">
+        {req.results.length} of {asked.length} answered
+      </span>
       <ul className="flex flex-col gap-0.5">
-        {req.results.map((r) => {
+        {answers.map((r) => {
           const v = verdict(req, r.total);
           const token = tokenOfSeat(tokens, sceneId, r.identityId);
           return (

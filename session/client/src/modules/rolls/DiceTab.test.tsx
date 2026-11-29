@@ -77,6 +77,35 @@ describe('Dice tab strip', () => {
     ]);
   });
 
+  it('counts who has answered, lists passes before fails, and names who is still to answer', () => {
+    seat({
+      rolls: {
+        log: [],
+        requests: [request({ id: 'q2', results: [{ identityId: YARA.identityId, playerName: 'Ola', total: 9, at: 1 }] })],
+      },
+    });
+    const { unmount } = render(<DiceStrip />);
+    expect(screen.getByTestId('request-count').textContent).toBe('1 of 2 answered');
+    expect(screen.getByTestId('request-card').textContent).toContain('Sam: waiting');
+    unmount();
+    seat({
+      rolls: {
+        log: [],
+        requests: [
+          request({
+            results: [
+              { identityId: YARA.identityId, playerName: 'Ola', total: 9, at: 1 },
+              { identityId: BRAM.identityId, playerName: 'Sam', total: 17, at: 2 },
+            ],
+          }),
+        ],
+      },
+    });
+    render(<DiceStrip />);
+    expect(screen.getByTestId('request-count').textContent).toBe('2 of 2 answered');
+    expect(screen.getAllByTestId('request-result').map((r) => r.textContent?.slice(0, 7))).toEqual(['Sam17pa', 'Ola9fai']);
+  });
+
   it('rolls a table and a saved roll, and adds both', () => {
     const state: RollsState = {
       log: [],

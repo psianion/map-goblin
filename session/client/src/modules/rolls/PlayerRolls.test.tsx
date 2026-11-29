@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { RollsState } from '@dnd/mechanics/rolls';
 import { useDetectedSheet } from '../../session/detectedSheet';
-import { BRAM, DM, seat, sent, token, tokensState } from '../tokens/playTestSeat';
+import { BRAM, DM, def, seat, sent, token, tokensState } from '../tokens/playTestSeat';
 import { CharacterSheet } from './CharacterSheet';
 import { PlayOverlays } from './PlayOverlays';
 import { InitiativePromptCard, PlayerRollBar, RollChips, RollPromptCard } from './PlayerRolls';
-import { beyond20State, owedRequests } from './dice';
+import { beyond20State, owedRequests, useSheetAnswer } from './dice';
 
 vi.mock('@dnd/ui/toast', () => ({ notify: { info: vi.fn(), error: vi.fn() } }));
 vi.mock('../../shell/findMyToken', () => ({ findMyToken: vi.fn(() => true) }));
@@ -67,6 +67,51 @@ describe('roll prompt card', () => {
     seat({ rolls: answered }, BRAM);
     render(<RollPromptCard />);
     expect(screen.queryByTestId('roll-prompt')).toBeNull();
+  });
+});
+
+describe('roll prompt card for a seat that follows a sheet', () => {
+  const linked = def({ id: 'd-nettle', name: 'Nettle', kind: 'pc', ownerIdentityId: BRAM.identityId, sheet: { name: 'Nettle', id: 'k1' } });
+
+  it('tells the sheet is the first way to answer, and keeps the typed modifier as the fallback', () => {
+    const spy = seat({ rolls: { ...asked, requests: [{ ...asked.requests![0], ability: 'perception' }] }, tokens: tokensState([], [linked]) }, BRAM);
+    render(<RollPromptCard />);
+    expect(screen.getByTestId('roll-prompt-sheet').textContent).toBe('Roll Perception on your sheet. It lands here.');
+    expect(screen.getByText('or roll here')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('roll-prompt-roll'));
+    expect(sent(spy)).toEqual([['rolls', 'roll-result', { requestId: 'q1', formula: '1d20' }]]);
+  });
+
+  it('is the card it always was for a seat with no sheet', () => {
+    seat({ rolls: asked, tokens: tokensState([], [def({ id: 'd2', name: 'Bram', kind: 'pc', ownerIdentityId: BRAM.identityId })]) }, BRAM);
+    render(<RollPromptCard />);
+    expect(screen.queryByTestId('roll-prompt-sheet')).toBeNull();
+    expect(screen.queryByText('or roll here')).toBeNull();
+  });
+
+  it('shows the total the sheet sent, then closes a moment later', () => {
+    vi.useFakeTimers();
+    try {
+      const answered: RollsState = {
+        ...asked,
+        requests: [{ ...asked.requests![0], results: [{ identityId: BRAM.identityId, playerName: 'Sam', total: 16, at: 1 }] }],
+      };
+      seat({ rolls: answered, tokens: tokensState([], [linked]) }, BRAM);
+      act(() => useSheetAnswer.getState().set({ requestId: 'q1', total: 16, formula: '1d20 + 5' }));
+      render(<RollPromptCard />);
+      expect(screen.getByTestId('roll-prompt-answer').textContent).toBe('16');
+      expect(screen.getByTestId('roll-prompt-answered').textContent).toContain('from your sheet');
+      expect(screen.getByTestId('roll-prompt-answered').textContent).toContain('Sent to the DM');
+      expect(screen.getByTestId('roll-prompt-answered').textContent).toContain('1d20 + 5');
+      act(() => {
+        vi.advanceTimersByTime(2300);
+      });
+      expect(screen.queryByTestId('roll-prompt-answered')).toBeNull();
+      expect(useSheetAnswer.getState().answer).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      useSheetAnswer.setState({ answer: null });
+    }
   });
 });
 
