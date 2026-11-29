@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CharacterSheet } from '../rolls/CharacterSheet';
 import { useTokenInteraction } from './drag';
 import { PartySheet } from './PartySheet';
@@ -68,7 +68,7 @@ describe('a mark and its words', () => {
     render(
       <>
         <ConditionMarks token={nettle} />
-        <LinkMark sheet={nettle.sheet!} updatedMsAgo={120_000} />
+        <LinkMark sheet={{ ...nettle.sheet!, syncedAt: Date.now() - 120_000 }} />
         <TempStrip token={nettle} />
         <DeathDots token={willow} />
       </>,
@@ -85,6 +85,38 @@ describe('a mark and its words', () => {
     ].sort((a, b) => names.indexOf(a) - names.indexOf(b)));
     expect(names).toContain('Concentrating on Bless');
     expect(names.indexOf('Concentrating on Bless')).toBeLessThan(names.indexOf("Prone · from Nettle's sheet"));
+  });
+});
+
+describe('where a link and a condition came from, on every surface', () => {
+  const synced = token({
+    id: 'nettle',
+    name: 'Nettle',
+    kind: 'pc',
+    defId: 'd-nettle',
+    ownerId: BRAM.identityId,
+    hp: { current: 17, max: 22 },
+    conditions: ['poisoned', 'prone'],
+    sheet: { ...sheet, conditions: ['poisoned'], syncedAt: Date.now() - 120_000 },
+  });
+
+  it('reads the age of the link and each condition’s source on the character sheet', () => {
+    seat({ tokens: tokensState([synced]) }, BRAM);
+    render(<CharacterSheet />);
+    expect(screen.getByRole('img', { name: "Follows Nettle's D&D Beyond sheet · updated 2 minutes ago" })).toBeTruthy();
+    expect(screen.getByRole('img', { name: "Poisoned · from Nettle's sheet" })).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Prone · set by the DM' })).toBeTruthy();
+  });
+
+  it('reads the age of the link on the token card, and as before without one', () => {
+    seat({ tokens: tokensState([synced]) }, DM);
+    useTokenInteraction.getState().select('nettle');
+    render(<TokenCards />);
+    expect(screen.getByLabelText("Follows Nettle's D&D Beyond sheet · updated 2 minutes ago")).toBeTruthy();
+    cleanup();
+    seat({ tokens: tokensState([{ ...synced, sheet: { ...sheet } }]) }, DM);
+    render(<TokenCards />);
+    expect(screen.getByLabelText("Follows Nettle's D&D Beyond sheet")).toBeTruthy();
   });
 });
 
@@ -133,16 +165,33 @@ describe('the party', () => {
     expect(row.textContent).toContain('17/22');
     expect(row.textContent).toContain('+5');
     expect(row.textContent).toContain('Concentrating, Poisoned, Prone, Exhaustion 2');
-    expect(within(row).getByRole('img', { name: "Follows Nettle's D&D Beyond sheet" })).toBeTruthy();
-    expect(within(row).getByRole('img', { name: "Poisoned · from Nettle's sheet" })).toBeTruthy();
+    // The row is one button: its marks are not tab stops of their own and their words are in its name.
+    expect(row.querySelector('[role="img"], [tabindex]')).toBeNull();
+    expect(screen.getByRole('button', { name: /Follows Nettle's D&D Beyond sheet/ })).toBe(row);
+    expect(screen.getByRole('button', { name: /Poisoned · from Nettle's sheet/ })).toBe(row);
+    expect(screen.getByRole('button', { name: /5 temporary hit points/ })).toBe(row);
+  });
+
+  it('still names a mark in the party row on hover', async () => {
+    seat({ tokens: tokensState([nettle]) }, DM);
+    render(<PartySheet />);
+    const link = screen.getByTestId('party-row').querySelector('[data-mark^="Follows"]') as HTMLElement;
+    await act(async () => {
+      fireEvent.pointerEnter(link);
+      fireEvent.mouseEnter(link);
+      fireEvent.mouseMove(link);
+    });
+    await waitFor(() => expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toBe("Follows Nettle's D&D Beyond sheet"));
   });
 
   it('puts the death saves in place of the conditions of a downed character', () => {
     seat({ tokens: tokensState([willow]) }, DM);
     render(<PartySheet />);
     expect(screen.getByTestId('party-down').textContent).toContain('Down');
-    expect(screen.getByRole('img', { name: 'Death saves: 1 passed, 1 failed' })).toBeTruthy();
-    expect(screen.getByRole('img', { name: 'Down' })).toBeTruthy();
+    const row = screen.getByTestId('party-row');
+    expect(row.querySelector('[role="img"], [tabindex]')).toBeNull();
+    expect(screen.getByRole('button', { name: /Death saves: 1 passed, 1 failed/ })).toBe(row);
+    expect(screen.getByRole('button', { name: /Down/ })).toBe(row);
   });
 
   it('is the old row for a character saved before the sheet link', () => {

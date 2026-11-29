@@ -96,7 +96,9 @@ function copyPortraitWhenLinked(sheetId: string): void {
     const avatar = def.sheet.avatar;
     if (def.imageAssetId || !avatar) return;
     void copySheetPortrait(avatar).then((id) => {
-      if (id) send('pc-update', { imageAssetId: id });
+      // The copy took a while: art the player set meanwhile still wins.
+      const now = myDef();
+      if (id && now && !now.imageAssetId) send('pc-update', { imageAssetId: id });
     });
   };
   const unsubscribe = useSessionStore.subscribe(check);

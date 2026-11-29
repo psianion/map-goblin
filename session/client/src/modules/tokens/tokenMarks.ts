@@ -83,12 +83,16 @@ export function badgeName(key: BadgeKey, t: Pick<TokenDef, 'concentration' | 'sh
   return conditionLabel(key);
 }
 
-/** "Poisoned · from Nettle's sheet" or "Poisoned · set by the DM". */
+/**
+ * "Poisoned · from Nettle's sheet" or "Poisoned · set by the DM". A linked character whose sheet
+ * has said what it holds tells the two apart; a link made before that was kept reads as from the sheet.
+ */
 export function badgeTip(key: BadgeKey, t: Pick<TokenDef, 'concentration' | 'sheet'>): string {
   const name = badgeName(key, t);
   // Down and Concentrating are the table's own words about the character, not a condition from either place.
   if (key === 'down' || key === 'concentrating') return name;
-  return t.sheet ? `${name} · from ${t.sheet.name}'s sheet` : `${name} · set by the DM`;
+  const fromSheet = t.sheet && (t.sheet.conditions === undefined || t.sheet.conditions.includes(key));
+  return fromSheet && t.sheet ? `${name} · from ${t.sheet.name}'s sheet` : `${name} · set by the DM`;
 }
 
 /** What the "+N" names: the badges it hides. */
@@ -129,10 +133,10 @@ export function agoWords(ms: number): string {
   return `${hours} hour${hours === 1 ? '' : 's'} ago`;
 }
 
-/** "Follows Nettle's D&D Beyond sheet", with "updated 2 minutes ago" where this tab knows it. */
-export function linkTip(sheet: Pick<TokenSheet, 'name'>, updatedMsAgo?: number): string {
+/** "Follows Nettle's D&D Beyond sheet", with "updated 2 minutes ago" when the table knows when it last wrote from it. */
+export function linkTip(sheet: Pick<TokenSheet, 'name' | 'syncedAt'>, now = Date.now()): string {
   const base = `Follows ${sheet.name}'s D&D Beyond sheet`;
-  return updatedMsAgo === undefined ? base : `${base} · updated ${agoWords(updatedMsAgo)}`;
+  return sheet.syncedAt === undefined ? base : `${base} · updated ${agoWords(Math.max(0, now - sheet.syncedAt))}`;
 }
 
 /**

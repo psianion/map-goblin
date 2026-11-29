@@ -1395,8 +1395,40 @@ describe('a sheet portrait copied from D&D Beyond (from-sheet)', () => {
     }
     return { asked, sheetFetch }
   }
+  /** Every host resolves to one public address (a documentation range), so nothing reaches DNS. */
+  const outside = async () => ['203.0.113.7']
   const copy = (base: string, campaignId: string, token: string, url: unknown) =>
     api(base, 'POST', `/api/campaigns/${campaignId}/assets/from-sheet`, { token, body: { url } })
+
+  it('counts every call per seat, so one seat over its budget does not hold up another on the same address', async () => {
+    const beyond = fakeBeyond({ [AVATAR]: () => new Response(PNG) })
+    await withServer(
+      async ({ base, adminPass }) => {
+        const { campaignId, dmToken, playerToken } = await seatedTable(base, adminPass)
+        // Good copies count too: ten in the minute, then the eleventh waits.
+        for (let i = 0; i < 10; i++) expect((await copy(base, campaignId, playerToken, AVATAR)).status, String(i)).toBe(201)
+        expect((await copy(base, campaignId, playerToken, AVATAR)).status).toBe(429)
+        expect(beyond.asked).toHaveLength(10)
+        // The DM's seat, from the same address, still has its own ten.
+        expect((await copy(base, campaignId, dmToken, AVATAR)).status).toBe(201)
+      },
+      { sheetFetch: beyond.sheetFetch, sheetLookup: outside },
+    )
+  })
+
+  it('refuses a D&D Beyond name that resolves inside the network, without fetching', async () => {
+    const beyond = fakeBeyond({ [AVATAR]: () => new Response(PNG) })
+    await withServer(
+      async ({ base, adminPass }) => {
+        const { campaignId, playerToken } = await seatedTable(base, adminPass)
+        const refused = await copy(base, campaignId, playerToken, AVATAR)
+        expect(refused.status).toBe(400)
+        expect(refused.body.error).toBe('only a picture on dndbeyond.com can be copied')
+        expect(beyond.asked).toEqual([])
+      },
+      { sheetFetch: beyond.sheetFetch, sheetLookup: async () => ['169.254.169.254'] },
+    )
+  })
 
   it('copies the picture once for any seat and serves it as an asset', async () => {
     const beyond = fakeBeyond({ [AVATAR]: () => new Response(PNG, { headers: { 'content-type': 'text/plain' } }) })
@@ -1412,7 +1444,7 @@ describe('a sheet portrait copied from D&D Beyond (from-sheet)', () => {
         expect((await copy(base, campaignId, elsewhere.playerToken, AVATAR)).status).toBe(403)
         expect(beyond.asked).toEqual([AVATAR])
       },
-      { sheetFetch: beyond.sheetFetch },
+      { sheetFetch: beyond.sheetFetch, sheetLookup: outside },
     )
   })
 
@@ -1434,12 +1466,12 @@ describe('a sheet portrait copied from D&D Beyond (from-sheet)', () => {
           expect((await copy(base, campaignId, playerToken, url)).status, String(url)).toBe(400)
         }
         expect(beyond.asked).toEqual([])
-        // Eight misses so far; two more spend the budget, and then even a good address waits.
+        // Eight calls so far; two more spend the budget, and then even a good address waits.
         await copy(base, campaignId, playerToken, 'https://example.com/a.png')
         await copy(base, campaignId, playerToken, 'https://example.com/a.png')
         expect((await copy(base, campaignId, playerToken, AVATAR)).status).toBe(429)
       },
-      { sheetFetch: beyond.sheetFetch },
+      { sheetFetch: beyond.sheetFetch, sheetLookup: outside },
     )
   })
 
@@ -1460,7 +1492,7 @@ describe('a sheet portrait copied from D&D Beyond (from-sheet)', () => {
         expect(beyond.asked).not.toContain('https://evil.test/a.png')
         expect(server.stores.assets.listByCampaign(campaignId)).toEqual([])
       },
-      { sheetFetch: beyond.sheetFetch },
+      { sheetFetch: beyond.sheetFetch, sheetLookup: outside },
     )
   })
 })

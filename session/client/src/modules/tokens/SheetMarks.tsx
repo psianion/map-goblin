@@ -3,25 +3,40 @@
 // and the concentration mark. Every one is icon-only or close to it, so every one has its
 // words: a tooltip on hover and on keyboard focus, and the same words as its accessible name.
 
-import type { ReactNode } from 'react';
+import { createContext, useContext, type ComponentProps, type ReactNode } from 'react';
 import { SecondaryButton, Tooltip, TooltipContent, TooltipTrigger, cn } from '@dnd/ui';
 import { Brain, Link } from '@dnd/ui/icons';
 import type { TokenDef } from '@dnd/mechanics/tokens';
 import { BADGE_ICON } from './badgeIcons';
 import { badgeKeys, badgeTip, deathSavesOf, deathSaveTip, linkTip, tempShare, tempTip } from './tokenMarks';
 
+/** True inside a row that is itself a button, where a mark cannot be a second tab stop. */
+const InRowButton = createContext(false);
+
+/** A button that is a whole row: the marks inside it are not focusable and their words join the
+ *  row's own accessible name; hover still shows the tooltip. */
+export function RowButton(props: ComponentProps<'button'>) {
+  return (
+    <InRowButton.Provider value>
+      <button type="button" {...props} />
+    </InRowButton.Provider>
+  );
+}
+
 /** An icon-only mark and its words: hover or keyboard focus shows them, and they are its name. */
 export function Mark({ words, className, children }: { words: string; className?: string; children: ReactNode }) {
+  const inRowButton = useContext(InRowButton);
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<span role="img" aria-label={words} tabIndex={0} data-mark={words} />}
+        render={inRowButton ? <span data-mark={words} /> : <span role="img" aria-label={words} tabIndex={0} data-mark={words} />}
         className={cn(
           'inline-flex shrink-0 items-center justify-center rounded-control text-text-2 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus',
           className,
         )}
       >
         {children}
+        {inRowButton && <span className="sr-only">{words}</span>}
       </TooltipTrigger>
       <TooltipContent>{words}</TooltipContent>
     </Tooltip>
@@ -49,9 +64,9 @@ export function ConditionMarks({ token, className }: { token: Marked; className?
 }
 
 /** The link mark: this character follows a D&D Beyond sheet. */
-export function LinkMark({ sheet, updatedMsAgo, className }: { sheet: NonNullable<TokenDef['sheet']>; updatedMsAgo?: number; className?: string }) {
+export function LinkMark({ sheet, className }: { sheet: NonNullable<TokenDef['sheet']>; className?: string }) {
   return (
-    <Mark words={linkTip(sheet, updatedMsAgo)} className={cn('size-4', className)}>
+    <Mark words={linkTip(sheet)} className={cn('size-4', className)}>
       <Link aria-hidden strokeWidth={1.75} className="size-3" />
     </Mark>
   );

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { RollEvent } from '@dnd/mechanics/rolls';
+import { notify } from '@dnd/ui/toast';
+import { useSessionStore } from '../../session/store';
 import { useTokenInteraction } from '../../modules/tokens/drag';
 import { BRAM, DM, seat, sent, token, tokensState } from '../../modules/tokens/playTestSeat';
 import { LogSheet } from './LogSheet';
@@ -378,7 +380,33 @@ describe('a card shown from the sheet', () => {
     expect(upsert).not.toHaveProperty('assetId');
     expect(showAction).toBe('show');
     expect(show).toEqual({ handoutId: upsert.id, audience: 'all', mode: 'card' });
+    // Not "Pinned" until the table holds and shows the handout.
+    expect(screen.getByTestId('shown-card-pin').textContent).toBe('Pin as handout');
+    act(() => {
+      useSessionStore.setState((s) => ({
+        session: {
+          ...s.session!,
+          modules: {
+            ...s.session!.modules,
+            story: { handouts: [{ id: upsert.id, caption: 'Web' }], shown: { handoutId: upsert.id, audience: 'all', mode: 'card', shownAt: 1, dismissed: [] }, titleCard: null, journal: [] },
+          },
+        },
+      }));
+    });
     await waitFor(() => expect((screen.getByTestId('shown-card-pin') as HTMLButtonElement).disabled).toBe(true));
     expect(screen.getByTestId('shown-card-pin').textContent).toBe('Pinned');
+  });
+
+  it('keeps the pin as it was, and says so, when the table refuses the handout', async () => {
+    const spy = open([spell], DM);
+    fireEvent.click(screen.getByTestId('shown-card-pin'));
+    await waitFor(() => expect(sent(spy)).toHaveLength(2));
+    act(() => {
+      useSessionStore.setState({ lastError: { code: 'invalid-command', message: 'a handout needs an image or some text', at: Date.now() } });
+    });
+    await waitFor(() => expect(notify.error).toHaveBeenCalledWith('That handout could not be made.'));
+    const pin = screen.getByTestId('shown-card-pin') as HTMLButtonElement;
+    expect(pin.disabled).toBe(false);
+    expect(pin.textContent).toBe('Pin as handout');
   });
 });

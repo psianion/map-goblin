@@ -213,6 +213,25 @@ describe('the party at Start (table lobby pass §3.5)', () => {
     })
   })
 
+  it('a seat that links a sheet to the character it already holds is not put back on the map', async () => {
+    await withScene(async (fixture) => {
+      const t = await lobby(fixture, { Pim: 'bram' })
+      await t.start(1)
+      const bram = t.onScene()[0]!
+      t.dm.command('tokens', 'delete', { sceneId: fixture.sceneId, id: bram.id })
+      await t.dm.until(() => t.onScene().length === 0)
+      const linked = () => tokensOf(fixture.server, fixture.campaignId).library.bram!.sheet
+      t.players.Pim!.command('tokens', 'pc-link-sheet', { sheet: { name: 'Thalia', id: '12345' }, hp: { max: 22 } })
+      await t.dm.until(() => linked()?.id === '12345')
+      // Placement runs in the same dispatch as the link, so it would be there by now.
+      expect(t.onScene()).toEqual([])
+      t.players.Pim!.command('tokens', 'pc-link-sheet', { sheet: { name: 'Thalia', id: '12345' }, hp: { max: 20 } })
+      await t.dm.until(() => tokensOf(fixture.server, fixture.campaignId).library.bram!.hp?.max === 20)
+      expect(t.onScene()).toEqual([])
+      t.close()
+    })
+  })
+
   it('the DM puts a character on the map, or hands one to a seat, beside the party (finishing pass 12.1)', async () => {
     await withScene(async (fixture) => {
       const t = await lobby(fixture, { Pim: 'bram' })

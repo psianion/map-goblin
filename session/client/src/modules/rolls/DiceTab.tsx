@@ -8,7 +8,7 @@ import { Caption, Chip, Input, PrimaryButton, SecondaryButton, Seg, SelectRow, I
 import { notify } from '@dnd/ui/toast';
 import { X } from '@dnd/ui/icons';
 import type { RollMode, RollRequest, RollsState } from '@dnd/mechanics/rolls';
-import type { TokensState } from '@dnd/mechanics/tokens';
+import { ownPcOf, type TokensState } from '@dnd/mechanics/tokens';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { CATALOGUE, conditionLabel, parseWhole, sendTokens } from '../tokens/play';
@@ -137,6 +137,8 @@ function RequestCard({ req }: { req: RollRequest }) {
   const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
   const players = useSessionStore((s) => s.session?.players ?? NO_PLAYERS);
   const [onFail, setOnFail] = useState<string>('restrained');
+  // Each row names the seat's character; a seat with none shows the player's name.
+  const nameOf = (identityId: string, playerName: string): string => (tokens?.library ? ownPcOf(tokens, identityId)?.name : undefined) ?? playerName;
   const asked = req.targets ?? players.filter((p) => p.role === 'player').map((p) => p.identityId);
   const waiting = asked.filter((id) => !req.results.some((r) => r.identityId === id));
   // Passes first, then fails, then answers with nothing to judge; each group in the order it came.
@@ -157,7 +159,7 @@ function RequestCard({ req }: { req: RollRequest }) {
           const token = tokenOfSeat(tokens, sceneId, r.identityId);
           return (
             <li key={r.identityId} className="flex items-center gap-1.5 text-xs" data-testid="request-result">
-              <span className="min-w-0 flex-1 truncate text-text-2">{r.playerName}</span>
+              <span className="min-w-0 flex-1 truncate text-text-2">{nameOf(r.identityId, r.playerName)}</span>
               <span className="font-mono text-text">{r.total}</span>
               {v && <span className={cn('w-8 text-right', v === 'fail' ? 'text-danger' : 'text-text-3')}>{v}</span>}
               {v === 'fail' && token && (
@@ -173,7 +175,7 @@ function RequestCard({ req }: { req: RollRequest }) {
         })}
         {waiting.map((id) => (
           <li key={id} className="text-xs text-text-3">
-            {players.find((p) => p.identityId === id)?.name ?? 'A player'}: waiting
+            {nameOf(id, players.find((p) => p.identityId === id)?.name ?? 'A player')}: waiting
           </li>
         ))}
       </ul>

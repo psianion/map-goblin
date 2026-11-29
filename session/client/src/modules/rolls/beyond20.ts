@@ -131,11 +131,14 @@ function naturalDie(kept: Record<string, unknown> | undefined): number | undefin
   return num(obj(arr(part.rolls)[0]).roll)
 }
 
-/** The d20 a roll kept, for the death-save count: its natural face, else the total. */
-export function keptD20(detail: unknown): number | undefined {
+/** What a death save counts by: the total the kept d20 made, and whether its natural face was a 1. */
+export function deathSaveOf(detail: unknown): { total: number; nat1: boolean } | undefined {
   const rolls = arr(obj(Array.isArray(detail) ? detail[0] : detail).attack_rolls).map(obj)
   const kept = rolls.find((r) => r.discarded !== true && num(r.total) !== undefined) ?? rolls[0]
-  return naturalDie(kept) ?? num(kept?.total)
+  const total = num(kept?.total)
+  if (total === undefined) return undefined
+  const die = naturalDie(kept)
+  return { total, nat1: die === 1 || (die === undefined && kept?.['critical-failure'] === true) }
 }
 
 function damageOf(entries: unknown[]): RollDamage[] {
@@ -381,9 +384,11 @@ function linkedDef(sheetId: string): TokenDef | undefined {
   return def?.sheet?.id === sheetId ? def : undefined
 }
 
-/** The hit points this tab last read off each sheet, so a line is posted for a change on the
- *  sheet and not once per event (hit points and conditions both arrive on every sheet load). */
-const lastHp = new Map<string, number>()
+/** The line already posted for a sheet whose hit points the table does not show yet: what the
+ *  sheet read and what the table held then. One sheet load sends two events with the same
+ *  character, so the second finds its line already told; it is forgotten once the table shows
+ *  the sheet's value, or holds something else than it did. */
+const toldHp = new Map<string, { sheet: number; table: number }>()
 
 /** Death saves counted here and not yet echoed back, for a roll that follows another quickly. */
 let counted: { sheetId: string; saves: { passed: number; failed: number } } | null = null
@@ -403,13 +408,19 @@ function syncPayload(character: SheetCharacter): Record<string, unknown> {
   }
 }
 
-/** One DM-only line when the sheet's hit points moved: "Nettle's sheet now reads 14/22, down 8". */
+/** One DM-only line when the sheet is about to change the hit points the table holds now:
+ *  "Nettle's sheet now reads 14/22, down 8". A reload that undoes the DM's change is told too. */
 function noteSheetHp(def: TokenDef, character: SheetCharacter): void {
   const { hp, sheet } = character
   if (!hp) return
-  const before = lastHp.has(sheet.id) ? lastHp.get(sheet.id) : def.hp?.current
-  lastHp.set(sheet.id, hp.current)
-  if (before === undefined || before === hp.current) return
+  const before = def.hp?.current
+  if (before === undefined || before === hp.current) {
+    toldHp.delete(sheet.id)
+    return
+  }
+  const told = toldHp.get(sheet.id)
+  if (told?.sheet === hp.current && told.table === before) return
+  toldHp.set(sheet.id, { sheet: hp.current, table: before })
   const change = hp.current - before
   const text = `${sheet.name}'s sheet now reads ${hp.current}/${hp.max}, ${change < 0 ? 'down' : 'up'} ${Math.abs(change)}`
   useSessionStore.getState().sendCommand('rolls', 'post', {
@@ -436,20 +447,22 @@ function followSheet(def: TokenDef, character: SheetCharacter): void {
  */
 function trackRoll(detail: unknown, post: RollPost): void {
   const req = obj(Array.isArray(detail) ? detail[0] : detail)
-  if (req.whisper === 3) return
+  // Only a roll made in the open sets anything everyone can see: a whisper (to the DM, or
+  // asked about) or a hidden-names roll leaves the token as it was.
+  if (req.whisper !== 0) return
   const character = parseSheetCharacter(obj(req.request).character)
   const def = character && linkedDef(character.sheet.id)
   if (!def) return
   const sheetId = def.sheet?.id as string
   if (post.kind === 'death-save') {
     if (def.hp?.current !== 0) return
-    const die = keptD20(detail)
-    if (die === undefined) return
+    const save = deathSaveOf(detail)
+    if (!save) return
     const was = def.deathSaves ?? (counted?.sheetId === sheetId ? counted.saves : { passed: 0, failed: 0 })
     const saves =
-      die >= 10
+      save.total >= 10 && !save.nat1
         ? { passed: Math.min(3, was.passed + 1), failed: was.failed }
-        : { passed: was.passed, failed: Math.min(3, was.failed + (die === 1 ? 2 : 1)) }
+        : { passed: was.passed, failed: Math.min(3, was.failed + (save.nat1 ? 2 : 1)) }
     counted = { sheetId, saves }
     syncSheet({ sheetId, deathSaves: saves })
   } else if (post.kind === 'spell' && post.spell?.concentration && post.subject) {

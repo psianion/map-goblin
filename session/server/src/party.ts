@@ -80,9 +80,12 @@ export function placeParty(
  * DM's roster shows that seat without a token.
  */
 export function partyPlacement(vision: Pick<Vision, 'visionOf'>, flagsOf: (sessionId: string) => TableFlags | null): AfterWrite {
-  return ({ module, action }, ctx, registry) => {
+  return ({ module, action, before }, ctx, registry) => {
     const start = module === 'table' && action === 'start'
-    const pick = module === 'tokens' && (action === 'pc-claim' || action === 'pc-create' || action === 'pc-link-sheet')
+    // A sheet link places only the character it made; linking one the seat already held does not.
+    const made =
+      action === 'pc-link-sheet' && !!before && !ownPcOf(before as TokensState, ctx.sender.identityId)
+    const pick = module === 'tokens' && (action === 'pc-claim' || action === 'pc-create' || made)
     if (!(start || pick) || !flagsOf(ctx.sessionId)?.started) return
     const sceneId = ctx.activeSceneId
     const state = registry.readState(ctx.campaignId, 'tokens') as TokensState | undefined

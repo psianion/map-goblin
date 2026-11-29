@@ -78,7 +78,8 @@ const CASCADES: Record<string, readonly string[]> = {
  * construction cycle.
  */
 export type AfterWrite = (
-  event: { module: string; action: string; sceneId: string | null },
+  /** `before`: the module's state ahead of the command's first write; absent when it wrote nothing. */
+  event: { module: string; action: string; sceneId: string | null; before?: unknown },
   ctx: DispatchContext,
   registry: ModuleRegistry,
 ) => void
@@ -320,6 +321,7 @@ export class ModuleRegistry {
     // the row, so dispatch stays one prepared statement for the modules that do.
     let loaded: { value: unknown } | undefined
     const read = () => (loaded ??= { value: this.load(ctx.campaignId, found) }).value
+    let before: { value: unknown } | undefined
 
     // The scene this command names, read the way every scene-scoped module reads its own
     // payload, and tagged onto every `state-update` the dispatch sends — the module's own
@@ -345,6 +347,7 @@ export class ModuleRegistry {
           const seen = this.recording.written.get(found.name)
           this.recording.written.set(found.name, { before: seen ? seen.before : read(), now: next })
         }
+        before ??= { value: read() }
         loaded = { value: next }
         this.store.put(ctx.campaignId, found.name, next)
         say({ type: 'state-update', module: found.name, state: next })
@@ -358,7 +361,7 @@ export class ModuleRegistry {
       // bug to notice in the log, never something the player who moved a token sees instead
       // of their move succeeding.
       try {
-        this.afterWrite?.({ module: found.name, action, sceneId }, ctx, this)
+        this.afterWrite?.({ module: found.name, action, sceneId, ...(before ? { before: before.value } : {}) }, ctx, this)
       } catch (err) {
         console.warn(`[fog] after-write hook from ${found.name}.${action} threw`, err)
       }

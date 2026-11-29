@@ -10,8 +10,8 @@ import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { TokenDef, TokensState } from '@dnd/mechanics/tokens';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { sceneTokens } from '../../modules/tokens/play';
-import { LinkMark } from '../../modules/tokens/SheetMarks';
-import { classLevel } from '../../modules/tokens/tokenMarks';
+import { LinkMark, RowButton } from '../../modules/tokens/SheetMarks';
+import { classLevel, linkTip } from '../../modules/tokens/tokenMarks';
 import { TokenArtEditor } from '../../modules/tokens/TokenArtEditor';
 import { TokenPortrait } from '../../modules/tokens/TokenPortrait';
 import { seatColour } from '../seatColour';
@@ -130,12 +130,11 @@ function SeatRow({ seat, pcs, readyKey, guest }: { seat: PlayerInfo; pcs: TokenD
         <SeatStatus seat={seat} ready={isReady} />
       </div>
       <div className="flex items-center gap-1.5">
-        <button
+        <RowButton
           ref={trigger}
-          type="button"
           aria-expanded={picking}
           aria-controls={pickerId}
-          aria-label={`Character for ${seat.name}: ${pc ? pc.name : 'none'}`}
+          aria-label={`Character for ${seat.name}: ${pc ? pc.name : 'none'}${pc?.sheet ? `, ${linkTip(pc.sheet)}` : ''}`}
           data-testid={`roster-pc-${seat.identityId}`}
           className="flex h-12 min-w-0 flex-1 items-center gap-2.5 rounded-control border border-line bg-panel px-2 text-left outline-none transition-colors hover:bg-panel-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus aria-expanded:bg-panel-2"
           onClick={() => setPicking((v) => !v)}
@@ -155,7 +154,7 @@ function SeatRow({ seat, pcs, readyKey, guest }: { seat: PlayerInfo; pcs: TokenD
             </span>
           </span>
           <ChevronDown aria-hidden strokeWidth={1.75} className={cn('size-4 shrink-0 text-text-3 transition-transform duration-150', picking && 'rotate-180')} />
-        </button>
+        </RowButton>
         <SecondaryButton disabled={!pc} className="h-12 px-2.5" data-testid={`roster-edit-${seat.identityId}`} active={editing} onClick={() => setEditing((v) => !v)}>
           Edit token
         </SecondaryButton>

@@ -401,8 +401,12 @@ function optional<T>(p: Record<string, unknown>, key: string, base: T | undefine
 
 export function parseDefFields(p: Record<string, unknown>, base?: TokenDef): DefFields {
   const packAsset = p.packAsset !== undefined ? parsePackAsset(p.packAsset) : base?.packAsset
-  const hp = optional(p, 'hp', base?.hp, parseHp)
-  const ac = optional(p, 'ac', base?.ac, parseAc)
+  let hp = optional(p, 'hp', base?.hp, parseHp)
+  // A pool edit that does not name temporary hit points leaves the sheet's in place, as `update` does.
+  if (hp && p.hp !== undefined && base?.hp?.temp && obj(p.hp, 'hp').temp === undefined) hp = { ...hp, temp: base.hp.temp }
+  // A pool named above 0 ends the death saves.
+  const deathSaves = p.hp !== undefined && hp && hp.current > 0 ? undefined : base?.deathSaves
+  const ac =optional(p, 'ac', base?.ac, parseAc)
   const speed = optional(p, 'speed', base?.speed, parseSpeed)
   const passive = optional(p, 'passive', base?.passive, parsePassive)
   const ownerIdentityId = optional(p, 'ownerIdentityId', base?.ownerIdentityId, (v) => str(v, 'ownerIdentityId', ID_MAX))
@@ -439,6 +443,6 @@ export function parseDefFields(p: Record<string, unknown>, base?: TokenDef): Def
     // follows the same sheet and a DM's library edit leaves the link alone.
     ...(base?.sheet ? { sheet: base.sheet } : {}),
     ...(base?.concentration ? { concentration: base.concentration } : {}),
-    ...(base?.deathSaves ? { deathSaves: base.deathSaves } : {}),
+    ...(deathSaves ? { deathSaves } : {}),
   }
 }

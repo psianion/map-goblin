@@ -24,7 +24,7 @@ import { createVision } from './fog/vision'
 import { createTerrain } from './fog/terrain'
 import { createDiscordApi, type DiscordApi } from './discord'
 import { clientAddress, createRequestHandler, discordRedirectUri } from './http'
-import type { FetchLike } from './sheetPicture'
+import type { FetchLike, LookupLike } from './sheetPicture'
 import { createMirror, mirrorRootFor } from './mirror'
 import { ensurePartyStart, partyPlacement, partyStartOnSwitch } from './party'
 import { afterWrites, effectsClear, effectsTick, hiddenCombatants } from './modules/effectsTick'
@@ -97,6 +97,8 @@ export interface StartOptions extends SessionManagerOptions {
   discord?: DiscordApi
   /** Stands in for `fetch` on the sheet portrait copy; tests pass a fake so nothing reaches the network. */
   sheetFetch?: FetchLike
+  /** Stands in for the host lookup on the sheet portrait copy; tests pass a fake so nothing reaches DNS. */
+  sheetLookup?: LookupLike
 }
 
 export interface RunningServer {
@@ -300,6 +302,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         }
       : null,
     ...(options.sheetFetch ? { sheetFetch: options.sheetFetch } : {}),
+    ...(options.sheetLookup ? { sheetLookup: options.sheetLookup } : {}),
   })
   const http = createServer(handler)
   const trustedPort = options.trustedPort ?? config.trustedPort

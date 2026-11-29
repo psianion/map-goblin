@@ -22,10 +22,11 @@ export function TokenMarkTips() {
   const y = token?.y ?? 0;
   const r = (token ? (SIZE_CELLS[token.size] ?? 1) : 1) / 2;
 
+  // Placed when the token or its marks change, and again whenever the pointer or the wheel moves
+  // the view under it (a drag of the map, a zoom): no loop runs between events.
   useLayoutEffect(() => {
     if (tips.length === 0) return;
-    let raf = 0;
-    const step = () => {
+    const place = () => {
       const el = ref.current;
       const at = worldToScreen(x, y + r);
       if (el && at) {
@@ -33,10 +34,14 @@ export function TokenMarkTips() {
         el.style.top = `${at.y + 8}px`;
         el.style.visibility = 'visible';
       }
-      raf = requestAnimationFrame(step);
     };
-    step();
-    return () => cancelAnimationFrame(raf);
+    place();
+    window.addEventListener('pointermove', place);
+    window.addEventListener('wheel', place, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', place);
+      window.removeEventListener('wheel', place);
+    };
   }, [tips.length, x, y, r]);
 
   if (!token || tips.length === 0 || selected.includes(token.id)) return null;

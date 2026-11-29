@@ -159,7 +159,10 @@ describe('the DM’s roster, for a seat whose character follows a sheet', () => 
     render(<SeatRoster />);
     const linked = screen.getByTestId(`roster-pc-${BRAM.identityId}`);
     expect(linked.textContent).toContain('Rogue 3 · Change character');
-    expect(linked.querySelector('[role="img"]')!.getAttribute('aria-label')).toBe("Follows Nettle's D&D Beyond sheet");
+    // The seat's button is one control: the mark in it is no tab stop, and its words are in the button's name.
+    expect(linked.querySelector('[role="img"], [tabindex]')).toBeNull();
+    expect(linked.querySelector('[data-mark]')!.getAttribute('data-mark')).toBe("Follows Nettle's D&D Beyond sheet");
+    expect(linked.getAttribute('aria-label')).toBe("Character for Sam: Nettle, Follows Nettle's D&D Beyond sheet");
     const plain = screen.getByTestId(`roster-pc-${KIT.identityId}`);
     expect(plain.textContent).toBe('YAYaraChange character');
     expect(plain.querySelector('[role="img"]')).toBeNull();

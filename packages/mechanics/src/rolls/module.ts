@@ -227,6 +227,11 @@ function post(payload: unknown, ctx: Ctx): CommandError | void {
     if (err instanceof Reject) return invalid(`rolls.post ${err.message}`)
     throw err
   }
+  // A sheet's hit-point line is the DM's alone, whatever mode the client sent.
+  if (event.kind === 'sheet-hp') {
+    event.mode = 'gmonly'
+    event.visibility = 'private'
+  }
 
   append(ctx, event)
 }

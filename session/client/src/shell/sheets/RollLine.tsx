@@ -88,8 +88,9 @@ function ShownCard({ e, card, character, canPin }: { e: Entry; card: RollCard; c
   const pin = async () => {
     setBusy(true);
     try {
-      if (await pinCard(card, e.description, character)) setPinned(true);
-      else notify.error('That picture could not be copied from D&D Beyond.');
+      const result = await pinCard(card, e.description, character);
+      if (result === 'pinned') setPinned(true);
+      else notify.error(result === 'picture' ? 'That picture could not be copied from D&D Beyond.' : 'That handout could not be made.');
     } finally {
       setBusy(false);
     }

@@ -144,6 +144,18 @@ interface View {
   dragging: boolean;
   /** Position we dropped at, awaiting the server's echo (D9 reconcile). */
   pending: { x: number; y: number; until: number } | null;
+  /** The condition badges and the one dot that stands for them at far zoom; both built with the view. */
+  badges: Container | null;
+  farDot: Graphics | null;
+}
+
+/** At or under this many pixels a cell, the badge row gives way to a single dot (the mock's far size). */
+export const FAR_ZOOM = 28;
+
+/** Far zoom shows the dot in place of the badges; near zoom the other way round. Flips two flags, builds nothing. */
+function showFar(view: View, far: boolean): void {
+  if (view.badges) view.badges.visible = !far;
+  if (view.farDot) view.farDot.visible = far;
 }
 
 export const signature = (t: Token, isDm: boolean): string =>
@@ -249,6 +261,16 @@ function conditionBadges(token: Token, r: number): Container | null {
     place(badge, shown.length);
   }
   return row;
+}
+
+/** The one dot that says "has conditions" when the badges are too small to read, at the top edge. */
+function conditionDot(token: Token, r: number): Graphics | null {
+  if (badgeKeys(token).every((key) => key === 'down')) return null;
+  const d = r * 0.58;
+  const g = new Graphics().circle(0, 0, d / 2).fill({ color: 0xf5f5f5 }).stroke({ width: d * 0.19, color: 0x111827 });
+  g.position.set(0, -r * 0.8);
+  g.label = 'conditions-far';
+  return g;
 }
 
 /** Temporary hit points: a dotted strip on top of the bar, as long as their share of the maximum. */
@@ -378,6 +400,11 @@ function buildView(token: Token, isDm: boolean): View {
   if (dots) container.addChild(dots);
   const badges = conditionBadges(token, r);
   if (badges) container.addChild(badges);
+  const farDot = conditionDot(token, r);
+  if (farDot) {
+    farDot.visible = false;
+    container.addChild(farDot);
+  }
   if (token.sheet) container.addChild(linkMark(r));
 
   const owner = ownerName(token.ownerId);
@@ -406,6 +433,8 @@ function buildView(token: Token, isDm: boolean): View {
     target: { x: token.x, y: token.y },
     dragging: false,
     pending: null,
+    badges,
+    farDot,
   };
 }
 
@@ -423,7 +452,7 @@ function eyeSlash(r: number): Graphics {
 
 // ─── Mount / unmount ────────────────────────────────────────
 
-function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => void {
+export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => void {
   const layer = new Container();
   layer.sortableChildren = true;
   // Screen space, above the player's mask and the lighting multiply, mirroring the camera: a
@@ -443,6 +472,8 @@ function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => vo
   let lastSelected: string | null | undefined;
   let lastPicked: readonly string[] | undefined;
   let lastHovered: string | null | undefined;
+  /** Whether the map is zoomed out to where the badges are replaced by a dot; flipped by the ticker on a crossing only. */
+  let far = world.scale.x <= FAR_ZOOM;
 
   const drop = (view: View) => {
     if (!view.container.destroyed) view.container.destroy({ children: true });
@@ -465,6 +496,7 @@ function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => vo
       }
       if (!view) {
         view = buildView(token, isDm);
+        showFar(view, far);
         views.set(token.id, view);
         layer.addChild(view.container);
       }
@@ -514,6 +546,10 @@ function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => vo
   const tick = (ticker: Ticker) => {
     layer.position.copyFrom(world.position);
     layer.scale.copyFrom(world.scale);
+    if (world.scale.x <= FAR_ZOOM !== far) {
+      far = !far;
+      for (const view of views.values()) showFar(view, far);
+    }
     // Looked up per frame rather than once: the fog layer mounts on its own schedule, and the
     // seat is not known until the join snapshot lands.
     const stencil = isPlayer() || useAsPlayers.getState().on ? sightMaskOf(sceneGraph) : null;

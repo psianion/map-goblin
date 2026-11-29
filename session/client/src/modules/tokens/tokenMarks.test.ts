@@ -53,6 +53,17 @@ describe('the words each mark is named by', () => {
     expect(badgeTip('down', { sheet })).toBe('Down');
   });
 
+  it('tells a condition the sheet said from one the DM set, once the sheet has said what it holds', () => {
+    const said = { ...sheet, conditions: ['poisoned'] };
+    expect(badgeTip('poisoned', { sheet: said })).toBe("Poisoned · from Nettle's sheet");
+    expect(badgeTip('prone', { sheet: said })).toBe('Prone · set by the DM');
+    // The sheet said none: everything on the token is the DM's.
+    expect(badgeTip('poisoned', { sheet: { ...sheet, conditions: [] } })).toBe('Poisoned · set by the DM');
+    // A link made before the sheet's conditions were kept reads as it always did.
+    expect(badgeTip('prone', { sheet })).toBe("Prone · from Nettle's sheet");
+    expect(badgeTip('concentrating', { concentration: 'Bless', sheet: said })).toBe('Concentrating on Bless');
+  });
+
   it('names the spell concentrated on, and the exhaustion level the sheet gave', () => {
     expect(badgeTip('concentrating', { concentration: 'Bless' })).toBe('Concentrating on Bless');
     expect(badgeTip('exhaustion', { sheet: { ...sheet, exhaustion: 2 } })).toBe("Exhaustion 2 · from Nettle's sheet");
@@ -67,7 +78,10 @@ describe('the words each mark is named by', () => {
     expect(tempTip(1)).toBe('1 temporary hit point');
     expect(deathSaveTip({ passed: 1, failed: 1 })).toBe('Death saves: 1 passed, 1 failed');
     expect(linkTip(sheet)).toBe("Follows Nettle's D&D Beyond sheet");
-    expect(linkTip(sheet, 120_000)).toBe("Follows Nettle's D&D Beyond sheet · updated 2 minutes ago");
+    // The age reads off when the table last wrote from the sheet.
+    expect(linkTip({ ...sheet, syncedAt: 1_000_000 }, 1_000_000 + 120_000)).toBe("Follows Nettle's D&D Beyond sheet · updated 2 minutes ago");
+    expect(linkTip({ ...sheet, syncedAt: 1_000_000 }, 1_000_000 + 10_000)).toBe("Follows Nettle's D&D Beyond sheet · updated just now");
+    expect(linkTip({ ...sheet, syncedAt: 1_000_000 }, 1_000_000 - 5_000)).toBe("Follows Nettle's D&D Beyond sheet · updated just now");
     expect(agoWords(10_000)).toBe('just now');
     expect(agoWords(3_600_000)).toBe('1 hour ago');
   });

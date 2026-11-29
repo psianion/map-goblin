@@ -33,7 +33,7 @@ import {
   type SignInStore,
 } from './signin'
 import { writeCampaignExport } from './export'
-import { fetchSheetPicture, type FetchLike } from './sheetPicture'
+import { fetchSheetPicture, lookupHost, type FetchLike, type LookupLike } from './sheetPicture'
 import { slug, type Mirror } from './mirror'
 import { ensurePartyStart, fillTokenDefaults, reattachPc, storePartyStart } from './party'
 import { PROTOCOL_VERSION } from './config'
@@ -85,6 +85,8 @@ export interface HttpDeps {
   discord?: { clientId: string; api: DiscordApi } | null
   /** How the sheet portrait copy fetches; absent = the real `fetch`. Tests pass a fake. */
   sheetFetch?: FetchLike
+  /** How the sheet portrait copy resolves a host; absent = the real lookup. Tests pass a fake. */
+  sheetLookup?: LookupLike
 }
 
 /** Everything but a map upload is a handful of fields. */
@@ -1225,20 +1227,20 @@ async function uploadAsset(
 
 /**
  * POST /api/campaigns/:id/assets/from-sheet {url} — any seat of the campaign. The server copies
- * a D&D Beyond portrait once, so the map can draw it, and stores it like an uploaded asset. An
- * address it refuses (another host, or a redirect off D&D Beyond) spends a miss: the route makes
- * the server fetch, so trying addresses on it must stay slow. See `sheetPicture.ts`.
+ * a D&D Beyond portrait once, so the map can draw it, and stores it like an uploaded asset. The
+ * route makes the server fetch, so every call spends from the seat's budget, whatever it comes
+ * to; counted per seat, so one seat that spends its budget holds up no other seat behind the
+ * same address. See `sheetPicture.ts`.
  */
 async function copySheetPicture(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): Promise<void> {
-  if (!requireSession(deps, req, res, { campaignId })) return
-  if (overBudget(deps, req, res, deps.budgets.sheet, 'from-sheet')) return
+  const identity = requireSession(deps, req, res, { campaignId })
+  if (!identity) return
+  if (overBudget(deps, req, res, deps.budgets.sheet, 'from-sheet', identity.id)) return
+  deps.budgets.sheet.spend(identity.id)
   const body = await readJson(req, res)
   if (!body) return
-  const picture = await fetchSheetPicture(body.url, deps.sheetFetch ?? fetch, MAX_ASSET_BYTES)
-  if (!picture.ok) {
-    if (picture.refused) miss(deps, req, deps.budgets.sheet, 'from-sheet')
-    return json(res, picture.status, { error: picture.error })
-  }
+  const picture = await fetchSheetPicture(body.url, deps.sheetFetch ?? fetch, deps.sheetLookup ?? lookupHost, MAX_ASSET_BYTES)
+  if (!picture.ok) return json(res, picture.status, { error: picture.error })
   const mime = sniffImage(picture.bytes)
   if (!mime) return json(res, 400, { error: 'expected a png, jpeg or webp image' })
   const asset = deps.stores.assets.insert(randomUUID(), campaignId, mime, picture.bytes)
@@ -1973,7 +1975,7 @@ interface Budgets {
   waitlist: Budget
   /** Discord sign-in codes (`POST /api/auth/discord/redeem`). */
   signin: Budget
-  /** Refused addresses on the sheet portrait copy (`POST .../assets/from-sheet`). */
+  /** Every call to the sheet portrait copy (`POST .../assets/from-sheet`), per seat. */
   sheet: Budget
 }
 
@@ -2015,15 +2017,16 @@ function createBudget(name: string, limit: number, windowMs: number): Budget {
   }
 }
 
-/** Answers 429 and returns true when the caller has spent the budget. */
+/** Answers 429 and returns true when the caller (its address, unless `key` names it) has spent the budget. */
 function overBudget(
   deps: RouteDeps,
   req: IncomingMessage,
   res: ServerResponse,
   budget: Budget,
   route: string,
+  key?: string,
 ): boolean {
-  const address = clientAddress(req, deps.trusted)
+  const address = key ?? clientAddress(req, deps.trusted)
   const retryAfter = budget.wait(address)
   if (retryAfter === 0) return false
   console.warn(`${budget.name}: ${address} is over budget on ${route}, waits ${retryAfter}s`)

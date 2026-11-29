@@ -261,6 +261,17 @@ describe('rolls.post sheet fields (Beyond20 kind and what it carries)', () => {
     expect(ctx.state.log).toHaveLength(0)
   })
 
+  it('keeps a sheet’s hit-point line with the DM, whatever mode the client sent', () => {
+    const { post, ctx } = harness()
+    const line = { source: 'dndbeyond', kind: 'sheet-hp', text: 'Thalia: 14/22 hit points' }
+    expect(post({ ...line, mode: 'public' })).toBeUndefined()
+    expect(post({ ...line, visibility: 'public' })).toBeUndefined()
+    expect(post({ ...line, mode: 'blind' })).toBeUndefined()
+    for (const e of ctx.state.log) expect(e).toMatchObject({ mode: 'gmonly', visibility: 'private' })
+    expect(rollsModule.redact!(ctx.state, { role: 'player', identityId: 'alice' }).log).toHaveLength(0)
+    expect(rollsModule.redact!(ctx.state, { role: 'dm', identityId: 'dm' }).log).toHaveLength(3)
+  })
+
   it('a blind roll keeps what was rolled and cuts the results', () => {
     const { post, ctx } = harness()
     post({ ...ATTACK, visibility: undefined, mode: 'blind' })

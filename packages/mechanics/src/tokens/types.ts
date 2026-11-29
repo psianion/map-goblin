@@ -51,6 +51,13 @@ export interface TokenSheet {
   race?: string
   /** 0..10. */
   exhaustion?: number
+  /**
+   * The conditions as the sheet last sent them (filtered and lower-cased like the token's).
+   * A record of what the sheet said; the token's own `conditions` are the live set.
+   */
+  conditions?: string[]
+  /** When the link was made or a sync last wrote, in ms since the epoch; set by the server. */
+  syncedAt?: number
 }
 
 /** Library entry (campaign-scoped). */

@@ -15,7 +15,7 @@ import { closeSheet } from '../../shell/sheets/registry';
 import { seatColour } from '../../shell/seatColour';
 import { useTokenInteraction } from './drag';
 import { conditionLabel, hpDanger, hpFraction, kindOf, sceneTokens } from './play';
-import { ConditionMarks, DeathDots, LinkMark, TempStrip } from './SheetMarks';
+import { ConditionMarks, DeathDots, LinkMark, RowButton, TempStrip } from './SheetMarks';
 import { classLevel, isDown } from './tokenMarks';
 import { TokenPortrait } from './TokenPortrait';
 
@@ -46,8 +46,7 @@ export function PartySheet() {
             const left = hpFraction(t);
             return (
               <li key={t.id} className="border-b border-line">
-                <button
-                  type="button"
+                <RowButton
                   className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-panel-2"
                   data-testid="party-row"
                   onClick={() => {
@@ -113,7 +112,7 @@ export function PartySheet() {
                       ) : null
                     )}
                   </span>
-                </button>
+                </RowButton>
               </li>
             );
           })}

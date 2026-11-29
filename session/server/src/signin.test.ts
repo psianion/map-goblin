@@ -183,11 +183,21 @@ async function seat(port: number, token: string) {
 
 describe('configuration', () => {
   it('refuses to start with a Discord client id and no secret, and says which is missing', () => {
-    process.env.DISCORD_CLIENT_ID = 'client-1'
-    expect(() => loadConfig()).toThrow(/DISCORD_CLIENT_SECRET/)
-    delete process.env.DISCORD_CLIENT_ID
-    process.env.DISCORD_CLIENT_SECRET = 'secret-1'
-    expect(() => loadConfig()).toThrow(/DISCORD_CLIENT_ID/)
+    // Clear of whatever the shell set, and put back after.
+    const shell = { id: process.env.DISCORD_CLIENT_ID, secret: process.env.DISCORD_CLIENT_SECRET }
+    try {
+      delete process.env.DISCORD_CLIENT_SECRET
+      process.env.DISCORD_CLIENT_ID = 'client-1'
+      expect(() => loadConfig()).toThrow(/DISCORD_CLIENT_SECRET/)
+      delete process.env.DISCORD_CLIENT_ID
+      process.env.DISCORD_CLIENT_SECRET = 'secret-1'
+      expect(() => loadConfig()).toThrow(/DISCORD_CLIENT_ID/)
+    } finally {
+      if (shell.id === undefined) delete process.env.DISCORD_CLIENT_ID
+      else process.env.DISCORD_CLIENT_ID = shell.id
+      if (shell.secret === undefined) delete process.env.DISCORD_CLIENT_SECRET
+      else process.env.DISCORD_CLIENT_SECRET = shell.secret
+    }
   })
 
   it('reads both, or neither', () => {

@@ -206,6 +206,27 @@ describe('damage and heal', () => {
     expect(tok(run(s, DM, 'heal', { targets: ['a'], amount: 6 }).next, 'a').hp).toEqual({ current: 11, max: 20, temp: 4 })
   })
 
+  it('half on save is taken off temporary hit points first too', () => {
+    const { run } = harness()
+    const s = stateWith(token({ id: 'a', hp: { current: 20, max: 20, temp: 3 } }))
+    // 5 halves to 2: all of it from temp.
+    expect(tok(run(s, DM, 'damage', { targets: ['a'], amount: 5, half: true }).next, 'a').hp).toEqual({ current: 20, max: 20, temp: 1 })
+    // 9 halves to 4: 3 from temp, 1 from current.
+    const hp = tok(run(s, DM, 'damage', { targets: ['a'], amount: 9, half: true }).next, 'a').hp
+    expect(hp).toEqual({ current: 19, max: 20 })
+    expect(hp && 'temp' in hp).toBe(false)
+  })
+
+  it('healing above 0 ends the death saves', () => {
+    const { run } = harness()
+    const s = stateWith(token({ id: 'a', hp: { current: 0, max: 20 }, deathSaves: { passed: 1, failed: 2 } }))
+    const healed = tok(run(s, DM, 'heal', { targets: ['a'], amount: 3 }).next, 'a')
+    expect(healed.hp).toEqual({ current: 3, max: 20 })
+    expect(healed.deathSaves).toBeUndefined()
+    // Damage to a downed token leaves them.
+    expect(tok(run(s, DM, 'damage', { targets: ['a'], amount: 3 }).next, 'a').deathSaves).toEqual({ passed: 1, failed: 2 })
+  })
+
   it('refuses when no target has a pool, a zero amount, and an empty target list', () => {
     const { run } = harness()
     expect(run(s0, DM, 'damage', { targets: ['c'], amount: 3 }).error).toMatchObject({ code: 'invalid-command' })

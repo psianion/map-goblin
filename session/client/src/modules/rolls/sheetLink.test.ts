@@ -88,6 +88,19 @@ describe('the portrait after a link', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('keeps art the player uploads while the copy is still on its way', async () => {
+    const spy = seat({ tokens: tokensState([], []) }, BRAM);
+    let finish: (value: unknown) => void = () => {};
+    fetchMock.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    linkSheet(character);
+    echo();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    echo({ imageAssetId: 'own-art' });
+    finish({ ok: true, json: async () => ({ id: 'asset-9' }) });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent(spy).some(([, action]) => action === 'pc-update')).toBe(false);
+  });
+
   it('leaves the initials alone when the copy fails, and does not try again', async () => {
     const spy = seat({ tokens: tokensState([], []) }, BRAM);
     fetchMock.mockResolvedValue({ ok: false, status: 502, json: async () => ({ error: 'upstream' }) });

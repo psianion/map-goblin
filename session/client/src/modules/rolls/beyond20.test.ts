@@ -725,6 +725,14 @@ describe('a character that follows a sheet', () => {
     expect(lines(spy)).toEqual([]);
   });
 
+  /** The table shows the character with these hit points, as the server's echo of a sync would. */
+  const tableShows = (id: string, current: number) =>
+    useSessionStore.setState((s) => ({
+      session: { ...s.session!, modules: { ...s.session!.modules, tokens: tokensState([], [linked(id, { hp: { current, max: 22 } })]) } },
+    }));
+  const conditions = (id: string, current: number) =>
+    document.dispatchEvent(new CustomEvent('Beyond20_UpdateConditions', { detail: sheetConditionsDetail({ id, hp: current }) }));
+
   it('posts one DM-only line when the hit points moved, and none when they did not', () => {
     const spy = seat({ tokens: tokensState([], [linked('k-line')]) }, BRAM);
     hp('k-line', 22);
@@ -734,8 +742,10 @@ describe('a character that follows a sheet', () => {
       ['rolls', 'post', { source: 'dndbeyond', characterName: 'Nettle', kind: 'sheet-hp', text: "Nettle's sheet now reads 14/22, down 8", mode: 'gmonly' }],
     ]);
     // The conditions event of the same load carries the same character: no second line.
-    document.dispatchEvent(new CustomEvent('Beyond20_UpdateConditions', { detail: sheetConditionsDetail({ id: 'k-line', hp: 14 }) }));
+    conditions('k-line', 14);
     expect(lines(spy)).toHaveLength(1);
+    // The table takes the sync, and the sheet moves again.
+    tableShows('k-line', 14);
     hp('k-line', 17);
     expect(lines(spy)[1][2]).toMatchObject({ text: "Nettle's sheet now reads 17/22, up 3" });
     expect(syncs(spy)).toHaveLength(4);
@@ -745,6 +755,37 @@ describe('a character that follows a sheet', () => {
     const spy = seat({ tokens: tokensState([], [linked('k-first', { hp: { current: 9, max: 22 } })]) }, BRAM);
     hp('k-first', 22);
     expect(lines(spy)[0][2]).toMatchObject({ text: "Nettle's sheet now reads 22/22, up 13" });
+  });
+
+  it('tells the DM when a reload of the sheet undoes what the DM did at the table', () => {
+    // Sheet and table both at 22; the DM applies 8 at the table; the player reloads the sheet.
+    const spy = seat({ tokens: tokensState([], [linked('k-undo')]) }, BRAM);
+    hp('k-undo', 22);
+    tableShows('k-undo', 14);
+    hp('k-undo', 22);
+    expect(lines(spy)).toEqual([
+      ['rolls', 'post', { source: 'dndbeyond', characterName: 'Nettle', kind: 'sheet-hp', text: "Nettle's sheet now reads 22/22, up 8", mode: 'gmonly' }],
+    ]);
+    // The same load's second event, before the table shows the sync: still one line.
+    conditions('k-undo', 22);
+    expect(lines(spy)).toHaveLength(1);
+    // The table now shows it; a later reload of the same value says nothing.
+    tableShows('k-undo', 22);
+    hp('k-undo', 22);
+    expect(lines(spy)).toHaveLength(1);
+    // The DM applies damage again, and a reload undoes it again: told again.
+    tableShows('k-undo', 14);
+    hp('k-undo', 22);
+    expect(lines(spy)).toHaveLength(2);
+  });
+
+  it('tells again when the table moved on while a sync was still on its way', () => {
+    const spy = seat({ tokens: tokensState([], [linked('k-stale', { hp: { current: 14, max: 22 } })]) }, BRAM);
+    hp('k-stale', 22);
+    tableShows('k-stale', 10);
+    hp('k-stale', 22);
+    expect(lines(spy)).toHaveLength(2);
+    expect(lines(spy)[1][2]).toMatchObject({ text: "Nettle's sheet now reads 22/22, up 12" });
   });
 
   it('leaves a sheet the character does not follow to the old private line, with no sync', () => {
@@ -795,6 +836,63 @@ describe('a character that follows a sheet', () => {
     fire(DEATH_SAVE_ROLL(3));
     fire(DEATH_SAVE_ROLL(3).map((r) => ({ ...r, whisper: 3, request: { ...r.request, character: { ...SHEET_CHARACTER, id: 'k-ds4' } } })));
     expect(syncs(spy)).toEqual([]);
+  });
+
+  it('judges a death save by its total, with a natural 1 still counting twice', () => {
+    const save = (face: number, bonus: number, id: string, discarded = false) =>
+      document.dispatchEvent(
+        new CustomEvent('Beyond20_RenderedRoll', {
+          detail: sheetRoll(
+            { type: 'death-save', character: { ...SHEET_CHARACTER, id } },
+            {
+              title: 'Death Saving Throw',
+              attack_rolls: [
+                {
+                  formula: `1d20 + ${bonus}`,
+                  total: face + bonus,
+                  discarded,
+                  parts: [{ formula: '1d20', amount: 1, faces: 20, total: face, rolls: [{ roll: face }] }, '+', bonus],
+                },
+              ],
+            },
+          ),
+        }),
+      );
+    const down = (id: string, over: Partial<TokenDef> = {}) => linked(id, { hp: { current: 0, max: 22 }, ...over });
+    // A natural 9 with +1 totals 10: a pass.
+    let spy = seat({ tokens: tokensState([], [down('k-tot1')]) }, BRAM);
+    save(9, 1, 'k-tot1');
+    expect(syncs(spy).at(-1)?.[2]).toEqual({ sheetId: 'k-tot1', deathSaves: { passed: 1, failed: 0 } });
+    // A natural 12 with -4 totals 8: a fail.
+    spy = seat({ tokens: tokensState([], [down('k-tot2')]) }, BRAM);
+    save(12, -4, 'k-tot2');
+    expect(syncs(spy).at(-1)?.[2]).toEqual({ sheetId: 'k-tot2', deathSaves: { passed: 0, failed: 1 } });
+    // A natural 1 counts as two fails whatever the bonus makes of the total.
+    spy = seat({ tokens: tokensState([], [down('k-tot3')]) }, BRAM);
+    save(1, 12, 'k-tot3');
+    expect(syncs(spy).at(-1)?.[2]).toEqual({ sheetId: 'k-tot3', deathSaves: { passed: 0, failed: 2 } });
+  });
+
+  it('sets nothing public from a roll whispered to the DM', () => {
+    const whispered = (detail: typeof NAT20_SPELL_ATTACK, id: string, whisper: number) =>
+      document.dispatchEvent(
+        new CustomEvent('Beyond20_RenderedRoll', {
+          detail: detail.map((r) => ({ ...r, whisper, request: { ...r.request, whisper, character: { ...SHEET_CHARACTER, id } } })),
+        }),
+      );
+    // A concentration spell whispered to the DM does not put its name on the token.
+    let spy = seat({ tokens: tokensState([], [linked('k-priv1')]) }, BRAM);
+    whispered(NAT20_SPELL_ATTACK, 'k-priv1', 1);
+    expect(syncs(spy)).toEqual([]);
+    // The same spell rolled in the open does.
+    whispered(NAT20_SPELL_ATTACK, 'k-priv1', 0);
+    expect(syncs(spy)).toEqual([['tokens', 'pc-sync-sheet', { sheetId: 'k-priv1', concentration: 'Guiding Bolt' }]]);
+    // A whispered death save counts for nothing; an open one counts.
+    spy = seat({ tokens: tokensState([], [linked('k-priv2', { hp: { current: 0, max: 22 } })]) }, BRAM);
+    whispered(DEATH_SAVE_ROLL(3) as unknown as typeof NAT20_SPELL_ATTACK, 'k-priv2', 1);
+    expect(syncs(spy)).toEqual([]);
+    whispered(DEATH_SAVE_ROLL(3) as unknown as typeof NAT20_SPELL_ATTACK, 'k-priv2', 0);
+    expect(syncs(spy)).toEqual([['tokens', 'pc-sync-sheet', { sheetId: 'k-priv2', deathSaves: { passed: 0, failed: 1 } }]]);
   });
 
   it('names the spell it concentrates on when a concentration spell is rolled, and only then', () => {

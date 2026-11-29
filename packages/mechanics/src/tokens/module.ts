@@ -29,6 +29,7 @@ import type {
   Token,
   TokenDef,
   TokenEffect,
+  TokenSheet,
   TokensState,
   VisionOf,
 } from './types'
@@ -364,7 +365,8 @@ function run(
     case 'pc-sync-sheet':
       return pcSyncSheet(p, ctx)
     case 'pc-unlink-sheet':
-      return writeIfChanged(ctx, requireOwnPc(ctx), { sheet: undefined })
+      // Death saves and concentration came from the sheet and go with it; temporary hit points stay.
+      return writeIfChanged(ctx, requireOwnPc(ctx), { sheet: undefined, deathSaves: undefined, concentration: undefined })
     case 'clear-concentration':
       return clearConcentration(p, ctx)
     default:
@@ -470,6 +472,8 @@ function propagateDefEdit(
         const taken = next.hp ? next.hp.max - next.hp.current : 0
         const temp = next.hp?.temp
         next.hp = { max: def.hp.max, current: Math.max(0, def.hp.max - taken), ...(temp ? { temp } : {}) }
+        // Lifted above 0 by the bigger pool, the death saves are over.
+        if (next.hp.current > 0) delete next.deathSaves
       }
       // A PC def handed to a player hands its placed tokens over too.
       if (def.ownerIdentityId) next.ownerId = def.ownerIdentityId
@@ -689,6 +693,8 @@ function update(p: Payload, ctx: Ctx, terrainOf: TerrainOf): void {
       const temp = next.hp?.temp
       next.hp = parseHp(p.hp)
       if (temp && obj(p.hp, 'hp').temp === undefined) next.hp.temp = temp
+      // Above 0 hit points the death saves are over.
+      if (next.hp.current > 0) delete next.deathSaves
     }
   }
   if (p.ac !== undefined) {
@@ -753,7 +759,10 @@ function changeHp(p: Payload, ctx: Ctx, sign: 1 | -1): void {
       return [{ ...t, hp: { ...pool, current, ...(left > 0 ? { temp: left } : {}) } }]
     }
     const current = Math.max(0, Math.min(t.hp.max, t.hp.current + delta))
-    return [{ ...t, hp: { ...t.hp, current } }]
+    const next = { ...t, hp: { ...t.hp, current } }
+    // Healed above 0, the death saves are over.
+    if (delta > 0 && current > 0) delete next.deathSaves
+    return [next]
   })
   if (changed.length === 0) bad('none of those tokens has hit points set')
   putAll(ctx, sceneId, changed)
@@ -1138,15 +1147,22 @@ function clearedBySheet(fields: Partial<TokenDef>): Partial<TokenDef> {
  * as it is; a character already on another sheet moves to this one only with `replace: true`.
  */
 function pcLinkSheet(p: Payload, ctx: Ctx, tableOf: TableOf): void {
-  const sheet = parseSheet(p.sheet) ?? bad('sheet needs at least a name')
+  const parsed = parseSheet(p.sheet) ?? bad('sheet needs at least a name')
   // Without an id no sync could ever name it.
-  if (!sheet.id) bad('sheet needs an id')
+  if (!parsed.id) bad('sheet needs an id')
   const replace = p.replace !== undefined && bool(p.replace, 'replace')
-  const fields = clearedBySheet({ ...sheetFields(p), sheet })
+  const taken = sheetFields(p)
   const def = ownPcOf(ctx.state, ctx.sender.identityId)
+  const same = def?.sheet?.id === parsed.id
+  // What the sheet last said of conditions; a relink of the same sheet that says nothing keeps it.
+  const conditions = taken.conditions ?? (same ? def?.sheet?.conditions : undefined)
+  const sheet: TokenSheet = { ...parsed, ...(conditions ? { conditions } : {}), syncedAt: Date.now() }
+  const fields = clearedBySheet({ ...taken, sheet })
   if (def) {
-    if (def.sheet && def.sheet.id !== sheet.id && !replace) {
-      denied(refusalText(PC_OTHER_SHEET, null, 'your character follows another sheet'))
+    if (def.sheet && !same) {
+      if (!replace) denied(refusalText(PC_OTHER_SHEET, null, 'your character follows another sheet'))
+      // Death saves and concentration were the old sheet's.
+      return writeIfChanged(ctx, def, { ...fields, deathSaves: undefined, concentration: undefined })
     }
     return writeIfChanged(ctx, def, fields)
   }
@@ -1171,13 +1187,18 @@ function pcSyncSheet(p: Payload, ctx: Ctx): void {
   if (p.classes !== undefined) sheet.classes = parseClasses(p.classes)
   if (p.level !== undefined) sheet.level = parseSheetLevel(p.level)
   const fields: Partial<TokenDef> = { ...sheetFields(p), sheet }
+  if (fields.conditions) sheet.conditions = fields.conditions
   if (p.concentration !== undefined) {
     fields.concentration = p.concentration === null ? undefined : parseConcentration(p.concentration)
   }
   if (p.deathSaves !== undefined) {
     fields.deathSaves = p.deathSaves === null ? undefined : parseDeathSaves(p.deathSaves)
   }
-  writeIfChanged(ctx, def, clearedBySheet(fields))
+  const cleared = clearedBySheet(fields)
+  // Nothing new from the sheet writes nothing, not even the time it spoke.
+  if (!changes(ctx, def, cleared)) return
+  const stamped = { ...cleared, sheet: { ...sheet, syncedAt: Date.now() } }
+  writePc(ctx, withFields(def, stamped), stamped)
 }
 
 /** `clear-concentration {defId}` — the DM ends a character's concentration, everywhere it shows. */
@@ -1196,14 +1217,18 @@ function withFields(def: TokenDef, fields: Partial<TokenDef>): TokenDef {
   return next
 }
 
-/** {@link writePc}, unless the def and every token placed from it already hold `fields`. */
-function writeIfChanged(ctx: Ctx, def: TokenDef, fields: Partial<TokenDef>): void {
+/** Whether the def or any token placed from it does not already hold `fields`. */
+function changes(ctx: Ctx, def: TokenDef, fields: Partial<TokenDef>): boolean {
   const entries = Object.entries(fields)
   const differs = (subject: TokenDef) =>
     entries.some(([key, value]) => !sameValue((subject as unknown as Record<string, unknown>)[key], value))
   const placed = Object.values(ctx.state.byScene).flatMap((tokens) => Object.values(tokens).filter((t) => t.defId === def.id))
-  if (!differs(def) && !placed.some(differs)) return
-  writePc(ctx, withFields(def, fields), fields)
+  return differs(def) || placed.some(differs)
+}
+
+/** {@link writePc}, unless the def and every token placed from it already hold `fields`. */
+function writeIfChanged(ctx: Ctx, def: TokenDef, fields: Partial<TokenDef>): void {
+  if (changes(ctx, def, fields)) writePc(ctx, withFields(def, fields), fields)
 }
 
 /** Plain-data equality: what a sheet sends against what is stored. */

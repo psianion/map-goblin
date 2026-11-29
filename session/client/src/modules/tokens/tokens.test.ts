@@ -1,7 +1,8 @@
 import { PROTOCOL_VERSION } from '@dnd/core/src/shared/protocol';
 import { createElement } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
+import { Container, type Ticker } from 'pixi.js';
 import { DOOR_CLOSED, DOOR_LOCKED, DOOR_OUT_OF_REACH, DOORS_DM_ONLY } from '@dnd/mechanics/doors';
 import { crossingRefusalMessage } from '@dnd/mechanics/crossings';
 import { TABLE_INITIAL } from '@dnd/mechanics/table';
@@ -30,8 +31,28 @@ import {
   type TokenLayer,
 } from './drag';
 import { mapScale, toCells, toUnits } from './sight';
-import { DISPOSITION_COLOR, HIDDEN_ALPHA, initials, nameplateShown, signature, tokenAppearance, tokensOf } from './TokenRenderer';
+import {
+  DISPOSITION_COLOR,
+  FAR_ZOOM,
+  HIDDEN_ALPHA,
+  initials,
+  mountTokenLayer,
+  nameplateShown,
+  signature,
+  tokenAppearance,
+  tokensOf,
+} from './TokenRenderer';
 import { glyphRasterCount, glyphTexture } from './tokenGlyphs';
+
+// jsdom has no 2D canvas for Pixi to measure text on: the token layer's name and count labels are
+// stood in for by plain containers, which is all the layer asks of them.
+vi.mock('pixi.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('pixi.js')>();
+  class StandInText extends actual.Container {
+    anchor = { set: () => {} };
+  }
+  return { ...actual, Text: StandInText };
+});
 
 const token = (over: Partial<Token> = {}): Token => ({
   id: 't1',
@@ -693,5 +714,93 @@ describe('the marks on a map token cost nothing per frame', () => {
     const old = token({ hp: { current: 9, max: 22 }, conditions: ['prone'] });
     expect(() => signature(old, true)).not.toThrow();
     expect(signature(old, true)).toBe(signature({ ...old, sheet: undefined, concentration: undefined, deathSaves: undefined }, true));
+  });
+});
+
+describe('the token layer draws a token’s marks once', () => {
+  const slice = (tokens: Token[]): SessionState => ({
+    protocolVersion: PROTOCOL_VERSION,
+    sessionId: 's1',
+    campaignId: 'c1',
+    activeSceneId: 'scene-1',
+    scenes: [{ id: 'scene-1', name: 'Crypt', mapId: 'scene-1' }],
+    players: [],
+    modules: { tokens: { library: {}, byScene: { 'scene-1': Object.fromEntries(tokens.map((t) => [t.id, t])) } } },
+  });
+  const nettle = token({ id: 'nettle', conditions: ['poisoned', 'prone'], hp: { current: 9, max: 22 }, sheet: { name: 'Nettle', id: '1' } });
+
+  /** The layer mounted on a fake scene, with the ticker's callback in hand and the world's zoom to turn. */
+  function mounted() {
+    useSessionStore.setState({ session: slice([nettle]), you: { identityId: 'dm', name: 'Deb', role: 'dm', connected: true } });
+    const world = new Container();
+    const overlay = new Container();
+    let tick: ((t: Ticker) => void) | null = null;
+    const engine = {
+      canvas: () => document.createElement('canvas'),
+      screenToWorld: (x: number, y: number) => ({ x, y }),
+      ticker: () => ({ add: (fn: (t: Ticker) => void) => void (tick = fn), remove: () => {} }),
+    } as unknown as RenderEngine;
+    const unmount = mountTokenLayer(engine, { worldContainer: world, layerContainer: new Container(), overlayContainer: overlay } as never);
+    const layer = overlay.getChildByLabel('tokenLayer') as Container;
+    const view = () => layer.getChildByLabel('token-nettle') as Container;
+    return {
+      unmount,
+      view,
+      badges: () => view().getChildByLabel('conditions') as Container,
+      dot: () => view().getChildByLabel('conditions-far') as Container,
+      zoom: (px: number) => {
+        world.scale.set(px);
+        tick?.({ deltaMS: 16 } as Ticker);
+      },
+      /** The store speaks again, with the token's marks as they were (or changed). */
+      speak: (over: Partial<Token>) => act(() => useSessionStore.setState({ session: slice([{ ...nettle, ...over }]) })),
+    };
+  }
+
+  it('builds the marks once when the store speaks again with the marks unchanged, and paints no glyph again', () => {
+    const layer = mounted();
+    const badges = layer.badges();
+    const dot = layer.dot();
+    const painted = glyphRasterCount();
+    layer.speak({ x: 4.5, y: 2.5 });
+    layer.speak({ x: 5.5, y: 2.5, hidden: false });
+    expect(layer.badges()).toBe(badges);
+    expect(layer.dot()).toBe(dot);
+    expect(glyphRasterCount()).toBe(painted);
+    // The same harness does see a rebuild when the marks do change.
+    layer.speak({ conditions: ['poisoned'] });
+    expect(layer.badges()).not.toBe(badges);
+    layer.unmount();
+  });
+
+  it('shows the badges up close and one dot far away, flipping two flags and building nothing', () => {
+    const layer = mounted();
+    const badges = layer.badges();
+    const dot = layer.dot();
+    layer.zoom(FAR_ZOOM);
+    expect([badges.visible, dot.visible]).toEqual([false, true]);
+    layer.zoom(48);
+    expect([badges.visible, dot.visible]).toEqual([true, false]);
+    layer.zoom(FAR_ZOOM - 10);
+    expect([badges.visible, dot.visible]).toEqual([false, true]);
+    expect(layer.badges()).toBe(badges);
+    expect(layer.dot()).toBe(dot);
+    layer.unmount();
+  });
+
+  it('puts no dot on a token with no conditions, nor on one that is only down', () => {
+    useSessionStore.setState({ session: slice([token({ id: 'nettle', hp: { current: 0, max: 22 }, conditions: ['unconscious'] })]) });
+    const world = new Container();
+    const overlay = new Container();
+    const engine = {
+      canvas: () => document.createElement('canvas'),
+      screenToWorld: (x: number, y: number) => ({ x, y }),
+      ticker: () => ({ add: () => {}, remove: () => {} }),
+    } as unknown as RenderEngine;
+    const unmount = mountTokenLayer(engine, { worldContainer: world, layerContainer: new Container(), overlayContainer: overlay } as never);
+    const view = (overlay.getChildByLabel('tokenLayer') as Container).getChildByLabel('token-nettle') as Container;
+    expect(view.getChildByLabel('conditions-far')).toBeNull();
+    expect(view.getChildByLabel('conditions')).toBeNull();
+    unmount();
   });
 });
