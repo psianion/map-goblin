@@ -95,7 +95,10 @@ function playerUnit(seat: SeatView, profile: Profile | undefined, current: boole
   // A seat with no PC token yet is named by the seat, and says so.
   const name = seat.character?.name ?? seat.name
   const missing = seat.character ? '' : 'No character yet'
-  const klass = profile ? `${profile.className} ${profile.level}` : ''
+  // The linked sheet is the player's own word; the bot's record is the fallback.
+  const sheet = seat.character
+  const klass =
+    sheet?.classes ?? (profile ? `${profile.className} ${profile.level}` : sheet?.level ? `Level ${sheet.level}` : '')
   const sub = [missing, klass, playedBy(seat)].filter(Boolean).join(' · ')
   const lines = current
     ? [`### ${name} · their turn`, `-# ${capital(sub)}`]

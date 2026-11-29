@@ -77,6 +77,11 @@ export interface WireRollEvent {
   text?: string
   total?: number
   visibility?: string
+  /** What the roll was, when the sheet link said (`ROLL_KINDS` on the game side). Absent on
+   * rows written before it. */
+  kind?: string
+  /** What was rolled — "Perception", "Longsword". */
+  subject?: string
 }
 
 export interface RollsState {
@@ -164,7 +169,14 @@ export interface WireToken {
   showHp?: 'dm' | 'owner' | 'all'
   conditions?: string[]
   /** The linked D&D Beyond sheet — display data only. */
-  sheet?: { name: string; id?: string; url?: string; avatar?: string }
+  sheet?: {
+    name: string
+    id?: string
+    url?: string
+    avatar?: string
+    classes?: { name: string; level: number }[]
+    level?: number
+  }
 }
 
 /** The `tokens` module's whole state, keyed scene → token id. */

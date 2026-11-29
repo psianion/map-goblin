@@ -88,6 +88,38 @@ function closing(seat: PlayerInfo | undefined, fallbackName: string | undefined,
   return ` · ${member}`
 }
 
+/**
+ * What a sheet roll was, from its `kind` and `subject`: "Perception check", "Dexterity save",
+ * "casts Fireball". Undefined for a roll with no kind, one this build has no words for, and the
+ * kinds that carry their own text — the line then reads as it always did.
+ */
+function kindLabel(kind: string | undefined, subject: string | undefined): string | undefined {
+  const named = subject?.trim()
+  switch (kind) {
+    case 'skill':
+    case 'ability':
+      return named ? `${named} check` : kind === 'skill' ? 'skill check' : 'ability check'
+    case 'save':
+      return named ? `${named} save` : 'saving throw'
+    case 'attack':
+      return named ? `${named} attack` : 'attack'
+    case 'spell':
+      return named ? `casts ${named}` : 'casts a spell'
+    case 'item':
+      return named ? `uses ${named}` : 'uses an item'
+    case 'trait':
+      return named ? `uses ${named}` : 'uses a trait'
+    case 'initiative':
+      return 'initiative'
+    case 'death-save':
+      return 'death save'
+    case 'hit-dice':
+      return 'hit dice'
+    default:
+      return undefined
+  }
+}
+
 /** Time, mark, who, what, result, member. Text with no dice is quoted under its lead, with no die. */
 function rollLine(event: WireRollEvent, roster: Roster): LogLine {
   // A `/roll` forwarded from Discord arrives on the bot's own seat, which plays no one.
@@ -97,18 +129,25 @@ function rollLine(event: WireRollEvent, roster: Roster): LogLine {
     event.characterName ||
     (seat && roster.pcName(seat.identityId)) ||
     (seat?.role === 'dm' ? 'DM' : (event.playerName ?? 'Someone'))
+  // The sheet's hit-point note is the DM's alone: the thread hangs under the DM's channel and
+  // the line is never `party`. It is a table note, not a roll, so it reads as one.
+  if (event.kind === 'sheet-hp' && event.text) {
+    const sentence = event.text.startsWith(who) ? event.text : `${who}'s ${event.text}`
+    return quiet(event.at, sentence)
+  }
   const member = closing(seat, event.playerName, who)
   const secret = event.visibility === 'private'
+  const title = kindLabel(event.kind, event.subject) ?? event.title
   const math = [event.formula, event.breakdown].filter(Boolean).join(' = ')
   const said = event.text && event.total === undefined && !math
   // The spell/item card the table log prints under the roll.
   const card = event.description ? `\n${quoted(event.description)}` : ''
 
   if (said) {
-    const lead = [stamp(event.at), ...(secret ? ['🔒'] : []), `**${who}**${event.title ? ` ${event.title}` : ''}`]
+    const lead = [stamp(event.at), ...(secret ? ['🔒'] : []), `**${who}**${title ? ` ${title}` : ''}`]
     return { at: event.at, text: `${lead.join(' ')}${member}\n${quoted(event.text!)}${card}`, to: 'thread' }
   }
-  const what = [event.title, event.text].filter(Boolean).join(' ')
+  const what = [title, event.text].filter(Boolean).join(' ')
   const label = secret ? (what ? `${what}, private` : 'private') : what
   const parts = [`${stamp(event.at)} ${secret ? '🔒' : '🎲'} **${who}**${label ? ` ${label}` : ''}`]
   if (event.total !== undefined) parts.push(`· **${event.total}**`)

@@ -285,6 +285,28 @@ describe('session stats — who is who at the table', () => {
     }
   })
 
+  it('carries the linked sheet\'s classes and level, and nothing for a character with no sheet', () => {
+    const read = (token: WireToken) =>
+      feed([{ type: 'session-state', state: state({ players: [aino] }) }, tokens({ t: token })]).live().players[0].character
+    expect(
+      read(pc({ sheet: { name: 'Nettle', classes: [{ name: 'Rogue', level: 3 }, { name: 'Wizard', level: 2 }], level: 5 } })),
+    ).toMatchObject({ classes: 'Rogue 3 / Wizard 2', level: 5 })
+    expect(read(pc({ sheet: { name: 'Nettle', level: 4 } }))).toEqual({
+      name: 'Nettle',
+      hp: { current: 14, max: 22 },
+      conditions: ['poisoned'],
+      level: 4,
+    })
+    // Bad entries are dropped on their own; a sheet with none left reads as no classes.
+    const odd = [{ name: '', level: 2 }, { name: 'Bard', level: Number.NaN }, null] as unknown as { name: string; level: number }[]
+    expect(read(pc({ sheet: { name: 'Nettle', classes: odd } }))).toEqual({
+      name: 'Nettle',
+      hp: { current: 14, max: 22 },
+      conditions: ['poisoned'],
+    })
+    expect(read(pc())).toEqual({ name: 'Nettle', hp: { current: 14, max: 22 }, conditions: ['poisoned'] })
+  })
+
   it('remembers when a seat stepped away, and forgets it when they come back', () => {
     let now = 5_000
     const stats = createSessionStats(0, undefined, () => now)

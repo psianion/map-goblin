@@ -89,6 +89,69 @@ describe('createSessionLog', () => {
     expect(line.text).toContain('\n> Evocation cantrip\n> Range: 120 ft')
   })
 
+  it('reads a roll saved before the sheet link exactly as it always did', () => {
+    const log = createSessionLog(noNames)
+    log.apply(snapshot())
+    const [line] = log.apply({
+      type: 'rolls',
+      state: { log: [roll('r1', { characterName: 'Nettle', title: 'Perception', total: 17, formula: '1d20+5', breakdown: '12+5' })] },
+    })
+    expect(line.text).toBe('<t:1:t> 🎲 **Nettle** Perception · **17** `1d20+5 = 12+5` · Willow')
+  })
+
+  it('names a sheet roll from its kind and subject', () => {
+    const log = createSessionLog(noNames)
+    log.apply(snapshot())
+    const said = (kind: string, subject?: string, title = 'Beyond20 title') =>
+      log.apply({
+        type: 'rolls',
+        state: { log: [roll(`r-${kind}-${subject}`, { characterName: 'Nettle', kind, subject, title, total: 9 })] },
+      })[0].text
+    expect(said('skill', 'Perception')).toBe('<t:1:t> 🎲 **Nettle** Perception check · **9** · Willow')
+    expect(said('ability', 'Strength')).toContain('**Nettle** Strength check')
+    expect(said('save', 'Dexterity')).toContain('**Nettle** Dexterity save')
+    expect(said('attack', 'Longsword')).toContain('**Nettle** Longsword attack')
+    expect(said('spell', 'Fireball')).toContain('**Nettle** casts Fireball')
+    expect(said('item', 'Potion of Healing')).toContain('**Nettle** uses Potion of Healing')
+    expect(said('trait', 'Second Wind')).toContain('**Nettle** uses Second Wind')
+    expect(said('initiative')).toContain('**Nettle** initiative ·')
+    expect(said('death-save')).toContain('**Nettle** death save')
+    expect(said('hit-dice')).toContain('**Nettle** hit dice')
+    // Without a subject the label still reads.
+    expect(said('save')).toContain('**Nettle** saving throw')
+    // Kinds that carry their own text keep the roll's own title.
+    expect(said('chat', undefined, 'Hello')).toContain('**Nettle** Hello')
+    expect(said('table', undefined, 'Wild Magic')).toContain('**Nettle** Wild Magic')
+  })
+
+  it('keeps the label on a private sheet roll', () => {
+    const log = createSessionLog(noNames)
+    log.apply(snapshot())
+    const [line] = log.apply({
+      type: 'rolls',
+      state: { log: [roll('r1', { characterName: 'Nettle', kind: 'skill', subject: 'Stealth', total: 14, visibility: 'private' })] },
+    })
+    expect(line.text).toBe('<t:1:t> 🔒 **Nettle** Stealth check, private · **14** · Willow')
+  })
+
+  it('writes the sheet hit-point note to the DM thread only, in the quiet register', () => {
+    const log = createSessionLog(noNames)
+    log.apply(snapshot())
+    const lines = log.apply({
+      type: 'rolls',
+      state: {
+        log: [
+          roll('r1', { characterName: 'Nettle', kind: 'sheet-hp', text: "Nettle's sheet now reads 14/22, down 8", visibility: 'private' }),
+          roll('r2', { at: 2_000, characterName: 'Moss', kind: 'sheet-hp', text: 'sheet now reads 21/21, up 3' }),
+        ],
+      },
+    })
+    expect(lines).toEqual([
+      { at: 1_000, text: "<t:1:t> *Nettle's sheet now reads 14/22, down 8*", to: 'thread' },
+      { at: 2_000, text: "<t:2:t> *Moss's sheet now reads 21/21, up 3*", to: 'thread' },
+    ])
+  })
+
   it('renders door and fog lines with the name when it has one, degraded when not', () => {
     const names = new Map([['door-1', 'the Oak Door']])
     const log = createSessionLog((id) => names.get(id))

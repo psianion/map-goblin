@@ -175,6 +175,20 @@ describe('liveSessionBoard — layout 1B', () => {
     expect(spec.action).toEqual({ label: 'Join the table', url: 'https://table.example/join/AB2CD3' })
   })
 
+  it('reads class and level from the linked sheet first, the bot record second, and a bare level last', () => {
+    const withSheet = (name: string, extra: Partial<NonNullable<SeatView['character']>>): SeatView =>
+      seat('ravi', name, null, { character: { name, conditions: [], ...extra } })
+    const board = (s: SeatView) => liveSessionBoard({ ...base, profileOf, live: live([s]) }).blocks
+    // The sheet wins over the bot's own record (Fenwick is a Fighter 3 there).
+    expect(board(withSheet('Fenwick', { classes: 'Paladin 4 / Warlock 1', level: 5 }))).toEqual([
+      '**Fenwick** · Paladin 4 / Warlock 1\n-# Played by <@d-ravi>',
+    ])
+    // A sheet that names no class leaves the bot's record in place.
+    expect(board(withSheet('Fenwick', { level: 5 }))).toEqual(['**Fenwick** · Fighter 3\n-# Played by <@d-ravi>'])
+    // With no record either, the sheet's level still shows.
+    expect(board(withSheet('Stranger', { level: 5 }))).toEqual(['**Stranger** · Level 5\n-# Played by <@d-ravi>'])
+  })
+
   it('reads a guest as played by a guest, and claims no sign-in for them', () => {
     const guest: SeatView = { identityId: 'id-g', name: 'Bram', connected: true, character: { name: 'Bramble', conditions: [] } }
     const spec = liveSessionBoard({ ...base, live: live([guest]) })

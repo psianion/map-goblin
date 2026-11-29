@@ -30,6 +30,10 @@ export interface SeatCharacter {
   conditions: string[]
   /** The linked sheet's picture, when it is a real image address. */
   avatar?: string
+  /** The linked sheet's classes, "Fighter 3 / Wizard 2". */
+  classes?: string
+  /** The linked sheet's total level, when it names no class. */
+  level?: number
 }
 
 /** One player seat at the table, here or stepped away. */
@@ -121,16 +125,31 @@ export function pcTokenOf(tokens: Iterable<WireToken> | undefined, identityId: s
   return undefined
 }
 
+/** "Fighter 3 / Wizard 2" from the sheet's classes; an entry that is not a name and a level is skipped. */
+function classesOf(value: unknown): string | undefined {
+  const parts = (Array.isArray(value) ? value : []).flatMap((c: { name?: unknown; level?: unknown } | null) =>
+    c && typeof c.name === 'string' && c.name.trim() && Number.isFinite(c.level) ? [`${c.name.trim()} ${c.level}`] : [],
+  )
+  return parts.length ? parts.join(' / ') : undefined
+}
+
+const levelOf = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined
+
 /** A token, read for the board. Hit points ride along only when everyone may see them. */
 function characterOf(token: WireToken): SeatCharacter {
   const hp = token.hp
   const shown = token.showHp === 'all' && hp && Number.isFinite(hp.current) && Number.isFinite(hp.max) && hp.max > 0
   const avatar = imageUrl(token.sheet?.avatar)
+  const classes = classesOf(token.sheet?.classes)
+  const level = levelOf(token.sheet?.level)
   return {
     name: String(token.name ?? ''),
     ...(shown ? { hp: { current: hp.current, max: hp.max } } : {}),
     conditions: Array.isArray(token.conditions) ? token.conditions.filter((c) => typeof c === 'string') : [],
     ...(avatar ? { avatar } : {}),
+    ...(classes ? { classes } : {}),
+    ...(level ? { level } : {}),
   }
 }
 
