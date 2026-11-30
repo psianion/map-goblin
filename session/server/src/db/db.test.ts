@@ -290,6 +290,30 @@ describe('table lobby migration (009)', () => {
   })
 })
 
+describe('service seat migration (012)', () => {
+  it("adopts the oldest seat carrying the bot's name per campaign and role, and no other", () => {
+    const raw = new Sqlite(':memory:')
+    raw.pragma('foreign_keys = ON')
+    for (const sql of MIGRATIONS.slice(0, 11)) raw.exec(sql)
+    const add = raw.prepare('INSERT INTO identities (id, campaign_id, name, role, discord_id) VALUES (?, ?, ?, ?, ?)')
+    add.run('dm', 'c1', 'DM', 'dm', null)
+    add.run('bot-dm', 'c1', 'Goblin Bot', 'dm', null)
+    add.run('bot-player', 'c1', 'Goblin Bot', 'player', null)
+    add.run('guest', 'c1', 'Goblin Bot', 'player', null)
+    add.run('discord', 'c2', 'Goblin Bot', 'player', 'discord-1')
+    add.run('other-bot', 'c2', 'Goblin Bot', 'dm', null)
+
+    raw.exec(MIGRATIONS[11]!)
+
+    const marked = raw
+      .prepare<[], { id: string }>('SELECT id FROM identities WHERE service = 1 ORDER BY id')
+      .all()
+      .map((r) => r.id)
+    expect(marked).toEqual(['bot-dm', 'bot-player', 'other-bot'])
+    raw.close()
+  })
+})
+
 describe('SessionStore', () => {
   it('resolves an invite code only while the session is active', () => {
     const campaign = new CampaignStore(db).create('C')
@@ -379,6 +403,17 @@ describe('IdentityStore', () => {
     expect(identities.get(id)?.last_seen).toBeNull()
     identities.touchLastSeen(id)
     expect(identities.get(id)?.last_seen).toBeGreaterThan(0)
+  })
+
+  it("finds the bot's marked seat, never a person by the same name", () => {
+    const identities = new IdentityStore(db)
+    identities.mint('person', 'c1', 'Goblin Bot', 'player')
+    expect(identities.findService('c1', 'player')).toBeUndefined()
+    const bot = identities.mint('bot', 'c1', 'Goblin Bot', 'player', true)
+    expect(bot.service).toBe(1)
+    expect(identities.get('bot')).toEqual(bot)
+    expect(identities.findService('c1', 'player')?.id).toBe('bot')
+    expect(identities.findService('c1', 'dm')).toBeUndefined()
   })
 })
 

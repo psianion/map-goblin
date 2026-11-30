@@ -37,6 +37,8 @@ function harness(
     createThread?: (channelId: string, name: string) => Promise<{ threadId: string } | undefined>
     /** What the DM's tab answers when asked for a picture. Not available when left out. */
     requestView?: GoblinRest['requestView']
+    /** Holds a board edit open after it was sent, to model Discord's round-trip. */
+    editGate?: (files: AttachedFile[] | undefined) => Promise<void> | undefined
   } = {},
 ) {
   const warn = vi.fn()
@@ -97,6 +99,7 @@ function harness(
     },
     edit: async (channelId, messageId, spec, files) => {
       edited.push({ channelId, messageId, spec, files })
+      await over.editGate?.(files)
     },
     createThread:
       over.createThread ??
@@ -290,7 +293,6 @@ describe('session runner', () => {
     expect(row.endedAt).not.toBeNull()
     expect(row.recap).toMatchObject({ scenes: ['Cragmaw Hideout'], doorsOpened: 1, players: ['Zed'] })
     // No recap message is written or remembered: the one thing posted is the replay card.
-    expect(row.recapMessageId).toBeNull()
     expect(posted.some((p) => p.spec.eyebrow?.includes('recap'))).toBe(false)
     expect(replayCards(posted)).toHaveLength(1)
     // The board stops advertising a table that is over — one line, no link.
@@ -443,7 +445,7 @@ describe('session runner', () => {
 
   it('writes no map picture and no recap message, even when the map is reachable', async () => {
     const asked: string[] = []
-    const { runner, campaign, posted, observers, sessions } = harness({
+    const { runner, campaign, posted, observers } = harness({
       getMap: async (token, sceneId) => {
         asked.push(token + '/' + sceneId)
         return playerMap
@@ -455,7 +457,6 @@ describe('session runner', () => {
 
     expect(asked).not.toContain('player-token/scene-1')
     expect(posted.some((p) => p.files?.some((f) => f.name === 'map.png'))).toBe(false)
-    expect(sessions.byId('sess-1')?.recapMessageId).toBeNull()
   })
 
   it('still closes the board when the replay card cannot be posted', async () => {
@@ -939,5 +940,74 @@ describe('session runner — the map picture', () => {
     expect(await runner.mapPicture(campaign)).not.toBe('no-session')
     await runner.end(campaign)
     expect(await runner.mapPicture(campaign)).toBe('no-session')
+  })
+})
+
+describe('session runner — pictures racing the table', () => {
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void
+    const promise = new Promise<T>((r) => (resolve = r))
+    return { promise, resolve }
+  }
+  type View = Awaited<ReturnType<GoblinRest['requestView']>>
+
+  it('asks again for the new scene when the request in flight was for the old one', async () => {
+    const first = deferred<View>()
+    const asked = vi
+      .fn()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(async () => shot('vault', 'scene-2'))
+    const { runner, campaign, observers, posted, edited } = harness({ requestView: asked as never })
+    await runner.start(campaign)
+    observers[0].emit(twoScenes) // the table is open: a picture of scene-1 is out
+    observers[0].emit({ type: 'scene-changed', sceneId: 'scene-2' })
+    await settle()
+    expect(asked).toHaveBeenCalledTimes(1)
+
+    first.resolve(shot('hideout', 'scene-1'))
+    await settle()
+    expect(asked).toHaveBeenCalledTimes(2)
+    const cards = sceneCards(posted)
+    expect(cards).toHaveLength(1)
+    expect(cards[0].files?.map((f) => f.data.toString())).toEqual(['vault'])
+    expect(edited.flatMap((e) => e.files ?? []).map((f) => f.data.toString())).toEqual(['vault'])
+  })
+
+  it('never hands out a picture the table says is of another scene', async () => {
+    const { requestView } = pictures(shot('start'), shot('stale', 'scene-1'))
+    const { runner, campaign, observers, posted } = harness({ requestView })
+    await runner.start(campaign)
+    observers[0].emit(twoScenes)
+    await settle()
+    vi.advanceTimersByTime(1_000)
+    observers[0].emit({ type: 'scene-changed', sceneId: 'scene-2' })
+    await settle()
+
+    const cards = sceneCards(posted)
+    expect(cards).toHaveLength(1)
+    expect(cards[0].files).toBeUndefined()
+    expect(await runner.mapPicture(campaign)).toBe('not-available')
+  })
+
+  it('keeps the picture on a board edit that races the picture edit', async () => {
+    const gate = deferred<void>()
+    const { requestView } = pictures(shot('board'))
+    const { runner, campaign, observers, edited } = harness({
+      requestView,
+      editGate: (files) => (files ? gate.promise : undefined),
+    })
+    await runner.start(campaign)
+    observers[0].emit(inLobby)
+    await settle()
+    observers[0].emit({ type: 'table', state: { started: true } })
+    await settle()
+    const withPicture = edited.find((e) => e.files)!
+    observers[0].emit({ type: 'player-joined', player: { identityId: 'p2', name: 'Mira', role: 'player', connected: true } })
+    vi.advanceTimersByTime(EMBED_EDIT_MS)
+    await settle()
+    const refresh = edited.at(-1)!
+    expect(refresh).not.toBe(withPicture)
+    expect(refresh.spec.media).toEqual(withPicture.spec.media)
+    gate.resolve()
   })
 })

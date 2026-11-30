@@ -78,6 +78,7 @@ export function authenticateUpgrade(
           },
         }
       : {}),
+    ...(identity.service === 1 ? { service: true as const } : {}),
   }
 }
 

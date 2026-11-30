@@ -33,6 +33,9 @@ export interface Campaign {
  * upsert-preserved, not input. */
 export type CampaignInput = Omit<Campaign, 'nextSessionAt' | 'serviceToken' | 'playerToken'>
 
+/** False for the placeholder a taken-over slot reads as: there is no Discord channel to post to. */
+export const hasChannel = (channelId: string): boolean => !channelId.startsWith('unlinked:')
+
 export interface Campaigns {
   /** The campaign a channel belongs to — player or DM channel. Undefined outside a campaign. */
   byChannel: (channelId: string) => Campaign | undefined
@@ -788,6 +791,8 @@ export interface SchedulePolls {
   /** Replaces the whole votes map — the caller (features/schedule.ts's toggleVote) computes it. */
   setVotes: (id: number, votes: Record<string, number>) => SchedulePoll
   close: (id: number) => SchedulePoll
+  /** Closes every poll the campaign still has open — when its channels are taken away. */
+  closeAllFor: (campaignId: string) => void
 }
 
 interface SchedulePollRow {
@@ -828,6 +833,9 @@ export function createSchedulePolls(db: Database): SchedulePolls {
   )
   const setVotesStmt = db.prepare<[string, number]>('UPDATE schedule_polls SET votes = ? WHERE id = ?')
   const closeStmt = db.prepare<[number]>(`UPDATE schedule_polls SET status = 'closed' WHERE id = ?`)
+  const closeAllStmt = db.prepare<[string]>(
+    `UPDATE schedule_polls SET status = 'closed' WHERE campaign_id = ? AND status = 'open'`,
+  )
 
   return {
     create: (campaignId, options) => {
@@ -849,6 +857,9 @@ export function createSchedulePolls(db: Database): SchedulePolls {
     close: (id) => {
       closeStmt.run(id)
       return toSchedulePoll(byIdStmt.get(id)!)
+    },
+    closeAllFor: (campaignId) => {
+      closeAllStmt.run(campaignId)
     },
   }
 }
@@ -1038,7 +1049,6 @@ export interface BotSession {
   recap: SessionRecap | null
   /** The live board being edited in place, so a restart keeps editing it. */
   liveMessageId: string | null
-  recapMessageId: string | null
   /** The session's log thread under the DM channel — kept for the same restart reason. */
   logThreadId: string | null
   /** The running counters, saved as they change: what a resumed observer starts from. */
@@ -1102,7 +1112,6 @@ function toBotSession(row: BotSessionRow): BotSession {
     endedAt: row.ended_at,
     recap: row.recap ? (JSON.parse(row.recap) as SessionRecap) : null,
     liveMessageId: row.live_message_id,
-    recapMessageId: row.recap_message_id,
     logThreadId: row.log_thread_id,
     stats: row.stats ? (JSON.parse(row.stats) as SessionCounters) : null,
   }

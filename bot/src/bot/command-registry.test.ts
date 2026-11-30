@@ -124,6 +124,7 @@ const deps = (byChannel: (id: string) => Campaign | undefined): Deps => ({
     close: () => {
       throw new Error('not used in this test')
     },
+    closeAllFor: () => {},
   },
   lfgPosts: {
     create: () => {
@@ -724,12 +725,49 @@ describe('/campaign setup — channels another campaign already holds', () => {
     expect(JSON.stringify(click.update.mock.calls[0])).toContain('Nothing changed.')
   })
 
-  it('a stale or repeated answer says so plainly, and does nothing', async () => {
+  it('a stale or repeated answer says so plainly, drops its buttons, and does nothing', async () => {
     const { deps } = withTwoCampaigns()
     const { ids } = await asked({ ...setupValues, channel: 'other-chan' }, deps)
     await press(ids[1], deps)
-    await expect(press(ids[0], deps)).rejects.toThrowError(/gone stale/)
+    const click = await press(ids[0], deps)
+    const payload = click.update.mock.calls[0] as unknown[]
+    expect(JSON.stringify(payload)).toContain('gone stale')
+    expect(buttonIds(payload[0])).toEqual([])
     expect(deps.campaigns.byId('camp-9')).toBeUndefined()
+  })
+
+  it('will not move channels off a campaign with a table open, and says which one', async () => {
+    const { deps } = withTwoCampaigns()
+    deps.sessions.start('sess-live', 'camp-2', 'AB2CD3')
+    await expect(asked({ ...setupValues, channel: 'other-chan' }, deps)).rejects.toThrowError(
+      /<#other-chan> belongs to Testing 01, which has a table open. End its session first, then run setup again./,
+    )
+    expect(deps.campaigns.byChannel('other-chan')?.goblinCampaignId).toBe('camp-2')
+  })
+
+  it('a table that opens while the question waits stops the move too', async () => {
+    const { deps } = withTwoCampaigns()
+    const { ids } = await asked({ ...setupValues, channel: 'other-chan' }, deps)
+    deps.sessions.start('sess-live', 'camp-2', 'AB2CD3')
+    const click = await press(ids[0], deps)
+    expect(JSON.stringify(click.update.mock.calls[0])).toContain('has a table open')
+    expect(click.deferUpdate).not.toHaveBeenCalled()
+    expect(deps.campaigns.byId('camp-9')).toBeUndefined()
+    expect(deps.campaigns.byChannel('other-chan')?.goblinCampaignId).toBe('camp-2')
+  })
+
+  it('Move closes the old campaign polls and recruiting post', async () => {
+    const made = setupGoblin()
+    const { deps, sent } = seededDeps({ goblin: made.goblin })
+    deps.campaigns.upsert(other)
+    const poll = deps.schedulePolls.create('camp-2', ['Fri 8pm'])
+    deps.lfgPosts.create('camp-2', 'Need a rogue', 'lfg-chan', 'm-1')
+    const { ids } = await asked({ ...setupValues, channel: 'other-chan' }, deps)
+    await press(ids[0], deps)
+
+    expect(deps.schedulePolls.byId(poll.id)?.status).toBe('closed')
+    expect(deps.lfgPosts.openForCampaign('camp-2')).toBeUndefined()
+    expect(sent.at(-1)!.channelId).toBe('lfg-chan')
   })
 
   it('re-running setup on the campaign\'s own channels is never a collision', async () => {
@@ -1034,6 +1072,29 @@ describe('/recruit + /apply — open, close, apply flow, autocomplete', () => {
     expect(deps.db.prepare('SELECT experience, availability FROM lfg_applications').all()).toEqual([
       { experience: 'Veteran', availability: 'Weeknights after 8' },
     ])
+  })
+
+  it('an application to a campaign whose DM channel was moved away is saved, not posted, and says so', async () => {
+    const { deps, sent } = seededDeps()
+    await openRecruiting(deps)
+    deps.campaigns.upsert({ ...campaign, dmChannelId: 'unlinked:camp-1:dm' })
+    sent.length = 0
+
+    const submit = modalInteraction({ userId: 'applicant-1', values: APPLY_VALUES })
+    await registry.apply.modal!(submit as never, modalId('submit', 'camp-1') as never, deps)
+
+    expect(sent).toHaveLength(0)
+    expect(payloadText(submit.calls[0][1])).toContain(
+      'Your application is saved, but this campaign has no DM channel right now, so the DM has not been told. Let them know you applied.',
+    )
+    expect(deps.db.prepare('SELECT * FROM lfg_applications').all()).toHaveLength(1)
+  })
+
+  it('will not open recruiting for a campaign with no DM channel', async () => {
+    const { deps, sent } = seededDeps()
+    deps.campaigns.upsert({ ...campaign, dmChannelId: 'unlinked:camp-1:dm' })
+    await expect(openRecruiting(deps)).rejects.toThrowError(/no DM channel right now/)
+    expect(sent).toHaveLength(0)
   })
 
   it('refuses an application with no availability, writing nothing', async () => {

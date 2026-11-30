@@ -75,8 +75,11 @@ function frame(engine: RenderEngine): boolean {
   return true;
 }
 
-export function GameRenderer() {
+/** `manualFrames`: the ticker never runs on its own; something else draws each frame by hand (the players' view page). */
+export function GameRenderer({ manualFrames = false }: { manualFrames?: boolean } = {}) {
   const containerRef = useRef<HTMLDivElement>(null);
+  // Read once, at boot: the engine is never restarted for it.
+  const manual = useRef(manualFrames);
   const framedScene = useRef<string | null>(null);
   const [engine, setEngine] = useState<PixiRenderEngine | null>(null);
   const [initFailed, setInitFailed] = useState(false);
@@ -118,7 +121,7 @@ export function GameRenderer() {
       const assetBoot = startAssetBoot();
       try {
         // The back buffer is what lets the fog's greyscale darkvision tier ('saturation' blend) draw.
-        await Promise.all([pixiEngine.init(container, { useBackBuffer: true }), initClipper()]);
+        await Promise.all([pixiEngine.init(container, { useBackBuffer: true, autoStart: !manual.current }), initClipper()]);
       } catch (err) {
         console.error('[GameRenderer] engine/Clipper2 init failed:', err);
         if (!destroyed) setInitFailed(true);
@@ -150,7 +153,7 @@ export function GameRenderer() {
       const unsubLabels = subscribeToTextLabels();
       const unsubBoundLabels = installBoundLabelSync();
       setEngineSingleton(pixiEngine, sceneGraph);
-      pixiEngine.startRenderLoop();
+      if (!manual.current) pixiEngine.startRenderLoop();
 
       const unregFogResize = pixiEngine.onResize((w, h) => sceneGraph.fogTransition.resize(w, h));
       const cleanupDpr = listenDprChanges(pixiEngine);

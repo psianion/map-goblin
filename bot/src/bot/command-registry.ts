@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import type { Database } from '../db/db'
+import { hasChannel } from '../db/stores'
 import type {
   Calendar,
   Campaign,
@@ -770,7 +771,9 @@ export const registry: Registry = {
         const winner = winningOption(closed)
         if (winner) deps.campaigns.setNextSession(campaign.goblinCampaignId, parseCandidateDate(winner.label))
         const glass = placeholderThumb('schedule')
-        await deps.announce(campaign.channelId, pollResultAnnouncement(winner, glass.url), [glass.file])
+        if (hasChannel(campaign.channelId))
+          await deps.announce(campaign.channelId, pollResultAnnouncement(winner, glass.url), [glass.file])
+        else log.warn('poll result not posted: the campaign has no player channel', { campaign: campaign.goblinCampaignId })
         await interaction.reply(whisper(notice('Poll closed.', 'Session poll')))
       }
     },
@@ -908,8 +911,17 @@ export const registry: Registry = {
     },
     modal: async (interaction, id, deps) => {
       const draft = readApplicationDraft(modalValues(interaction, APPLY_FIELDS))
-      const campaign = await submitApplication(deps, id.extra[0], interaction.user, draft)
-      await interaction.editReply(card(notice(applyConfirmation(campaign.name), 'Application sent')))
+      const { campaign, delivered } = await submitApplication(deps, id.extra[0], interaction.user, draft)
+      await interaction.editReply(
+        card(
+          delivered
+            ? notice(applyConfirmation(campaign.name), 'Application sent')
+            : notice(
+                'Your application is saved, but this campaign has no DM channel right now, so the DM has not been told. Let them know you applied.',
+                'Application saved',
+              ),
+        ),
+      )
     },
   },
 
@@ -1363,6 +1375,8 @@ async function campaignSetup(interaction: ModalSubmitInteraction, deps: Deps): P
     channelIds: asked.filter((id) => id === other.channelId || id === other.dmChannelId),
   }))
   if (holders.length === 0) return finishSetup(interaction, deps, values, draft, false)
+  const live = liveHolderNotice(deps, targetId, asked)
+  if (live) throw userInput(live)
 
   const now = Date.now()
   for (const [key, pending] of pendingSetups) if (pending.expires < now) pendingSetups.delete(key)
@@ -1375,13 +1389,40 @@ async function campaignSetup(interaction: ModalSubmitInteraction, deps: Deps): P
   await interaction.editReply(card({ ...campaignMoveQuestion(draft.name, holders), rows: [row] }))
 }
 
+/** A campaign with a table open keeps its channels: moving them mid-session would cut the board
+ * and the log thread off from the table that is using them. */
+function liveHolderNotice(deps: Deps, targetId: string | undefined, asked: string[]): string | undefined {
+  const live = new Set(deps.sessions.live().map((s) => s.campaignId))
+  for (const other of deps.campaigns.holders(targetId, asked)) {
+    if (!live.has(other.goblinCampaignId)) continue
+    const channel = asked.find((id) => id === other.channelId || id === other.dmChannelId)
+    return `<#${channel}> belongs to ${other.name}, which has a table open. End its session first, then run setup again.`
+  }
+  return undefined
+}
+
 async function campaignSetupAnswer(interaction: MessageComponentInteraction, id: CustomId, deps: Deps): Promise<void> {
   const pending = pendingSetups.get(id.extra[0] ?? '')
   pendingSetups.delete(id.extra[0] ?? '')
-  if (!pending || pending.expires < Date.now())
-    throw userInput('That question has gone stale. Run `/campaign setup` again.')
+  if (!pending || pending.expires < Date.now()) {
+    await interaction.update(
+      whisperless(notice('That question has gone stale. Run `/campaign setup` again.', 'Campaign setup')),
+    )
+    return
+  }
   if (id.action === 'keep') {
     await interaction.update(whisperless(notice('Nothing changed.', 'Campaign setup')))
+    return
+  }
+  // A table may have opened while the question waited.
+  const asked = [...new Set([pending.values.channel, pending.values.dmChannel])]
+  const targetId =
+    pending.draft.pick !== NEW_CAMPAIGN
+      ? pending.draft.pick
+      : deps.campaigns.byChannel(pending.values.channel)?.goblinCampaignId
+  const live = liveHolderNotice(deps, targetId, asked)
+  if (live) {
+    await interaction.update(whisperless(notice(live, 'Campaign setup')))
     return
   }
   await interaction.deferUpdate()
@@ -1416,7 +1457,19 @@ async function finishSetup(
     dmDiscordId: values.dm,
     roleId: existing?.roleId ?? interaction.guildId ?? '',
   }
+  const losing = takeChannels ? deps.campaigns.holders(goblinCampaignId, [values.channel, values.dmChannel]) : []
   const campaign = takeChannels ? deps.campaigns.takeOver(input) : deps.campaigns.upsert(input)
+  // What the old campaign had open pointed at channels it no longer has: close it, so nothing is
+  // posted to or waited on there.
+  for (const old of losing) {
+    deps.schedulePolls.closeAllFor(old.goblinCampaignId)
+    if (!deps.lfgPosts.openForCampaign(old.goblinCampaignId)) continue
+    deps.lfgPosts.close(old.goblinCampaignId)
+    const banner = placeholderThumb('campaign')
+    await deps
+      .announce(deps.lfgChannelId, lfgClosedNotice(old.name, banner.url), [banner.file])
+      .catch((error: unknown) => log.warn('recruiting closed notice failed', { error: String(error) }))
+  }
 
   // The row is saved before the mint, and deliberately not rolled back if the mint or the link
   // fails: re-running setup with the same options is the retry, and losing the channel mapping
@@ -1649,6 +1702,8 @@ function scheduleCloseRow(pollId: number, dmDiscordId: string): ActionRowBuilder
 
 async function recruitOpen(interaction: ModalSubmitInteraction, deps: Deps): Promise<void> {
   const campaign = requireCampaign(interaction, deps)
+  if (!hasChannel(campaign.dmChannelId))
+    throw userInput('This campaign has no DM channel right now. Run `/campaign setup` first, then recruit.')
   const draft = readRecruitDraft(modalValues(interaction, RECRUIT_FIELDS))
   const applyRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder()
@@ -1693,7 +1748,7 @@ async function submitApplication(
   campaignId: string,
   applicant: { id: string; displayAvatarURL: (options?: { size?: 128 }) => string },
   draft: ApplicationDraft,
-): Promise<Campaign> {
+): Promise<{ campaign: Campaign; delivered: boolean }> {
   const campaign = deps.campaigns.byId(campaignId)
   if (!campaign) throw notFound("That campaign isn't recruiting.")
   if (!deps.lfgPosts.openForCampaign(campaignId)) throw userInput("That campaign isn't recruiting right now.")
@@ -1704,6 +1759,10 @@ async function submitApplication(
     draft.experience,
     draft.availability,
   )
+  if (!hasChannel(campaign.dmChannelId)) {
+    log.warn('application not delivered: the campaign has no DM channel', { campaign: campaignId })
+    return { campaign, delivered: false }
+  }
   await deps.announce(
     campaign.dmChannelId,
     applicationCard(
@@ -1717,5 +1776,5 @@ async function submitApplication(
       draft.availability,
     ),
   )
-  return campaign
+  return { campaign, delivered: true }
 }

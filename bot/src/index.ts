@@ -52,6 +52,8 @@ const calendar = createCalendar(db)
 const characters = createCharacters(db)
 const goblin = createGoblinRest({ baseUrl: env.GOBLIN_SERVER_URL })
 
+const isSnowflake = (id: string): boolean => /^\d{15,25}$/.test(id)
+
 /** The only place `ws` is named: the observer takes a socket factory so its own tests can
  * drive a fake one, and the runner takes an observer factory for the same reason. */
 const announce = async (
@@ -59,6 +61,11 @@ const announce = async (
   spec: ContainerSpec,
   files?: AttachedFile[],
 ): Promise<{ messageId: string } | undefined> => {
+  // A slot a takeover freed reads as a placeholder, not a channel: there is nothing to post to.
+  if (!isSnowflake(channelId)) {
+    log.warn('post skipped: not a channel', { channelId })
+    return undefined
+  }
   const channel = await client.channels.fetch(channelId)
   if (!channel?.isSendable()) return undefined
   const message = await channel.send({
@@ -78,6 +85,7 @@ const edit = async (
   spec: ContainerSpec,
   files?: AttachedFile[],
 ): Promise<void> => {
+  if (!isSnowflake(channelId)) return
   const channel = await client.channels.fetch(channelId)
   if (!channel?.isTextBased()) return
   const message = await channel.messages.fetch(messageId)

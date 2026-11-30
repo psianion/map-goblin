@@ -17,7 +17,8 @@ export class PixiRenderEngine implements RenderEngine {
   private _viewport: Viewport = { width: 0, height: 0, dpr: 1 };
   private resizeCallbacks: Array<(width: number, height: number) => void> = [];
 
-  async init(container: HTMLDivElement, options: { useBackBuffer?: boolean } = {}): Promise<void> {
+  /** `autoStart: false` leaves the ticker stopped: frames are drawn only by explicit ticker calls. */
+  async init(container: HTMLDivElement, options: { useBackBuffer?: boolean; autoStart?: boolean } = {}): Promise<void> {
     const dpr = window.devicePixelRatio;
     this._viewport.dpr = dpr;
 
@@ -26,6 +27,7 @@ export class PixiRenderEngine implements RenderEngine {
       // WebGL skips an advanced blend mode (a 'saturation' sprite draws as a flat fill, with a
       // warning every frame) unless the frame is drawn through a back buffer.
       useBackBuffer: options.useBackBuffer === true,
+      autoStart: options.autoStart !== false,
       resizeTo: undefined,
       resolution: dpr,
       autoDensity: true,

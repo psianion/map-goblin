@@ -130,6 +130,12 @@ export function TokenTypeSheet({ defId }: { defId?: string }) {
     closeSheet();
   };
 
+  // The player a saved character belongs to, by their seat's name, else the name the character keeps.
+  const playedBy =
+    def?.kind === 'pc' && def.ownerIdentityId
+      ? (players.find((p) => p.identityId === def.ownerIdentityId)?.name ?? def.ownerName ?? 'A player')
+      : null;
+
   /** Removes the type from the library. Tokens already placed from it stay on the map as they are. */
   const remove = () => {
     if (!defId) return;
@@ -160,7 +166,11 @@ export function TokenTypeSheet({ defId }: { defId?: string }) {
       footer={
         confirmDelete && def ? (
           <div className="flex items-center gap-1.5 border-t border-line px-3 py-2" data-testid="token-type-delete-confirm">
-            <p className="min-w-0 flex-1 text-xs text-text-2">Delete {def.name}? Tokens already on the map stay there.</p>
+            <p className="min-w-0 flex-1 text-xs text-text-2">
+              Delete {def.name}?
+              {playedBy && ` ${playedBy} plays this character: the D&D Beyond link and rejoin-by-name are lost.`} Tokens already on
+              the map stay there.
+            </p>
             <SecondaryButton data-testid="token-type-delete-keep" onClick={() => setConfirmDelete(false)}>
               Keep
             </SecondaryButton>

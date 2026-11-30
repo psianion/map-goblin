@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlayerInfo, SessionState } from '@dnd/core/src/shared/protocol';
 import { endpoints } from '../endpoints';
 import { useSessionStore } from '../session/store';
-import { answerViewRequest, closeFrame } from './frameHost';
+import { CAPTURE_MS, answerViewRequest, closeFrame } from './frameHost';
 
 const DM: PlayerInfo = { identityId: 'dm-1', name: 'Ann', role: 'dm', connected: true };
 const SESSION = {
@@ -38,6 +38,8 @@ beforeEach(() => {
     token: 'dm-pass',
     mapData: MAP,
     loadedScene: { sceneId: 'scene-1', mapId: 'map-1' },
+    connection: 'open',
+    sessionEnded: false,
   });
   fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204 });
   vi.stubGlobal('fetch', fetchMock);
@@ -108,5 +110,42 @@ describe('the players view frame host', () => {
     await done;
     expect(fetchMock).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it('takes down a page that never got ready, so the next ask starts fresh', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const done = answerViewRequest(REQUEST, { sessionId: 'sess-1', dmToken: 'dm-pass' });
+      for (let i = 0; i < 50 && !document.querySelector('iframe'); i++) await Promise.resolve();
+      expect(document.querySelector('iframe')).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(CAPTURE_MS);
+      await done;
+      expect(document.querySelector('iframe')).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('takes the page down when the table ends, the DM leaves or the connection drops', async () => {
+    const changes = [
+      { sessionEnded: true, connection: 'closed' as const },
+      { token: null, connection: 'closed' as const },
+      { connection: 'reconnecting' as const },
+    ];
+    for (const change of changes) {
+      useSessionStore.setState({ connection: 'open', sessionEnded: false, token: 'dm-pass' });
+      const { done } = await startAnswer();
+      fromFrame({ requestId: 'req-1', image: new Blob(['picture'], { type: 'image/webp' }) });
+      await done;
+      // Kept warm for the next ask while the table goes on…
+      useSessionStore.setState({ latencyMs: 12 });
+      expect(document.querySelector('iframe')).not.toBeNull();
+      // …and gone with it.
+      useSessionStore.setState(change);
+      expect(document.querySelector('iframe')).toBeNull();
+    }
   });
 });

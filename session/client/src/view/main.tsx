@@ -8,7 +8,8 @@ import { startViewer } from './viewer';
 
 createRoot(document.getElementById('root')!).render(
   <div style={{ width: VIEW_WIDTH, height: VIEW_HEIGHT }}>
-    <GameRenderer />
+    {/* Stopped from the start: `capture` draws each frame by hand, so the page costs the DM's tab nothing between asks. */}
+    <GameRenderer manualFrames />
   </div>,
 );
 startViewer();

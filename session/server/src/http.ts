@@ -552,7 +552,7 @@ async function discordCallback(deps: RouteDeps, req: IncomingMessage, res: Serve
   }
 
   // The same seat every time: their character stays theirs, and nothing is re-attached by name.
-  const name = (member.nick ?? user.name).slice(0, 64)
+  const name = personName((member.nick ?? user.name).slice(0, 64))
   const known = deps.stores.identities.findByDiscord(campaignId, 'player', user.id)
   if (known?.banned === 1) return refuse('banned', user.name)
   const identity = known ?? deps.stores.identities.mint(randomUUID(), campaignId, name, 'player')
@@ -573,7 +573,7 @@ function humanDmSeat(deps: HttpDeps, campaignId: string, discordId: string): Ide
   const dm =
     deps.stores.identities
       .listByCampaign(campaignId)
-      .find((i) => i.role === 'dm' && i.name !== SERVICE_IDENTITY_NAME) ??
+      .find((i) => i.role === 'dm' && i.service === 0) ??
     deps.stores.identities.mint(randomUUID(), campaignId, 'DM', 'dm')
   if (dm.banned === 1) return 'banned'
   if (dm.discord_id && dm.discord_id !== discordId) return 'not-the-dm'
@@ -813,17 +813,20 @@ async function mintServiceToken(
 }
 
 /**
- * The bot's own identity in a campaign for one role, minted on first use. Reused by name *and*
- * role: `findByCampaignAndRole` would hand back the human DM's identity (or an arbitrary
- * player's), and the bot's activity belongs to the bot.
+ * The bot's own identity in a campaign for one role, minted on first use. Found by its service
+ * mark, never by name: a person may be called "Goblin Bot" too, and `findByCampaignAndRole` would
+ * hand back the human DM's identity (or an arbitrary player's). The bot's activity belongs to the bot.
  */
 function serviceIdentity(deps: HttpDeps, campaignId: string, role: Identity['role']): Identity {
   return (
-    deps.stores.identities
-      .listByCampaign(campaignId)
-      .find((i) => i.name === SERVICE_IDENTITY_NAME && i.role === role && i.banned === 0) ??
-    deps.stores.identities.mint(randomUUID(), campaignId, SERVICE_IDENTITY_NAME, role)
+    deps.stores.identities.findService(campaignId, role) ??
+    deps.stores.identities.mint(randomUUID(), campaignId, SERVICE_IDENTITY_NAME, role, true)
   )
+}
+
+/** A person's seat name: the bot's own name gets " (player)" after it, so the roster never shows two bots. */
+function personName(name: string): string {
+  return name.trim().toLowerCase() === SERVICE_IDENTITY_NAME.toLowerCase() ? `${name} (player)` : name
 }
 
 /**
@@ -1587,7 +1590,7 @@ async function joinSession(deps: RouteDeps, req: IncomingMessage, res: ServerRes
   const identity = deps.stores.identities.mint(
     randomUUID(),
     session.campaign_id,
-    name.slice(0, 64),
+    personName(name.slice(0, 64)),
     'player',
   )
   // A returning player gets their PC back by name (see `reattachPc`); the seats already at
@@ -1790,7 +1793,7 @@ async function askView(deps: RouteDeps, req: IncomingMessage, res: ServerRespons
   if (!identity) return
   const session = deps.stores.sessions.get(sessionId)
   if (!session || session.campaign_id !== identity.campaign_id) return json(res, 404, { error: 'no such session' })
-  if (identity.role !== 'dm' || identity.name !== SERVICE_IDENTITY_NAME) return json(res, 403, { error: 'bot only' })
+  if (identity.role !== 'dm' || identity.service !== 1) return json(res, 403, { error: 'bot only' })
   const sceneId = session.active_scene_id
   if (session.active !== 1 || session.started !== 1 || !sceneId) return notAvailable(res)
 
@@ -1801,7 +1804,7 @@ async function askView(deps: RouteDeps, req: IncomingMessage, res: ServerRespons
     const viewToken = issueToken(deps.hmacSecret, viewer.id, campaignId, 'player', sessionId, VIEW_TOKEN_TTL_MS)
     const dmIdentityId = deps.sessionManager.requestView(sessionId, { requestId, sceneId, viewToken })
     if (!dmIdentityId) return null
-    deps.views.issue(viewToken, sessionId, Date.now() + VIEW_TOKEN_TTL_MS)
+    deps.views.issue(viewToken, sessionId, sceneId, Date.now() + VIEW_TOKEN_TTL_MS)
     return { dmIdentityId, sceneId }
   })
   if (!picture) return notAvailable(res)
@@ -1816,7 +1819,7 @@ async function askView(deps: RouteDeps, req: IncomingMessage, res: ServerRespons
 
 /**
  * PUT /api/sessions/:id/view/:requestId — the DM seat the ask was sent to, raw png/jpeg/webp
- * bytes, ≤ 300KB. Answers the waiting ask and keeps the picture on the live session.
+ * bytes, ≤ 300KB. Answers the waiting ask.
  */
 async function putView(
   deps: RouteDeps,
@@ -1829,7 +1832,7 @@ async function putView(
   if (!identity) return
   const session = deps.stores.sessions.get(sessionId)
   if (!session || session.campaign_id !== identity.campaign_id) return json(res, 404, { error: 'no such session' })
-  if (identity.role !== 'dm' || identity.name === SERVICE_IDENTITY_NAME) return json(res, 403, { error: 'dm only' })
+  if (identity.role !== 'dm' || identity.service === 1) return json(res, 403, { error: 'dm only' })
   const pending = deps.views.pending(requestId)
   if (!pending || pending.sessionId !== sessionId || pending.dmIdentityId !== identity.id) {
     return json(res, 404, { error: 'no such request' })
@@ -1841,24 +1844,28 @@ async function putView(
   const picture: ViewPicture = { bytes: body.bytes, mime, sceneId: pending.sceneId, at: Date.now() }
   // The ask may have run out while the bytes were arriving.
   if (!deps.views.answer(requestId, picture)) return json(res, 404, { error: 'no such request' })
-  deps.sessionManager.keepView(sessionId, picture)
   res.writeHead(204).end()
 }
 
 /**
  * GET /api/sessions/:id/view-state — a drawing pass minted by `askView` for this session, and
  * nothing else. The live table as the bot's player seat is shown it: the same snapshot, cut by
- * the same redaction, a player's `join` gets.
+ * the same redaction, a player's `join` gets. 409 when the live scene is no longer the one the
+ * pass was minted for, so a picture is never labelled with the wrong scene.
  */
 function getViewState(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): void {
   const token = credential(req)
   const claims = verifyToken(deps.hmacSecret, token)
-  if (!token || !claims || claims.sessionId !== sessionId || !deps.views.holds(token, sessionId)) {
+  const pass = token ? deps.views.pass(token, sessionId) : null
+  if (!claims || claims.sessionId !== sessionId || !pass) {
     return json(res, 401, { error: 'invalid or expired token' })
   }
   const identity = deps.stores.identities.get(claims.identityId)
-  if (!identity || identity.banned === 1 || identity.role !== 'player' || identity.name !== SERVICE_IDENTITY_NAME) {
+  if (!identity || identity.banned === 1 || identity.role !== 'player' || identity.service !== 1) {
     return json(res, 401, { error: 'invalid or expired token' })
+  }
+  if (deps.stores.sessions.get(sessionId)?.active_scene_id !== pass.sceneId) {
+    return json(res, 409, { error: 'the scene changed' })
   }
   const state = deps.sessionManager.viewSnapshot(sessionId, { role: 'player', identityId: identity.id })
   if (!state) return notAvailable(res)

@@ -59,16 +59,18 @@ interface Seat {
   role?: Role
   /** Defaults to `<session>-<name>`, so the same person reconnects as the same identity. */
   identity?: string
+  /** One of the bot's own seats. */
+  service?: boolean
 }
 
 /**
  * A signed session token for a seeded identity — since A4 the upgrade accepts nothing else,
  * so every socket here is authenticated exactly the way a real client is.
  */
-function ticket(server: RunningServer, { name, session = 'default', role = 'player', identity }: Seat): string {
+function ticket(server: RunningServer, { name, session = 'default', role = 'player', identity, service }: Seat): string {
   const row = table(server, session)
   const id = identity ?? `${session}-${name}`
-  if (!server.stores.identities.get(id)) server.stores.identities.mint(id, row.campaign_id, name, role)
+  if (!server.stores.identities.get(id)) server.stores.identities.mint(id, row.campaign_id, name, role, service)
   return issueToken(server.config.secrets.hmacSecret, id, row.campaign_id, role)
 }
 
@@ -168,13 +170,17 @@ describe('session lifecycle', () => {
       const dm = await connect(server, { role: 'dm', name: 'Ann', session: 'S' })
       sendJoin(dm)
       await next(dm, 'session-state')
+      // A person by the bot's name is a person: the mark is on the row, not the name.
+      const namesake = await connect(server, { name: SERVICE_IDENTITY_NAME, session: 'S', identity: 'namesake' })
+      sendJoin(namesake)
+      await next(namesake, 'session-state')
 
-      const bot = await connect(server, { role: 'dm', name: SERVICE_IDENTITY_NAME, session: 'S' })
+      const bot = await connect(server, { role: 'dm', name: SERVICE_IDENTITY_NAME, session: 'S', service: true })
       sendJoin(bot)
       const state = await next(bot, 'session-state')
       expect(state.you.service).toBe(true)
-      const seats = Object.fromEntries(state.state.players.map((p) => [p.name, p.service]))
-      expect(seats).toEqual({ Ann: undefined, [SERVICE_IDENTITY_NAME]: true })
+      const seats = Object.fromEntries(state.state.players.map((p) => [`${p.name}/${p.role}`, p.service]))
+      expect(seats).toEqual({ 'Ann/dm': undefined, [`${SERVICE_IDENTITY_NAME}/player`]: undefined, [`${SERVICE_IDENTITY_NAME}/dm`]: true })
     })
   })
 

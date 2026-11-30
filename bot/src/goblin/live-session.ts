@@ -145,8 +145,11 @@ interface Running {
   encounter: InitiativeState | undefined
   /** The latest picture of the table, for `/map`, the end card and the board. */
   picture: MapPicture | undefined
-  /** The request for one in flight, shared by everyone who asks meanwhile. */
-  capturing: Promise<MapPicture | undefined> | undefined
+  /** The request for one in flight and the scene it was asked for, shared by everyone who asks
+   * for that same scene meanwhile. */
+  capturing: { promise: Promise<MapPicture | undefined>; scene: string } | undefined
+  /** The one follow-up request, waiting for the in-flight one of an older scene to finish. */
+  queued: Promise<MapPicture | undefined> | undefined
   /** False while the table is in its lobby: there is no picture to take yet. */
   started: boolean
   /** The scene the table is on. Undefined until the first snapshot. */
@@ -219,7 +222,8 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       deps.sessions.saveStats(row.goblinSessionId, counters)
     }
     let missedBeforeReady = false
-    /** The picture file the board's message really carries; throttled edits keep it. */
+    /** The picture the board's message carries; every edit keeps pointing at it. Set before the
+     * picture's own edit is sent, so a refresh racing it never drops the image. */
     let shown: string | undefined
     const refresh = throttle(deps.throttleMs ?? EMBED_EDIT_MS, () => {
       const current = deps.sessions.byId(row.goblinSessionId)
@@ -311,15 +315,22 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       encounter: undefined,
       picture: undefined,
       capturing: undefined,
+      queued: undefined,
       started: false,
       scene: undefined,
       showOnBoard: async (picture) => {
         const current = deps.sessions.byId(row.goblinSessionId)
         if (!current?.liveMessageId || current.endedAt !== null) return
-        await deps.edit(campaign.channelId, current.liveMessageId, boardFor(campaign, current, stats, picture.name), [
-          fileOf(picture),
-        ])
+        const before = shown
         shown = picture.name
+        try {
+          await deps.edit(campaign.channelId, current.liveMessageId, boardFor(campaign, current, stats, picture.name), [
+            fileOf(picture),
+          ])
+        } catch (error) {
+          if (shown === picture.name) shown = before
+          throw error
+        }
       },
       flushIfMissed: () => {
         if (missedBeforeReady) refresh.call()
@@ -384,10 +395,22 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     return entry
   }
 
-  /** Asks the DM's tab for a picture; every caller meanwhile shares the one request. A failure
-   * is logged and reads as "no picture" — the cached one, if any, stays. */
+  /** Asks the DM's tab for a picture of the scene the table is on now. Callers wanting that same
+   * scene share the one request in flight; a request out for an older scene is waited for and one
+   * fresh request follows it (never more than one waiting). A failure is logged and reads as "no
+   * picture" — the cached one, if any, stays. */
   function capture(entry: Running, campaign: Campaign): Promise<MapPicture | undefined> {
-    entry.capturing ??= (async () => {
+    const wanted = entry.stats.live().sceneId ?? ''
+    const inFlight = entry.capturing
+    if (inFlight && inFlight.scene === wanted) return inFlight.promise
+    if (inFlight) {
+      entry.queued ??= inFlight.promise.then(() => {
+        entry.queued = undefined
+        return capture(entry, campaign)
+      })
+      return entry.queued
+    }
+    const promise = (async () => {
       try {
         const view = await deps.rest.requestView(tokenOf(campaign), entry.sessionId)
         if (view === 'not-available') return undefined
@@ -395,12 +418,14 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         const picture: MapPicture = {
           bytes: view.bytes,
           mime: view.mime,
-          sceneId: view.sceneId ?? entry.stats.live().sceneId ?? '',
+          sceneId: view.sceneId ?? wanted,
           at,
           name: `map-${at}.${pictureExt(view.mime)}`,
         }
         entry.picture = picture
-        return picture
+        // The table answered with another scene than the one asked for: it is kept under its own
+        // scene, but never handed out as this one.
+        return picture.sceneId === wanted ? picture : undefined
       } catch (error) {
         logger.warn('map picture request failed', { error: String(error) })
         return undefined
@@ -408,7 +433,8 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         entry.capturing = undefined
       }
     })()
-    return entry.capturing
+    entry.capturing = { promise, scene: wanted }
+    return promise
   }
 
   const sceneNameOf = (entry: Running): string | null => {
@@ -420,12 +446,17 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
    * card for every scene the party moves on to. Nothing on a timer. */
   function followTable(entry: Running, event: GoblinEvent): void {
     const live = (): boolean => running.get(entry.sessionId) === entry
-    const board = (picture: MapPicture | undefined): Promise<void> =>
-      picture && live()
+    // A picture of a scene the table has since left is not the board's picture.
+    const current = (picture: MapPicture | undefined): MapPicture | undefined =>
+      picture && picture.sceneId === (entry.stats.live().sceneId ?? '') ? picture : undefined
+    const board = (found: MapPicture | undefined): Promise<void> => {
+      const picture = current(found)
+      return picture && live()
         ? entry
             .showOnBoard(picture)
             .catch((error: unknown) => logger.warn('live board picture failed', { error: String(error) }))
         : Promise.resolve()
+    }
     const setStarted = (started: boolean): void => {
       const was = entry.started
       entry.started = started
@@ -444,7 +475,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       if (!entry.started || !previous || previous === event.sceneId) return
       const name = sceneNameOf(entry)
       void (async () => {
-        const picture = await capture(entry, entry.campaign)
+        const picture = current(await capture(entry, entry.campaign))
         if (!live()) return
         await board(picture)
         await deps

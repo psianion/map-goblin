@@ -200,4 +200,17 @@ export const MIGRATIONS: readonly string[] = [
     updated_at    INTEGER NOT NULL
   );
   `,
+
+  // 012 — the bot's own seats are marked, not told apart by name: a person may be called
+  // "Goblin Bot" too. A seat that already carries the bot's name and no Discord account is
+  // adopted, the oldest one per campaign and role (the bot's seats are minted when it is set
+  // up), so the bot's long-lived passes keep working.
+  `
+  ALTER TABLE identities ADD COLUMN service INTEGER NOT NULL DEFAULT 0;
+  UPDATE identities SET service = 1 WHERE rowid IN (
+    SELECT MIN(rowid) FROM identities
+    WHERE name = 'Goblin Bot' AND discord_id IS NULL AND banned = 0
+    GROUP BY campaign_id, role
+  );
+  `,
 ]

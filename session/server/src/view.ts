@@ -32,16 +32,16 @@ export interface ViewDesk {
   pending(requestId: string): PendingView | null
   /** Settle a waiting ask with its picture. False when it is no longer waiting. */
   answer(requestId: string, picture: ViewPicture): boolean
-  /** Remember a pass minted for a drawing of `sessionId`, until `exp`. */
-  issue(token: string, sessionId: string, exp: number): void
-  /** Whether `token` is a live pass this desk minted for `sessionId`. */
-  holds(token: string, sessionId: string): boolean
+  /** Remember a pass minted for a drawing of `sceneId` on `sessionId`, until `exp`. */
+  issue(token: string, sessionId: string, sceneId: string, exp: number): void
+  /** The scene a live pass this desk minted for `sessionId` was asked for; null for any other token. */
+  pass(token: string, sessionId: string): { sceneId: string } | null
 }
 
 export function createViewDesk(waitMs = VIEW_WAIT_MS, now: () => number = Date.now): ViewDesk {
   const waiting = new Map<string, PendingView & { settle: (picture: ViewPicture | null) => void }>()
   const asking = new Map<string, Promise<ViewPicture | null>>()
-  const passes = new Map<string, { sessionId: string; exp: number }>()
+  const passes = new Map<string, { sessionId: string; sceneId: string; exp: number }>()
 
   return {
     ask(sessionId, send) {
@@ -76,15 +76,15 @@ export function createViewDesk(waitMs = VIEW_WAIT_MS, now: () => number = Date.n
       return true
     },
 
-    issue(token, sessionId, exp) {
+    issue(token, sessionId, sceneId, exp) {
       const at = now()
       for (const [held, pass] of passes) if (pass.exp <= at) passes.delete(held)
-      passes.set(token, { sessionId, exp })
+      passes.set(token, { sessionId, sceneId, exp })
     },
 
-    holds(token, sessionId) {
+    pass(token, sessionId) {
       const pass = passes.get(token)
-      return !!pass && pass.sessionId === sessionId && pass.exp > now()
+      return pass && pass.sessionId === sessionId && pass.exp > now() ? { sceneId: pass.sceneId } : null
     },
   }
 }

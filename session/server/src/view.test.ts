@@ -10,11 +10,11 @@ import { WebSocket } from 'ws'
 import type { DoorChild } from '@dnd/core/src/shared/types'
 import type { DungeonLayer, SerializedMapData } from '@dnd/core/src/store/types'
 import type { Token, TokensState } from '@dnd/mechanics/tokens'
-import { createAdminPass } from './auth'
+import { createAdminPass, verifyToken } from './auth'
 import { PROTOCOL_VERSION } from './config'
 import { MAX_THUMBNAIL_BYTES } from './db/stores'
 import { startServer, type RunningServer } from './index'
-import { VIEW_WAIT_MS, createViewDesk } from './view'
+import { VIEW_TOKEN_TTL_MS, VIEW_WAIT_MS, createViewDesk } from './view'
 import type { ViewPicture } from './ws/SessionManager'
 
 const picture = (sceneId = 's1'): ViewPicture => ({ bytes: Buffer.from('x'), mime: 'image/png', sceneId, at: 1 })
@@ -68,15 +68,15 @@ describe('the view desk', () => {
     expect(sends).toBe(2)
   })
 
-  it('holds a pass for its own session until it runs out', () => {
+  it('holds a pass for its own session and scene until it runs out', () => {
     let now = 1000
     const desk = createViewDesk(VIEW_WAIT_MS, () => now)
-    desk.issue('pass', 'sess', 2000)
-    expect(desk.holds('pass', 'sess')).toBe(true)
-    expect(desk.holds('pass', 'other')).toBe(false)
-    expect(desk.holds('other-pass', 'sess')).toBe(false)
+    desk.issue('pass', 'sess', 's1', 2000)
+    expect(desk.pass('pass', 'sess')).toEqual({ sceneId: 's1' })
+    expect(desk.pass('pass', 'other')).toBeNull()
+    expect(desk.pass('other-pass', 'sess')).toBeNull()
     now = 2000
-    expect(desk.holds('pass', 'sess')).toBe(false)
+    expect(desk.pass('pass', 'sess')).toBeNull()
   })
 })
 
@@ -173,8 +173,14 @@ interface Table {
   playerToken: string
 }
 
-/** A crypt table with a bot (DM and player passes) and one player who has joined, not yet started. */
-async function withTable(body: (t: Table) => Promise<void>) {
+/**
+ * A crypt table with a bot (DM and player passes) and one player who has joined, not yet started.
+ * `beforeBot` runs once the table is open and before the bot's seats exist.
+ */
+async function withTable(
+  body: (t: Table) => Promise<void>,
+  beforeBot?: (t: { server: RunningServer; base: string; campaignId: string; inviteCode: string }) => Promise<void>,
+) {
   const server = await startServer({ port: 0, trustedPort: 0, heartbeatMs: 60_000, dbPath: ':memory:' })
   try {
     const base = `http://127.0.0.1:${server.port}`
@@ -185,6 +191,7 @@ async function withTable(body: (t: Table) => Promise<void>) {
     const sceneId = (await api(base, 'POST', `/api/campaigns/${campaignId}/maps`, dmToken, MAP)).body.sceneId as string
     const opened = await api(base, 'POST', '/api/sessions', dmToken, { campaignId, sceneId })
     const joined = await api(base, 'POST', '/api/join', undefined, { code: opened.body.inviteCode, name: 'Pim' })
+    await beforeBot?.({ server, base, campaignId, inviteCode: opened.body.inviteCode as string })
     const service = (role: string) =>
       api(base, 'POST', `/api/campaigns/${campaignId}/service-token`, adminPass, { role }).then((r) => r.body.token as string)
     await body({
@@ -259,7 +266,6 @@ describe('POST /api/sessions/:id/view', () => {
       expect(got.headers.get('content-type')).toBe('image/png')
       expect(got.headers.get('x-scene-id')).toBe(t.sceneId)
       expect(got.bytes.equals(PNG)).toBe(true)
-      expect(t.server.sessions.lastView(t.sessionId)).toMatchObject({ mime: 'image/png', sceneId: t.sceneId })
       dm.socket.close()
       bot.socket.close()
     })
@@ -273,6 +279,82 @@ describe('POST /api/sessions/:id/view', () => {
       for (const token of [t.botPlayerToken, t.playerToken, t.dmToken, t.botToken, undefined]) {
         expect((await api(t.base, 'GET', path, token)).status).toBe(401)
       }
+      await api(t.base, 'PUT', `/api/sessions/${t.sessionId}/view/${request.requestId}`, t.dmToken, PNG)
+      await answer
+      dm.socket.close()
+      bot.socket.close()
+    })
+  })
+
+  it("mints the pass for the bot's own seat, not a person who took its name first", async () => {
+    let guest = ''
+    let namesake = ''
+    await withTable(
+      async (t) => {
+        const { dm, bot } = await startedTable(t)
+        const { answer, request } = await ask(t, dm)
+        const secret = t.server.config.secrets.hmacSecret
+        const botSeat = verifyToken(secret, t.botPlayerToken)!.identityId
+        expect([guest, namesake]).not.toContain(botSeat)
+        expect(verifyToken(secret, request.viewToken)?.identityId).toBe(botSeat)
+
+        const state = await api(t.base, 'GET', `/api/sessions/${t.sessionId}/view-state`, request.viewToken)
+        expect(state.status).toBe(200)
+        expect(state.body.you).toMatchObject({ identityId: botSeat, service: true })
+        await api(t.base, 'PUT', `/api/sessions/${t.sessionId}/view/${request.requestId}`, t.dmToken, PNG)
+        await answer
+        dm.socket.close()
+        bot.socket.close()
+      },
+      async ({ server, base, campaignId, inviteCode }) => {
+        // A guest who types the bot's name gets it with " (player)" after it.
+        const joined = await api(base, 'POST', '/api/join', undefined, { code: inviteCode, name: 'Goblin Bot' })
+        guest = joined.body.identityId as string
+        expect(server.stores.identities.get(guest)?.name).toBe('Goblin Bot (player)')
+        // …and a seat from before that rule, with the bare name.
+        namesake = server.stores.identities.mint('namesake', campaignId, 'Goblin Bot', 'player').id
+      },
+    )
+  })
+
+  it('refuses a drawing pass that has run out', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      await withTable(async (t) => {
+        const { dm, bot } = await startedTable(t)
+        const { answer, request } = await ask(t, dm)
+        const path = `/api/sessions/${t.sessionId}/view-state`
+        expect((await api(t.base, 'GET', path, request.viewToken)).status).toBe(200)
+        vi.setSystemTime(Date.now() + VIEW_TOKEN_TTL_MS)
+        expect((await api(t.base, 'GET', path, request.viewToken)).status).toBe(401)
+        await api(t.base, 'PUT', `/api/sessions/${t.sessionId}/view/${request.requestId}`, t.dmToken, PNG)
+        await answer
+        dm.socket.close()
+        bot.socket.close()
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('refuses the drawing while the live scene is not the one asked for', async () => {
+    await withTable(async (t) => {
+      const other = (await api(t.base, 'POST', `/api/campaigns/${t.campaignId}/maps`, t.dmToken, MAP)).body.sceneId as string
+      const { dm, bot } = await startedTable(t)
+      const { answer, request } = await ask(t, dm)
+      const path = `/api/sessions/${t.sessionId}/view-state`
+      const liveScene = (sceneId: string) => () => t.server.stores.sessions.get(t.sessionId)?.active_scene_id === sceneId
+
+      dm.command('scenes', 'activate', { sceneId: other })
+      await dm.until(liveScene(other))
+      const refused = await api(t.base, 'GET', path, request.viewToken)
+      expect(refused.status).toBe(409)
+      expect(refused.body).toEqual({ error: 'the scene changed' })
+
+      // Back on the scene asked for, the same pass reads the table again.
+      dm.command('scenes', 'activate', { sceneId: t.sceneId })
+      await dm.until(liveScene(t.sceneId))
+      expect((await api(t.base, 'GET', path, request.viewToken)).status).toBe(200)
       await api(t.base, 'PUT', `/api/sessions/${t.sessionId}/view/${request.requestId}`, t.dmToken, PNG)
       await answer
       dm.socket.close()

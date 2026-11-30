@@ -92,6 +92,8 @@ export async function loadView(job: ViewJob): Promise<void> {
   if (you?.role !== 'player') throw new Error('not a player view');
   const sceneId = state.activeSceneId;
   if (!sceneId) throw new Error('no scene is live');
+  // The picture goes up labelled with the scene asked for: another scene is not drawn under it.
+  if (sceneId !== job.sceneId) throw new Error('the live scene is not the one asked for');
   const mapId = state.scenes.find((s) => s.id === sceneId)?.mapId ?? sceneId;
 
   const store = useSessionStore.getState();

@@ -13,6 +13,8 @@ export interface Identity {
   campaignId: string
   /** The identity row's Discord account, when the seat signed in with one. */
   discord?: PlayerInfo['discord']
+  /** One of the bot's own seats (the identity row's service mark). */
+  service?: true
 }
 
 export class ClientConnection {

@@ -5,6 +5,7 @@
 // separate document with separate stores, and nothing of this one is passed in.
 
 import { endpoints } from '../endpoints';
+import { useSessionStore } from '../session/store';
 import { VIEW_HEIGHT, VIEW_PAGE, VIEW_WIDTH, isViewReady, isViewReply, type ViewJob } from './messages';
 
 /** A page left unasked this long is taken down; the next ask boots a fresh one. */
@@ -16,6 +17,7 @@ export const CAPTURE_MS = 9_500;
 let frame: HTMLIFrameElement | null = null;
 let opened: Promise<Window> | null = null;
 let idle: ReturnType<typeof setTimeout> | null = null;
+let unwatch: (() => void) | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 
 /** A message from the drawing page: this origin, and that frame's own window. */
@@ -42,14 +44,24 @@ function openFrame(): Promise<Window> {
     pointerEvents: 'none',
   });
   frame = el;
+  let onReady: ((e: MessageEvent) => void) | null = null;
   opened = new Promise<Window>((resolve) => {
-    const onMessage = (e: MessageEvent): void => {
+    onReady = (e: MessageEvent): void => {
       if (!fromFrame(e) || !isViewReady(e.data)) return;
-      window.removeEventListener('message', onMessage);
+      window.removeEventListener('message', onReady!);
       resolve(el.contentWindow!);
     };
-    window.addEventListener('message', onMessage);
+    window.addEventListener('message', onReady);
   });
+  // Only while the page is up: it goes when the table ends, the DM leaves or the socket drops.
+  const unsubscribe = useSessionStore.subscribe((s) => {
+    if (s.sessionEnded || s.connection !== 'open' || s.you?.role !== 'dm') closeFrame();
+  });
+  // A page taken down before its hello must not take the next page's hello as its own.
+  unwatch = () => {
+    unsubscribe();
+    if (onReady) window.removeEventListener('message', onReady);
+  };
   document.body.appendChild(el);
   return opened;
 }
@@ -58,6 +70,8 @@ function openFrame(): Promise<Window> {
 export function closeFrame(): void {
   if (idle) clearTimeout(idle);
   idle = null;
+  unwatch?.();
+  unwatch = null;
   frame?.remove();
   frame = null;
   opened = null;
@@ -83,7 +97,11 @@ function drawOnce(job: ViewJob): Promise<Blob> {
       if ('image' in e.data) done(null, e.data.image);
       else done(new Error(e.data.error));
     };
-    const timer = setTimeout(() => done(new Error('the players view took too long')), CAPTURE_MS);
+    // A page that never got ready, or stuck mid-drawing, is not kept: the next ask boots a fresh one.
+    const timer = setTimeout(() => {
+      closeFrame();
+      done(new Error('the players view took too long'));
+    }, CAPTURE_MS);
     window.addEventListener('message', onMessage);
     openFrame().then(
       (page) => {
@@ -91,7 +109,10 @@ function drawOnce(job: ViewJob): Promise<Blob> {
         const message: ViewJob = { sessionId: job.sessionId, sceneId: job.sceneId, token: job.token, requestId: job.requestId };
         page.postMessage(message, window.location.origin);
       },
-      (err: unknown) => done(err instanceof Error ? err : new Error(String(err))),
+      (err: unknown) => {
+        closeFrame();
+        done(err instanceof Error ? err : new Error(String(err)));
+      },
     );
   });
 }

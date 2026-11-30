@@ -19,7 +19,7 @@ const API = 'https://discord.com/api/v10'
 /** Persisted per campaign in game.db `module_state`. Everything else about a live table is memory. */
 const MODULES = ['doors', 'fog', 'tokens', 'initiative', 'rolls', 'triggers'] as const
 
-// ── env, the way live.ts reads it ────────────────────────────────────────────────────────
+// ── env, read from bot/.env ────────────────────────────────────────────────────────
 const env = Object.fromEntries(
   readFileSync('.env', 'utf8')
     .split('\n')

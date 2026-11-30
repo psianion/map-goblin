@@ -100,6 +100,7 @@ function depsFor(registry: Registry, overrides: Partial<RouterDeps> = {}): Route
       close: () => {
         throw new Error('not used in this test')
       },
+      closeAllFor: () => {},
     },
     lfgPosts: {
       create: () => {

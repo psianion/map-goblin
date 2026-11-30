@@ -126,6 +126,23 @@ describe('Token type sheet', () => {
     expect(sent(spy)).toEqual([['tokens', 'library-delete', { id: 'gob' }]]);
   });
 
+  it("names the player and what they lose before deleting a player's character", () => {
+    const spy = seat({ tokens: tokensState([], [def({ id: 'd-bram', name: 'Bram', kind: 'pc', ownerIdentityId: BRAM.identityId, ownerName: 'Old name' })]) });
+    render(<TokenTypeSheet defId="d-bram" />);
+    fireEvent.click(screen.getByTestId('token-type-delete'));
+    expect(screen.getByTestId('token-type-delete-confirm').textContent).toContain(
+      'Delete Bram? Sam plays this character: the D&D Beyond link and rejoin-by-name are lost. Tokens already on the map stay there.',
+    );
+    expect(sent(spy)).toEqual([]);
+  });
+
+  it('names a player who is not at the table by the name the character keeps', () => {
+    seat({ tokens: tokensState([], [def({ id: 'd-nettle', name: 'Nettle', kind: 'pc', ownerIdentityId: 'p-gone', ownerName: 'Mira' })]) });
+    render(<TokenTypeSheet defId="d-nettle" />);
+    fireEvent.click(screen.getByTestId('token-type-delete'));
+    expect(screen.getByTestId('token-type-delete-confirm').textContent).toContain('Delete Nettle? Mira plays this character');
+  });
+
   it('offers no delete on a new type', () => {
     seat({ tokens: tokensState([]) });
     render(<TokenTypeSheet />);

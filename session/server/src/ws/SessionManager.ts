@@ -4,7 +4,7 @@ import type { ClientMessage, MarkEvent, PlayerInfo, SessionState } from '@dnd/co
 import type { CommandError, Viewer } from '@dnd/mechanics/contract'
 import { TABLE_NOT_STARTED_ERROR, TABLE_PAUSED_ERROR } from '@dnd/mechanics/table'
 import type { TableFlags } from '@dnd/mechanics/tokens'
-import { PROTOCOL_VERSION, SEAT_TAKEN_CLOSE_CODE, SERVICE_IDENTITY_NAME } from '../config'
+import { PROTOCOL_VERSION, SEAT_TAKEN_CLOSE_CODE } from '../config'
 import type { Vision } from '../fog/vision'
 import type { Journal } from '../modules/journal'
 import type { ModuleRegistry } from '../modules/registry'
@@ -23,8 +23,6 @@ interface Session {
   dmSeen: boolean
   /** Table fix pass, decision d: the templates standing on the table, sent to every later join. */
   templates: readonly MarkEvent[]
-  /** The last picture of the players' view (bot step B). Memory only: it goes with the session. */
-  lastView?: ViewPicture
 }
 
 /** A picture of what the players see, as the DM's tab drew it. */
@@ -180,7 +178,7 @@ export class SessionManager {
     if (!session) return null
     let dm: ClientConnection | null = null
     for (const client of session.clients) {
-      if (client.identity.role === 'dm' && client.identity.name !== SERVICE_IDENTITY_NAME) dm = client
+      if (client.identity.role === 'dm' && !client.identity.service) dm = client
     }
     if (!dm) return null
     this.broadcaster.sendTo(dm, { type: 'view-request', ...request })
@@ -194,17 +192,6 @@ export class SessionManager {
   viewSnapshot(sessionId: string, viewer: Viewer): SessionState | null {
     const session = this.sessions.get(sessionId)
     return session ? this.snapshot(session, viewer) : null
-  }
-
-  /** Keep the latest picture of the players' view on the live session. */
-  keepView(sessionId: string, picture: ViewPicture): void {
-    const session = this.sessions.get(sessionId)
-    if (session) session.lastView = picture
-  }
-
-  /** The latest picture kept on a live session, if any. */
-  lastView(sessionId: string): ViewPicture | null {
-    return this.sessions.get(sessionId)?.lastView ?? null
   }
 
   /**
@@ -345,7 +332,7 @@ export class SessionManager {
       role,
       connected: true,
       ...(discord ? { discord } : {}),
-      ...(name === SERVICE_IDENTITY_NAME ? { service: true as const } : {}),
+      ...(conn.identity.service ? { service: true as const } : {}),
     }
     // A second tab, or a snapshot refresh on the same socket, is not a seat joining.
     if (!session.players.get(identityId)?.connected) this.journal?.seat(sessionId, campaignId, player, 'join')

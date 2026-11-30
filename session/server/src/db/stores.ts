@@ -76,6 +76,8 @@ export interface Identity {
   discord_name: string | null
   /** A full image address, or null for an account with no picture. */
   discord_avatar: string | null
+  /** SQLite boolean (migration 012): one of the bot's own seats, never a person. */
+  service: number
 }
 
 /** Migration 011: the Discord server a campaign plays in. */
@@ -441,11 +443,15 @@ export class IdentityStore {
   readonly #byDiscord
   readonly #setDiscord
   readonly #rename
+  readonly #service
 
   constructor(db: Database) {
     this.#rename = db.prepare<[string, string]>('UPDATE identities SET name = ? WHERE id = ?')
-    this.#insert = db.prepare<[string, string, string, string]>(
-      'INSERT INTO identities (id, campaign_id, name, role) VALUES (?, ?, ?, ?)',
+    this.#insert = db.prepare<[string, string, string, string, number]>(
+      'INSERT INTO identities (id, campaign_id, name, role, service) VALUES (?, ?, ?, ?, ?)',
+    )
+    this.#service = db.prepare<[string, string], Identity>(
+      'SELECT * FROM identities WHERE campaign_id = ? AND role = ? AND service = 1 AND banned = 0 LIMIT 1',
     )
     this.#byDiscord = db.prepare<[string, string, string], Identity>(
       'SELECT * FROM identities WHERE campaign_id = ? AND role = ? AND discord_id = ?',
@@ -465,8 +471,8 @@ export class IdentityStore {
   }
 
   /** `id` comes from the caller because A4 signs it into the session token as it mints one. */
-  mint(id: string, campaignId: string, name: string, role: Role): Identity {
-    this.#insert.run(id, campaignId, name, role)
+  mint(id: string, campaignId: string, name: string, role: Role, service = false): Identity {
+    this.#insert.run(id, campaignId, name, role, service ? 1 : 0)
     return {
       id,
       campaign_id: campaignId,
@@ -477,11 +483,17 @@ export class IdentityStore {
       discord_id: null,
       discord_name: null,
       discord_avatar: null,
+      service: service ? 1 : 0,
     }
   }
 
   get(id: string): Identity | undefined {
     return this.#get.get(id)
+  }
+
+  /** The bot's own unbanned seat in this role, if it has one yet. */
+  findService(campaignId: string, role: Role): Identity | undefined {
+    return this.#service.get(campaignId, role)
   }
 
   /** The seat this Discord account holds in this role, banned or not (the caller refuses a ban). */

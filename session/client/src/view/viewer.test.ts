@@ -111,6 +111,12 @@ describe('the players view page', () => {
     expect(useSessionStore.getState().session).toBeNull();
   });
 
+  it('refuses to draw when the live scene is not the one asked for', async () => {
+    serve({ ...stateWith(), activeSceneId: 'scene-2', scenes: [{ id: 'scene-2', name: 'Vault', mapId: 'map-2' }] } as SessionState);
+    await expect(loadView(JOB)).rejects.toThrow('the live scene is not the one asked for');
+    expect(useSessionStore.getState().session).toBeNull();
+  });
+
   it('takes exactly a job: four non-empty strings', () => {
     expect(isViewJob(JOB)).toBe(true);
     expect(isViewJob({ ...JOB, extra: 'x' })).toBe(false);
