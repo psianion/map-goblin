@@ -515,3 +515,39 @@ describe('createCalendar', () => {
     expect(calendar.advance('camp-1', 3).day).toBe(8)
   })
 })
+
+describe('campaigns holding channels', () => {
+  const second: CampaignInput = { ...campaignInput, goblinCampaignId: 'camp-2', name: 'Testing 01', channelId: 'c2', dmChannelId: 'd2' }
+
+  it('lists the other campaigns holding either channel, in either slot', () => {
+    const campaigns = createCampaigns(openDb(':memory:'))
+    campaigns.upsert(campaignInput)
+    campaigns.upsert(second)
+    expect(campaigns.holders('camp-9', ['player-chan', 'd2']).map((c) => c.goblinCampaignId)).toEqual(['camp-2', 'camp-1'])
+    expect(campaigns.holders('camp-1', ['player-chan', 'dm-chan'])).toEqual([])
+    expect(campaigns.holders(undefined, ['dm-chan', 'dm-chan']).map((c) => c.name)).toEqual(['The Sunken Keep'])
+    expect(campaigns.holders('camp-9', ['free-1', 'free-2'])).toEqual([])
+  })
+
+  it('answers a plain upsert onto a held channel with a plain message, never the SQL one', () => {
+    const campaigns = createCampaigns(openDb(':memory:'))
+    campaigns.upsert(campaignInput)
+    let message = ''
+    try {
+      campaigns.upsert({ ...second, channelId: 'player-chan' })
+    } catch (err) {
+      message = (err as { userMessage?: string }).userMessage ?? 'raw: ' + String(err)
+    }
+    expect(message).toBe('Another campaign already uses one of those channels.')
+  })
+
+  it('takeOver unlinks only the slots that were taken, and keeps the old campaign', () => {
+    const campaigns = createCampaigns(openDb(':memory:'))
+    campaigns.upsert(campaignInput)
+    campaigns.upsert(second)
+    campaigns.takeOver({ ...campaignInput, goblinCampaignId: 'camp-3', name: 'New', channelId: 'c2', dmChannelId: 'free' })
+    expect(campaigns.byId('camp-2')).toMatchObject({ channelId: 'unlinked:camp-2:channel', dmChannelId: 'd2' })
+    expect(campaigns.byChannel('c2')?.goblinCampaignId).toBe('camp-3')
+    expect(campaigns.byId('camp-1')).toMatchObject({ channelId: 'player-chan' })
+  })
+})

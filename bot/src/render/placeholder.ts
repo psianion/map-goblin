@@ -1,6 +1,21 @@
-// Stand-in thumbnails until the real art lands: one parchment tile per card family, drawn as
-// SVG and rastered once. Swapping in painted art means replacing GLYPH's entry with a file
-// read — every caller already treats the result as "an attached image with a name".
+// Thumbnails for the cards: one parchment tile per card family, a Lucide icon in dark ink on
+// it, drawn as SVG and rastered once. Every caller treats the result as "an attached image
+// with a name", so painted art can still replace a tile with a file read.
+//
+// The icon bodies below are from Lucide (https://lucide.dev), used under the ISC licence:
+//
+//   ISC License
+//   Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather
+//   (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+//   Permission to use, copy, modify, and/or distribute this software for any purpose with or
+//   without fee is hereby granted, provided that the above copyright notice and this
+//   permission notice appear in all copies.
+//   THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO
+//   THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT
+//   SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR
+//   ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF
+//   CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE
+//   OR PERFORMANCE OF THIS SOFTWARE.
 
 import type { AttachedFile } from '../lib/ui'
 import { rasterize } from './raster'
@@ -8,53 +23,43 @@ import { rasterize } from './raster'
 const INK = '#3b2f23'
 const PAPER = '#e8dcc0'
 const GILT = '#b08d57'
-const STROKE = `fill="none" stroke="${INK}" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"`
 
+/** Each icon is a 24x24 outline drawn with `currentColor`, which becomes INK when placed. */
+const LINE = 'fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"'
 const GLYPH = {
-  // A d20 seen face-on: the hexagon, the front triangle, and the edges running to it.
-  dice: `<polygon points="64,20 102,42 102,86 64,108 26,86 26,42" ${STROKE}/>
-    <polygon points="64,44 86,82 42,82" fill="${GILT}" stroke="${INK}" stroke-width="5" stroke-linejoin="round"/>
-    <path d="M64 20v24M26 42l38 2M102 42l-38 2M26 86l16-4M102 86l-16-4M64 108L42 82M64 108l22-26" ${STROKE}/>`,
-  // A pennant on its pole.
-  campaign: `<path d="M38 22v86" ${STROKE}/>
-    <path d="M38 28h58l-14 19 14 19H38z" fill="${GILT}" stroke="${INK}" stroke-width="5" stroke-linejoin="round"/>`,
-  // A hooded figure, head and shoulders.
-  character: `<path d="M26 108c3-24 17-36 38-36s35 12 38 36z" fill="${GILT}" stroke="${INK}" stroke-width="5" stroke-linejoin="round"/>
-    <circle cx="64" cy="48" r="19" fill="${PAPER}" stroke="${INK}" stroke-width="5"/>`,
-  // A note pinned to the board, three lines of writing on it.
-  quest: `<rect x="34" y="26" width="60" height="80" rx="6" fill="${PAPER}" stroke="${INK}" stroke-width="5"/>
-    <path d="M48 54h32M48 70h32M48 86h20" ${STROKE}/>
-    <circle cx="64" cy="26" r="9" fill="${GILT}" stroke="${INK}" stroke-width="5"/>`,
-  // A drawstring purse, pulled shut.
-  purse: `<path d="M42 50c-8 11-12 23-12 32 0 14 15 24 34 24s34-10 34-24c0-9-4-21-12-32z" fill="${GILT}" stroke="${INK}" stroke-width="5" stroke-linejoin="round"/>
-    <path d="M42 50c7-7 37-7 44 0M56 34l6 16M72 34l-6 16" ${STROKE}/>`,
-  // An open book, a page of writing on each half.
-  journal: `<path d="M20 36c14-8 30-8 44 4 14-12 30-12 44-4v58c-14-8-30-8-44 4-14-12-30-12-44-4z" fill="${PAPER}" stroke="${INK}" stroke-width="5" stroke-linejoin="round"/>
-    <path d="M64 40v58" ${STROKE}/>
-    <path d="M32 56h22M32 72h22M74 56h22M74 72h22" ${STROKE}/>`,
-  // A letter folded shut under a wax seal.
-  handout: `<rect x="22" y="32" width="84" height="64" rx="6" fill="${PAPER}" stroke="${INK}" stroke-width="5"/>
-    <path d="M22 38l42 30 42-30" ${STROKE}/>
-    <circle cx="64" cy="84" r="14" fill="${GILT}" stroke="${INK}" stroke-width="5"/>`,
-  // An hourglass between its stands, the sand run through.
-  schedule: `<path d="M38 22h52M38 106h52" ${STROKE}/>
-    <path d="M44 26h40l-16 38 16 38H44l16-38z" fill="${PAPER}" stroke="${INK}" stroke-width="5" stroke-linejoin="round"/>
-    <path d="M47 100c2-13 9-22 17-22s15 9 17 22z" fill="${GILT}" stroke="${INK}" stroke-width="5" stroke-linejoin="round"/>`,
-  // A calendar page on its rings, one day marked.
-  calendar: `<rect x="24" y="34" width="80" height="74" rx="8" fill="${PAPER}" stroke="${INK}" stroke-width="5"/>
-    <path d="M46 22v20M82 22v20M27 58h74" ${STROKE}/>
-    <rect x="44" y="68" width="18" height="16" rx="3" fill="${GILT}" stroke="${INK}" stroke-width="5"/>
-    <path d="M74 76h10M44 96h10M74 96h10" ${STROKE}/>`,
+  // dice-5
+  dice: `<g ${LINE}><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><path d="M16 8h.01M8 8h.01M8 16h.01M16 16h.01M12 12h.01"/></g>`,
+  // castle
+  campaign: `<g ${LINE}><path d="M10 5V3m4 2V3m1 18v-3a3 3 0 0 0-6 0v3m9-18v8m0-6H6m16 6H2"/><path d="M22 9v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9m4-6v8"/></g>`,
+  // user-round
+  character: `<g ${LINE}><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></g>`,
+  // scroll
+  quest: `<g ${LINE}><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></g>`,
+  // coins
+  purse: `<g ${LINE}><path d="M13.744 17.736a6 6 0 1 1-7.48-7.48M15 6h1v4"/><path d="m6.134 14.768l.866-.5l2 3.464"/><circle cx="16" cy="8" r="6"/></g>`,
+  // book-open
+  journal: `<path ${LINE} d="M12 5v16m8.001-2A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2a5 5 0 0 1 4-2z"/>`,
+  // stamp
+  handout: `<path ${LINE} d="M14 13V8.5C14 7 15 7 15 5a3 3 0 0 0-6 0c0 2 1 2 1 3.5V13m10 2.5a2.5 2.5 0 0 0-2.5-2.5h-11A2.5 2.5 0 0 0 4 15.5V17a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1zM5 22h14"/>`,
+  // hourglass
+  schedule: `<path ${LINE} d="M5 22h14M5 2h14m-2 20v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>`,
+  // calendar
+  calendar: `<g ${LINE}><path d="M8 2v3m8-3v3"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/></g>`,
 }
 
 export type PlaceholderKind = keyof typeof GLYPH
+
+/** The icon is 72 px on the 128 px tile, so its 2-unit stroke lands at 6 px — about 4 px once
+ * Discord shrinks the tile to 80, which still reads. */
+const ICON_SCALE = 3
+const ICON_OFFSET = (128 - 24 * ICON_SCALE) / 2
 
 const cache = new Map<PlaceholderKind, Buffer>()
 
 export function placeholderSvg(kind: PlaceholderKind): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
     <rect x="3" y="3" width="122" height="122" rx="18" fill="${PAPER}" stroke="${GILT}" stroke-width="6"/>
-    ${GLYPH[kind]}
+    <g transform="translate(${ICON_OFFSET} ${ICON_OFFSET}) scale(${ICON_SCALE})">${GLYPH[kind].replaceAll('currentColor', INK)}</g>
   </svg>`
 }
 

@@ -54,6 +54,29 @@ export function readCampaignDraft(fields: Record<string, string>): { name: strin
   return { name, pick }
 }
 
+/** A campaign that already holds one or more of the channels a setup asked for. */
+export interface ChannelHolder {
+  name: string
+  channelIds: string[]
+}
+
+/** The question a setup collision asks before anything moves. Channels are mentions, so
+ * Discord shows their names. */
+export function campaignMoveQuestion(newName: string, holders: ChannelHolder[]): ContainerSpec {
+  const mentions = (ids: string[]): string => ids.map((id) => `<#${id}>`).join(' and ')
+  const held = holders
+    .map((h) => `${mentions(h.channelIds)} ${h.channelIds.length > 1 ? 'belong' : 'belongs'} to **${h.name}**`)
+    .join(' and ')
+  const total = holders.reduce((sum, h) => sum + h.channelIds.length, 0)
+  return {
+    eyebrow: 'Campaign setup',
+    blocks: [
+      `${held}.\nMove ${total === 1 ? 'it' : 'them'} to **${newName}**?`,
+      `-# The other campaign keeps its history and loses the link until you set it up again.`,
+    ],
+  }
+}
+
 /** The registration landed; finishing it on the table did not (plan §11 M5). Says so plainly,
  * because the fix is to run the same command again — not to undo anything. */
 export function campaignSetupTokenFailure(campaign: CampaignInput): string {

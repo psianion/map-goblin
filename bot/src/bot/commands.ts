@@ -166,7 +166,7 @@ export const session = guildOnly(
           o.setName('scene').setDescription('Scene to open on').setRequired(false).setAutocomplete(true),
         ),
     )
-    .addSubcommand((sub) => sub.setName('end').setDescription('Close the table and post the recap')),
+    .addSubcommand((sub) => sub.setName('end').setDescription('Close the table and post the replay link')),
 )
 
 export const handout = guildOnly(

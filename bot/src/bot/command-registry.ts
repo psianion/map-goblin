@@ -3,6 +3,7 @@
 // unit-testable and runs before deferReply (see interaction-router.ts).
 
 import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, MessageFlags, StringSelectMenuBuilder, type AutocompleteInteraction, type ChatInputCommandInteraction, type GuildMember, type MessageComponentInteraction, type ModalBuilder, type ModalSubmitInteraction } from 'discord.js'
+import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import type { Database } from '../db/db'
@@ -29,6 +30,7 @@ import type { GoblinRest } from '../goblin/rest'
 import { calendarAdvanceAnnouncement, calendarSetConfirmation, calendarShow } from '../features/calendar'
 import {
   campaignChoices,
+  campaignMoveQuestion,
   campaignSetupConfirmation,
   campaignSetupTokenFailure,
   NEW_CAMPAIGN,
@@ -189,7 +191,7 @@ export interface Deps {
   goblin: GoblinRest
   /** GOBLIN_ADMIN_PASS — the one credential that mints service tokens. */
   goblinAdminPass: string
-  /** Owns the live table: observer, board edits, recap (plan §11 M5). */
+  /** Owns the live table: observer, board edits, session end (plan §11 M5). */
   sessionRunner: SessionRunner
   /** Sends a container to a specific channel — the seam that keeps features Discord-free.
    * Used for CBAC posts (level-up to the player channel, welcome to the welcome channel).
@@ -411,8 +413,9 @@ export const registry: Registry = {
       if (sub === 'status') return campaignStatusCmd(interaction, deps)
       throw notFound("I don't have that campaign subcommand.")
     },
-    // The only control under this namespace is the status card's Share button.
-    component: async (interaction, _id, deps) => {
+    // The status card's Share button, and the setup question's Move / Cancel.
+    component: async (interaction, id, deps) => {
+      if (id.action === 'move' || id.action === 'keep') return campaignSetupAnswer(interaction, id, deps)
       const { spec, files } = campaignStatusCard(deps, requireCampaign(interaction, deps))
       await shareToChannel(interaction, deps, spec, files)
     },
@@ -800,7 +803,7 @@ export const registry: Registry = {
         return
       }
       if (sub === 'end') {
-        await interaction.editReply(card(sessionEndedReply(await deps.sessionRunner.end(campaign), campaign.channelId)))
+        await interaction.editReply(card(sessionEndedReply(await deps.sessionRunner.end(campaign), campaign.dmChannelId)))
         return
       }
       throw notFound("I don't have that session subcommand.")
@@ -1301,10 +1304,60 @@ function readDdbUrl(raw: string | null): string | null {
   return url.toString()
 }
 
+/** A setup waiting on Move / Cancel. Kept here, not in the button, because a button id holds 100
+ * characters; a restart drops them and the DM simply runs setup again. */
+interface PendingSetup {
+  values: Record<string, string>
+  draft: { name: string; pick: string }
+  expires: number
+}
+const pendingSetups = new Map<string, PendingSetup>()
+const PENDING_SETUP_MS = 15 * 60_000
+
 async function campaignSetup(interaction: ModalSubmitInteraction, deps: Deps): Promise<void> {
   // The form's options only gate the shape of the answer; reading it back needs the field ids.
   const values = modalValues(interaction, campaignSetupFields([]))
   const draft = readCampaignDraft(values)
+  // Channels another campaign already holds are asked about, never collided with.
+  const targetId = draft.pick !== NEW_CAMPAIGN ? draft.pick : deps.campaigns.byChannel(values.channel)?.goblinCampaignId
+  const asked = [...new Set([values.channel, values.dmChannel])]
+  const holders = deps.campaigns.holders(targetId, asked).map((other) => ({
+    name: other.name,
+    channelIds: asked.filter((id) => id === other.channelId || id === other.dmChannelId),
+  }))
+  if (holders.length === 0) return finishSetup(interaction, deps, values, draft, false)
+
+  const now = Date.now()
+  for (const [key, pending] of pendingSetups) if (pending.expires < now) pendingSetups.delete(key)
+  const key = randomBytes(6).toString('hex')
+  pendingSetups.set(key, { values, draft, expires: now + PENDING_SETUP_MS })
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(build('campaign', 'move', interaction.user.id, key)).setLabel('Move').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(build('campaign', 'keep', interaction.user.id, key)).setLabel('Cancel').setStyle(ButtonStyle.Secondary),
+  )
+  await interaction.editReply(card({ ...campaignMoveQuestion(draft.name, holders), rows: [row] }))
+}
+
+async function campaignSetupAnswer(interaction: MessageComponentInteraction, id: CustomId, deps: Deps): Promise<void> {
+  const pending = pendingSetups.get(id.extra[0] ?? '')
+  pendingSetups.delete(id.extra[0] ?? '')
+  if (!pending || pending.expires < Date.now())
+    throw userInput('That question has gone stale. Run `/campaign setup` again.')
+  if (id.action === 'keep') {
+    await interaction.update(whisperless(notice('Nothing changed.', 'Campaign setup')))
+    return
+  }
+  await interaction.deferUpdate()
+  await finishSetup(interaction, deps, pending.values, pending.draft, true)
+}
+
+async function finishSetup(
+  interaction: ModalSubmitInteraction | MessageComponentInteraction,
+  deps: Deps,
+  values: Record<string, string>,
+  draft: { name: string; pick: string },
+  takeChannels: boolean,
+): Promise<void> {
   // "New campaign" in a player channel the bot already routes is that campaign set up again —
   // re-running setup is the retry, and it must not leave a second campaign on the table.
   const already = draft.pick === NEW_CAMPAIGN ? deps.campaigns.byChannel(values.channel) : undefined
@@ -1318,14 +1371,15 @@ async function campaignSetup(interaction: ModalSubmitInteraction, deps: Deps): P
   // set; a brand-new campaign starts on @everyone, whose id is the guild's, so it is open to
   // the server until the settings form narrows it.
   const existing = deps.campaigns.byId(goblinCampaignId)
-  const campaign = deps.campaigns.upsert({
+  const input = {
     goblinCampaignId,
     name: draft.name,
     channelId: values.channel,
     dmChannelId: values.dmChannel,
     dmDiscordId: values.dm,
     roleId: existing?.roleId ?? interaction.guildId ?? '',
-  })
+  }
+  const campaign = takeChannels ? deps.campaigns.takeOver(input) : deps.campaigns.upsert(input)
 
   // The row is saved before the mint, and deliberately not rolled back if the mint or the link
   // fails: re-running setup with the same options is the retry, and losing the channel mapping

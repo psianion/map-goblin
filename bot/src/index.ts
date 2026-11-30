@@ -64,7 +64,7 @@ const announce = async (
   const message = await channel.send({
     components: [container(spec)],
     // The container's media items reference these by `attachment://<name>` (plan §7), which
-    // is what puts the map inside the recap rather than beside it.
+    // is how a thumbnail points at its picture.
     ...(files?.length ? { files: files.map((f) => new AttachmentBuilder(f.data, { name: f.name })) } : {}),
     flags: MessageFlags.IsComponentsV2,
     ...(spec.noPing ? { allowedMentions: { parse: [] } } : {}),

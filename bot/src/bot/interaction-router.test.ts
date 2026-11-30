@@ -25,6 +25,8 @@ function depsFor(registry: Registry, overrides: Partial<RouterDeps> = {}): Route
       byId: () => undefined,
       all: () => [],
       upsert: (c) => ({ ...c, nextSessionAt: null, serviceToken: null, playerToken: null }),
+      holders: () => [],
+      takeOver: (c) => ({ ...c, nextSessionAt: null, serviceToken: null, playerToken: null }),
       setNextSession: () => {
         throw new Error('not used in this test')
       },

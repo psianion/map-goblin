@@ -7,10 +7,10 @@ import {
   elapsedLabel,
   joinUrl,
   liveSessionBoard,
-  previouslyOnCard,
+  replayUrl,
   sessionClosedBoard,
   sessionEndedReply,
-  sessionRecapCard,
+  sessionReplayCard,
   sessionStartedReply,
 } from './session'
 import type { SessionRecap } from '../db/stores'
@@ -253,53 +253,25 @@ describe('liveSessionBoard — layout 1B', () => {
   })
 })
 
-describe('recap embeds', () => {
-  it('reports scenes, doors, duration, players and the world date', () => {
-    const spec = sessionRecapCard('The Sunken Keep', recap, 1_700_000_000_000)
-    const body = text(spec)
-    expect(spec.subhead).toBe('Played **2h 13m** · closed <t:1700000000:R>')
-    expect(body).toContain('Cragmaw Hideout → The Vault')
-    expect(body).toContain('**Doors opened** · 4')
-    expect(body).toContain('**Peak table** · 3 players')
-    expect(body).toContain('**Time at the table** · 2h 13m')
-    expect(body).toContain('> Zed')
-    expect(body).toContain('Day 37 — The Long Winter')
+describe('session end cards', () => {
+  it("closes the players' board to one plain line, with no link", () => {
+    const spec = sessionClosedBoard('The Sunken Keep', recap.durationMs)
+    expect(text(spec)).toBe('Session · The Sunken Keep\nTable closed after 2h 13m.')
+    expect(spec.action).toBeUndefined()
+    expect(text(spec)).not.toContain('http')
   })
 
-  it('reuses the same body for "Previously on…", dated only when the row was closed', () => {
-    const spec = previouslyOnCard('The Sunken Keep', recap, 1_700_000_000_000)
-    expect(spec.header).toBe('Previously on…')
-    expect(spec.subhead).toBe('Last session <t:1700000000:R>')
-    expect(text(spec)).toContain('Cragmaw Hideout → The Vault')
-    expect(previouslyOnCard('The Sunken Keep', recap, null).subhead).toBeUndefined()
+  it('builds the replay link from the public table address and the session id', () => {
+    expect(replayUrl('https://table.example', 'sess-1')).toBe('https://table.example/replay/sess-1')
+    expect(replayUrl('https://table.example/', 'sess-1')).toBe('https://table.example/replay/sess-1')
   })
 
-  it('leaves the closed board a stub, not a second copy of the recap', () => {
-    const spec = sessionClosedBoard('The Sunken Keep', recap)
-    expect(spec.header).toBe('The table has closed')
-    const body = text(spec)
-    expect(body).toContain('Played **2h 13m**. The recap is posted below.')
-    expect(body).not.toContain('Cragmaw Hideout')
-  })
-
-  it('does not pretend an empty table had scenes or players', () => {
-    const body = text(
-      sessionRecapCard(
-        'The Sunken Keep',
-        {
-          scenes: [],
-          doorsOpened: 0,
-          durationMs: 0,
-          players: [],
-          peakPlayers: 0,
-          calendarLine: 'Day 1',
-        },
-        1_700_000_000_000,
-      ),
-    )
-    expect(body).toContain('never left the doorstep')
-    expect(body).toContain('Nobody sat down')
-    expect(body).toContain('**Peak table** · 0 players')
+  it('leaves the DM one card whose button is the replay link', () => {
+    const spec = sessionReplayCard('The Sunken Keep', recap.durationMs, 'https://table.example/replay/sess-1', 'attachment://t.png')
+    expect(spec.action).toEqual({ label: 'Watch the replay', url: 'https://table.example/replay/sess-1' })
+    expect(spec.subhead).toBe('Played **2h 13m**')
+    expect(text(spec)).not.toMatch(/recap|localhost|:\d{4}/i)
+    expect(() => container(spec)).not.toThrow()
   })
 })
 
@@ -316,8 +288,8 @@ describe('the DM\'s own replies', () => {
       ],
       action: { label: 'Open the table', url: 'https://table.example/host?signin=abc' },
     })
-    expect(text(sessionEndedReply(recap, 'player-chan'))).toBe(
-      'Session\n**Table closed** after 2h 13m.\nThe recap is posted in <#player-chan>.',
+    expect(text(sessionEndedReply(recap, 'dm-chan'))).toBe(
+      'Session\n**Table closed** after 2h 13m.\nThe replay link is in <#dm-chan>.',
     )
   })
 })

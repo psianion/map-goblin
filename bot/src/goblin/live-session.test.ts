@@ -161,6 +161,9 @@ const text = cardText
 /** Finalize is kicked off by a synchronous event; its posts are a promise chain. */
 const settle = (): Promise<void> => vi.advanceTimersByTimeAsync(0).then(() => {})
 
+/** The session-end card — the only message that carries the replay link. */
+const replayCards = (posted: Posted[]): Posted[] => posted.filter((p) => p.spec.action?.label === 'Watch the replay')
+
 describe('throttle', () => {
   it('runs the first call at once and the last one at the end of the window', () => {
     const run = vi.fn()
@@ -207,7 +210,7 @@ describe('session runner', () => {
     expect(text(posted[0].spec)).toContain('https://table.example/join/AB2CD3')
   })
 
-  it('leads with "Previously on…" when the last table left a recap', async () => {
+  it('does not lead with a recap when the last table left one', async () => {
     const { runner, campaign, sessions, posted } = harness()
     sessions.start('sess-0', 'camp-1', 'ZZ9ZZ9')
     sessions.finish('sess-0', {
@@ -221,9 +224,8 @@ describe('session runner', () => {
     posted.length = 0
 
     await runner.start(campaign)
-    expect(posted[0].spec.header).toBe('Previously on…')
-    expect(text(posted[0].spec)).toContain('The Vault')
-    expect(posted[1].spec.eyebrow).toBe('Live · The Sunken Keep')
+    expect(posted).toHaveLength(1)
+    expect(posted[0].spec.eyebrow).toBe('Live · The Sunken Keep')
   })
 
   it('edits the board in place, at most once per window', async () => {
@@ -266,7 +268,7 @@ describe('session runner', () => {
     expect(text(edited.at(-1)!.spec)).toContain('scene-2')
   })
 
-  it('finishes on the server\'s session-ended: recap stored, posted, observer stopped', async () => {
+  it('finishes on the server\'s session-ended: counters stored, replay card posted, observer stopped', async () => {
     const { runner, campaign, sessions, posted, edited, observers } = harness()
     await runner.start(campaign)
     observers[0].emit(snapshot)
@@ -284,12 +286,13 @@ describe('session runner', () => {
     const row = sessions.byId('sess-1')!
     expect(row.endedAt).not.toBeNull()
     expect(row.recap).toMatchObject({ scenes: ['Cragmaw Hideout'], doorsOpened: 1, players: ['Zed'] })
-    // msg-1 was the board, msg-2 the thread's closing line — the recap is the third send.
-    expect(row.recapMessageId).toBe('msg-3')
-    expect(posted.at(-1)?.spec.eyebrow).toContain('Session recap')
-    // The board stops advertising a table that is over — a stub, not the recap over again.
-    expect(edited.at(-1)!.spec.header).toBe('The table has closed')
-    expect(text(edited.at(-1)!.spec)).not.toContain('Doors opened')
+    // No recap message is written or remembered: the one thing posted is the replay card.
+    expect(row.recapMessageId).toBeNull()
+    expect(posted.some((p) => p.spec.eyebrow?.includes('recap'))).toBe(false)
+    expect(replayCards(posted)).toHaveLength(1)
+    // The board stops advertising a table that is over — one line, no link.
+    expect(text(edited.at(-1)!.spec)).toBe('Session · The Sunken Keep\nTable closed after under a minute.')
+    expect(edited.at(-1)!.spec.action).toBeUndefined()
     expect(observers[0].stopped()).toBe(true)
   })
 
@@ -329,7 +332,7 @@ describe('session runner', () => {
     // Told to the server first — it is the authority on the table being over.
     expect(endCalls).toEqual(['sess-1'])
     expect(recap.scenes).toEqual(['Cragmaw Hideout'])
-    expect(posted.filter((p) => p.spec.eyebrow?.includes('Session recap'))).toHaveLength(1)
+    expect(replayCards(posted)).toHaveLength(1)
     expect(sessions.byId('sess-1')?.endedAt).not.toBeNull()
     // The observer is stopped, so the server's own `session-ended` echo lands on nobody, and
     // the row is no longer live for a second command either.
@@ -337,19 +340,19 @@ describe('session runner', () => {
     await expect(runner.end(campaign)).rejects.toThrow(/no session running/i)
   })
 
-  it('waits for the one recap when the server\'s session-ended echo races the DM command', async () => {
+  it('waits for the one replay card when the server\'s session-ended echo races the DM command', async () => {
     const { runner, campaign, sessions, posted, observers } = harness()
     await runner.start(campaign)
     observers[0].emit(snapshot)
 
     // The end call is still telling the server when the server's broadcast lands: two
-    // finalize calls in one tick. The DM's reply must not resolve ahead of the recap post.
+    // finalize calls in one tick. The DM's reply must not resolve ahead of the card.
     const ending = runner.end(campaign)
     observers[0].emit({ type: 'session-ended' })
     const recap = await ending
-    const recaps = () => posted.filter((p) => p.spec.eyebrow?.includes('Session recap'))
+    const recaps = () => replayCards(posted)
     expect(recaps()).toHaveLength(1)
-    expect(sessions.byId('sess-1')?.recapMessageId).not.toBeNull()
+    expect(sessions.byId('sess-1')?.endedAt).not.toBeNull()
     expect(recap.scenes).toEqual(['Cragmaw Hideout'])
     await settle()
     expect(recaps()).toHaveLength(1)
@@ -412,62 +415,58 @@ describe('session runner', () => {
     await settle()
 
     expect(sessions.byId('sess-old')?.endedAt).not.toBeNull()
-    expect(posted.at(-1)?.spec.eyebrow).toContain('Session recap')
+    expect(replayCards(posted)).toHaveLength(1)
   })
 
-  // ── M6: the recap carries the evening's last map ──────────────────────────────────────
+  // ── session end: one replay card, DM channel only ──────────────────────────────────────
 
-  it('renders the final player-visible map into the recap, one message', async () => {
+  it("posts one card with the replay link in the DM channel only, and the players' board closes to a stub", async () => {
+    const { runner, campaign, posted, edited, observers } = harness()
+    await runner.start(campaign)
+    observers[0].emit(snapshot)
+    posted.length = 0
+    await runner.end(campaign)
+
+    const cards = replayCards(posted)
+    expect(cards).toHaveLength(1)
+    expect(cards[0].channelId).toBe('dm-chan')
+    expect(cards[0].spec.action).toEqual({ label: 'Watch the replay', url: 'https://table.example/replay/sess-1' })
+    expect(cards[0].files?.map((f) => f.name)).toEqual(['thumb-campaign.png'])
+    // Nothing at all reaches the players' channel but the board's own edit — and that has no link.
+    expect(posted.filter((p) => p.channelId === 'player-chan')).toHaveLength(0)
+    expect(edited.at(-1)!.channelId).toBe('player-chan')
+    expect(JSON.stringify(edited.at(-1)!.spec)).not.toContain('replay')
+  })
+
+  it('writes no map picture and no recap message, even when the map is reachable', async () => {
     const asked: string[] = []
-    const { runner, campaign, posted, observers } = harness({
+    const { runner, campaign, posted, observers, sessions } = harness({
       getMap: async (token, sceneId) => {
-        asked.push(`${token}/${sceneId}`)
+        asked.push(token + '/' + sceneId)
         return playerMap
       },
     })
     await runner.start(campaign)
     observers[0].emit(snapshot)
-    observers[0].emit({
-      type: 'tokens',
-      state: {
-        byScene: {
-          'scene-1': {
-            t1: { id: 't1', name: 'Zed', x: 3, y: 3, size: 'medium', disposition: 'friendly', hidden: false },
-          },
-        },
-      },
-    })
     await runner.end(campaign)
 
-    // The log's name lookup fetched with the DM seat first; the recap snapshot itself is the
-    // *player* seat, so the picture is the party's own map even though the observer watches
-    // with the DM's.
-    expect(asked).toEqual(['dm-token/scene-1', 'player-token/scene-1'])
-    const recap = posted.at(-1)!
-    expect(recap.spec.eyebrow).toContain('Session recap')
-    expect(recap.spec.media).toEqual([{ url: 'attachment://map.png', alt: 'The map as the party left it' }])
-    expect(recap.files?.[0].name).toBe('map.png')
-    expect(recap.files?.[0].data.length).toBeGreaterThan(1000)
-    // The card's own thumbnail rides along, so nothing points at a missing attachment.
-    expect(recap.files?.map((f) => f.name)).toContain('thumb-campaign.png')
-    expect(recap.spec.thumb).toBe('attachment://thumb-campaign.png')
+    expect(asked).not.toContain('player-token/scene-1')
+    expect(posted.some((p) => p.files?.some((f) => f.name === 'map.png'))).toBe(false)
+    expect(sessions.byId('sess-1')?.recapMessageId).toBeNull()
   })
 
-  it('still posts the recap when the map render fails', async () => {
-    const { runner, campaign, posted, observers, sessions, warn } = harness({
-      getMap: () => Promise.reject(new Error('server down')),
+  it('still closes the board when the replay card cannot be posted', async () => {
+    const { runner, campaign, edited, observers, warn } = harness({
+      onAnnounce: (spec) => {
+        if (spec.action?.label === 'Watch the replay') throw new Error('missing access')
+      },
     })
     await runner.start(campaign)
     observers[0].emit(snapshot)
-    const recap = await runner.end(campaign)
+    await runner.end(campaign)
 
-    // The words survive; only the picture is lost, and it is logged rather than swallowed.
-    expect(recap.scenes).toEqual(['Cragmaw Hideout'])
-    expect(posted.at(-1)!.spec.eyebrow).toContain('Session recap')
-    expect(posted.at(-1)!.spec.media).toBeUndefined()
-    expect(posted.at(-1)!.files?.map((f) => f.name)).toEqual(['thumb-campaign.png'])
-    expect(sessions.byId('sess-1')?.recapMessageId).toBe('msg-3')
-    expect(warn).toHaveBeenCalledWith('recap map snapshot failed', expect.anything())
+    expect(warn).toHaveBeenCalledWith('replay card post failed', expect.anything())
+    expect(text(edited.at(-1)!.spec)).toContain('Table closed after')
   })
 
   it('exposes the scene, tokens and doors the observer is holding', async () => {

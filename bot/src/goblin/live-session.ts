@@ -14,19 +14,12 @@ import type {
   Sessions,
 } from '../db/stores'
 import { calendarLine } from '../features/calendar'
-import {
-  joinUrl,
-  liveSessionBoard,
-  previouslyOnCard,
-  sessionClosedBoard,
-  sessionRecapCard,
-} from '../features/session'
+import { joinUrl, liveSessionBoard, replayUrl, sessionClosedBoard, sessionReplayCard } from '../features/session'
 import { userInput } from '../lib/errors'
 import { log as defaultLog } from '../lib/log'
 import type { AttachedFile, ContainerSpec } from '../lib/ui'
-import { mapSvg, type MapToken, type RegionMask } from '../render/map-svg'
+import type { MapToken, RegionMask } from '../render/map-svg'
 import { placeholderThumb } from '../render/placeholder'
-import { rasterize } from '../render/raster'
 import type { DoorFlags, InitiativeState, Observer } from './observer'
 import type { GoblinRest } from './rest'
 import { chunkLines, createSessionLog, mapNames, type LogLine } from './session-log'
@@ -70,7 +63,7 @@ export interface SessionRunner {
   /** Boot: pick the live rows back up (plan §11 M5). */
   resume: () => void
   stopAll: () => void
-  /** What the observer currently knows about a campaign's table — the scene the recap draws,
+  /** What the observer currently knows about a campaign's table — the scene it is on,
    * the tokens it overlays, the doors as the table left them, and the swept ground a player
    * sheet is cut to. Undefined when no session is being watched. */
   liveState: (
@@ -104,9 +97,6 @@ export interface TableHealth {
   attempts: number
   startedAt: number
 }
-
-/** The recap's map file name; `media` references it as `attachment://` (plan §7). */
-export const SNAPSHOT_FILE = 'map.png'
 
 /** "Session AB2CD3 — Aug 18": the code the table joined with, so the DM channel's thread
  * list reads as a campaign history. */
@@ -350,7 +340,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
    */
   // `/session end` and the server's own `session-ended` broadcast both land here within the
   // same tick; the second caller waits on the first's promise instead of returning the stored
-  // recap while the first is still posting it — so the DM's "recap posted" reply is true.
+  // result while the first is still posting its card — so the DM's reply is true.
   const finalizing = new Map<string, Promise<SessionRecap>>()
   function finalize(campaign: Campaign, sessionId: string): Promise<SessionRecap> {
     const pending = finalizing.get(sessionId)
@@ -372,7 +362,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     if (before?.endedAt !== null && before?.recap) return before.recap
 
     // No entry means nothing was watching (a row finished without an observer) — the stored
-    // counters are then all this recap can be built from.
+    // counters are then all the closing numbers can be built from.
     const stats = entry?.stats ?? createSessionStats(before?.startedAt ?? Date.now(), before?.stats ?? undefined)
     const recap: SessionRecap = {
       ...stats.recap(Date.now()),
@@ -397,9 +387,9 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       .filter((c) => playerNames.has(c.name.toLowerCase()))
     if (played.length) deps.characters.touchLastPlayed(played.map((c) => c.id), row.endedAt ?? Date.now())
 
-    // The thread gets its last lines, a closing word, and the archive — before the recap, so
-    // the recap stays the campaign channel's final word, and best-effort all the way down: a
-    // thread that cannot be closed out is not worth losing a recap over.
+    // The thread gets its last lines, a closing word, and the archive — before the replay
+    // card, and best-effort all the way down: a thread that cannot be closed out is not worth
+    // losing the card over.
     if (row.logThreadId) {
       await entry
         ?.drainLog()
@@ -412,63 +402,29 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         .catch((error: unknown) => logger.warn('log thread archive failed', { error: String(error) }))
     }
 
-    // The evening's last map, inside the recap rather than beside it (plan §7). The render
-    // reaches the game server, so it is the one part of a recap that can fail — and a lost
-    // recap would be a far worse trade than a recap without a picture.
-    const snapshot = await snapshotOf(campaign, entry?.stats).catch((error: unknown) => {
-      logger.warn('recap map snapshot failed', { error: String(error) })
-      return undefined
-    })
+    // One card, in the DM channel only: the replay is the DM's, so the players' board just closes.
     const banner = placeholderThumb('campaign')
-    const spec = sessionRecapCard(campaign.name, recap, row.endedAt ?? Date.now(), banner.url)
-    const sent = await deps.announce(
-      campaign.channelId,
-      snapshot
-        ? { ...spec, media: [{ url: `attachment://${SNAPSHOT_FILE}`, alt: 'The map as the party left it' }] }
-        : spec,
-      snapshot ? [snapshot, banner.file] : [banner.file],
-    )
-    if (sent) deps.sessions.setRecapMessageId(sessionId, sent.messageId)
-    // The board stops claiming a table that is over — a stub, not a second copy of the recap.
-    // No thumbnail: the board was posted without an attachment for one to point at.
+    await deps
+      .announce(
+        campaign.dmChannelId,
+        sessionReplayCard(campaign.name, recap.durationMs, replayUrl(deps.publicTableUrl, sessionId), banner.url),
+        [banner.file],
+      )
+      .catch((error: unknown) => logger.warn('replay card post failed', { error: String(error) }))
+    // The board stops claiming a table that is over. No thumbnail: it was posted without an
+    // attachment for one to point at.
     if (row.liveMessageId) {
       await deps
-        .edit(campaign.channelId, row.liveMessageId, sessionClosedBoard(campaign.name, recap))
+        .edit(campaign.channelId, row.liveMessageId, sessionClosedBoard(campaign.name, recap.durationMs))
         .catch((error: unknown) => logger.warn('live board close-out failed', { error: String(error) }))
     }
     return recap
-  }
-
-  /**
-   * The final *player-visible* map: fetched with the campaign's player-role token, so the
-   * server's redactor decides what the party is allowed to keep looking at after the table
-   * closes (plan §4). Undefined when there is nothing to draw or no seat to draw it from.
-   */
-  async function snapshotOf(campaign: Campaign, stats: SessionStats | undefined): Promise<AttachedFile | undefined> {
-    const sceneId = stats?.live().sceneId
-    if (!sceneId || !campaign.playerToken) return undefined
-    const doc = await deps.rest.getMap(campaign.playerToken, sceneId)
-    const svg = mapSvg(doc, {
-      tokens: stats?.tokens(sceneId),
-      doors: stats?.doors(sceneId),
-      region: stats?.region(sceneId),
-    })
-    return { name: SNAPSHOT_FILE, data: rasterize(svg) }
   }
 
   return {
     start: async (campaign, sceneId) => {
       const opened = await deps.rest.openSession(tokenOf(campaign), campaign.goblinCampaignId, sceneId)
       const row = deps.sessions.start(opened.sessionId, campaign.goblinCampaignId, opened.inviteCode)
-
-      const banner = placeholderThumb('campaign')
-      const previous = deps.sessions.lastEnded(campaign.goblinCampaignId)
-      if (previous?.recap)
-        await deps.announce(
-          campaign.channelId,
-          previouslyOnCard(campaign.name, previous.recap, previous.endedAt, banner.url),
-          [banner.file],
-        )
 
       const entry = attach(campaign, row, false)
       const sent = await deps.announce(campaign.channelId, boardFor(campaign, row, entry.stats))
@@ -497,7 +453,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       if (!row) throw userInput("There's no session running for this campaign.")
       // Told to the server first: it is the authority, and its `session-ended` broadcast is
       // what tells the players' clients. Finalizing anyway means a server that already
-      // closed the table (or never heard) still leaves a recap behind.
+      // closed the table (or never heard) still closes the board.
       await deps.rest
         .endSession(tokenOf(campaign), row.goblinSessionId)
         .catch((error: unknown) => logger.warn('end session call failed', { error: String(error) }))

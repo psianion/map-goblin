@@ -46,6 +46,8 @@ const deps = (byChannel: (id: string) => Campaign | undefined): Deps => ({
     byId: () => undefined,
     all: () => [],
     upsert: (c) => ({ ...c, nextSessionAt: null, serviceToken: null, playerToken: null }),
+    holders: () => [],
+    takeOver: (c) => ({ ...c, nextSessionAt: null, serviceToken: null, playerToken: null }),
     setNextSession: () => {
       throw new Error('not used in this test')
     },
@@ -602,6 +604,140 @@ describe('/campaign setup — the form, the seats and the Discord link', () => {
     })
     await expect(submitCampaign('setup', setupValues, deps)).rejects.toThrowError(/campaign setup.*again/i)
     expect(deps.campaigns.byId('camp-9')).toMatchObject({ serviceToken: 'dm-token' })
+  })
+})
+
+describe('/campaign setup — channels another campaign already holds', () => {
+  const other = {
+    goblinCampaignId: 'camp-2',
+    name: 'Testing 01',
+    channelId: 'other-chan',
+    dmChannelId: 'other-dm',
+    dmDiscordId: 'dm-2',
+    roleId: 'role-2',
+  }
+  const withTwoCampaigns = () => {
+    const made = setupGoblin()
+    const { deps } = seededDeps({ goblin: made.goblin })
+    deps.campaigns.upsert(other)
+    return { deps, ...made }
+  }
+  /** Every button id inside a sent card, whatever the nesting. */
+  const buttonIds = (payload: unknown): string[] => {
+    const found: string[] = []
+    const walk = (node: unknown): void => {
+      if (Array.isArray(node)) return node.forEach(walk)
+      if (!node || typeof node !== 'object') return
+      const obj = node as Record<string, unknown>
+      if (typeof obj.custom_id === 'string') found.push(obj.custom_id)
+      Object.values(obj).forEach(walk)
+    }
+    walk((payload as { components: { toJSON: () => unknown }[] }).components.map((c) => c.toJSON()))
+    return found
+  }
+  const asked = async (values: Record<string, string>, deps: Deps) => {
+    const interaction = modalInteraction({ values })
+    await registry.campaign.modal!(interaction as never, modalId('setup') as never, deps)
+    const payload = interaction.calls.find((c) => c[0] === 'edit')![1] as { components: { toJSON: () => unknown }[] }
+    return { interaction, payload, ids: buttonIds(payload) }
+  }
+  const press = async (customId: string, deps: Deps) => {
+    const click = {
+      customId,
+      channelId: 'player-chan',
+      guildId: 'guild-1',
+      guild: { name: 'Good Goblin' },
+      user: { id: 'user-1', username: 'goblin' },
+      update: vi.fn(async () => {}),
+      deferUpdate: vi.fn(async () => {}),
+      editReply: vi.fn(async () => {}),
+    }
+    await registry.campaign.component!(click as never, parse(customId)!, deps)
+    return click
+  }
+  const text = (payload: unknown): string =>
+    JSON.stringify((payload as { components: { toJSON: () => unknown }[] }).components.map((c) => c.toJSON()))
+
+  it('asks before touching a player channel another campaign holds, and writes nothing', async () => {
+    const { deps, created, minted } = withTwoCampaigns()
+    const { payload, ids } = await asked({ ...setupValues, channel: 'other-chan' }, deps)
+
+    expect(text(payload)).toContain('<#other-chan> belongs to **Testing 01**')
+    expect(text(payload)).toContain('Move it to **New Keep**?')
+    expect(ids.map((id) => parse(id)?.action)).toEqual(['move', 'keep'])
+    expect(deps.campaigns.byId('camp-9')).toBeUndefined()
+    expect(deps.campaigns.byId('camp-2')).toMatchObject({ channelId: 'other-chan' })
+    expect([created, minted]).toEqual([[], []])
+  })
+
+  it('asks the same for the DM channel slot, and Move re-points only that slot', async () => {
+    const { deps, minted } = withTwoCampaigns()
+    const { payload, ids } = await asked({ ...setupValues, dmChannel: 'other-dm' }, deps)
+    expect(text(payload)).toContain('<#other-dm> belongs to **Testing 01**')
+
+    const click = await press(ids[0], deps)
+    expect(click.deferUpdate).toHaveBeenCalled()
+    expect(deps.campaigns.byId('camp-9')).toMatchObject({ channelId: 'chan-9', dmChannelId: 'other-dm' })
+    // The old campaign keeps its other channel and its row; only the moved slot reads as unlinked.
+    expect(deps.campaigns.byId('camp-2')).toMatchObject({ channelId: 'other-chan', dmChannelId: 'unlinked:camp-2:dm' })
+    expect(deps.campaigns.byChannel('other-dm')?.goblinCampaignId).toBe('camp-9')
+    expect(minted).toEqual(['camp-9/dm', 'camp-9/player'])
+    expect(click.editReply).toHaveBeenCalled()
+  })
+
+  it('Move on a player channel frees it from the old campaign and sets the new one up', async () => {
+    const { deps } = withTwoCampaigns()
+    const { ids } = await asked({ ...setupValues, channel: 'other-chan' }, deps)
+    await press(ids[0], deps)
+    expect(deps.campaigns.byId('camp-9')).toMatchObject({ channelId: 'other-chan', dmChannelId: 'dmchan-9' })
+    expect(deps.campaigns.byId('camp-2')).toMatchObject({ channelId: 'unlinked:camp-2:channel', dmChannelId: 'other-dm' })
+  })
+
+  it('names both campaigns when each channel belongs to a different one, and moves both', async () => {
+    const { deps } = withTwoCampaigns()
+    const { payload, ids } = await asked({ ...setupValues, channel: 'player-chan', dmChannel: 'other-dm' }, deps)
+    expect(text(payload)).toContain('<#player-chan> belongs to **The Sunken Keep**')
+    expect(text(payload)).toContain('<#other-dm> belongs to **Testing 01**')
+    expect(text(payload)).toContain('Move them to **New Keep**?')
+
+    await press(ids[0], deps)
+    expect(deps.campaigns.byId('camp-9')).toMatchObject({ channelId: 'player-chan', dmChannelId: 'other-dm' })
+    expect(deps.campaigns.byId('camp-1')).toMatchObject({ channelId: 'unlinked:camp-1:channel', dmChannelId: 'dm-chan' })
+    expect(deps.campaigns.byId('camp-2')).toMatchObject({ channelId: 'other-chan', dmChannelId: 'unlinked:camp-2:dm' })
+  })
+
+  it('one campaign holding both channels is one sentence, not two', async () => {
+    const { deps } = withTwoCampaigns()
+    const { payload } = await asked({ ...setupValues, channel: 'other-chan', dmChannel: 'other-dm' }, deps)
+    expect(text(payload)).toContain('<#other-chan> and <#other-dm> belong to **Testing 01**')
+    expect(text(payload)).toContain('Move them to')
+  })
+
+  it('Cancel changes nothing at all', async () => {
+    const { deps, minted, created } = withTwoCampaigns()
+    const before = deps.campaigns.all()
+    const { ids } = await asked({ ...setupValues, campaign: 'new', dmChannel: 'other-dm' }, deps)
+    const click = await press(ids[1], deps)
+
+    expect(deps.campaigns.all()).toEqual(before)
+    expect([created, minted]).toEqual([[], []])
+    expect(JSON.stringify(click.update.mock.calls[0])).toContain('Nothing changed.')
+  })
+
+  it('a stale or repeated answer says so plainly, and does nothing', async () => {
+    const { deps } = withTwoCampaigns()
+    const { ids } = await asked({ ...setupValues, channel: 'other-chan' }, deps)
+    await press(ids[1], deps)
+    await expect(press(ids[0], deps)).rejects.toThrowError(/gone stale/)
+    expect(deps.campaigns.byId('camp-9')).toBeUndefined()
+  })
+
+  it('re-running setup on the campaign\'s own channels is never a collision', async () => {
+    const { deps } = withTwoCampaigns()
+    const interaction = modalInteraction({ values: { ...setupValues, campaign: 'camp-1', channel: 'player-chan', dmChannel: 'dm-chan' } })
+    await registry.campaign.modal!(interaction as never, modalId('setup') as never, deps)
+    expect(buttonIds(interaction.calls.find((c) => c[0] === 'edit')![1])).toEqual([])
+    expect(deps.campaigns.byId('camp-1')).toMatchObject({ channelId: 'player-chan' })
   })
 })
 

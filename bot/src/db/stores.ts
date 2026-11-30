@@ -41,6 +41,11 @@ export interface Campaigns {
   /** Keyed on goblinCampaignId — re-running `/campaign setup` updates the same row and
    * leaves nextSessionAt untouched. */
   upsert: (input: CampaignInput) => Campaign
+  /** Other campaigns that hold either of these channels (in either slot) — what a setup would collide with. */
+  holders: (goblinCampaignId: string | undefined, channelIds: string[]) => Campaign[]
+  /** Upsert that first takes the channels off whoever holds them: those campaigns keep their row
+   * and history, but the slot reads as unlinked until their own setup is run again. */
+  takeOver: (input: CampaignInput) => Campaign
   /** Writes the winning poll date (plan §11 M4's /schedule close). */
   setNextSession: (goblinCampaignId: string, at: number) => Campaign
   /** Stores a fresh pair of game-server tokens (plan §11 M5's `/campaign setup` mint). */
@@ -108,6 +113,20 @@ export function createCampaigns(db: Database): Campaigns {
       role_id = excluded.role_id,
       ddb_url = COALESCE(excluded.ddb_url, ddb_url)
   `)
+  const holdersStmt = db.prepare<[string, string, string, string, string], CampaignRow>(
+    `SELECT ${CAMPAIGN_COLUMNS} FROM campaigns
+     WHERE goblin_campaign_id != ? AND (channel_id IN (?, ?) OR dm_channel_id IN (?, ?)) ORDER BY name`,
+  )
+  const detachStmt = db.prepare<[string, string, string, string, string, string, string]>(
+    `UPDATE campaigns SET
+       channel_id = CASE WHEN channel_id IN (?, ?) THEN ? ELSE channel_id END,
+       dm_channel_id = CASE WHEN dm_channel_id IN (?, ?) THEN ? ELSE dm_channel_id END
+     WHERE goblin_campaign_id = ?`,
+  )
+  const holders = (id: string | undefined, channelIds: string[]): Campaign[] => {
+    const [a, b = a] = channelIds
+    return holdersStmt.all(id ?? '', a, b, a, b).map(toCampaign)
+  }
   const setNextSessionStmt = db.prepare<[number, string]>(
     'UPDATE campaigns SET next_session_at = ? WHERE goblin_campaign_id = ?',
   )
@@ -126,9 +145,31 @@ export function createCampaigns(db: Database): Campaigns {
       return row ? toCampaign(row) : undefined
     },
     upsert: (input) => {
-      upsertStmt.run({ ...input, ddbUrl: input.ddbUrl ?? null, createdAt: Date.now() })
+      try {
+        upsertStmt.run({ ...input, ddbUrl: input.ddbUrl ?? null, createdAt: Date.now() })
+      } catch (err) {
+        if (isUniqueViolation(err)) throw userInput('Another campaign already uses one of those channels.')
+        throw err
+      }
       return toCampaign(byIdStmt.get(input.goblinCampaignId)!)
     },
+    holders,
+    takeOver: db.transaction((input: CampaignInput) => {
+      for (const other of holders(input.goblinCampaignId, [input.channelId, input.dmChannelId])) {
+        const id = other.goblinCampaignId
+        detachStmt.run(
+          input.channelId,
+          input.dmChannelId,
+          `unlinked:${id}:channel`,
+          input.channelId,
+          input.dmChannelId,
+          `unlinked:${id}:dm`,
+          id,
+        )
+      }
+      upsertStmt.run({ ...input, ddbUrl: input.ddbUrl ?? null, createdAt: Date.now() })
+      return toCampaign(byIdStmt.get(input.goblinCampaignId)!)
+    }),
     setNextSession: (goblinCampaignId, at) => {
       setNextSessionStmt.run(at, goblinCampaignId)
       return toCampaign(byIdStmt.get(goblinCampaignId)!)

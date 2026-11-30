@@ -1,4 +1,4 @@
-// Pure models for the live session board, the recap and "Previously on…" (plan §11 M5).
+// Pure models for the live session board and the session-end cards (plan §11 M5).
 // No discord.js, no DB, no clock of its own — the runner in src/goblin/live-session.ts
 // gathers the state and hands it here.
 
@@ -14,7 +14,7 @@ export function joinUrl(publicTableUrl: string, inviteCode: string): string {
   return `${publicTableUrl.replace(/\/+$/, '')}/join/${inviteCode}`
 }
 
-/** "2h 13m", "47m", "under a minute" — a recap line, not a stopwatch. */
+/** "2h 13m", "47m", "under a minute" — a summary line, not a stopwatch. */
 export function durationLabel(ms: number): string {
   const minutes = Math.floor(ms / 60_000)
   if (minutes < 1) return 'under a minute'
@@ -240,65 +240,36 @@ function footerOf(live: LiveView, fight: FightView | null, signedIn: boolean): P
   return { footer: signedIn ? `Every @name signed in with Discord · ${count}` : count }
 }
 
-/** The closing card. The player-visible map PNG rides in `media` on this same container
- * (plan §7: one message, snapshot inline) — the runner adds it. `endedAt` is the finished
- * row's own stamp, so this file still keeps no clock. */
-export function sessionRecapCard(
-  campaignName: string,
-  recap: SessionRecap,
-  endedAt: number,
-  thumb?: string,
-): ContainerSpec {
-  return {
-    eyebrow: `Session recap · ${campaignName}`,
-    header: 'The table is closed',
-    subhead: `Played **${durationLabel(recap.durationMs)}** · closed ${elapsedLabel(endedAt)}`,
-    ...(thumb ? { thumb, thumbAlt: 'Campaign banner' } : {}),
-    blocks: recapBlocks(recap),
-    footer: `World date · ${recap.calendarLine}`,
-  }
-}
-
-/** Posted before the new session board, so the table opens on a reminder of the last one. */
-export function previouslyOnCard(
-  campaignName: string,
-  recap: SessionRecap,
-  endedAt: number | null,
-  thumb?: string,
-): ContainerSpec {
-  return {
-    accent: TONE.quiet,
-    eyebrow: campaignName,
-    header: 'Previously on…',
-    ...(endedAt === null ? {} : { subhead: `Last session ${elapsedLabel(endedAt)}` }),
-    ...(thumb ? { thumb, thumbAlt: 'Campaign banner' } : {}),
-    blocks: recapBlocks(recap),
-    footer: `The party left off on ${recap.calendarLine}`,
-  }
-}
-
-/** What the live board becomes once the evening is over: the recap is its own message right
- * below, so the board only has to stop advertising a table that has closed. */
-export function sessionClosedBoard(campaignName: string, recap: SessionRecap, thumb?: string): ContainerSpec {
+/** What the live board becomes once the evening is over: one line, no link. The replay is
+ * the DM's, so it goes to the DM channel as its own card (sessionReplayCard). */
+export function sessionClosedBoard(campaignName: string, durationMs: number): ContainerSpec {
   return {
     accent: TONE.quiet,
     eyebrow: `Session · ${campaignName}`,
-    header: 'The table has closed',
-    ...(thumb ? { thumb, thumbAlt: 'Campaign banner' } : {}),
-    blocks: [`Played **${durationLabel(recap.durationMs)}**. The recap is posted below.`],
+    blocks: [`Table closed after ${durationLabel(durationMs)}.`],
   }
 }
 
-function recapBlocks(recap: SessionRecap): Block[] {
-  const road = recap.scenes.length === 0 ? '_The party never left the doorstep._' : recap.scenes.join(' → ')
-  const players = recap.players.length === 0 ? '_Nobody sat down._' : recap.players.map((p) => `> ${p}`).join('\n')
-  return [
-    `### The road taken\n${road}`,
-    { rule: 'line' },
-    `### The evening\n**Time at the table** · ${durationLabel(recap.durationMs)}\n**Doors opened** · ${recap.doorsOpened}\n**Peak table** · ${recap.peakPlayers} player${recap.peakPlayers === 1 ? '' : 's'}`,
-    { rule: 'line' },
-    `### Who was there\n${players}`,
-  ]
+/** Where the DM watches an evening back. The server only opens it for the campaign's DM. */
+export function replayUrl(publicTableUrl: string, goblinSessionId: string): string {
+  return `${publicTableUrl.replace(/\/+$/, '')}/replay/${goblinSessionId}`
+}
+
+/** The one card session end leaves in the DM channel. */
+export function sessionReplayCard(
+  campaignName: string,
+  durationMs: number,
+  link: string,
+  thumb?: string,
+): ContainerSpec {
+  return {
+    eyebrow: `Session · ${campaignName}`,
+    header: 'The table is closed',
+    subhead: `Played **${durationLabel(durationMs)}**`,
+    ...(thumb ? { thumb, thumbAlt: 'Campaign banner' } : {}),
+    blocks: ['Watch the evening back, move by move. Only you can open it.'],
+    action: { label: 'Watch the replay', url: link },
+  }
 }
 
 /** Card 4: both places the DM should look, and their own way in — `tableUrl` signs them in as
@@ -320,11 +291,11 @@ export function sessionStartedReply(
   }
 }
 
-export function sessionEndedReply(recap: SessionRecap, playerChannelId: string): ContainerSpec {
+export function sessionEndedReply(recap: SessionRecap, dmChannelId: string): ContainerSpec {
   return {
     eyebrow: 'Session',
     blocks: [
-      `**Table closed** after ${durationLabel(recap.durationMs)}.\nThe recap is posted in <#${playerChannelId}>.`,
+      `**Table closed** after ${durationLabel(recap.durationMs)}.\nThe replay link is in <#${dmChannelId}>.`,
     ],
   }
 }
