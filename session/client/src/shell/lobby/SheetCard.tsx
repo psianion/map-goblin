@@ -11,7 +11,7 @@ import { useDetectedSheet } from '../../session/detectedSheet';
 import { initials } from '../../modules/tokens/TokenRenderer';
 import { LinkMark } from '../../modules/tokens/SheetMarks';
 import { classLevel } from '../../modules/tokens/tokenMarks';
-import { linkSheet, unlinkSheet } from '../../modules/rolls/sheetLink';
+import { linkSheet, unlinkSheet, type LinkableSheet } from '../../modules/rolls/sheetLink';
 import type { SheetCharacter } from '../../modules/rolls/sheetCharacter';
 
 /** The picture the sheet carries, straight from D&D Beyond (never one of another host), else its initials. */
@@ -159,7 +159,7 @@ export function WaitingForSheet() {
 }
 
 /** The sheet that just loaded, as a card: "Play as ..." makes the character from it and links it. */
-export function SheetCard({ character, canMake }: { character: SheetCharacter; canMake: boolean }) {
+export function SheetCard({ character, canMake }: { character: LinkableSheet; canMake: boolean }) {
   const { sheet, hp, ac, speed } = character;
   return (
     <div className="flex flex-col gap-3 rounded-float border border-line bg-panel-2 p-3.5" data-testid="lobby-sheet-card">

@@ -1,10 +1,11 @@
 import { createPortal } from 'react-dom';
 import { FloatBox, SecondaryButton } from '@dnd/ui';
 import { useDetectedSheet } from '../../session/detectedSheet';
+import type { LinkableSheet } from '../../modules/rolls/sheetLink';
 import { CharacterPicker } from './CharacterPicker';
 import { useTable } from './lobbyState';
 import { useNeedsCharacter, usePickCard } from './pickCharacter';
-import { SheetCard } from './SheetCard';
+import { SheetCard, WaitingForSheet } from './SheetCard';
 
 /**
  * A seat with no character on a started table (a late joiner, or one who never picked): the
@@ -14,7 +15,12 @@ import { SheetCard } from './SheetCard';
 export function PickCharacterCard() {
   const needed = useNeedsCharacter();
   const away = usePickCard((s) => s.away);
-  const character = useDetectedSheet((s) => s.character);
+  const heard = useDetectedSheet((s) => s.character);
+  const detected = useDetectedSheet((s) => s.sheet);
+  const connected = useDetectedSheet((s) => s.connected);
+  // The whole character when the sheet has said it; else the sheet a roll named, which is
+  // enough to play as it. Either way the offer is there as soon as a sheet is open.
+  const character: LinkableSheet | null = heard ?? (detected?.id ? { sheet: { ...detected, id: detected.id } } : null);
   const { playersMakePcs } = useTable();
   if (!needed || away) return null;
   return createPortal(
@@ -45,7 +51,10 @@ export function PickCharacterCard() {
             </div>
           </>
         ) : (
-          <CharacterPicker />
+          <>
+            {connected && <WaitingForSheet />}
+            <CharacterPicker />
+          </>
         )}
       </FloatBox>
     </div>,

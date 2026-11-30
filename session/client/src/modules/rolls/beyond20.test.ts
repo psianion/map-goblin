@@ -4,7 +4,7 @@ import type { TokenDef } from '@dnd/mechanics/tokens';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { useSessionStore } from '../../session/store';
 import { BRAM, DM, def, seat, sent, tokensState } from '../tokens/playTestSeat';
-import { forgetPostedLines, translateRenderedRoll } from './beyond20';
+import { translateRenderedRoll } from './beyond20';
 import { useSheetAnswer } from './dice';
 import {
   ABILITY_ROLL,
@@ -212,8 +212,6 @@ describe('Beyond20 → rolls:post translation', () => {
 });
 
 describe('Beyond20 listener', () => {
-  beforeEach(forgetPostedLines);
-
   it('sends rolls:post for an event dispatched on document', () => {
     const sendCommand = vi.fn();
     useSessionStore.setState({ sendCommand });
@@ -232,161 +230,20 @@ describe('Beyond20 listener', () => {
     expect(sendCommand).not.toHaveBeenCalled();
   });
 
-  it('sends rolls:post for a Beyond20_UpdateHP event', () => {
+  it('posts nothing for a sheet that is not linked: not on a load, not on a reload, not for conditions', () => {
     const sendCommand = vi.fn();
     useSessionStore.setState({ sendCommand });
-
     document.dispatchEvent(new CustomEvent('Beyond20_UpdateHP', { detail: UPDATE_HP_DETAIL }));
-    expect(sendCommand).toHaveBeenCalledWith('rolls', 'post', {
-      source: 'dndbeyond',
-      characterName: 'Thalia Brightwood',
-      text: 'HP 24/38 (+5 temp)',
-      visibility: 'private',
-    });
-  });
-
-  it('still posts an absurdly long HP name capped, not rejected', () => {
-    const sendCommand = vi.fn();
-    useSessionStore.setState({ sendCommand });
-
-    document.dispatchEvent(
-      new CustomEvent('Beyond20_UpdateHP', { detail: [{}, 'N'.repeat(400), 24, 38, 5] }),
-    );
-    expect(sendCommand).toHaveBeenCalledWith('rolls', 'post', {
-      source: 'dndbeyond',
-      characterName: 'N'.repeat(60),
-      text: 'HP 24/38 (+5 temp)',
-      visibility: 'private',
-    });
-  });
-
-  it('ignores a Beyond20_UpdateHP event missing a name or a numeric hp', () => {
-    const sendCommand = vi.fn();
-    useSessionStore.setState({ sendCommand });
-
-    document.dispatchEvent(
-      new CustomEvent('Beyond20_UpdateHP', { detail: [{}, undefined, 24, 38, 5] }),
-    );
-    document.dispatchEvent(
-      new CustomEvent('Beyond20_UpdateHP', { detail: [{}, 'Thalia Brightwood', 'lots', 38, 5] }),
-    );
-    expect(sendCommand).not.toHaveBeenCalled();
-  });
-
-  it('sends rolls:post for a Beyond20_UpdateConditions event', () => {
-    const sendCommand = vi.fn();
-    useSessionStore.setState({ sendCommand });
-
-    document.dispatchEvent(
-      new CustomEvent('Beyond20_UpdateConditions', { detail: UPDATE_CONDITIONS_DETAIL }),
-    );
-    expect(sendCommand).toHaveBeenCalledWith('rolls', 'post', {
-      source: 'dndbeyond',
-      characterName: 'Thalia Brightwood',
-      text: 'Conditions: Poisoned, Prone · exhaustion 1',
-      visibility: 'private',
-    });
-  });
-
-  it('drops an all-empty Beyond20_UpdateConditions update instead of posting "none"', () => {
-    const sendCommand = vi.fn();
-    useSessionStore.setState({ sendCommand });
-
-    document.dispatchEvent(
-      new CustomEvent('Beyond20_UpdateConditions', {
-        detail: [{}, 'Thalia Brightwood', [], 0],
-      }),
-    );
-    expect(sendCommand).not.toHaveBeenCalled();
-  });
-
-  it('filters out empty-string conditions instead of rendering blank entries', () => {
-    const sendCommand = vi.fn();
-    useSessionStore.setState({ sendCommand });
-
-    // A lone '' must be treated the same as an empty list — it should not pass the
-    // all-empty guard and post a bare "Conditions: " line.
-    document.dispatchEvent(
-      new CustomEvent('Beyond20_UpdateConditions', { detail: [{}, 'Thalia Brightwood', [''], 0] }),
-    );
-    expect(sendCommand).not.toHaveBeenCalled();
-
-    document.dispatchEvent(
-      new CustomEvent('Beyond20_UpdateConditions', {
-        detail: [{}, 'Thalia Brightwood', ['', 'Poisoned'], 0],
-      }),
-    );
-    expect(sendCommand).toHaveBeenCalledWith('rolls', 'post', {
-      source: 'dndbeyond',
-      characterName: 'Thalia Brightwood',
-      text: 'Conditions: Poisoned',
-      visibility: 'private',
-    });
-  });
-
-  it('posts the private HP line once for a sheet that loads again with the same numbers, and again when they change', () => {
-    const sendCommand = vi.fn();
-    useSessionStore.setState({ sendCommand });
+    document.dispatchEvent(new CustomEvent('Beyond20_UpdateConditions', { detail: UPDATE_CONDITIONS_DETAIL }));
     const load = (hp: number) =>
       document.dispatchEvent(new CustomEvent('Beyond20_UpdateHP', { detail: [{ character: { ...SHEET_CHARACTER, id: 'k-reload' } }, 'Nettle', hp, 23, 0] }));
-
     load(23);
     load(23);
-    load(23);
-    expect(sendCommand).toHaveBeenCalledTimes(1);
-    expect(sendCommand.mock.calls[0][2]).toMatchObject({ text: 'HP 23/23', visibility: 'private' });
     load(15);
-    expect(sendCommand).toHaveBeenCalledTimes(2);
-    expect(sendCommand.mock.calls[1][2]).toMatchObject({ text: 'HP 15/23' });
-    load(15);
-    expect(sendCommand).toHaveBeenCalledTimes(2);
-  });
-
-  it('keeps each sheet’s last HP line apart, and posts once more after the page loads again', () => {
-    const sendCommand = vi.fn();
-    useSessionStore.setState({ sendCommand });
-    const load = (id: string, name: string) =>
-      document.dispatchEvent(new CustomEvent('Beyond20_UpdateHP', { detail: [{ character: { ...SHEET_CHARACTER, id, name } }, name, 23, 23, 0] }));
-
-    load('k-one', 'Nettle');
-    load('k-two', 'Moss');
-    load('k-one', 'Nettle');
-    expect(sendCommand).toHaveBeenCalledTimes(2);
-    forgetPostedLines();
-    load('k-one', 'Nettle');
-    expect(sendCommand).toHaveBeenCalledTimes(3);
-  });
-
-  it('posts the private conditions line once for the same conditions, again when they change or come back after clearing', () => {
-    const sendCommand = vi.fn();
-    useSessionStore.setState({ sendCommand });
-    const load = (conditions: string[], exhaustion = 0) =>
-      document.dispatchEvent(new CustomEvent('Beyond20_UpdateConditions', { detail: [{ character: { ...SHEET_CHARACTER, id: 'k-cond' } }, 'Nettle', conditions, exhaustion] }));
-
-    load(['Poisoned']);
-    load(['Poisoned']);
-    expect(sendCommand).toHaveBeenCalledTimes(1);
-    load(['Poisoned', 'Prone']);
-    expect(sendCommand).toHaveBeenCalledTimes(2);
-    load([]);
-    expect(sendCommand).toHaveBeenCalledTimes(2);
-    load(['Poisoned', 'Prone']);
-    expect(sendCommand).toHaveBeenCalledTimes(3);
-  });
-
-  it('caps an overlong conditions line instead of dropping the whole update', () => {
-    const sendCommand = vi.fn();
-    useSessionStore.setState({ sendCommand });
-
-    const manyConditions = Array.from({ length: 40 }, (_, i) => `Condition${i}`);
     document.dispatchEvent(
-      new CustomEvent('Beyond20_UpdateConditions', {
-        detail: [{}, 'Thalia Brightwood', manyConditions, 0],
-      }),
+      new CustomEvent('Beyond20_UpdateConditions', { detail: [{ character: { ...SHEET_CHARACTER, id: 'k-cond' } }, 'Nettle', ['Poisoned'], 0] }),
     );
-    expect(sendCommand).toHaveBeenCalled();
-    const posted = sendCommand.mock.calls[0][2] as { text: string };
-    expect(posted.text).toHaveLength(200);
+    expect(sendCommand).not.toHaveBeenCalled();
   });
 });
 
@@ -906,11 +763,11 @@ describe('a character that follows a sheet', () => {
     expect(lines(spy)[1][2]).toMatchObject({ text: "Nettle's sheet now reads 22/22, up 12" });
   });
 
-  it('leaves a sheet the character does not follow to the old private line, with no sync', () => {
+  it('leaves a sheet the character does not follow alone: no sync, no line', () => {
     const spy = seat({ tokens: tokensState([], [linked('somebody-else')]) }, BRAM);
     hp('k-other', 22);
     expect(syncs(spy)).toEqual([]);
-    expect(lines(spy)).toEqual([['rolls', 'post', expect.objectContaining({ text: 'HP 22/22', visibility: 'private' })]]);
+    expect(lines(spy)).toEqual([]);
   });
 
   it('never syncs a monster, or a seat with no character', () => {

@@ -592,78 +592,23 @@ window.addEventListener('Beyond20_RenderedRoll', onRenderedRoll, true)
 // fallback 500ms and cancels it when a real render lands). If the DDB gate ever shows
 // doubled lines, dedup by request id/timestamp window instead.
 
-/** The last private HP and conditions line this tab posted for each sheet (by sheet, else by name),
- *  so a sheet that loads again with the same numbers posts nothing. The first reading after the
- *  page loads posts once. */
-const lastLine = new Map<string, string>()
-
-/** Forget what was posted, as a fresh page would. */
-export function forgetPostedLines(): void {
-  lastLine.clear()
-}
-
-/** True when `text` is not what this tab last posted under `key`; remembers it either way. */
-function changedSince(key: string, text: string): boolean {
-  if (lastLine.get(key) === text) return false
-  lastLine.set(key, text)
-  return true
-}
-
-// `Beyond20_UpdateHP` detail = `[request, name, hp, maxHp, tempHp]` (§2/§7). Whispered
-// because it fires for monster stat blocks the DM has open too, same as a party member's —
-// there is no per-token HP display yet to gate a public line on, so every HP line is a
-// whisper (sender + DM) until that exists.
+// `Beyond20_UpdateHP` detail = `[request, name, hp, maxHp, tempHp]` (§2/§7). The sheet is kept
+// for the lobby, and the seat's own linked character follows it; a sheet the table does not
+// follow posts nothing, so a load of an unlinked sheet leaves the log as it was.
 const onUpdateHP = (event: Event) => {
   const detail = arr((event as CustomEvent).detail)
   const sheet = sheetFromCharacter(obj(detail[0]).character)
   if (sheet) useDetectedSheet.getState().stash(sheet)
-  if (hearSheet(detail[0])) return
-  const name = cap(detail[1], CAPS.characterName)
-  const hp = num(detail[2])
-  if (!name || hp === undefined) return
-  const maxHp = num(detail[3])
-  const tempHp = num(detail[4])
-  const text = `HP ${hp}${maxHp !== undefined ? `/${maxHp}` : ''}${
-    tempHp !== undefined && tempHp > 0 ? ` (+${tempHp} temp)` : ''
-  }`
-  if (!changedSince(`hp:${sheet?.id ?? name}`, text)) return
-  useSessionStore.getState().sendCommand('rolls', 'post', {
-    source: 'dndbeyond',
-    characterName: name,
-    text: cap(text, CAPS.text),
-    visibility: 'private',
-  })
+  hearSheet(detail[0])
 }
 window.addEventListener('Beyond20_UpdateHP', onUpdateHP, true)
 
 // `Beyond20_UpdateConditions` detail = `[request, name, conditions, exhaustion]` (§2/§7).
+// Same as hit points: kept and followed, never posted.
 const onUpdateConditions = (event: Event) => {
   const detail = arr((event as CustomEvent).detail)
   const sheet = sheetFromCharacter(obj(detail[0]).character)
   if (sheet) useDetectedSheet.getState().stash(sheet)
-  if (hearSheet(detail[0])) return
-  const name = cap(detail[1], CAPS.characterName)
-  if (!name) return
-  const conditions = arr(detail[2]).filter((c): c is string => typeof c === 'string' && c !== '')
-  const exhaustion = num(detail[3]) ?? 0
-  // ponytail: this fires on every sheet load, so a cleared-to-none update (no conditions,
-  // no exhaustion) is dropped rather than posting a "none" line nobody asked for. Remove
-  // this guard if a "conditions cleared" line ever becomes worth showing.
-  const key = `conditions:${sheet?.id ?? name}`
-  if (conditions.length === 0 && exhaustion === 0) {
-    // Remembered as cleared, so the same conditions coming back post again.
-    lastLine.set(key, '')
-    return
-  }
-  const text = `Conditions: ${conditions.join(', ') || 'none'}${
-    exhaustion > 0 ? ` · exhaustion ${exhaustion}` : ''
-  }`
-  if (!changedSince(key, text)) return
-  useSessionStore.getState().sendCommand('rolls', 'post', {
-    source: 'dndbeyond',
-    characterName: name,
-    text: cap(text, CAPS.text),
-    visibility: 'private',
-  })
+  hearSheet(detail[0])
 }
 window.addEventListener('Beyond20_UpdateConditions', onUpdateConditions, true)

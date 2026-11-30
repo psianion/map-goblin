@@ -110,6 +110,28 @@ describe('Token type sheet', () => {
     error.mockRestore();
   });
 
+  it('deletes a type only after the in-sheet confirm, and says tokens on the map stay', () => {
+    const spy = seat({ tokens: tokensState([token({ id: 'g1', defId: 'gob', name: 'Goblin 1' })], [def({ id: 'gob', name: 'Goblin', kind: 'monster' })]) });
+    render(<TokenTypeSheet defId="gob" />);
+    const trash = screen.getByTestId('token-type-delete');
+    expect(trash.getAttribute('aria-label')).toBe('Delete token type');
+    fireEvent.click(trash);
+    expect(sent(spy)).toEqual([]);
+    expect(screen.getByTestId('token-type-delete-confirm').textContent).toContain('Tokens already on the map stay there');
+    fireEvent.click(screen.getByTestId('token-type-delete-keep'));
+    expect(screen.queryByTestId('token-type-delete-confirm')).toBeNull();
+    expect(sent(spy)).toEqual([]);
+    fireEvent.click(screen.getByTestId('token-type-delete'));
+    fireEvent.click(screen.getByTestId('token-type-delete-confirm-yes'));
+    expect(sent(spy)).toEqual([['tokens', 'library-delete', { id: 'gob' }]]);
+  });
+
+  it('offers no delete on a new type', () => {
+    seat({ tokens: tokensState([]) });
+    render(<TokenTypeSheet />);
+    expect(screen.queryByTestId('token-type-delete')).toBeNull();
+  });
+
   it('refuses to save without a name', () => {
     const spy = seat({ tokens: tokensState([]) });
     render(<TokenTypeSheet />);

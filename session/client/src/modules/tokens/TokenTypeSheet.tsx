@@ -4,7 +4,8 @@
 // carries the def-owned fields onto every token already placed from it.
 
 import { useRef, useState } from 'react';
-import { Caption, ColourRow, InputRow, PrimaryButton, SecondaryButton, Seg, SelectRow, SwitchRow } from '@dnd/ui';
+import { Button, Caption, ColourRow, InputRow, PrimaryButton, SecondaryButton, Seg, SelectRow, SwitchRow, Tooltip, TooltipContent, TooltipTrigger } from '@dnd/ui';
+import { Trash2 } from '@dnd/ui/icons';
 import { notify } from '@dnd/ui/toast';
 import type { TokenDef, TokenKind, TokenSize, TokensState, Nameplate, HpVisibility } from '@dnd/mechanics/tokens';
 import { useModuleState, useSessionStore } from '../../session/store';
@@ -78,6 +79,7 @@ export function TokenTypeSheet({ defId }: { defId?: string }) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(def, scale.value, useNewTokenDefaults.getState()));
   const [editingArt, setEditingArt] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const commitArt = useRef<(() => Promise<TokenArt>) | null>(null);
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   const unit = scale.unit;
@@ -128,6 +130,13 @@ export function TokenTypeSheet({ defId }: { defId?: string }) {
     closeSheet();
   };
 
+  /** Removes the type from the library. Tokens already placed from it stay on the map as they are. */
+  const remove = () => {
+    if (!defId) return;
+    sendTokens('library-delete', { id: defId });
+    closeSheet();
+  };
+
   /** The footer Save: whatever is open in the picture editor goes up first, then one upsert. */
   const save = () => {
     if (!draft.name.trim()) return notify.error('A token type needs a name.');
@@ -149,12 +158,38 @@ export function TokenTypeSheet({ defId }: { defId?: string }) {
       onClose={closeSheet}
       testId="token-type-sheet"
       footer={
-        <div className="flex justify-end gap-1.5 border-t border-line px-3 py-2">
-          <SecondaryButton onClick={closeSheet}>Cancel</SecondaryButton>
-          <PrimaryButton disabled={saving} data-testid="token-type-save" onClick={save}>
-            {saving ? 'Saving…' : 'Save'}
-          </PrimaryButton>
-        </div>
+        confirmDelete && def ? (
+          <div className="flex items-center gap-1.5 border-t border-line px-3 py-2" data-testid="token-type-delete-confirm">
+            <p className="min-w-0 flex-1 text-xs text-text-2">Delete {def.name}? Tokens already on the map stay there.</p>
+            <SecondaryButton data-testid="token-type-delete-keep" onClick={() => setConfirmDelete(false)}>
+              Keep
+            </SecondaryButton>
+            <SecondaryButton className="text-danger" data-testid="token-type-delete-confirm-yes" onClick={remove}>
+              Delete
+            </SecondaryButton>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5 border-t border-line px-3 py-2">
+            {def && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button variant="ghost" size="sm" className="size-6 px-0 text-text-2" aria-label="Delete token type" data-testid="token-type-delete" onClick={() => setConfirmDelete(true)}>
+                      <Trash2 aria-hidden strokeWidth={1.75} className="size-3.5" />
+                    </Button>
+                  }
+                />
+                <TooltipContent>Delete token type</TooltipContent>
+              </Tooltip>
+            )}
+            <div className="ml-auto flex gap-1.5">
+              <SecondaryButton onClick={closeSheet}>Cancel</SecondaryButton>
+              <PrimaryButton disabled={saving} data-testid="token-type-save" onClick={save}>
+                {saving ? 'Saving…' : 'Save'}
+              </PrimaryButton>
+            </div>
+          </div>
+        )
       }
     >
       <div className="flex flex-col gap-3 px-3 py-3">

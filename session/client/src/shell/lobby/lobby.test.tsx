@@ -381,6 +381,29 @@ describe('the D&D Beyond link in the lobby', () => {
     expect(sent(spy)).toContainEqual(['tokens', 'pc-link-sheet', expect.objectContaining({ sheet: expect.objectContaining({ id: '4711' }) })]);
   });
 
+  it('on a started table, offers “Play as” as soon as a sheet is open, even when only a roll has named it', () => {
+    const spy = seat({ table: { ...TABLE_INITIAL }, tokens: tokensState([], [bram]) }, BRAM);
+    useDetectedSheet.setState({ connected: true, character: null, sheet: { name: 'Mikko S', id: '8812' } });
+    render(<PickCharacterCard />);
+    expect(screen.getByTestId('lobby-sheet-card').textContent).toContain('Mikko S');
+    fireEvent.click(screen.getByTestId('lobby-play-as'));
+    expect(sent(spy)).toContainEqual(['tokens', 'pc-link-sheet', expect.objectContaining({ sheet: expect.objectContaining({ id: '8812', name: 'Mikko S' }) })]);
+  });
+
+  it('on a started table, says to open the sheet when Beyond20 is here with none, and says nothing without Beyond20', () => {
+    seat({ table: { ...TABLE_INITIAL }, tokens: tokensState([], [bram]) }, BRAM);
+    useDetectedSheet.setState({ connected: true, character: null, sheet: null });
+    render(<PickCharacterCard />);
+    expect(screen.getByTestId('lobby-sheet-waiting')).toBeTruthy();
+    expect(screen.queryByTestId('lobby-sheet-card')).toBeNull();
+    cleanup();
+    quiet();
+    render(<PickCharacterCard />);
+    expect(screen.queryByTestId('lobby-sheet-waiting')).toBeNull();
+    expect(screen.queryByTestId('lobby-sheet-card')).toBeNull();
+    expect(screen.getAllByTestId('lobby-pc')).toHaveLength(1);
+  });
+
   it('on a started table, obeys the DM turning off players making their own character', () => {
     const spy = seat({ table: { ...TABLE_INITIAL, playersMakePcs: false }, tokens: tokensState([], [bram]) }, BRAM);
     hear();
