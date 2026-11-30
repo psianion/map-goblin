@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { FloatBox, SecondaryButton } from '@dnd/ui';
 import { useDetectedSheet } from '../../session/detectedSheet';
@@ -22,6 +23,9 @@ export function PickCharacterCard() {
   // enough to play as it. Either way the offer is there as soon as a sheet is open.
   const character: LinkableSheet | null = heard ?? (detected?.id ? { sheet: { ...detected, id: detected.id } } : null);
   const { playersMakePcs } = useTable();
+  // Mounted when the table opens on this seat, a Start from the lobby included: a "Not now" from
+  // an earlier time at the table does not hide the card from a seat that still has no character.
+  useEffect(() => usePickCard.setState({ away: false }), []);
   if (!needed || away) return null;
   return createPortal(
     <div className="pointer-events-none fixed inset-0 z-[2147483001] grid place-items-center p-4" data-above-pause>

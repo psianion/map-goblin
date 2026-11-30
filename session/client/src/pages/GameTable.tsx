@@ -27,6 +27,7 @@ import { TableToaster } from '../shell/TableToaster';
 import { Lobby } from '../shell/lobby/Lobby';
 import { LobbyStrip } from '../shell/lobby/LobbyStrip';
 import { useInLobby } from '../shell/lobby/lobbyState';
+import { useSayReady } from '../shell/lobby/loading';
 import { PartyStartLayer } from '../shell/lobby/PartyStartLayer';
 import { PickCharacterCard } from '../shell/lobby/PickCharacterCard';
 import { useFrameMyToken } from '../shell/lobby/useFrameMyToken';
@@ -81,6 +82,8 @@ export default function GameTable() {
   // then the camera goes to their token.
   const lobby = useInLobby();
   useFrameMyToken(role === 'player' && !lobby);
+  // The DM's Party panel shows each seat Ready once its map is on screen.
+  useSayReady(role === 'player' && !lobby);
   if (lobby) return <Lobby />;
 
   return (

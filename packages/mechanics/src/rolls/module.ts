@@ -201,6 +201,11 @@ function post(payload: unknown, ctx: Ctx): CommandError | void {
   }
 
   const event = stamp(ctx, p.source, mode)
+  // The bot forwards a Discord /roll over its own seat and names the member who rolled it.
+  // Only the identity's service mark makes a seat the bot's; a person may share its name.
+  if (p.source === 'discord' && typeof p.playerName === 'string' && p.playerName.trim() && ctx.sender.service) {
+    event.playerName = p.playerName.trim().slice(0, CAPS.characterName)
+  }
   // A row written by an old client keeps exactly the shape it always had.
   if (p.mode === undefined) delete event.mode
 

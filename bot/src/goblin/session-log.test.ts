@@ -124,6 +124,35 @@ describe('createSessionLog', () => {
     expect(said('table', undefined, 'Wild Magic')).toContain('**Nettle** Wild Magic')
   })
 
+  it('writes sheet notes that are whole sentences as they are, and a table that starts or goes back to the lobby', () => {
+    const log = createSessionLog(noNames)
+    log.apply(snapshot({ table: { started: false } }))
+    const [cond, link] = log.apply({
+      type: 'rolls',
+      state: {
+        log: [
+          roll('c1', { characterName: 'Mikko S', kind: 'sheet-hp', text: 'Mikko S is now Poisoned', visibility: 'private' }),
+          roll('c2', { at: 2_000, characterName: 'Dunn', kind: 'sheet-hp', text: "Moss (tester) linked Kneel's sheet to Dunn", visibility: 'private' }),
+        ],
+      },
+    })
+    expect(cond.text).toBe('<t:1:t> *Mikko S is now Poisoned*')
+    expect(link.text).toBe("<t:2:t> *Moss (tester) linked Kneel's sheet to Dunn*")
+    expect(log.apply({ type: 'table', state: { started: true } })[0].text).toContain('**The table has started**')
+    expect(log.apply({ type: 'table', state: { started: true } })).toEqual([])
+    expect(log.apply({ type: 'table', state: { started: false } })[0].text).toContain('**Back to the lobby**')
+  })
+
+  it('reads a Discord roll with its title, total and faces', () => {
+    const log = createSessionLog(noNames)
+    log.apply(snapshot())
+    const [line] = log.apply({
+      type: 'rolls',
+      state: { log: [roll('d1', { playerName: 'Mikko | Barbarian', title: 'rolled 1d20+2 in Discord:', total: 6, breakdown: '1d20[4]+2' })] },
+    })
+    expect(line.text).toBe('<t:1:t> 🎲 **Mikko | Barbarian** rolled 1d20+2 in Discord · **6** `1d20[4]+2`')
+  })
+
   it('keeps the label on a private sheet roll', () => {
     const log = createSessionLog(noNames)
     log.apply(snapshot())

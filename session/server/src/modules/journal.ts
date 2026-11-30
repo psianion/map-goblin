@@ -80,6 +80,40 @@ function appended(a: readonly unknown[], b: readonly unknown[]): { drop: number;
   return { drop, add: b.slice(kept) }
 }
 
+type TableFlags = { started?: boolean; paused?: boolean }
+
+/**
+ * How long a record's table was in play, in ms: started (out of the lobby) and not paused. The
+ * replay's rule (session/client/src/replay/timeline.ts), on stored rows: a record made before the
+ * lobby or the pause existed was always in play, and every row before the first `table.sync`
+ * write takes the state that write says, since the open row holds the slice the last session
+ * left. Only rows that can touch the table are parsed.
+ */
+export function playedMs(rows: readonly Pick<JournalRow, 'at' | 'kind' | 'body'>[]): number {
+  let flags: TableFlags = {}
+  const playing: boolean[] = []
+  let sync = -1
+  rows.forEach((row, i) => {
+    if (row.kind === 'open' || row.kind === 'sync') {
+      flags = { ...((JSON.parse(row.body) as OpenBody).modules.table as TableFlags | undefined) }
+    } else if (row.kind === 'write' && row.body.includes('"table"')) {
+      const body = JSON.parse(row.body) as WriteBody
+      for (const change of body.changes.table ?? []) {
+        const after = 'after' in change ? change.after : undefined
+        const [key] = change.path
+        if (key === undefined) flags = { ...(after as TableFlags | undefined) }
+        else if (key === 'started' || key === 'paused') flags = { ...flags, [key]: after as boolean | undefined }
+      }
+      if (sync < 0 && body.module === 'table' && body.action === 'sync') sync = i
+    }
+    playing.push(flags.started !== false && flags.paused !== true)
+  })
+  for (let i = 0; i < sync; i++) playing[i] = playing[sync]!
+  let ms = 0
+  for (let i = 1; i < rows.length; i++) if (playing[i - 1]) ms += Math.max(rows[i]!.at - rows[i - 1]!.at, 0)
+  return ms
+}
+
 export interface JournalDeps {
   stores: Pick<Stores, 'journal' | 'scenes' | 'sessions'>
   /** Every module's raw state for a campaign, for the open row. */

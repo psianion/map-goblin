@@ -112,6 +112,11 @@ export interface WireJournalEntry {
   sceneId?: string
 }
 
+export interface StoryWire {
+  handouts?: { id: string; assetId?: string; text?: string; caption?: string }[]
+  shown?: { handoutId: string; audience: 'all' | string[]; shownAt: number } | null
+}
+
 export interface TriggersState {
   byScene?: Record<string, { log?: WireTriggerEntry[] }>
   journal?: WireJournalEntry[]
@@ -195,6 +200,8 @@ export type GoblinEvent =
   | { type: 'fog'; state: FogState }
   | { type: 'triggers'; state: TriggersState }
   | { type: 'initiative'; state: InitiativeState }
+  /** The DM's handouts and what is on show.  is 'all' or the seats it is for. */
+  | { type: 'story'; state: StoryWire }
   /** The table left or re-entered its lobby. */
   | { type: 'table'; state: { started?: boolean } }
   /** The socket went away. `fatal` means it is not coming back — a version the bot cannot
@@ -438,6 +445,7 @@ function toEvent(message: Record<string, unknown>): GoblinEvent | null {
       if (message.module === 'fog') return { type: 'fog', state: message.state as FogState }
       if (message.module === 'triggers')
         return { type: 'triggers', state: message.state as TriggersState }
+      if (message.module === 'story') return { type: 'story', state: message.state as StoryWire }
       if (message.module === 'table') return { type: 'table', state: message.state as { started?: boolean } }
       if (message.module === 'initiative')
         return { type: 'initiative', state: message.state as InitiativeState }

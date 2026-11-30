@@ -12,6 +12,8 @@ import type { PlayerInfo, Role, ServerMessage } from '@dnd/core/src/shared/proto
 export interface Viewer {
   role: Role
   identityId: string
+  /** One of the bot's own seats (the identity row's service mark), never inferred from a name. */
+  service?: true
 }
 
 /** A typed refusal delivered to the sender alone; the connection stays open. */

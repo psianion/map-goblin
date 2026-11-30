@@ -12,6 +12,7 @@ vi.mock('../session/auth', () => ({
   startDiscordSignIn: vi.fn(),
   redeemDiscordSignIn: vi.fn(),
   UNREACHABLE: 'Could not reach the server. Check the address, and that it is running.',
+  DISCORD_REQUIRED: 'This table asks players to sign in with Discord. Use Continue with Discord above.',
 }));
 const { joinAsPlayer, renewSeat, resolveInviteCode, startDiscordSignIn, redeemDiscordSignIn } = await import('../session/auth');
 
@@ -228,6 +229,37 @@ describe('JoinSession, Discord', () => {
     expect(joinAsPlayer).toHaveBeenCalledWith('ABC234', 'Borin');
     expect(JSON.parse(localStorage.getItem('gg.table.seat.c1')!).discord).toBeUndefined();
     expect(window.location.pathname).toBe('/table');
+  });
+
+  it('W2: offers no Continue as for a guest seat while the table asks for Discord, and does while guests are allowed', async () => {
+    localStorage.setItem('gg.table.seat.c1', JSON.stringify({ name: 'Pim', identityId: 'p-1', token: 'old', sessionId: 's1' }));
+    vi.mocked(resolveInviteCode).mockResolvedValue(LINKED);
+    render(<JoinSession code="abc234" />);
+    const page = await screen.findByTestId('join-discord');
+    expect(screen.queryByTestId('join-continue')).toBeNull();
+    expect(page.textContent).not.toContain('Continue as');
+    cleanup();
+    vi.mocked(resolveInviteCode).mockResolvedValue({ ...LINKED, signIn: 'optional' });
+    render(<JoinSession code="abc234" />);
+    expect((await screen.findByTestId('join-continue')).textContent).toBe('Continue as Pim');
+  });
+
+  it('W3: a guest refused because guests were turned off is pointed at Continue with Discord above', async () => {
+    vi.mocked(resolveInviteCode).mockResolvedValue({ ...LINKED, signIn: 'optional' });
+    vi.mocked(joinAsPlayer).mockRejectedValue(new Error('This table asks players to sign in with Discord. Use Continue with Discord above.'));
+    render(<JoinSession code="abc234" />);
+    fireEvent.click(await screen.findByTestId('join-as-guest'));
+    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'Borin' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Join as a guest' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('This table asks players to sign in with Discord. Use Continue with Discord above.');
+    expect(alert.textContent).not.toContain('Reload');
+    const discord = screen.getByRole('button', { name: 'Continue with Discord' });
+    expect(discord.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The page is the Discord one now: no guest form, no second try by name.
+    expect(screen.queryByLabelText('Your name')).toBeNull();
+    expect(screen.queryByTestId('join-as-guest')).toBeNull();
+    expect(connect).not.toHaveBeenCalled();
   });
 
   it('redeems ?signin= once, even mounted twice, takes it out of the address and goes in', async () => {

@@ -40,6 +40,17 @@ describe('the sheet commands', () => {
     expect((sent(spy)[0][2] as { sheet: { avatar: string } }).sheet.avatar).toBe(SHEET_CHARACTER.avatar);
   });
 
+  it('tells the DM who linked which sheet to which character, in the sheet note', () => {
+    const spy = seat({ tokens: tokensState([], [mine()]) }, BRAM);
+    fetchMock.mockResolvedValue({ ok: false, json: async () => ({}) });
+    linkSheet({ ...character, sheet: { ...character.sheet, name: 'Kneel' } });
+    expect(sent(spy)[1]).toEqual([
+      'rolls',
+      'post',
+      { source: 'dndbeyond', characterName: 'Nettle', kind: 'sheet-hp', text: `${BRAM.name} linked Kneel's sheet to Nettle`, mode: 'gmonly' },
+    ]);
+  });
+
   it('keeps the portrait address when the sheet is linked again, and sends replace only when asked', () => {
     const spy = seat({ tokens: tokensState([], [mine({ sheet: { name: 'Nettle', id: 'old' } })]) }, BRAM);
     fetchMock.mockResolvedValue({ ok: false, json: async () => ({}) });

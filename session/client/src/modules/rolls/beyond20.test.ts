@@ -726,6 +726,17 @@ describe('a character that follows a sheet', () => {
     expect(syncs(spy)).toHaveLength(4);
   });
 
+  it('tells the DM once when the sheet adds or removes a condition, and says nothing when it did not change', () => {
+    const spy = seat({ tokens: tokensState([], [linked('k-cond', { sheet: { name: 'Nettle', id: 'k-cond', conditions: ['poisoned'] } })]) }, BRAM);
+    hp('k-cond', 22, { conditions: ['Poisoned'] });
+    expect(lines(spy)).toEqual([]);
+    hp('k-cond', 22, { conditions: ['Blinded'] });
+    // The same load's conditions event carries the same set: no second line.
+    document.dispatchEvent(new CustomEvent('Beyond20_UpdateConditions', { detail: sheetConditionsDetail({ id: 'k-cond', conditions: ['Blinded'] }) }));
+    expect(lines(spy).map((l) => (l[2] as { text: string }).text)).toEqual(['Nettle is now Blinded', 'Nettle is no longer Poisoned']);
+    expect(lines(spy)[0][2]).toMatchObject({ source: 'dndbeyond', characterName: 'Nettle', kind: 'sheet-hp', mode: 'gmonly' });
+  });
+
   it('compares the first reading with what the table holds, so a reset of the DM’s change is told', () => {
     const spy = seat({ tokens: tokensState([], [linked('k-first', { hp: { current: 9, max: 22 } })]) }, BRAM);
     hp('k-first', 22);

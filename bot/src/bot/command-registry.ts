@@ -587,6 +587,9 @@ export const registry: Registry = {
 
       const char = speakingAs(interaction, deps, campaign)
       const faces = summarizeFaces(result)
+      // The server nickname, as the member reads it in the channel; the account name is last.
+      const member = (interaction.member as { displayName?: string } | null)?.displayName
+      const rollerName = member || interaction.user.globalName || interaction.user.username
 
       deps.rolls.record({
         campaignId: campaign.goblinCampaignId,
@@ -605,16 +608,17 @@ export const registry: Registry = {
       // campaign with no live table still rolls dice in Discord.
       deps.sessionRunner.command(campaign.goblinCampaignId, 'rolls', 'post', {
         source: 'discord',
+        playerName: cap(rollerName, 60),
         characterName: char && cap(char.name, 60),
-        title: 'rolled in Discord',
-        formula: cap(expr, 100),
+        // Reads as one sentence on the table log: "Mikko | Barbarian rolled 1d20+2 in Discord: 6".
+        title: `rolled ${cap(expr, 50)} in Discord:`,
         total: result.total,
-        text: cap(faces, 200),
+        breakdown: cap(faces, 200),
         visibility: 'public',
       })
 
       const die = placeholderThumb('dice')
-      await interaction.editReply(card(rollReply(char?.name ?? interaction.user.username, result, die.url), [die.file]))
+      await interaction.editReply(card(rollReply(char?.name ?? rollerName, result, die.url), [die.file]))
     },
     autocomplete: characterAutocomplete,
   },
@@ -1449,9 +1453,14 @@ async function finishSetup(
   // set; a brand-new campaign starts on @everyone, whose id is the guild's, so it is open to
   // the server until the settings form narrows it.
   const existing = deps.campaigns.byId(goblinCampaignId)
+  // A campaign picked from the table's list keeps the table's own name; only a new one takes the typed name.
+  const tableName =
+    draft.pick !== NEW_CAMPAIGN
+      ? (await deps.goblin.listCampaigns(deps.goblinAdminPass).catch(() => [])).find((c) => c.id === goblinCampaignId)?.name
+      : undefined
   const input = {
     goblinCampaignId,
-    name: draft.name,
+    name: tableName?.trim() || draft.name,
     channelId: values.channel,
     dmChannelId: values.dmChannel,
     dmDiscordId: values.dm,

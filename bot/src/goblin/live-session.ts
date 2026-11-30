@@ -22,11 +22,12 @@ import {
   sessionClosedBoard,
   sessionReplayCard,
 } from '../features/session'
+import { assetFileName, handoutPost, isImage } from '../features/handout'
 import { userInput } from '../lib/errors'
 import { log as defaultLog } from '../lib/log'
 import type { AttachedFile, ContainerSpec } from '../lib/ui'
 import { placeholderThumb } from '../render/placeholder'
-import type { GoblinEvent, InitiativeState, Observer } from './observer'
+import type { GoblinEvent, InitiativeState, Observer, StoryWire } from './observer'
 import type { GoblinRest } from './rest'
 import { chunkLines, createSessionLog, mapNames, type LogLine } from './session-log'
 import { createSessionStats, type SeatView, type SessionStats } from './session-stats'
@@ -154,6 +155,8 @@ interface Running {
   started: boolean
   /** The scene the table is on. Undefined until the first snapshot. */
   scene: string | null | undefined
+  /** The showing of a handout already dealt with; undefined until the first snapshot, which is history. */
+  handoutAt: number | null | undefined
   /** Puts a picture on the live board, replacing the one there. */
   showOnBoard: (picture: MapPicture) => Promise<void>
   /** Flushes a refresh that fired — and found no live message id yet, so did nothing — before
@@ -318,6 +321,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       queued: undefined,
       started: false,
       scene: undefined,
+      handoutAt: undefined,
       showOnBoard: async (picture) => {
         const current = deps.sessions.byId(row.goblinSessionId)
         if (!current?.liveMessageId || current.endedAt !== null) return
@@ -442,6 +446,40 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     return sceneName && sceneName !== sceneId ? sceneName : null
   }
 
+  /** A handout shown to everyone: the card /handout would post, once per showing. */
+  async function postHandout(entry: Running, handout: NonNullable<StoryWire['handouts']>[number]): Promise<void> {
+    const campaign = entry.campaign
+    const files: AttachedFile[] = []
+    const imageNames: string[] = []
+    const fileNames: string[] = []
+    if (handout.assetId) {
+      try {
+        const asset = await deps.rest.getAsset(tokenOf(campaign), handout.assetId)
+        const name = assetFileName(handout.assetId, asset.mime)
+        files.push({ name, data: asset.bytes })
+        ;(isImage(asset.mime) ? imageNames : fileNames).push(name)
+      } catch (error) {
+        logger.warn('handout picture failed', { error: String(error) })
+      }
+    }
+    const seal = placeholderThumb('handout')
+    await deps
+      .announce(
+        campaign.channelId,
+        handoutPost({
+          campaignName: campaign.name,
+          dmDiscordId: campaign.dmDiscordId,
+          title: handout.caption || null,
+          note: handout.text || null,
+          imageNames,
+          fileNames,
+          thumb: seal.url,
+        }),
+        [...files, seal.file],
+      )
+      .catch((error: unknown) => logger.warn('handout card post failed', { error: String(error) }))
+  }
+
   /** What the table's own events mean for pictures: one when the lobby is left, and one with a
    * card for every scene the party moves on to. Nothing on a timer. */
   function followTable(entry: Running, event: GoblinEvent): void {
@@ -463,9 +501,18 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       if (started && !was) void capture(entry, entry.campaign).then(board)
     }
     if (event.type === 'session-state') {
+      entry.handoutAt = (event.state.modules?.story as StoryWire | undefined)?.shown?.shownAt ?? null
       entry.scene = event.state.activeSceneId
       const table = event.state.modules?.table as { started?: boolean } | undefined
       setStarted(table?.started !== false)
+    } else if (event.type === 'story') {
+      const shown = event.state.shown
+      if (!shown || entry.handoutAt === shown.shownAt) return
+      const seeded = entry.handoutAt !== undefined
+      entry.handoutAt = shown.shownAt
+      const handout = event.state.handouts?.find((h) => h.id === shown.handoutId)
+      // Chosen players only is not for the channel; a first snapshot is history, not news.
+      if (seeded && shown.audience === 'all' && handout) void postHandout(entry, handout)
     } else if (event.type === 'table') {
       setStarted(event.state.started === true)
     } else if (event.type === 'scene-changed') {
@@ -575,11 +622,11 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         picture ? [banner.file, fileOf(picture)] : [banner.file],
       )
       .catch((error: unknown) => logger.warn('replay card post failed', { error: String(error) }))
-    // The board stops claiming a table that is over. No thumbnail: it was posted without an
-    // attachment for one to point at.
+    // The board stops claiming a table that is over. The empty file list removes the map
+    // picture the board carried.
     if (row.liveMessageId) {
       await deps
-        .edit(campaign.channelId, row.liveMessageId, sessionClosedBoard(campaign.name, recap.durationMs))
+        .edit(campaign.channelId, row.liveMessageId, sessionClosedBoard(campaign.name, recap.durationMs), [])
         .catch((error: unknown) => logger.warn('live board close-out failed', { error: String(error) }))
     }
     return recap

@@ -136,7 +136,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   // which the table module writes through. A pause refuses every player command at dispatch,
   // and so does a table still in its lobby (009) but for the lobby's own. Starting the table
   // puts the party on the map (`partyPlacement`), and a scene switched to gets a party start
-  // area when it has none (`partyStartOnSwitch`).
+  // area when it has none, with the seated characters following on a started table (`partyStartOnSwitch`).
   const table = sessionTable(stores)
   // The session record: every write the registry reports, and the seats, marks and scene changes
   // the session manager sees. Bound late to both, which are built from it below.
@@ -156,7 +156,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       effectsClear,
       hiddenCombatants,
       partyPlacement(vision, table.flagsOf),
-      partyStartOnSwitch(vision),
+      partyStartOnSwitch(vision, table.flagsOf),
       backToLobby(table.flagsOf),
     ),
     table.seatGate,

@@ -476,10 +476,37 @@ function noteSheetHp(def: TokenDef, character: SheetCharacter): void {
   })
 }
 
-/** A sheet update for a character this seat follows: sync it, and tell the DM of a change in hit points. */
+/** The conditions each linked sheet last said here, so one load's two events tell a change once. */
+const toldConditions = new Map<string, string[]>()
+
+const titled = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1)
+
+/** One DM-only line per condition the sheet added or removed: "Nettle is now Poisoned". */
+function noteSheetConditions(def: TokenDef, character: SheetCharacter): void {
+  const { conditions, sheet } = character
+  const before = toldConditions.get(sheet.id) ?? def.sheet?.conditions
+  toldConditions.set(sheet.id, conditions)
+  if (!before) return
+  const lines = [
+    ...conditions.filter((c) => !before.includes(c)).map((c) => `${sheet.name} is now ${titled(c)}`),
+    ...before.filter((c) => !conditions.includes(c)).map((c) => `${sheet.name} is no longer ${titled(c)}`),
+  ]
+  for (const text of lines) {
+    useSessionStore.getState().sendCommand('rolls', 'post', {
+      source: 'dndbeyond',
+      characterName: cap(sheet.name, CAPS.characterName),
+      kind: 'sheet-hp',
+      text: cap(text, CAPS.text),
+      mode: 'gmonly',
+    })
+  }
+}
+
+/** A sheet update for a character this seat follows: sync it, and tell the DM of a change in hit points and conditions. */
 function followSheet(def: TokenDef, character: SheetCharacter): void {
   syncSheet(syncPayload(character))
   noteSheetHp(def, character)
+  noteSheetConditions(def, character)
   if (character.hp && character.hp.current > 0) counted = null
 }
 

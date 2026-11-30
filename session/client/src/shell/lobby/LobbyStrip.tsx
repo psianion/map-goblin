@@ -1,13 +1,14 @@
 // The DM's side of the lobby (plan 3.7): while the table is not started, a strip under the
 // title card says so, counts who has the map, and starts the table. The count opens the
-// roster: each seat with its character as a picture (`SeatRoster`), the two lobby switches and
-// the party start tool.
+// roster: each seat with its character as a picture (`SeatRoster`), the two lobby switches, the
+// guests switch of a campaign linked to Discord (the Session menu's own) and the party start tool.
 
 import { useState } from 'react';
 import { Button, Caption, FloatBox, Popover, PopoverContent, PopoverTrigger, PrimaryButton, SecondaryButton, Separator, SwitchRow, Tooltip, TooltipContent, TooltipTrigger } from '@dnd/ui';
 import { ChevronDown, Settings, SquareDashed } from '@dnd/ui/icons';
 import { useSessionStore } from '../../session/store';
 import { withoutSupersededSeats } from '../top/roster';
+import { AllowGuests } from '../top/SessionMenu';
 import { armPartyStart, sendCommand, useLiveSceneKey, useRoster, useTable } from './lobbyState';
 import { SeatRoster } from './SeatRoster';
 
@@ -30,6 +31,7 @@ function Roster({ onArm }: { onArm: () => void }) {
         checked={table.lobbyShowsScene}
         onCheckedChange={(on) => sendCommand('table', 'set-lobby', { lobbyShowsScene: on })}
       />
+      <AllowGuests />
       <SecondaryButton icon={SquareDashed} className="self-start" data-testid="lobby-party-start" onClick={onArm}>
         Set party start
       </SecondaryButton>

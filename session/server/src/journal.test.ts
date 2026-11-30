@@ -11,7 +11,7 @@ import { openDb } from './db/db'
 import { createStores, type JournalRow, type Stores } from './db/stores'
 import { startServer, type RunningServer } from './index'
 import { replayModules, type OpenBody, type WriteBody } from '@dnd/mechanics/record'
-import { Journal } from './modules/journal'
+import { Journal, playedMs } from './modules/journal'
 import { ModuleRegistry } from './modules/registry'
 
 let dir = ''
@@ -315,5 +315,41 @@ describe('the guard on a token move (§5)', () => {
     const on400 = move(32.5)
     expect(on400 - on200).toBeLessThanOrEqual(200)
     expect(on200).toBeLessThan(1000)
+  })
+})
+
+describe('played time (walk findings R1, R3)', () => {
+  const MIN = 60_000
+  const TABLE = { paused: false, movementLocked: false, started: true, playersMakePcs: true, lobbyShowsScene: false, ready: {} }
+  const row = (at: number, kind: string, body: unknown): Pick<JournalRow, 'at' | 'kind' | 'body'> => ({ at, kind, body: JSON.stringify(body) })
+  const open = (at: number, table?: object) => row(at, 'open', { campaignId: 'c1', modules: table ? { table } : {}, scenes: [], activeSceneId: null, players: [] })
+  const table = (at: number, action: string, change: Record<string, boolean>) =>
+    row(at, 'write', { module: 'table', action, role: null, changes: { table: Object.entries(change).map(([k, v]) => ({ path: [k], after: v })) } })
+  const move = (at: number) => row(at, 'write', { module: 'tokens', action: 'move', role: 'dm', changes: { tokens: [{ path: ['x'], after: at }] } })
+
+  it('counts the table in play only: not the setup, the lobby or a pause', () => {
+    const night = [
+      // The open row holds the last session's slice; the session's own row says lobby.
+      open(0, TABLE),
+      move(1_000),
+      table(7_000, 'sync', { started: false }),
+      move(10 * MIN),
+      table(30 * MIN, 'start', { started: true }),
+      move(40 * MIN),
+      table(50 * MIN, 'pause', { paused: true }),
+      move(55 * MIN),
+      table(70 * MIN, 'pause', { paused: false }),
+      table(80 * MIN, 'start', { started: false }),
+      table(90 * MIN, 'start', { started: true }),
+      row(95 * MIN, 'close', {}),
+    ]
+    // 30→50, 70→80 and 90→95.
+    expect(playedMs(night)).toBe(35 * MIN)
+  })
+
+  it('counts every minute of a record made before the lobby, and none of one that never started', () => {
+    expect(playedMs([open(0), move(5 * MIN), row(9 * MIN, 'close', {})])).toBe(9 * MIN)
+    expect(playedMs([open(0, { paused: false }), move(5 * MIN)])).toBe(5 * MIN)
+    expect(playedMs([open(0, TABLE), table(1_000, 'sync', { started: false }), move(9 * MIN)])).toBe(0)
   })
 })

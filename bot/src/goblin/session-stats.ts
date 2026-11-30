@@ -89,8 +89,8 @@ export interface SessionStats {
  */
 const BOT_SEAT_NAME = 'Goblin Bot'
 
-/** Prefix, not equality: any seat the server names after the stem is the bot's. */
-export const isBotSeat = (name: string): boolean => name.startsWith(BOT_SEAT_NAME)
+/** Exact name: the server renames a person who takes it to "Goblin Bot (player)", so only the bot's seats carry it. */
+export const isBotSeat = (name: string): boolean => name === BOT_SEAT_NAME
 
 /** An image address Discord can fetch — anything else is dropped rather than sent. */
 const imageUrl = (value: unknown): string | undefined =>

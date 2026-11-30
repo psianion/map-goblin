@@ -184,6 +184,29 @@ describe('session lifecycle', () => {
     })
   })
 
+  it("names a Discord roll's member only from the bot's service seat, never from a namesake", async () => {
+    await withServer({}, async (server) => {
+      const dm = await connect(server, { role: 'dm', name: 'Ann', session: 'S' })
+      sendJoin(dm)
+      await next(dm, 'session-state')
+      const namesake = await connect(server, { name: `${SERVICE_IDENTITY_NAME} (player)`, session: 'S', identity: 'namesake' })
+      sendJoin(namesake)
+      await next(namesake, 'session-state')
+      const bot = await connect(server, { name: SERVICE_IDENTITY_NAME, session: 'S', identity: 'bot-player', service: true })
+      sendJoin(bot)
+      await next(bot, 'session-state')
+
+      const lastRoll = async (from: WebSocket) => {
+        const update = next(dm, 'state-update')
+        sendCommand(from, 'rolls', 'post', { source: 'discord', playerName: 'Ann', total: 20, visibility: 'public' })
+        const log = ((await update).state as { log: { identityId: string; playerName: string }[] }).log
+        return log[log.length - 1]
+      }
+      expect(await lastRoll(namesake)).toMatchObject({ identityId: 'namesake', playerName: `${SERVICE_IDENTITY_NAME} (player)` })
+      expect(await lastRoll(bot)).toMatchObject({ identityId: 'bot-player', playerName: 'Ann' })
+    })
+  })
+
   it('keeps sessions apart', async () => {
     await withServer({}, async (server) => {
       const a = await connect(server, { name: 'A', session: 'one' })

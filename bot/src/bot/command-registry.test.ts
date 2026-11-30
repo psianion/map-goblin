@@ -546,6 +546,15 @@ describe('/campaign setup — the form, the seats and the Discord link', () => {
     expect(reply).not.toContain('camp-9')
   })
 
+  it('with an existing campaign: the bot campaign carries the table name, not the typed label', async () => {
+    const { goblin } = setupGoblin([{ id: 'camp-9', name: 'Emberhold' }])
+    const { deps } = seededDeps({ goblin })
+    const interaction = modalInteraction({ values: setupValues })
+    await registry.campaign.modal!(interaction as never, modalId('setup') as never, deps)
+    expect(deps.campaigns.byId('camp-9')?.name).toBe('Emberhold')
+    expect(payloadText(interaction.calls[0][1])).toContain('Emberhold is ready')
+  })
+
   it('with "New campaign": creates it on the table under the typed name, then sets it up', async () => {
     const { goblin, created, minted, linked } = setupGoblin()
     const { deps } = seededDeps({ goblin })
@@ -1516,9 +1525,25 @@ describe('/roll — mirrored onto the table', () => {
     expect(sentToTable[0].payload).toMatchObject({
       source: 'discord',
       characterName: 'Zed',
-      formula: '2d6+3',
+      title: 'rolled 2d6+3 in Discord:',
       visibility: 'public',
     })
+  })
+
+  it('credits the member by server nickname, falling back to display name, and heads the card with it', async () => {
+    const { deps, sentToTable } = tableDeps()
+    const nicked = chatInteraction({ strings: { expr: '1d20+2' } }) as unknown as { member: object; user: { globalName?: string } }
+    nicked.member = { roles: [], displayName: 'Mikko | Barbarian' }
+    await registry.roll.execute(nicked as never, deps)
+    expect(sentToTable[0].payload).toMatchObject({ playerName: 'Mikko | Barbarian', title: 'rolled 1d20+2 in Discord:' })
+    expect(JSON.stringify(sentToTable[0].payload)).not.toContain('Goblin Bot')
+
+    const plain = chatInteraction({ strings: { expr: '1d20' } }) as unknown as { member: object; user: { globalName?: string }; calls: unknown[][] }
+    plain.member = { roles: [] }
+    plain.user.globalName = 'Mikko S'
+    await registry.roll.execute(plain as never, deps)
+    expect(sentToTable[1].payload).toMatchObject({ playerName: 'Mikko S' })
+    expect(payloadText(plain.calls[0][1]).toLowerCase()).toContain('mikko s rolls 1d20')
   })
 
   it('still rolls dice when no table is listening', async () => {

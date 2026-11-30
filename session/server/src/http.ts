@@ -60,7 +60,7 @@ import { carryDismissals, type StoryState } from '@dnd/mechanics/story'
 import type { DoorChild } from '@dnd/core/src/shared/types'
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol'
 import { takeLineage } from './fog/roomLineage'
-import type { Journal } from './modules/journal'
+import { playedMs, type Journal } from './modules/journal'
 import type { ModuleRegistry } from './modules/registry'
 import type { SessionManager, ViewPicture } from './ws/SessionManager'
 import { VIEW_TOKEN_TTL_MS, createViewDesk, type ViewDesk } from './view'
@@ -1957,7 +1957,10 @@ function getRecordMapImage(
   if (map) sendMapImage(res, map, rawKey)
 }
 
-/** GET /api/campaigns/:id/records — DM only. The sessions with a record, newest first. */
+/**
+ * GET /api/campaigns/:id/records — DM only. The sessions with a record, newest first, each with
+ * how long its table was in play (`playedMs`: not the setup, the lobby or a pause).
+ */
 function listRecords(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): void {
   if (!requireSession(deps, req, res, { campaignId, role: 'dm' })) return
   deps.journal.flush()
@@ -1971,6 +1974,7 @@ function listRecords(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, 
       rows: s.rows,
       firstAt: s.first_at,
       lastAt: s.last_at,
+      playedMs: playedMs(deps.stores.journal.rows(s.session_id)),
     })),
   )
 }

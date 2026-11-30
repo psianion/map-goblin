@@ -447,6 +447,7 @@ function eyeSlash(r: number): Graphics {
   g.circle(0, 0, s * 0.25).stroke(stroke);
   g.moveTo(-s, s * 0.7).lineTo(s, -s * 0.7).stroke(stroke);
   g.position.set(r * 0.8, -r * 0.8);
+  g.label = 'hidden-badge';
   return g;
 }
 
@@ -472,6 +473,7 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
   let lastSelected: string | null | undefined;
   let lastPicked: readonly string[] | undefined;
   let lastHovered: string | null | undefined;
+  let lastAsPlayers: boolean | undefined;
   /** Whether the map is zoomed out to where the badges are replaced by a dot; flipped by the ticker on a crossing only. */
   let far = world.scale.x <= FAR_ZOOM;
 
@@ -483,7 +485,10 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
     const { session, you } = useSessionStore.getState();
     const isDm = you?.role === 'dm';
     const { selectedId: selected, selectedIds, hoveredId } = useTokenInteraction.getState();
-    tokens = activeTokens();
+    // "As players see it" and the replay's Players' view: a hidden token is not there at all,
+    // as on a player's seat. Only the DM's own view ghosts it with its badge.
+    const asPlayers = useAsPlayers.getState().on;
+    tokens = asPlayers ? activeTokens().filter((t) => !t.hidden) : activeTokens();
 
     const live = new Set<string>();
     for (const token of tokens) {
@@ -525,6 +530,7 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
     lastSelected = selected;
     lastPicked = selectedIds;
     lastHovered = hoveredId;
+    lastAsPlayers = asPlayers;
   };
 
   // The store fires on every ping too — only the three things this layer draws from
@@ -536,7 +542,8 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
       session?.activeSceneId !== lastScene ||
       useTokenInteraction.getState().selectedId !== lastSelected ||
       useTokenInteraction.getState().selectedIds !== lastPicked ||
-      useTokenInteraction.getState().hoveredId !== lastHovered
+      useTokenInteraction.getState().hoveredId !== lastHovered ||
+      useAsPlayers.getState().on !== lastAsPlayers
     );
   };
   const onChange = () => {
@@ -604,6 +611,7 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
   const detachInput = isReplaying() ? () => {} : attachTokenInput(engine, api);
   const unsubSession = useSessionStore.subscribe(onChange);
   const unsubUi = useTokenInteraction.subscribe(onChange);
+  const unsubAsPlayers = useAsPlayers.subscribe(onChange);
   const ticker = engine.ticker();
   ticker.add(tick);
   sync();
@@ -612,6 +620,7 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
     detachInput();
     unsubSession();
     unsubUi();
+    unsubAsPlayers();
     // The engine may already be gone (GameRenderer unmounting first) — its objects are
     // destroyed, and touching them throws. Nothing left to clean up in that case.
     try {

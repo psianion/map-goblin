@@ -11,6 +11,8 @@ import { isInLobby } from './lobbyState';
 import { Lobby } from './Lobby';
 import { CharacterSheet } from '../../modules/rolls/CharacterSheet';
 import { PickCharacterCard } from './PickCharacterCard';
+import { usePickCard } from './pickCharacter';
+import { useSayReady } from './loading';
 import { SeatRoster } from './SeatRoster';
 
 const prefetch = vi.hoisted(() => vi.fn(async () => {}));
@@ -168,6 +170,23 @@ describe('Pick your character', () => {
     seat({ table: { ...TABLE_INITIAL }, tokens: tokensState([token({ ownerId: BRAM.identityId })], [bram]) }, BRAM);
     render(<PickCharacterCard />);
     expect(screen.queryByTestId('pick-character')).toBeNull();
+  });
+
+  it('W7: a seat still choosing when the DM presses Start gets the card right after, even after an earlier Not now', () => {
+    usePickCard.setState({ away: true });
+    seat({ table: lobbyTable, tokens: tokensState([], [bram]) }, BRAM);
+    // GameTable's switch: the lobby while not started, the table (and its card) after.
+    function Table() {
+      const lobby = useSessionStore(isInLobby);
+      return lobby ? <p data-testid="in-lobby" /> : <PickCharacterCard />;
+    }
+    render(<Table />);
+    expect(screen.getByTestId('in-lobby')).toBeTruthy();
+    act(() => {
+      const s = useSessionStore.getState().session!;
+      useSessionStore.setState({ session: { ...s, modules: { ...s.modules, table: { ...lobbyTable, started: true } } } });
+    });
+    expect(screen.getByTestId('pick-character').textContent).toContain('Bram');
   });
 
   it('goes away on Not now, and comes back from the Character sheet', () => {
@@ -523,5 +542,42 @@ describe('the D&D Beyond link in the lobby', () => {
     const bram = seats.find((s) => s.textContent?.includes('Sam'))!;
     expect(bram.textContent).toContain('Bram');
     expect(bram.querySelector('[role="img"]')).toBeNull();
+  });
+});
+
+// W9: the DM's Party panel waited on a ready mark only the lobby ever sent.
+describe('a seat on a started table says it has the scene', () => {
+  const key = `${SCENE}:m`;
+  function Seat({ on = true }: { on?: boolean }) {
+    useSayReady(on);
+    return null;
+  }
+
+  it('once its map is on screen, and not before', () => {
+    const spy = seat({ table: { ...TABLE_INITIAL } }, BRAM);
+    useSessionStore.setState({ loadedScene: null });
+    render(<Seat />);
+    expect(sent(spy)).toEqual([]);
+    act(() => useSessionStore.setState({ loadedScene: { sceneId: SCENE, mapId: 'm' } }));
+    expect(sent(spy)).toEqual([['table', 'ready', { key }]]);
+  });
+
+  it('not again while the table holds it, and again once it does not (a restart, a new scene)', () => {
+    const spy = seat({ table: { ...TABLE_INITIAL, ready: { [BRAM.identityId]: key } } }, BRAM);
+    useSessionStore.setState({ loadedScene: { sceneId: SCENE, mapId: 'm' } });
+    render(<Seat />);
+    expect(sent(spy)).toEqual([]);
+    act(() => {
+      const s = useSessionStore.getState().session!;
+      useSessionStore.setState({ session: { ...s, modules: { ...s.modules, table: { ...TABLE_INITIAL, ready: {} } } } });
+    });
+    expect(sent(spy)).toEqual([['table', 'ready', { key }]]);
+  });
+
+  it('says nothing while switched off (the DM seat, the lobby, which says it itself)', () => {
+    const spy = seat({ table: { ...TABLE_INITIAL } }, BRAM);
+    useSessionStore.setState({ loadedScene: { sceneId: SCENE, mapId: 'm' } });
+    render(<Seat on={false} />);
+    expect(sent(spy)).toEqual([]);
   });
 });

@@ -2,16 +2,33 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlayerInfo, SessionState } from '@dnd/core/src/shared/protocol';
 import { useSessionStore } from '../session/store';
 import { isViewJob } from './messages';
-import { loadView, withoutHiddenTokens } from './viewer';
+import { loadView, placeholdersIn, sceneArtIds, startViewer, waitForArt, withoutHiddenTokens } from './viewer';
 
 // As in loadSceneMap.test: image decoding and texture warm-up need a GPU and IndexedDB, which
 // are beside the point of what this page is allowed to hold.
+const MAGENTA = { label: 'missing' };
 vi.mock('@dnd/core/src/assets/textureLoader', () => ({
   restoreCustomImages: vi.fn(async () => {}),
   registerImageBlob: vi.fn(async () => {}),
+  isMissingTexture: (t: unknown) => t === MAGENTA,
 }));
 vi.mock('@dnd/core/src/engine/floorWallRenderer', () => ({
   preloadLayerTextures: vi.fn(async () => false),
+}));
+// The pack catalog as an install that knows a torch (with a lit and an unlit picture) and a goblin.
+const KNOWN = new Set(['gg-demo:torch', 'gg-demo:torch-off', 'gg-demo:torch-on', 'gg-forge:goblin']);
+vi.mock('@dnd/core/src/assets/packCatalog', async (original) => ({
+  ...(await original<typeof import('@dnd/core/src/assets/packCatalog')>()),
+  getCatalogEntry: (id: string) => (KNOWN.has(id) ? { id } : undefined),
+  lightPropOf: (id: string) => (id === 'gg-demo:torch' ? { preset: 'torch', states: { off: 'gg-demo:torch-off', on: 'gg-demo:torch-on' } } : undefined),
+  qualifyTextureId: (id: string) => id,
+}));
+const waitForTexture = vi.hoisted(() => vi.fn());
+vi.mock('@dnd/core/src/engine/assetPackInstance', () => ({ getAssetPackManager: () => ({ waitForTexture }) }));
+const preloadTokenArt = vi.hoisted(() => vi.fn());
+vi.mock('../modules/tokens/TokenRenderer', async (original) => ({
+  ...(await original<typeof import('../modules/tokens/TokenRenderer')>()),
+  preloadTokenArt,
 }));
 
 const BOT: PlayerInfo = { identityId: 'bot-player', name: 'Goblin Bot', role: 'player', connected: false, service: true };
@@ -128,5 +145,71 @@ describe('the players view page', () => {
   it('keeps a state with no tokens as it is', () => {
     const bare = { ...stateWith(), modules: {} } as SessionState;
     expect(withoutHiddenTokens(bare)).toBe(bare);
+  });
+});
+
+// W5: the picture is taken only once every piece of art the scene uses has come in.
+describe('the players view picture waits for its art', () => {
+  const node = (texture: unknown, children: unknown[] = [], extra: Record<string, unknown> = {}) => ({ visible: true, renderable: true, alpha: 1, texture, children, ...extra });
+
+  it('asks for the map art, each light prop’s lit and unlit pictures and the tokens’ pack art, never an id no pack has', () => {
+    const map = {
+      mapSettings: {},
+      layers: [
+        {
+          type: 'dungeon',
+          style: {},
+          standaloneWalls: [],
+          children: [
+            { id: 'a', childType: 'asset', assetId: 'gg-demo:torch' },
+            { id: 'b', childType: 'asset', assetId: 'gg-demo:gone' },
+          ],
+        },
+      ],
+    };
+    const goblin = { id: 't', packAsset: { packId: 'gg-forge', assetId: 'goblin' } };
+    expect(sceneArtIds(map as never, [goblin as never]).sort()).toEqual(['gg-demo:torch', 'gg-demo:torch-off', 'gg-demo:torch-on', 'gg-forge:goblin']);
+  });
+
+  it('goes on once every picture is in', async () => {
+    waitForTexture.mockReset().mockResolvedValue({});
+    preloadTokenArt.mockReset().mockResolvedValue(undefined);
+    await waitForArt(['gg-demo:torch', 'gg-forge:goblin'], ['asset-1'], performance.now() + 1000);
+    expect(waitForTexture.mock.calls.map((c) => c[0])).toEqual(['gg-demo:torch', 'gg-forge:goblin']);
+    expect(preloadTokenArt).toHaveBeenCalledWith('asset-1');
+  });
+
+  it('refuses when a piece of art does not come in by the deadline', async () => {
+    waitForTexture.mockReset().mockImplementation(async (id: string) => (id === 'gg-demo:torch-on' ? null : {}));
+    preloadTokenArt.mockReset().mockResolvedValue(undefined);
+    await expect(waitForArt(['gg-demo:torch', 'gg-demo:torch-on'], [], performance.now() + 50)).rejects.toThrow('did not finish loading');
+  });
+
+  it('refuses when a token picture is still loading at the deadline, and lets a broken one draw its disc', async () => {
+    waitForTexture.mockReset().mockResolvedValue({});
+    preloadTokenArt.mockReset().mockReturnValue(new Promise(() => {}));
+    await expect(waitForArt([], ['slow'], performance.now() + 30)).rejects.toThrow('token pictures did not finish loading');
+    preloadTokenArt.mockReset().mockRejectedValue(new Error('gone'));
+    await expect(waitForArt([], ['broken'], performance.now() + 30)).resolves.toBeUndefined();
+  });
+
+  it('counts the placeholder squares still shown, and not hidden ones', () => {
+    const stage = node(null, [node(MAGENTA), node({}, [node(MAGENTA)]), node(MAGENTA, [], { visible: false }), node(MAGENTA, [], { alpha: 0 })]);
+    expect(placeholdersIn(stage as never)).toBe(2);
+    expect(placeholdersIn(node(null, [node({})]) as never)).toBe(0);
+  });
+});
+
+// W6: the picture's background is the table's own, in the table's theme.
+describe('the players view page theme', () => {
+  afterEach(() => {
+    localStorage.removeItem('gg-theme');
+    document.documentElement.classList.remove('dark');
+  });
+
+  it('takes the table’s saved theme, so the desk round the map is the table’s background', () => {
+    localStorage.setItem('gg-theme', 'dark');
+    startViewer();
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
   });
 });

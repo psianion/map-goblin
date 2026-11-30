@@ -4,18 +4,24 @@
 // hand (the ticker stays stopped, so a background tab's throttled frames never hold it up), reads
 // it back off the GPU and encodes it.
 
-import type { Renderer } from 'pixi.js';
+import type { Container, Renderer, Texture } from 'pixi.js';
+import { getCatalogEntry, lightPropOf, qualifyTextureId } from '@dnd/core/src/assets/packCatalog';
+import { isMissingTexture } from '@dnd/core/src/assets/textureLoader';
+import { getAssetPackManager } from '@dnd/core/src/engine/assetPackInstance';
 import { readPixelsAsync } from '@dnd/core/src/engine/asyncReadback';
 import { getEngineSingleton } from '@dnd/core/src/engine/engineSingleton';
+import { collectMapTextureIds, type MapTextureSource } from '@dnd/core/src/engine/mapTextureRefs';
 import type { PlayerInfo, SessionState } from '@dnd/core/src/shared/protocol';
 import { FADE_MS } from '@dnd/core/src/shared/sky';
 import { useStore } from '@dnd/core/src/store/store';
-import type { TokensState } from '@dnd/mechanics/tokens';
+import type { Token, TokensState } from '@dnd/mechanics/tokens';
+import { initTheme } from '@dnd/ui';
 import { endpoints } from '../endpoints';
 import { mountDoorLayerWhenReady } from '../modules/doors/DoorRenderer';
 import { mountTurnRingWhenReady } from '../modules/initiative/TurnRing';
 import { mountOverheadLayerWhenReady } from '../modules/tokens/OverheadLayer';
-import { mountTokenLayerWhenReady } from '../modules/tokens/TokenRenderer';
+import { sceneTokens } from '../modules/tokens/play';
+import { mountTokenLayerWhenReady, preloadTokenArt } from '../modules/tokens/TokenRenderer';
 import { fitMap } from '../renderer/cameraInput';
 import { invalidateSceneDocs, swapSceneMap } from '../session/loadSceneMap';
 import { useSessionStore } from '../session/store';
@@ -32,6 +38,12 @@ const QUALITIES = [0.85, 0.7, 0.55, 0.4, 0.25];
 
 /** How long a drawing may wait for the map to land in this page. */
 const LOAD_MS = 9_000;
+
+/** How long one picture may take from the ask: inside the table's own 9.5 s wait (`CAPTURE_MS`). */
+const JOB_MS = 9_000;
+
+/** Between looks at the drawing for art that has not come in yet. */
+const RECHECK_MS = 150;
 
 /** `GET /api/sessions/:id/view-state`. */
 interface ViewState {
@@ -138,7 +150,58 @@ function waitDrawn(revBefore: number): Promise<void> {
   );
 }
 
+/**
+ * Every pack picture the live scene draws: the map's own art, each light prop's lit and unlit
+ * pictures (a prop shows the one its lights say), and the tokens' pack art. Only ids an installed
+ * pack knows: one no pack has is missing at every seat, not still on its way.
+ */
+export function sceneArtIds(map: MapTextureSource, tokens: readonly Token[]): string[] {
+  const ids = new Set(collectMapTextureIds(map, tokens.flatMap((t) => (t.packAsset ? [`${t.packAsset.packId}:${t.packAsset.assetId}`] : []))));
+  for (const layer of map.layers) {
+    if (layer.type !== 'dungeon') continue;
+    for (const child of layer.children) {
+      if (child.childType !== 'asset') continue;
+      for (const id of Object.values(lightPropOf(child.assetId)?.states ?? {})) if (id) ids.add(id);
+    }
+  }
+  return [...new Set([...ids].map(qualifyTextureId))].filter((id) => getCatalogEntry(id) !== undefined);
+}
+
+/**
+ * Waits until every picture in `ids` is decoded and every token picture in `pictures` is in.
+ * Rejects when one has not come in by `deadline`: a picture is never taken with placeholder art.
+ */
+export async function waitForArt(ids: readonly string[], pictures: readonly string[], deadline: number): Promise<void> {
+  const left = (): number => Math.max(0, deadline - performance.now());
+  const manager = getAssetPackManager();
+  const textures = await Promise.all(ids.map((id) => manager.waitForTexture(id, left())));
+  if (textures.some((t) => t === null)) throw new Error('the scene art did not finish loading');
+  // A token picture that fails draws the token's own disc, not a square: only the wait is bounded.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('the token pictures did not finish loading')), left());
+  });
+  try {
+    await Promise.race([Promise.all(pictures.map((id) => preloadTokenArt(id).catch(() => undefined))), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** How many shown sprites and meshes under `root` still draw the missing-art placeholder. */
+export function placeholdersIn(root: Container): number {
+  let found = 0;
+  const visit = (node: Container): void => {
+    if (!node.visible || !node.renderable || node.alpha === 0) return;
+    if (isMissingTexture((node as Partial<{ texture: Texture }>).texture)) found++;
+    for (const child of node.children) visit(child);
+  };
+  visit(root);
+  return found;
+}
+
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 function toBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Blob | null> {
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
@@ -166,8 +229,8 @@ export async function encodePicture(pixels: Uint8Array, width: number, height: n
   throw new Error('the picture would not fit under the size cap');
 }
 
-/** One frame of the players' view, the whole map fitted in, read back and encoded. */
-async function capture(): Promise<Blob> {
+/** One frame of the players' view, the whole map fitted in, read back and encoded. Refused past `deadline`. */
+async function capture(deadline: number): Promise<Blob> {
   const singleton = getEngineSingleton();
   if (!singleton) throw new Error('no renderer');
   const { engine, sceneGraph } = singleton;
@@ -183,6 +246,13 @@ async function capture(): Promise<Blob> {
   }
   fitMap(engine);
   ticker.update(performance.now());
+  // A layer that drew before its art was decoded redraws once it hears the art came in.
+  const root = engine.stage().parent ?? engine.stage();
+  while (placeholdersIn(root) > 0) {
+    if (performance.now() + RECHECK_MS > deadline) throw new Error('the scene art is still loading');
+    await pause(RECHECK_MS);
+    ticker.update(performance.now());
+  }
   const renderer = engine.renderer() as Renderer;
   const target = engine.createRenderTexture(VIEW_WIDTH, VIEW_HEIGHT, 1);
   try {
@@ -194,18 +264,29 @@ async function capture(): Promise<Blob> {
   }
 }
 
-/** Load, wait for the drawing, capture. */
+/** Load, wait for the drawing and all of its art, capture. */
 async function draw(job: ViewJob): Promise<Blob> {
+  const deadline = performance.now() + JOB_MS;
   // `loadFromFile` bumps it, so a change means the engine has taken this drawing's map.
   const rev = useStore.getState().terrainSplats.rev;
   await loadView(job);
   await waitDrawn(rev);
   mountPlayerLayers();
-  return capture();
+  const { mapData, session } = useSessionStore.getState();
+  const tokens = sceneTokens(session?.modules.tokens as TokensState | undefined, job.sceneId);
+  const pictures = [...new Set(tokens.flatMap((t) => (!t.packAsset && t.imageAssetId ? [t.imageAssetId] : [])))];
+  await waitForArt(sceneArtIds(mapData as MapTextureSource, tokens), pictures, deadline);
+  return capture(deadline);
 }
 
 /** Take jobs from the table that framed this page, one at a time, and answer each. */
 export function startViewer(): void {
+  // The table's own theme, so the desk round the map is the table's background, not white;
+  // and again when the DM's tab changes it while this page is warm.
+  initTheme();
+  window.addEventListener('storage', (e) => {
+    if (e.key === null || e.key === 'gg-theme') initTheme();
+  });
   const parent = window.parent;
   if (parent === window) return;
   let queue: Promise<unknown> = Promise.resolve();

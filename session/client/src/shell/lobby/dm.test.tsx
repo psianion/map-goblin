@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import { TABLE_INITIAL } from '@dnd/mechanics/table';
 import { useSessionStore } from '../../session/store';
@@ -88,6 +88,41 @@ describe('the DM lobby strip', () => {
     expect(sent(spy)).toContainEqual(['table', 'set-lobby', { playersMakePcs: false }]);
     fireEvent.click(screen.getByTestId('lobby-party-start'));
     expect(useActiveTool.getState().activeTool).toBe('party-start');
+  });
+
+  it('W4: holds the Session menu’s Allow guests without Discord switch on a linked campaign, saved the same way', async () => {
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) =>
+      Response.json({ guildName: 'Good Goblin', dmDiscordId: '1', allowGuests: init?.method === 'PATCH' }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    try {
+      seat({ table: notStarted }, DM, players);
+      render(<LobbyStrip />);
+      fireEvent.click(screen.getByTestId('lobby-ready-count'));
+      const toggle = await screen.findByRole('switch', { name: 'Allow guests without Discord' });
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+      expect(fetch.mock.calls[0]![0]).toMatch(/\/api\/campaigns\/c\/discord$/);
+      fireEvent.click(toggle);
+      await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
+      expect(fetch.mock.calls[1]![1]!.method).toBe('PATCH');
+      expect(JSON.parse(String(fetch.mock.calls[1]![1]!.body))).toEqual({ allowGuests: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows no guests switch in the lobby settings of a campaign with no Discord server', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'not-linked' }, { status: 404 })));
+    try {
+      seat({ table: notStarted }, DM, players);
+      render(<LobbyStrip />);
+      fireEvent.click(screen.getByTestId('lobby-ready-count'));
+      await screen.findByTestId('lobby-roster');
+      await new Promise((r) => setTimeout(r, 0));
+      expect(screen.queryByTestId('allow-guests')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('takes a character back with No character, and Esc closes the picker', async () => {

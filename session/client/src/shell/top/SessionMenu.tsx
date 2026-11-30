@@ -171,8 +171,9 @@ function LibraryDownload() {
 /**
  * On a campaign linked to a Discord server: whether players without Discord may join by name.
  * Asked for when the menu opens, and absent unless the server says the campaign is linked.
+ * The lobby's settings show the same switch: the server's answer is the one state both read.
  */
-function AllowGuests() {
+export function AllowGuests() {
   const [link, setLink] = useState<DiscordLink | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -419,7 +419,7 @@ export async function renewSeat(token: string): Promise<SeatRenewal> {
 export const UNREACHABLE = 'Could not reach the server. Check the address, and that it is running.';
 
 /** A name join on a table whose players sign in with Discord. */
-export const DISCORD_REQUIRED = 'This table asks players to sign in with Discord. Reload the page to sign in.';
+export const DISCORD_REQUIRED = 'This table asks players to sign in with Discord. Use Continue with Discord above.';
 
 /** Statuses whose server-side wording is too terse to put in front of a person. */
 const FRIENDLY: Record<number, string> = {

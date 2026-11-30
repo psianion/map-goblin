@@ -90,7 +90,7 @@ describe('SheetLinkPrompt', () => {
     });
     render(<SheetLinkPrompt />);
     fireEvent.click(screen.getByTestId('sheet-link-confirm'));
-    expect(sendCommand).toHaveBeenCalledTimes(1);
+    expect(sendCommand.mock.calls.filter(([m]) => m === 'tokens')).toHaveLength(1);
     expect(sendCommand).toHaveBeenCalledWith(
       'tokens',
       'pc-link-sheet',
@@ -142,7 +142,7 @@ describe('SheetLinkPrompt', () => {
     expect(screen.getByTestId('sheet-link-confirm').textContent).toBe('Switch');
 
     fireEvent.click(screen.getByTestId('sheet-link-confirm'));
-    expect(sendCommand).toHaveBeenCalledTimes(1);
+    expect(sendCommand.mock.calls.filter(([m]) => m === 'tokens')).toHaveLength(1);
     expect(sendCommand).toHaveBeenCalledWith('tokens', 'pc-link-sheet', expect.objectContaining({ sheet: heard.sheet, replace: true }));
   });
 

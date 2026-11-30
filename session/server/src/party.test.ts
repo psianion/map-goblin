@@ -258,6 +258,78 @@ describe('the party at Start (table lobby pass §3.5)', () => {
   })
 })
 
+describe('a scene change on a started table (walk finding W8)', () => {
+  const library = {
+    bram: { ...oldDef('bram', 'Bram'), kind: 'pc' as const },
+    ysolde: { ...oldDef('ysolde', 'Ysolde'), kind: 'pc' as const },
+    cora: { ...oldDef('cora', 'Cora'), kind: 'pc' as const },
+    goblin: oldDef('goblin', 'Goblin'),
+  }
+
+  /** The table open on the first scene with Pim on Bram and Yara on Ysolde, and a second scene from a map with no rooms or party start stored. */
+  async function twoScenes({ server, base, campaignId, dmToken, sceneId }: Fixture) {
+    const other = (await call(base, 'POST', `/api/campaigns/${campaignId}/maps`, { token: dmToken, raw: MAP })).body.sceneId as string
+    server.stores.moduleState.put(campaignId, 'tokens', { library, byScene: {} })
+    const opened = await call(base, 'POST', '/api/sessions', { token: dmToken, body: { campaignId, sceneId } })
+    const dm = await seat(server.port, dmToken)
+    const seats: Awaited<ReturnType<typeof seat>>[] = []
+    for (const [name, defId] of [['Pim', 'bram'], ['Yara', 'ysolde']] as const) {
+      const joined = await call(base, 'POST', '/api/join', { body: { code: opened.body.inviteCode, name } })
+      const player = await seat(server.port, joined.body.token as string)
+      player.command('tokens', 'pc-claim', { defId })
+      await dm.until(() => !!tokensOf(server, campaignId).library[defId]!.ownerIdentityId)
+      seats.push(player)
+    }
+    const on = (id: string) => Object.values(tokensOf(server, campaignId).byScene[id] ?? {})
+    const close = () => [dm, ...seats].forEach((s) => s.socket.close())
+    return { other, dm, on, close }
+  }
+
+  it('brings each seated character into the new scene’s party start; one already there stays, NPCs stay behind', async () => {
+    await withScene(async (fixture) => {
+      const { server, campaignId, sceneId } = fixture
+      const t = await twoScenes(fixture)
+      t.dm.command('table', 'start', { on: true })
+      await t.dm.until(() => t.on(sceneId).length === 2)
+      t.dm.command('tokens', 'place', { sceneId, defId: 'goblin', x: 4.5, y: 4.5 })
+      // Ysolde is already on the next scene, put there by hand.
+      t.dm.command('tokens', 'place', { sceneId: t.other, defId: 'ysolde', x: 3.5, y: 3.5 })
+      await t.dm.until(() => t.on(sceneId).length === 3 && t.on(t.other).length === 1)
+      expect(tokensOf(server, campaignId).partyStart?.[t.other]).toBeUndefined()
+
+      t.dm.command('scenes', 'activate', { sceneId: t.other })
+      await t.dm.until(() => t.on(t.other).length === 2)
+      const area = tokensOf(server, campaignId).partyStart![t.other]!
+      const at = (defId: string) => t.on(t.other).find((tok) => tok.defId === defId)
+      expect(at('ysolde')).toMatchObject({ x: 3.5, y: 3.5 })
+      const bram = at('bram')!
+      expect(bram).toMatchObject({ kind: 'pc', ownerId: tokensOf(server, campaignId).library.bram!.ownerIdentityId })
+      expect(bram.x).toBeGreaterThanOrEqual(area.x0)
+      expect(bram.x).toBeLessThanOrEqual(area.x1 + 1)
+      expect(bram.y).toBeGreaterThanOrEqual(area.y0)
+      expect(bram.y).toBeLessThanOrEqual(area.y1 + 1)
+      expect(at('goblin')).toBeUndefined()
+      expect(at('cora')).toBeUndefined()
+      // The first scene keeps its tokens; switching back places nobody twice.
+      expect(t.on(sceneId)).toHaveLength(3)
+      t.dm.command('scenes', 'activate', { sceneId })
+      await t.dm.until(() => t.dm.frames.filter((m) => m.type === 'scene-changed').length >= 2)
+      expect(t.on(sceneId)).toHaveLength(3)
+      t.close()
+    })
+  })
+
+  it('places nobody on a switch before Start', async () => {
+    await withScene(async (fixture) => {
+      const t = await twoScenes(fixture)
+      t.dm.command('scenes', 'activate', { sceneId: t.other })
+      await t.dm.until(() => !!tokensOf(fixture.server, fixture.campaignId).partyStart?.[t.other])
+      expect(t.on(t.other)).toEqual([])
+      t.close()
+    })
+  })
+})
+
 describe('a scene with no party start area (finishing pass 12.1)', () => {
   const bram = { ...oldDef('bram', 'Bram'), kind: 'pc' as const }
 

@@ -132,12 +132,14 @@ function rollLine(event: WireRollEvent, roster: Roster): LogLine {
   // The sheet's hit-point note is the DM's alone: the thread hangs under the DM's channel and
   // the line is never `party`. It is a table note, not a roll, so it reads as one.
   if (event.kind === 'sheet-hp' && event.text) {
-    const sentence = event.text.startsWith(who) ? event.text : `${who}'s ${event.text}`
+    // "sheet now reads…" belongs to the character; a full sentence (a condition, a link) stands as written.
+    const sentence = event.text.startsWith('sheet ') ? `${who}'s ${event.text}` : event.text
     return quiet(event.at, sentence)
   }
   const member = closing(seat, event.playerName, who)
   const secret = event.visibility === 'private'
-  const title = kindLabel(event.kind, event.subject) ?? event.title
+  // "rolled 1d20+2 in Discord:" ends in a colon for the table's own line; here the total follows.
+  const title = kindLabel(event.kind, event.subject) ?? event.title?.replace(/:$/, '')
   const math = [event.formula, event.breakdown].filter(Boolean).join(' = ')
   const said = event.text && event.total === undefined && !math
   // The spell/item card the table log prints under the roll.
@@ -231,6 +233,8 @@ export function createSessionLog(nameOf: NameOf, later: (lines: LogLine[]) => vo
   /** Every seat the table has named this session, bot seats included — a roll needs its roller. */
   const seats = new Map<string, PlayerInfo>()
   let activeSceneId: string | null = null
+  /** Whether the table is out of its lobby; unknown until the first snapshot. */
+  let started: boolean | undefined
   let tokensByScene: Record<string, Record<string, WireToken>> = {}
   /** The last initiative state, for the two lines the thread writes itself. */
   let fight = { running: false, round: 0 }
@@ -384,6 +388,7 @@ export function createSessionLog(nameOf: NameOf, later: (lines: LogLine[]) => vo
       if (player.connected) cancelLeave(player.identityId)
     }
     activeSceneId = state.activeSceneId
+    started = (state.modules?.table as { started?: boolean } | undefined)?.started !== false
     // The first snapshot is the campaign's history, not this session's news. Later snapshots
     // are resyncs, and their unseen tail is what a brief disconnect would otherwise have eaten.
     const speak = seeded
@@ -406,6 +411,12 @@ export function createSessionLog(nameOf: NameOf, later: (lines: LogLine[]) => vo
         case 'tokens':
           takeTokens(event.state)
           return []
+        case 'table': {
+          const now = event.state.started === true
+          const changed = started !== undefined && started !== now
+          started = now
+          return changed ? [marked(Date.now(), now ? 'The table has started' : 'Back to the lobby')] : []
+        }
         case 'rolls':
           return diff(listOf<WireRollEvent>(event.state.log), speakRoll)
         case 'doors':

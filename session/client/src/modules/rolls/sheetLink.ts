@@ -52,7 +52,19 @@ function linkPayload(character: LinkableSheet, replace: boolean): Record<string,
  * takes the sheet's portrait.
  */
 export function linkSheet(character: LinkableSheet, replace = false): void {
+  const { you } = useSessionStore.getState();
+  const to = myDef()?.name;
   send('pc-link-sheet', linkPayload(character, replace));
+  // One DM-only line, in the same note the sheet's hit points use: who linked which sheet to whom.
+  const who = you?.name || 'A player';
+  const text = `${who} linked ${character.sheet.name}'s sheet${to && to !== character.sheet.name ? ` to ${to}` : ''}`;
+  useSessionStore.getState().sendCommand('rolls', 'post', {
+    source: 'dndbeyond',
+    characterName: (to || character.sheet.name).slice(0, 60),
+    kind: 'sheet-hp',
+    text: text.slice(0, 200),
+    mode: 'gmonly',
+  });
   copyPortraitWhenLinked(character.sheet.id);
 }
 

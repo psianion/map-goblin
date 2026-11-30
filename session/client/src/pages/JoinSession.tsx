@@ -3,6 +3,7 @@ import { Button, FloatBox, Input, PrimaryButton, SecondaryButton } from '@dnd/ui
 import { BadgeCheck } from '@dnd/ui/icons';
 import { navigate } from '../router';
 import {
+  DISCORD_REQUIRED,
   UNREACHABLE,
   joinAsPlayer,
   renewSeat,
@@ -150,7 +151,14 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
       const player = kept ?? (await joinAsPlayer(code.trim(), (again?.name ?? name).trim()));
       await sit(player, { name: (again?.name ?? name).trim(), discord: again?.discord });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      // Guests were turned off since the page opened: it becomes the Discord page, whose
+      // Continue with Discord sits above the message.
+      if (message === DISCORD_REQUIRED && table) {
+        setTable({ ...table, signIn: 'discord' });
+        setGuest(false);
+      }
+      setError(message);
     } finally {
       setBusy(false);
       setPreparing(false);
@@ -292,7 +300,8 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
             {table?.guildName ? `the ${table.guildName} server` : "this campaign's Discord server"}.
           </p>
         </div>
-        {seat && (
+        {/* A name seat goes back in by name, which only a table that lets guests in takes. */}
+        {seat && signIn === 'optional' && (
           <SecondaryButton type="button" disabled={busy} data-testid="join-continue" onClick={() => void join(seat)}>
             Continue as {seat.name}
           </SecondaryButton>

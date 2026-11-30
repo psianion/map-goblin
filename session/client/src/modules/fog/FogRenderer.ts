@@ -197,8 +197,10 @@ export function cellView(scene: Pick<FogScene, 'solid' | 'bounds' | 'cleared'>):
 
 /** Everything the fog draws from, read once per mutation. */
 export function fogScene(): FogScene {
-  const { session, you, mapData } = useSessionStore.getState();
-  const sceneId = session?.activeSceneId ?? null;
+  const { session, you, mapData, loadedScene } = useSessionStore.getState();
+  // The scene of the map in hand, not the live one: through a scene switch the outgoing map stays
+  // on screen until the new one arrives, and it keeps its own fog (walk finding R2).
+  const sceneId = loadedScene?.sceneId ?? session?.activeSceneId ?? null;
   const fog = sceneFog(session?.modules?.fog as FogState | undefined, sceneId);
   const on = fogOn(fog);
   const isPlayer = you?.role !== 'dm';
@@ -247,12 +249,19 @@ export function fogScene(): FogScene {
  * because both stores replace slices wholesale.
  *
  * Coalesced to the frame, with a timer floor under it (`REBUILD_FLOOR_MS`) since a hidden tab
- * never gets a frame. The first paint stays synchronous: the mask has to exist before the map
- * under it is drawn, or a player sees one unmasked frame.
+ * never gets a frame. The first paint stays synchronous, and so does the one for each document
+ * the engine loads: the mask has to exist before the map under it is drawn, or a player sees one
+ * unmasked frame.
  */
 export function subscribeFogScene(onChange: () => void): () => void {
   let last: unknown[] = [];
   let queued = false;
+  // The document the engine holds, and the load that put it there (`terrainSplats.rev` bumps on
+  // every `loadFromFile`). A new document reaches the session store a beat before GameRenderer
+  // loads it: until then the fog stays the one over the map on screen, and the load rebuilds at
+  // once, before the engine draws a frame of the new map (walk finding R2).
+  let shownDoc = useSessionStore.getState().mapData;
+  let shownRev = useStore.getState().terrainSplats.rev;
 
   const changed = (): boolean => {
     const { session, you, mapData } = useSessionStore.getState();
@@ -292,6 +301,16 @@ export function subscribeFogScene(onChange: () => void): () => void {
     rebuild();
   };
   const check = (): void => {
+    const rev = useStore.getState().terrainSplats.rev;
+    if (rev !== shownRev) {
+      shownRev = rev;
+      shownDoc = useSessionStore.getState().mapData;
+      if (!changed()) return;
+      queued = false;
+      rebuild();
+      return;
+    }
+    if (useSessionStore.getState().mapData !== shownDoc) return;
     if (!changed() || queued) return;
     queued = true;
     requestAnimationFrame(flush);

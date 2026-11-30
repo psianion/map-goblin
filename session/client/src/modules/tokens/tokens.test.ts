@@ -43,6 +43,8 @@ import {
   tokensOf,
 } from './TokenRenderer';
 import { glyphRasterCount, glyphTexture } from './tokenGlyphs';
+import { useAsPlayers } from '../fog/asPlayers';
+import { REPLAY_SEAT } from '../../replay/timeline';
 
 // jsdom has no 2D canvas for Pixi to measure text on: the token layer's name and count labels are
 // stood in for by plain containers, which is all the layer asks of them.
@@ -802,5 +804,61 @@ describe('the token layer draws a token’s marks once', () => {
     expect(view.getChildByLabel('conditions-far')).toBeNull();
     expect(view.getChildByLabel('conditions')).toBeNull();
     unmount();
+  });
+});
+
+describe('a hidden token in a players’ view', () => {
+  const slice = (tokens: Token[]): SessionState => ({
+    protocolVersion: PROTOCOL_VERSION,
+    sessionId: 's1',
+    campaignId: 'c1',
+    activeSceneId: 'scene-1',
+    scenes: [{ id: 'scene-1', name: 'Crypt', mapId: 'scene-1' }],
+    players: [],
+    modules: { tokens: { library: {}, byScene: { 'scene-1': Object.fromEntries(tokens.map((t) => [t.id, t])) } } },
+  });
+  const lurker = token({ id: 'lurker', hidden: true });
+  const seen = token({ id: 'seen' });
+
+  /** The layer mounted for `you`, with the hidden and the visible token on the scene. */
+  function mounted(you: PlayerInfo) {
+    useSessionStore.setState({ session: slice([lurker, seen]), you });
+    const overlay = new Container();
+    const engine = {
+      canvas: () => document.createElement('canvas'),
+      screenToWorld: (x: number, y: number) => ({ x, y }),
+      ticker: () => ({ add: () => {}, remove: () => {} }),
+    } as unknown as RenderEngine;
+    const unmount = mountTokenLayer(engine, { worldContainer: new Container(), layerContainer: new Container(), overlayContainer: overlay } as never);
+    const layer = overlay.getChildByLabel('tokenLayer') as Container;
+    return { unmount, view: (id: string) => layer.getChildByLabel(`token-${id}`) as Container | null };
+  }
+
+  beforeEach(() => useAsPlayers.getState().set(false));
+
+  it('draws ghosted with its badge on the DM’s own view, and not at all as players see it', () => {
+    const layer = mounted({ identityId: 'dm', name: 'Deb', role: 'dm', connected: true });
+    expect(layer.view('lurker')?.alpha).toBe(HIDDEN_ALPHA);
+    expect(layer.view('lurker')?.getChildByLabel('hidden-badge')).not.toBeNull();
+
+    act(() => useAsPlayers.getState().set(true));
+    expect(layer.view('lurker')).toBeNull();
+    expect(layer.view('seen')?.alpha).toBe(1);
+
+    act(() => useAsPlayers.getState().set(false));
+    expect(layer.view('lurker')?.alpha).toBe(HIDDEN_ALPHA);
+    layer.unmount();
+  });
+
+  it("is not drawn in the replay's Players' view, and ghosted in its DM view", () => {
+    useAsPlayers.getState().set(true);
+    const layer = mounted(REPLAY_SEAT);
+    expect(layer.view('lurker')).toBeNull();
+    expect(layer.view('seen')).not.toBeNull();
+
+    act(() => useAsPlayers.getState().set(false));
+    expect(layer.view('lurker')?.alpha).toBe(HIDDEN_ALPHA);
+    expect(layer.view('lurker')?.getChildByLabel('hidden-badge')).not.toBeNull();
+    layer.unmount();
   });
 });

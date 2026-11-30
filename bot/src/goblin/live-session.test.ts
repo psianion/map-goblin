@@ -30,6 +30,7 @@ function harness(
   over: {
     openSession?: GoblinRest['openSession']
     getMap?: GoblinRest['getMap']
+    getAsset?: GoblinRest['getAsset']
     /** Fires synchronously while an announce() is "in flight" — before its promise resolves
      *  and before the caller learns the message id — so a test can model an observer event
      *  landing during that Discord round-trip. */
@@ -80,7 +81,7 @@ function harness(
         endCalls.push(sessionId)
       },
       getMap: over.getMap ?? unused,
-      getAsset: unused,
+      getAsset: over.getAsset ?? unused,
       health: unused,
       listCampaigns: unused,
       createCampaign: unused,
@@ -298,6 +299,9 @@ describe('session runner', () => {
     // The board stops advertising a table that is over — one line, no link.
     expect(text(edited.at(-1)!.spec)).toBe('Session · The Sunken Keep\nTable closed after under a minute.')
     expect(edited.at(-1)!.spec.action).toBeUndefined()
+    // The map picture goes: no media in the spec, and an empty file list replaces the attachments.
+    expect(edited.at(-1)!.spec.media).toBeUndefined()
+    expect(edited.at(-1)!.files).toEqual([])
     expect(observers[0].stopped()).toBe(true)
   })
 
@@ -1009,5 +1013,57 @@ describe('session runner — pictures racing the table', () => {
     expect(refresh).not.toBe(withPicture)
     expect(refresh.spec.media).toEqual(withPicture.spec.media)
     gate.resolve()
+  })
+})
+
+describe('session runner — handouts shown to the table', () => {
+  const handout = { id: 'h1', caption: 'A note', text: 'Meet me at dusk.' }
+  const shown = (shownAt: number, audience: 'all' | string[] = 'all', handouts = [handout]): GoblinEvent => ({
+    type: 'story',
+    state: { handouts, shown: { handoutId: 'h1', audience, shownAt } },
+  })
+  const cards = (posted: Posted[]): Posted[] => posted.filter((p) => p.spec.eyebrow?.startsWith('Handout ·'))
+
+  it('posts one card per showing to everyone, with caption and text, and nothing for chosen players or edits', async () => {
+    const { runner, campaign, observers, posted } = harness()
+    await runner.start(campaign)
+    // A handout already on show when the bot joined is history.
+    observers[0].emit({
+      type: 'session-state',
+      state: { ...(snapshot as { state: object }).state, modules: { story: { handouts: [handout], shown: { handoutId: 'h1', audience: 'all', shownAt: 1 } } } } as never,
+    })
+    observers[0].emit(shown(1))
+    expect(cards(posted)).toHaveLength(0)
+
+    observers[0].emit(shown(2))
+    await settle()
+    expect(cards(posted)).toHaveLength(1)
+    expect(cards(posted)[0].channelId).toBe('player-chan')
+    expect(text(cards(posted)[0].spec)).toContain('A note')
+    expect(text(cards(posted)[0].spec)).toContain('Meet me at dusk.')
+
+    // An edit of the handout (same showing) posts nothing; neither does a seat-only showing.
+    observers[0].emit(shown(2, 'all', [{ ...handout, text: 'Meet me at dawn.' }]))
+    observers[0].emit(shown(3, ['p1']))
+    await settle()
+    expect(cards(posted)).toHaveLength(1)
+
+    // Shown to everyone again is a new showing.
+    observers[0].emit(shown(4))
+    await settle()
+    expect(cards(posted)).toHaveLength(2)
+  })
+
+  it('attaches the handout picture when it has one', async () => {
+    const { runner, campaign, observers, posted } = harness({
+      getAsset: async () => ({ bytes: Buffer.from('png'), mime: 'image/png' }),
+    })
+    await runner.start(campaign)
+    observers[0].emit(snapshot)
+    observers[0].emit(shown(2, 'all', [{ ...handout, assetId: 'a1' } as typeof handout]))
+    await settle()
+    const [card] = cards(posted)
+    expect(card.spec.media).toHaveLength(1)
+    expect(card.files?.some((f) => f.name === 'a1.png')).toBe(true)
   })
 })

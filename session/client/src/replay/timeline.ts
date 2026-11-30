@@ -1,6 +1,7 @@
 // Session replay (plan §5.1): a recorded session as frames, one per row, and the server frames
 // the live table would have been sent for each. Pure: the player (`player.ts`) times them and
-// hands them to the session store, the same door the live socket uses.
+// hands them to the session store, the same door the live socket uses. Everything is recorded;
+// the DM's setup, the lobby and every pause are left out here, as rows that take no time.
 
 import { PROTOCOL_VERSION } from '@dnd/core/src/shared/protocol';
 import type { MarkEvent, PlayerInfo, ServerMessage, SessionState } from '@dnd/core/src/shared/protocol';
@@ -18,7 +19,7 @@ export interface RecordRow {
 
 /** The table after one row. Module states share structure with the frame before. */
 export interface Frame {
-  /** Playback ms from the first row. */
+  /** Playback ms, counted in play only, from the first row in play. */
   t: number;
   modules: Record<string, unknown>;
   scenes: SessionState['scenes'];
@@ -26,7 +27,7 @@ export interface Frame {
   players: PlayerInfo[];
 }
 
-/** A quiet stretch longer than this plays as this long. */
+/** A quiet stretch in play longer than this plays as this long. */
 export const IDLE_CAP_MS = 2000;
 
 /** The seat a replay is watched from: a DM's, so every module arrives as the DM saw it. */
@@ -35,7 +36,9 @@ export const REPLAY_SEAT: PlayerInfo = { identityId: 'replay', name: 'Replay', r
 export interface Timeline {
   rows: readonly RecordRow[];
   frames: readonly Frame[];
-  /** The last frame's `t`. */
+  /** Per frame: whether the table was in play after that row (see {@link inPlay}). */
+  playing: readonly boolean[];
+  /** The last frame's `t`: played time only. */
   duration: number;
   /** What the live table was sent for row `i`. */
   step(i: number): ServerMessage[];
@@ -100,29 +103,69 @@ const fighting = (modules: Record<string, unknown>): boolean => {
 
 /**
  * The rows the scrubber marks taller: a scene change, a handout or title card shown, a fight
- * starting or ending.
+ * starting or ending. Only rows in play, each against the last row in play before it, so a
+ * scene switched while paused is marked where play resumes and the lobby marks nothing.
  */
 export function landmarks(timeline: Timeline): number[] {
   const out: number[] = [];
+  let was: Frame | null = null;
   timeline.frames.forEach((f, i) => {
-    if (i === 0) return;
-    const was = timeline.frames[i - 1]!.modules;
+    if (!timeline.playing[i]) return;
+    const before = was;
+    was = f;
+    if (!before) return;
     const shown = (key: 'shown' | 'titleCard') => {
       const at = shownAt(f.modules, key);
-      return at !== null && at !== shownAt(was, key);
+      return at !== null && at !== shownAt(before.modules, key);
     };
-    if (timeline.rows[i]!.kind === 'scene' || shown('shown') || shown('titleCard') || fighting(f.modules) !== fighting(was)) out.push(i);
+    const moved = timeline.rows[i]!.kind === 'scene' || f.activeSceneId !== before.activeSceneId;
+    if (moved || shown('shown') || shown('titleCard') || fighting(f.modules) !== fighting(before.modules)) out.push(i);
   });
   return out;
 }
+
+type TableSlice = { started?: boolean; paused?: boolean } | undefined;
+
+/**
+ * Whether the table is in play: started (out of the lobby) and not paused. A record made before
+ * the lobby or the pause existed has no such field, and was always in play.
+ */
+const tableInPlay = (modules: Record<string, unknown>): boolean => {
+  const table = modules.table as TableSlice;
+  return table?.started !== false && table?.paused !== true;
+};
+
+/**
+ * Per frame, in play or not. The open row carries the table slice as the last session left it:
+ * the server sets it from the session's own row (`table.sync`) only when the session loads, a
+ * moment later. So every frame before the record's first `table.sync` takes the state that sync
+ * says, which is what the session's row held all along.
+ */
+function playingOf(rows: readonly RecordRow[], frames: readonly Frame[]): boolean[] {
+  const playing = frames.map((f) => tableInPlay(f.modules));
+  const sync = rows.findIndex((r) => r.kind === 'write' && (r.body as WriteBody).module === 'table' && (r.body as WriteBody).action === 'sync');
+  for (let i = 0; i < sync; i++) playing[i] = playing[sync]!;
+  return playing;
+}
+
+/** Whether frame `i` is played: rows out of play take no time and are never stopped on. */
+export const inPlay = (timeline: Timeline, i: number): boolean => timeline.playing[i] ?? false;
 
 export function buildTimeline(sessionId: string, campaignId: string, rows: readonly RecordRow[]): Timeline {
   const frames: Frame[] = [];
   let prev = EMPTY;
   for (let i = 0; i < rows.length; i++) {
-    const gap = i === 0 ? 0 : Math.min(Math.max(rows[i]!.at - rows[i - 1]!.at, 0), IDLE_CAP_MS);
-    prev = next(prev, rows[i]!, prev.t + gap);
+    prev = next(prev, rows[i]!, 0);
     frames.push(prev);
+  }
+  // Playback time counts only the stretches in play: a row after one out of play (the lobby, a
+  // pause) comes at once, so the setup, the lobby and every pause take no time, and the first
+  // row in play is time 0. Each row made its own frame object, so `t` is set on it in place.
+  const playing = playingOf(rows, frames);
+  let t = 0;
+  for (let i = 1; i < frames.length; i++) {
+    if (playing[i - 1]) t += Math.min(Math.max(rows[i]!.at - rows[i - 1]!.at, 0), IDLE_CAP_MS);
+    frames[i]!.t = t;
   }
 
   const snapshot = (i: number): ServerMessage => {
@@ -195,5 +238,5 @@ export function buildTimeline(sessionId: string, campaignId: string, rows: reado
     return lo;
   };
 
-  return { rows, frames, duration: frames.at(-1)?.t ?? 0, step, snapshot, standing, indexAt };
+  return { rows, frames, playing, duration: frames.at(-1)?.t ?? 0, step, snapshot, standing, indexAt };
 }

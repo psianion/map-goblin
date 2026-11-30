@@ -89,7 +89,7 @@ describe('session stats', () => {
   it('ignores a second bot seat coming and going while the human DM is at the table', () => {
     // Any further seat the server mints for the bot is named after the same stem. Its
     // arrival and departure are not the DM's.
-    const second = { identityId: 'bot-2', name: 'Goblin Bot 2', role: 'dm' as const, connected: true }
+    const second = { identityId: 'bot-2', name: 'Goblin Bot', role: 'dm' as const, connected: true }
     const stats = feed([
       {
         type: 'session-state',

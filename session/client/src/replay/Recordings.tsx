@@ -11,9 +11,11 @@ interface Recording {
   rows: number;
   firstAt: number;
   lastAt: number;
+  /** How long the table was in play: not the setup, the lobby or a pause. Absent from an older server. */
+  playedMs?: number;
 }
 
-/** How long a session ran, first row to last, in the words a person says it. */
+/** How long a session was played, in the words a person says it. */
 function ran(ms: number): string {
   const min = Math.round(ms / 60_000);
   if (min < 1) return 'under a minute';
@@ -66,7 +68,7 @@ export function Recordings({ campaignId, token }: { campaignId: string; token: s
               <span className="text-text">
                 {new Date(r.firstAt).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
               </span>
-              <span className="font-mono text-text-3">{ran(r.lastAt - r.firstAt)}</span>
+              <span className="font-mono text-text-3">{ran(r.playedMs ?? r.lastAt - r.firstAt)}</span>
               {r.active && <span className="rounded-pill border border-line px-2 py-px text-text-2">live</span>}
             </a>
           </li>
