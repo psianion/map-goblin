@@ -58,10 +58,12 @@ import { journalOf, normalizePrep, roomKeysOf, type TriggersState } from '@dnd/m
 import { reauthoredDoors, type DoorsState } from '@dnd/mechanics/doors'
 import { carryDismissals, type StoryState } from '@dnd/mechanics/story'
 import type { DoorChild } from '@dnd/core/src/shared/types'
+import type { PlayerInfo } from '@dnd/core/src/shared/protocol'
 import { takeLineage } from './fog/roomLineage'
 import type { Journal } from './modules/journal'
 import type { ModuleRegistry } from './modules/registry'
-import type { SessionManager } from './ws/SessionManager'
+import type { SessionManager, ViewPicture } from './ws/SessionManager'
+import { VIEW_TOKEN_TTL_MS, createViewDesk, type ViewDesk } from './view'
 
 export interface HttpDeps {
   hmacSecret: string
@@ -96,7 +98,7 @@ const JSON_BODY_LIMIT = 64 * 1024
 const MISSES = 10
 const MISS_WINDOW_MS = 60_000
 
-type RouteDeps = HttpDeps & { budgets: Budgets; handoffs: HandoffStore; signIns: SignInStore }
+type RouteDeps = HttpDeps & { budgets: Budgets; handoffs: HandoffStore; signIns: SignInStore; views: ViewDesk }
 
 export function createRequestHandler(deps: HttpDeps) {
   // Per handler, not per module: the test suite runs several servers in one process and
@@ -111,6 +113,8 @@ export function createRequestHandler(deps: HttpDeps) {
   // Per handler for the same reason, and in memory on purpose: a code lives for a minute.
   const handoffs = createHandoffStore()
   const signIns = createSignInStore()
+  // Bot step B: the asks waiting for a DM's tab, and the drawing passes. Memory, per handler.
+  const views = createViewDesk()
   // A server makes its handler once, at boot, so this is the startup pass: map rows no
   // scene points at go, then every scene gets its file and no gone scene keeps one.
   const swept = deps.stores.maps.deleteUnreferenced()
@@ -128,7 +132,7 @@ export function createRequestHandler(deps: HttpDeps) {
       res.writeHead(204).end()
       return
     }
-    route({ ...deps, mirror, budgets, handoffs, signIns }, req, res).catch((error: unknown) => {
+    route({ ...deps, mirror, budgets, handoffs, signIns, views }, req, res).catch((error: unknown) => {
       console.error('request failed:', error)
       if (!res.headersSent) json(res, 500, { error: 'internal error' })
       else res.end()
@@ -206,6 +210,11 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
     return getRecordMap(deps, req, res, id, sub3)
   if (method === 'GET' && resource === 'sessions' && id && sub === 'record' && sub2 === 'maps' && sub3 && sub4 === 'images' && sub5)
     return getRecordMapImage(deps, req, res, id, sub3, sub5)
+  if (method === 'POST' && resource === 'sessions' && id && sub === 'view' && !sub2) return askView(deps, req, res, id)
+  if (method === 'PUT' && resource === 'sessions' && id && sub === 'view' && sub2 && !sub3)
+    return putView(deps, req, res, id, sub2)
+  if (method === 'GET' && resource === 'sessions' && id && sub === 'view-state' && !sub2)
+    return getViewState(deps, req, res, id)
   if (method === 'POST' && resource === 'identities' && id && sub === 'ban')
     return banIdentity(deps, req, res, id)
   if (resource === 'sessions' && id && (method === 'DELETE' || (method === 'POST' && sub === 'end')))
@@ -794,21 +803,27 @@ async function mintServiceToken(
   if (!body) return
   const role = text(body.role) ?? 'dm'
   if (role !== 'dm' && role !== 'player') return json(res, 400, { error: "role must be 'dm' or 'player'" })
-  const name = SERVICE_IDENTITY_NAME
-
-  // Reused by name *and* role: `findByCampaignAndRole` would hand back the human DM's
-  // identity (or an arbitrary player's), and the bot's activity belongs to the bot.
-  const bot =
-    deps.stores.identities
-      .listByCampaign(campaignId)
-      .find((i) => i.name === name && i.role === role && i.banned === 0) ??
-    deps.stores.identities.mint(randomUUID(), campaignId, name, role)
+  const bot = serviceIdentity(deps, campaignId, role)
   json(res, 200, {
     token: issueToken(deps.hmacSecret, bot.id, campaignId, role, undefined, DM_TOKEN_TTL_MS),
     campaignId,
     role,
-    name,
+    name: SERVICE_IDENTITY_NAME,
   })
+}
+
+/**
+ * The bot's own identity in a campaign for one role, minted on first use. Reused by name *and*
+ * role: `findByCampaignAndRole` would hand back the human DM's identity (or an arbitrary
+ * player's), and the bot's activity belongs to the bot.
+ */
+function serviceIdentity(deps: HttpDeps, campaignId: string, role: Identity['role']): Identity {
+  return (
+    deps.stores.identities
+      .listByCampaign(campaignId)
+      .find((i) => i.name === SERVICE_IDENTITY_NAME && i.role === role && i.banned === 0) ??
+    deps.stores.identities.mint(randomUUID(), campaignId, SERVICE_IDENTITY_NAME, role)
+  )
 }
 
 /**
@@ -1757,6 +1772,98 @@ function closeSession(
   deps.stores.sessions.endSession(sessionId)
   deps.sessionManager.endSession(sessionId)
   json(res, 200, { sessionId, active: false })
+}
+
+// ─── Players' view (bot step B) ───────────────────────────
+
+/** Every way an ask for the picture can come back empty, in one shape the bot shows as is. */
+const notAvailable = (res: ServerResponse): void => json(res, 503, { error: 'not available' })
+
+/**
+ * POST /api/sessions/:id/view — the bot's DM service token for the session's campaign. A human
+ * DM's open table draws what the players see now and uploads it; this answers those bytes, with
+ * the scene in `x-scene-id`. A table in the lobby, no DM tab open, or no upload within 10 s is
+ * 503 "not available", never an older picture.
+ */
+async function askView(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): Promise<void> {
+  const identity = requireSession(deps, req, res)
+  if (!identity) return
+  const session = deps.stores.sessions.get(sessionId)
+  if (!session || session.campaign_id !== identity.campaign_id) return json(res, 404, { error: 'no such session' })
+  if (identity.role !== 'dm' || identity.name !== SERVICE_IDENTITY_NAME) return json(res, 403, { error: 'bot only' })
+  const sceneId = session.active_scene_id
+  if (session.active !== 1 || session.started !== 1 || !sceneId) return notAvailable(res)
+
+  const campaignId = session.campaign_id
+  const picture = await deps.views.ask(sessionId, (requestId) => {
+    // The drawing loads the table as the bot's player seat: the server's own player cut is all it is handed.
+    const viewer = serviceIdentity(deps, campaignId, 'player')
+    const viewToken = issueToken(deps.hmacSecret, viewer.id, campaignId, 'player', sessionId, VIEW_TOKEN_TTL_MS)
+    const dmIdentityId = deps.sessionManager.requestView(sessionId, { requestId, sceneId, viewToken })
+    if (!dmIdentityId) return null
+    deps.views.issue(viewToken, sessionId, Date.now() + VIEW_TOKEN_TTL_MS)
+    return { dmIdentityId, sceneId }
+  })
+  if (!picture) return notAvailable(res)
+  res.writeHead(200, {
+    'content-type': picture.mime,
+    'content-length': picture.bytes.length,
+    'cache-control': 'no-store',
+    'x-scene-id': picture.sceneId,
+  })
+  res.end(picture.bytes)
+}
+
+/**
+ * PUT /api/sessions/:id/view/:requestId — the DM seat the ask was sent to, raw png/jpeg/webp
+ * bytes, ≤ 300KB. Answers the waiting ask and keeps the picture on the live session.
+ */
+async function putView(
+  deps: RouteDeps,
+  req: IncomingMessage,
+  res: ServerResponse,
+  sessionId: string,
+  requestId: string,
+): Promise<void> {
+  const identity = requireSession(deps, req, res)
+  if (!identity) return
+  const session = deps.stores.sessions.get(sessionId)
+  if (!session || session.campaign_id !== identity.campaign_id) return json(res, 404, { error: 'no such session' })
+  if (identity.role !== 'dm' || identity.name === SERVICE_IDENTITY_NAME) return json(res, 403, { error: 'dm only' })
+  const pending = deps.views.pending(requestId)
+  if (!pending || pending.sessionId !== sessionId || pending.dmIdentityId !== identity.id) {
+    return json(res, 404, { error: 'no such request' })
+  }
+  const body = await readBody(req, MAX_THUMBNAIL_BYTES)
+  if (!body.ok) return failBody(req, res, body)
+  const mime = sniffImage(body.bytes)
+  if (!mime) return json(res, 400, { error: 'expected a png, jpeg or webp image' })
+  const picture: ViewPicture = { bytes: body.bytes, mime, sceneId: pending.sceneId, at: Date.now() }
+  // The ask may have run out while the bytes were arriving.
+  if (!deps.views.answer(requestId, picture)) return json(res, 404, { error: 'no such request' })
+  deps.sessionManager.keepView(sessionId, picture)
+  res.writeHead(204).end()
+}
+
+/**
+ * GET /api/sessions/:id/view-state — a drawing pass minted by `askView` for this session, and
+ * nothing else. The live table as the bot's player seat is shown it: the same snapshot, cut by
+ * the same redaction, a player's `join` gets.
+ */
+function getViewState(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): void {
+  const token = credential(req)
+  const claims = verifyToken(deps.hmacSecret, token)
+  if (!token || !claims || claims.sessionId !== sessionId || !deps.views.holds(token, sessionId)) {
+    return json(res, 401, { error: 'invalid or expired token' })
+  }
+  const identity = deps.stores.identities.get(claims.identityId)
+  if (!identity || identity.banned === 1 || identity.role !== 'player' || identity.name !== SERVICE_IDENTITY_NAME) {
+    return json(res, 401, { error: 'invalid or expired token' })
+  }
+  const state = deps.sessionManager.viewSnapshot(sessionId, { role: 'player', identityId: identity.id })
+  if (!state) return notAvailable(res)
+  const you: PlayerInfo = { identityId: identity.id, name: identity.name, role: 'player', connected: false, service: true }
+  json(res, 200, { state, you })
 }
 
 // ─── Session record (session-replay plan §4) ──────────────

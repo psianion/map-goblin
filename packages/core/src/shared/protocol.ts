@@ -177,4 +177,8 @@ export type ServerMessage =
   // v6 — DM seats only: timers that ran out when the round turned.
   | { type: 'effects-ended'; sceneId: string; ended: { tokenId: string; tokenName: string; name: string }[] }
   // v7 — DM seats only: the next step each way, after every change to the lists.
-  | { type: 'history'; undo: HistoryStep | null; redo: HistoryStep | null };
+  | { type: 'history'; undo: HistoryStep | null; redo: HistoryStep | null }
+  // One human DM seat only: draw the players' view of `sceneId` and upload it under `requestId`
+  // (`PUT /api/sessions/:id/view/:requestId`). `viewToken` is a short player pass the drawing
+  // loads the table with. Additive, so no version bump: a client that does not know it ignores it.
+  | { type: 'view-request'; requestId: string; sceneId: string; viewToken: string };

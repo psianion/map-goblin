@@ -474,6 +474,19 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
           set({ history: { undo: msg.undo, redo: msg.redo } });
           break;
 
+        case 'view-request': {
+          // Bot step B: the players' view, drawn by a hidden page of its own and uploaded. Nothing
+          // here is read by it or changed for it. Loaded on the first ask, so a table never asked
+          // pays nothing.
+          const { you, session, token } = get();
+          if (you?.role !== 'dm' || !session || !token) break;
+          const { requestId, sceneId, viewToken } = msg;
+          void import('../view/frameHost').then(({ answerViewRequest }) =>
+            answerViewRequest({ requestId, sceneId, viewToken }, { sessionId: session.sessionId, dmToken: token }),
+          );
+          break;
+        }
+
         default:
           // ponytail: dm-* and pong land here. Nothing reads them from the store —
           // components that care add their cases.

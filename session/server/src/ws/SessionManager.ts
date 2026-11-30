@@ -23,6 +23,16 @@ interface Session {
   dmSeen: boolean
   /** Table fix pass, decision d: the templates standing on the table, sent to every later join. */
   templates: readonly MarkEvent[]
+  /** The last picture of the players' view (bot step B). Memory only: it goes with the session. */
+  lastView?: ViewPicture
+}
+
+/** A picture of what the players see, as the DM's tab drew it. */
+export interface ViewPicture {
+  bytes: Buffer
+  mime: string
+  sceneId: string
+  at: number
 }
 
 /** One entry of a `SceneSource` list — `visibleToPlayers` never reaches the wire itself (#47 D5); `snapshot` reads it to decide who gets told the scene exists at all. */
@@ -159,6 +169,42 @@ export class SessionManager {
   /** The seats of a live table, connected or not; empty when nobody has joined it yet. */
   seatsOf(sessionId: string): PlayerInfo[] {
     return [...(this.sessions.get(sessionId)?.players.values() ?? [])]
+  }
+
+  /**
+   * Bot step B — hand a `view-request` to one DM seat a person holds, never the bot's own DM
+   * socket. The identity it went to, or null when no such seat is connected.
+   */
+  requestView(sessionId: string, request: { requestId: string; sceneId: string; viewToken: string }): string | null {
+    const session = this.sessions.get(sessionId)
+    if (!session) return null
+    let dm: ClientConnection | null = null
+    for (const client of session.clients) {
+      if (client.identity.role === 'dm' && client.identity.name !== SERVICE_IDENTITY_NAME) dm = client
+    }
+    if (!dm) return null
+    this.broadcaster.sendTo(dm, { type: 'view-request', ...request })
+    return dm.identity.identityId
+  }
+
+  /**
+   * The live table as `viewer` is shown it, the snapshot a `join` would answer, without a seat
+   * joining: nothing is added to the roster or the record. Null when the table is not live here.
+   */
+  viewSnapshot(sessionId: string, viewer: Viewer): SessionState | null {
+    const session = this.sessions.get(sessionId)
+    return session ? this.snapshot(session, viewer) : null
+  }
+
+  /** Keep the latest picture of the players' view on the live session. */
+  keepView(sessionId: string, picture: ViewPicture): void {
+    const session = this.sessions.get(sessionId)
+    if (session) session.lastView = picture
+  }
+
+  /** The latest picture kept on a live session, if any. */
+  lastView(sessionId: string): ViewPicture | null {
+    return this.sessions.get(sessionId)?.lastView ?? null
   }
 
   /**
