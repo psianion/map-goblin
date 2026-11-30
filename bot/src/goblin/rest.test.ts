@@ -158,6 +158,26 @@ describe('goblin rest client', () => {
     expect(await createGoblinRest({ baseUrl: 'http://localhost:5600', fetch: down }).health()).toBeNull()
   })
 
+  it('asks for the players view with the DM token and reads the picture and scene off the answer', async () => {
+    const bytes = Buffer.from([1, 2, 3])
+    const { fetch, calls } = fakeFetch(
+      () => new Response(bytes, { status: 200, headers: { 'content-type': 'image/webp', 'x-scene-id': 'scene-9' } }),
+    )
+    const rest = createGoblinRest({ baseUrl: 'http://localhost:5600', fetch })
+    const view = await rest.requestView('dm-token', 'sess-1')
+    expect(calls[0].url).toBe('http://localhost:5600/api/sessions/sess-1/view')
+    expect(calls[0].init.method).toBe('POST')
+    expect(headerOf(calls[0], 'authorization')).toBe('Bearer dm-token')
+    expect(view).toEqual({ bytes, mime: 'image/webp', sceneId: 'scene-9' })
+  })
+
+  it('reads a 503 from the view route as not available and any other failure as an error', async () => {
+    const unavailable = fakeFetch(() => fail(503, 'not available'))
+    expect(await createGoblinRest({ baseUrl: 'http://x', fetch: unavailable.fetch }).requestView('t', 's')).toBe('not-available')
+    const broken = fakeFetch(() => fail(500, 'boom'))
+    await expect(createGoblinRest({ baseUrl: 'http://x', fetch: broken.fetch }).requestView('t', 's')).rejects.toBeInstanceOf(BotError)
+  })
+
   it('hands back asset bytes with the mime the server declared', async () => {
     const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47])
     const { fetch } = fakeFetch(

@@ -72,11 +72,21 @@ const announce = async (
   return { messageId: message.id }
 }
 
-const edit = async (channelId: string, messageId: string, spec: ContainerSpec): Promise<void> => {
+const edit = async (
+  channelId: string,
+  messageId: string,
+  spec: ContainerSpec,
+  files?: AttachedFile[],
+): Promise<void> => {
   const channel = await client.channels.fetch(channelId)
   if (!channel?.isTextBased()) return
   const message = await channel.messages.fetch(messageId)
-  await message.edit({ components: [container(spec)], flags: MessageFlags.IsComponentsV2 })
+  await message.edit({
+    components: [container(spec)],
+    flags: MessageFlags.IsComponentsV2,
+    // Files given means these are the message's attachments from now on, not more of them.
+    ...(files ? { files: files.map((f) => new AttachmentBuilder(f.data, { name: f.name })), attachments: [] } : {}),
+  })
 }
 
 // The session's log thread (plan §4's stream, threaded). announce() itself needs no thread

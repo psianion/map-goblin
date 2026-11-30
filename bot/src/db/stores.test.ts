@@ -129,11 +129,10 @@ describe('createSessions', () => {
     expect(sessions.live()).toHaveLength(1)
   })
 
-  it('remembers the two message refs a session leaves behind', () => {
+  it('remembers the live message a session leaves behind', () => {
     const sessions = sessionsStore()
     sessions.start('sess-1', 'camp-1', 'AB2CD3')
     expect(sessions.setLiveMessageId('sess-1', 'msg-live').liveMessageId).toBe('msg-live')
-    expect(sessions.setRecapMessageId('sess-1', 'msg-recap').recapMessageId).toBe('msg-recap')
   })
 
   it('remembers the log thread, and starts without one', () => {
@@ -153,18 +152,6 @@ describe('createSessions', () => {
 
     sessions.saveStats('sess-1', { ...counters, doorsOpened: 5 })
     expect(sessions.byId('sess-1')?.stats?.doorsOpened).toBe(5)
-  })
-
-  it('lastEnded is the most recent finished table, never the live one', () => {
-    const sessions = sessionsStore()
-    sessions.start('sess-1', 'camp-1', 'A')
-    sessions.finish('sess-1', recap, 1_000)
-    sessions.start('sess-2', 'camp-1', 'B')
-    sessions.finish('sess-2', { ...recap, scenes: ['Newer'] }, 2_000)
-    sessions.start('sess-3', 'camp-1', 'C')
-
-    expect(sessions.lastEnded('camp-1')?.goblinSessionId).toBe('sess-2')
-    expect(sessions.lastEnded('other')).toBeUndefined()
   })
 
   it('counts sessions played and when the last one started', () => {

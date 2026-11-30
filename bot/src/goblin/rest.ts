@@ -37,6 +37,16 @@ export interface GoblinAsset {
   mime: string
 }
 
+/** The picture of the table as the players see it, from the DM's open tab. */
+export interface GoblinView {
+  bytes: Buffer
+  mime: string
+  sceneId: string | null
+}
+
+/** How long a picture may take: the server waits about ten seconds on the DM's tab. */
+const VIEW_TIMEOUT_MS = 13_000
+
 /** One row of the admin pass's campaign list. */
 export interface GoblinCampaign {
   id: string
@@ -89,6 +99,9 @@ export interface GoblinRest {
     discordId: string,
     member?: { name: string; avatar?: string },
   ) => Promise<string>
+  /** DM seat: the table as players see it right now, or 'not-available' when there is no open
+   * DM tab, no live scene or the table is not started. Any other failure throws. */
+  requestView: (token: string, sessionId: string) => Promise<GoblinView | 'not-available'>
   /** Round-trip to the health route in ms when it answered `{ ok: true }` within 3s, else null. */
   health: () => Promise<number | null>
   baseUrl: string
@@ -164,6 +177,26 @@ export function createGoblinRest(options: GoblinRestOptions): GoblinRest {
 
     dmLink: async (token, campaignId, discordId, member) =>
       (await json<{ url: string }>(token, 'POST', `/api/campaigns/${enc(campaignId)}/discord/dm-link`, { discordId, ...member })).url,
+
+    requestView: async (token, sessionId) => {
+      let response: Response
+      try {
+        response = await doFetch(`${base}/api/sessions/${enc(sessionId)}/view`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(VIEW_TIMEOUT_MS),
+        })
+      } catch {
+        throw internal('The game server is not answering right now.')
+      }
+      if (response.status === 503) return 'not-available'
+      if (!response.ok) throw await toBotError(response)
+      return {
+        bytes: Buffer.from(await response.arrayBuffer()),
+        mime: response.headers.get('content-type') ?? 'image/webp',
+        sceneId: response.headers.get('x-scene-id'),
+      }
+    },
 
     baseUrl: base,
     // Not just "something answered": a proxy in front of a dead server answers too.

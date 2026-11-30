@@ -45,6 +45,36 @@ export interface LiveSessionInput {
   live: LiveView
   /** The bot's own record for the seat's member, when there is one. */
   profileOf?: (seat: SeatView) => Profile | undefined
+  /** The file name of the latest picture of the table, attached to the board's message. */
+  mapFile?: string
+}
+
+/** What a picture of the table is called for anyone who cannot see it. */
+export const MAP_ALT = 'The map as the players see it'
+
+/** The picture of the table as a card's one media item, from a file attached beside it. */
+const mapMedia = (file: string): Pick<ContainerSpec, 'media'> => ({
+  media: [{ url: `attachment://${file}`, alt: MAP_ALT }],
+})
+
+/** `/map`: the table as the players see it right now. */
+export function mapCard(campaignName: string, sceneName: string | null, file: string): ContainerSpec {
+  return {
+    eyebrow: `Map · ${campaignName}`,
+    ...(sceneName ? { header: sceneName } : {}),
+    ...mapMedia(file),
+    noPing: true,
+  }
+}
+
+/** The party channel's word that the table moved to another scene; the picture is the new one. */
+export function sceneChangeCard(campaignName: string, sceneName: string | null, file?: string): ContainerSpec {
+  return {
+    eyebrow: `Scene · ${campaignName}`,
+    blocks: [sceneName ? `The party moves to ${sceneName}.` : 'The party moves on.'],
+    ...(file ? mapMedia(file) : {}),
+    noPing: true,
+  }
 }
 
 /** Blocks with a portrait for this many players; every one after reads as a single line. */
@@ -175,6 +205,7 @@ export function liveSessionBoard(input: LiveSessionInput): ContainerSpec {
     noPing: true,
     blocks: [],
     ...footerOf(live, fight, signedIn),
+    ...(input.mapFile ? mapMedia(input.mapFile) : {}),
     action: { label: 'Join the table', url: input.joinUrl },
   }
   if (units.length === 0)
@@ -261,6 +292,7 @@ export function sessionReplayCard(
   durationMs: number,
   link: string,
   thumb?: string,
+  mapFile?: string,
 ): ContainerSpec {
   return {
     eyebrow: `Session · ${campaignName}`,
@@ -268,6 +300,7 @@ export function sessionReplayCard(
     subhead: `Played **${durationLabel(durationMs)}**`,
     ...(thumb ? { thumb, thumbAlt: 'Campaign banner' } : {}),
     blocks: ['Watch the evening back, move by move. Only you can open it.'],
+    ...(mapFile ? mapMedia(mapFile) : {}),
     action: { label: 'Watch the replay', url: link },
   }
 }

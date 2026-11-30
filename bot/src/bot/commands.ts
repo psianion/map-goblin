@@ -169,6 +169,10 @@ export const session = guildOnly(
     .addSubcommand((sub) => sub.setName('end').setDescription('Close the table and post the replay link')),
 )
 
+export const map = guildOnly(
+  new SlashCommandBuilder().setName('map').setDescription('Show the map as the players see it right now'),
+)
+
 export const handout = guildOnly(
   new SlashCommandBuilder()
     .setName('handout')

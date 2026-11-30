@@ -8,11 +8,9 @@
 // the events that changed it were missed. Cumulative counters are never replaced — the
 // recap of a table that dropped once is still the recap of the whole table.
 
-import type { MapToken, RegionMask } from '../render/map-svg'
 import type {
   DoorFlags,
   DoorsState,
-  FogState,
   GoblinEvent,
   InitiativeState,
   PlayerInfo,
@@ -62,7 +60,7 @@ export interface LiveView {
   /** Every player seat of this session, in join order. The DM is not one of them. */
   players: SeatView[]
   sceneName: string | null
-  /** The scene the recap snapshot defaults to (plan §7). */
+  /** The scene the table is on, by id. */
   sceneId: string | null
   dmConnected: boolean
   /** Null outside a running fight. */
@@ -81,28 +79,7 @@ export interface SessionStats {
   apply: (event: GoblinEvent) => void
   live: () => LiveView
   recap: (endedAt: number) => RecapStats
-  /** The last known token positions for a scene — the map snapshot's overlay. Empty until
-   * the `tokens` module has said something about that scene. */
-  tokens: (sceneId: string) => MapToken[]
-  /** The last known door flags for a scene, keyed by door id — the map snapshot's door
-   * state. Empty until the `doors` module has said something about that scene. */
-  doors: (sceneId: string) => Record<string, DoorFlags>
-  /** The party's swept ground on that scene — what cuts a player's base image (map-svg.ts).
-   * Undefined until the `fog` module has carried a region for it. */
-  region: (sceneId: string) => RegionMask | undefined
 }
-
-/** SIZE_CELLS on the game side. Re-declared, like every other wire constant here. */
-const SIZE_CELLS: Record<string, number> = {
-  tiny: 0.5,
-  small: 1,
-  medium: 1,
-  large: 2,
-  huge: 3,
-  gargantuan: 4,
-}
-
-const DISPOSITIONS = new Set(['friendly', 'neutral', 'hostile'])
 
 /**
  * The bot's own seats. The server names every one of them from this stem
@@ -153,20 +130,6 @@ function characterOf(token: WireToken): SeatCharacter {
   }
 }
 
-/** Wire token → what the schematic draws. Hidden tokens are *kept*: the bot watches with the
- * DM's seat, and the renderer is what drops them from a player-facing sheet (map-svg.ts). */
-function toMapTokens(scene: Record<string, WireToken>): MapToken[] {
-  return Object.values(scene ?? {}).map((token) => ({
-    id: String(token.id),
-    name: String(token.name ?? ''),
-    x: Number(token.x) || 0,
-    y: Number(token.y) || 0,
-    cells: SIZE_CELLS[token.size] ?? 1,
-    disposition: (DISPOSITIONS.has(token.disposition) ? token.disposition : 'neutral') as MapToken['disposition'],
-    hidden: token.hidden === true,
-  }))
-}
-
 /** What a restarted bot carries back in: the cumulative half of a recap, stored on the
  * sessions row. Structurally the store's `SessionCounters`. */
 export type StatsSeed = Omit<RecapStats, 'durationMs'>
@@ -192,12 +155,6 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed, now: () 
   let sceneName: string | null = null
   let sceneId: string | null = null
   let dmConnected = false
-  /** Latest positions per scene. Replaced wholesale — the module sends its whole state. */
-  const tokensByScene = new Map<string, MapToken[]>()
-  /** Latest door flags per scene, the same way: the module sends its whole state. */
-  let doorsByScene: DoorsState['byScene'] = {}
-  /** Latest party region per scene. Same "latest wins" rule as positions. */
-  const regionsByScene = new Map<string, RegionMask>()
   /** Null means "no baseline" — the next doors state is recorded, not counted. */
   let openDoors: Record<string, Record<string, boolean>> | null = null
 
@@ -210,7 +167,6 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed, now: () 
 
   function ingestTokens(state: TokensState | undefined): void {
     for (const [scene, tokens] of Object.entries(state?.byScene ?? {})) {
-      tokensByScene.set(scene, toMapTokens(tokens))
       rawTokensByScene.set(scene, Object.values(tokens ?? {}))
     }
   }
@@ -244,15 +200,6 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed, now: () 
 
   const connectedCount = (): number => [...seats.values()].filter((s) => s.player.connected).length
 
-  /** A scene whose entry has stopped carrying a region *loses* the one it had: a stale mask
-   * is the one way this record could show a player ground the table no longer counts seen. */
-  function ingestFog(state: FogState | undefined): void {
-    for (const [scene, entry] of Object.entries(state?.byScene ?? {})) {
-      if (entry?.region) regionsByScene.set(scene, entry.region)
-      else regionsByScene.delete(scene)
-    }
-  }
-
   function join(player: PlayerInfo): void {
     seats.set(player.identityId, { player: { ...player, connected: true } })
     everPresent.add(player.name)
@@ -283,10 +230,8 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed, now: () 
     // state (or the next update, if it carries none) becomes the new baseline. Better to
     // miss opens than to count a whole scene's worth of them at once.
     openDoors = hasByScene(state.modules?.doors) ? snapshotOf(state.modules!.doors as DoorsState) : null
-    if (hasByScene(state.modules?.doors)) doorsByScene = (state.modules!.doors as DoorsState).byScene ?? {}
     // Positions, unlike door counts, are pure "latest wins" — a snapshot is simply the truth.
     if (hasByScene(state.modules?.tokens)) ingestTokens(state.modules!.tokens as TokensState)
-    if (hasByScene(state.modules?.fog)) ingestFog(state.modules!.fog as FogState)
     if (state.modules && 'initiative' in state.modules) ingestInitiative(state.modules.initiative as InitiativeState)
   }
 
@@ -328,13 +273,9 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed, now: () 
           return
         case 'doors':
           countOpens(event.state)
-          doorsByScene = event.state.byScene ?? {}
           return
         case 'tokens':
           ingestTokens(event.state)
-          return
-        case 'fog':
-          ingestFog(event.state)
           return
         case 'dm-disconnected':
           dmConnected = false
@@ -348,12 +289,6 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed, now: () 
     },
 
     live: () => ({ players: [...seats.values()].map(seatView), sceneName, sceneId, dmConnected, fight }),
-
-    tokens: (scene) => tokensByScene.get(scene) ?? [],
-
-    doors: (scene) => doorsByScene[scene] ?? {},
-
-    region: (scene) => regionsByScene.get(scene),
 
     recap: (endedAt) => ({
       scenes: [...scenesVisited],

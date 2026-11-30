@@ -60,6 +60,7 @@ function harness(over: Partial<GoblinRest> = {}) {
     createCampaign: unused,
     linkDiscord: unused,
     dmLink: unused,
+    requestView: unused,
     baseUrl: 'http://goblin.test',
     ...over,
   }

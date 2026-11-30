@@ -1,10 +1,12 @@
-// SVG string → PNG buffer. Both the map schematic and the character card are hand-written SVG,
-// so their text is still text — resvg needs the bundled fonts to draw it.
+// SVG string → PNG buffer. The character card and the thumbnails are hand-written SVG, so
+// their text is still text — resvg needs the bundled fonts to draw it.
 
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Resvg } from '@resvg/resvg-js'
-import { MAX_WIDTH_PX } from './map-svg'
+
+/** The widest picture the bot rasters unless a caller asks for less. */
+const MAX_WIDTH_PX = 2048
 
 // Same bundled OFL Cardo the character card uses (bot/assets/fonts) — one typeface across
 // every image the bot posts, and no webfont fetch at render time.
@@ -17,10 +19,7 @@ const FONT = {
   loadSystemFonts: false,
 }
 
-/**
- * Renders at the SVG's own pixel size, capped. `mapSvg` already picks its px-per-cell against
- * the same ceiling, so the cap only ever catches a caller passing something else.
- */
+/** Renders at the SVG's own pixel size, capped. */
 export function rasterize(svg: string, maxWidth = MAX_WIDTH_PX): Buffer {
   const declared = Number(/\bwidth="(\d+(?:\.\d+)?)"/.exec(svg)?.[1] ?? maxWidth)
   const width = Math.max(1, Math.min(maxWidth, Number.isFinite(declared) ? declared : maxWidth))

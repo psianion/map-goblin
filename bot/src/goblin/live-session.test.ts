@@ -35,6 +35,8 @@ function harness(
      *  landing during that Discord round-trip. */
     onAnnounce?: (spec: ContainerSpec) => void
     createThread?: (channelId: string, name: string) => Promise<{ threadId: string } | undefined>
+    /** What the DM's tab answers when asked for a picture. Not available when left out. */
+    requestView?: GoblinRest['requestView']
   } = {},
 ) {
   const warn = vi.fn()
@@ -82,6 +84,7 @@ function harness(
       createCampaign: unused,
       linkDiscord: unused,
       dmLink: unused,
+      requestView: over.requestView ?? (async () => 'not-available'),
       baseUrl: 'http://goblin.test',
     },
     sessions,
@@ -92,8 +95,8 @@ function harness(
       posted.push({ channelId, spec, files })
       return { messageId: `msg-${posted.length}` }
     },
-    edit: async (channelId, messageId, spec) => {
-      edited.push({ channelId, messageId, spec })
+    edit: async (channelId, messageId, spec, files) => {
+      edited.push({ channelId, messageId, spec, files })
     },
     createThread:
       over.createThread ??
@@ -469,33 +472,6 @@ describe('session runner', () => {
     expect(text(edited.at(-1)!.spec)).toContain('Table closed after')
   })
 
-  it('exposes the scene, tokens and doors the observer is holding', async () => {
-    const { runner, campaign, observers } = harness()
-    await runner.start(campaign)
-    observers[0].emit(snapshot)
-    observers[0].emit({
-      type: 'tokens',
-      state: {
-        byScene: {
-          'scene-1': {
-            t1: { id: 't1', name: 'Zed', x: 1, y: 2, size: 'large', disposition: 'hostile', hidden: true },
-          },
-        },
-      },
-    })
-    observers[0].emit({
-      type: 'doors',
-      state: { byScene: { 'scene-1': { 'door-1': { open: true, locked: false, revealed: false } } } },
-    })
-
-    expect(runner.liveState('camp-1')).toEqual({
-      sceneId: 'scene-1',
-      tokens: [{ id: 't1', name: 'Zed', x: 1, y: 2, cells: 2, disposition: 'hostile', hidden: true }],
-      doors: { 'door-1': { open: true, locked: false, revealed: false } },
-    })
-    expect(runner.liveState('camp-nope')).toBeUndefined()
-  })
-
   it('holds the encounter for /initiative and sends commands through the live seat', async () => {
     const { runner, campaign, observers } = harness()
     await runner.start(campaign)
@@ -717,5 +693,251 @@ describe('session runner', () => {
       roleId: 'role-2',
     })
     await expect(runner.start(untokened)).rejects.toThrow(/campaign setup/)
+  })
+})
+
+// ── the map picture: /map, the board, the scene card and the end card ─────────────────────
+
+const shot = (label: string, sceneId = 'scene-1'): Awaited<ReturnType<GoblinRest['requestView']>> => ({
+  bytes: Buffer.from(label),
+  mime: 'image/webp',
+  sceneId,
+})
+
+/** A table that asks, in turn, for what the answers list; then nothing is available. */
+function pictures(...answers: Awaited<ReturnType<GoblinRest['requestView']>>[]) {
+  const asked = vi.fn(async () => answers.shift() ?? ('not-available' as const))
+  return { asked, requestView: asked as unknown as GoblinRest['requestView'] }
+}
+
+const twoScenes: GoblinEvent = {
+  type: 'session-state',
+  state: {
+    protocolVersion: PROTOCOL_VERSION,
+    sessionId: 'sess-1',
+    campaignId: 'camp-1',
+    activeSceneId: 'scene-1',
+    scenes: [
+      { id: 'scene-1', name: 'Cragmaw Hideout', mapId: 'map-1' },
+      { id: 'scene-2', name: 'The Vault', mapId: 'map-2' },
+    ],
+    players: [{ identityId: 'p1', name: 'Zed', role: 'player', connected: true }],
+  },
+}
+
+const inLobby: GoblinEvent = {
+  type: 'session-state',
+  state: { ...(twoScenes as { state: object }).state, modules: { table: { started: false } } } as never,
+}
+
+const sceneCards = (posted: Posted[]): Posted[] => posted.filter((p) => p.spec.eyebrow?.startsWith('Scene ·'))
+
+describe('session runner — the map picture', () => {
+  it('answers /map with a fresh picture and the scene name', async () => {
+    const { requestView } = pictures(shot('first'))
+    const { runner, campaign, observers } = harness({ requestView })
+    await runner.start(campaign)
+    observers[0].emit(twoScenes)
+    const found = await runner.mapPicture(campaign)
+
+    expect(found).not.toBe('no-session')
+    expect(found).not.toBe('not-available')
+    if (typeof found === 'string') return
+    expect(found.sceneName).toBe('Cragmaw Hideout')
+    expect(found.picture.mime).toBe('image/webp')
+  })
+
+  it('says there is no table when none is open, and not available when the DM tab has nothing', async () => {
+    const { runner, campaign, observers } = harness()
+    expect(await runner.mapPicture(campaign)).toBe('no-session')
+    await runner.start(campaign)
+    observers[0].emit(twoScenes)
+    expect(await runner.mapPicture(campaign)).toBe('not-available')
+  })
+
+  it('reuses a picture of the same scene under fifteen seconds old, and asks again after that or on another scene', async () => {
+    const { requestView, asked } = pictures(shot('a'), shot('b'), shot('c', 'scene-2'), shot('d', 'scene-2'))
+    const { runner, campaign, observers } = harness({ requestView })
+    await runner.start(campaign)
+    observers[0].emit(inLobby)
+    observers[0].emit({ type: 'table', state: { started: true } })
+    await settle()
+    expect(asked).toHaveBeenCalledTimes(1) // the one taken as the table started
+
+    await runner.mapPicture(campaign)
+    vi.advanceTimersByTime(14_000)
+    await runner.mapPicture(campaign)
+    expect(asked).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(2_000)
+    await runner.mapPicture(campaign)
+    expect(asked).toHaveBeenCalledTimes(2)
+
+    // A picture of another scene is never handed out as this one.
+    observers[0].emit({ type: 'scene-changed', sceneId: 'scene-2' })
+    await settle()
+    expect(asked).toHaveBeenCalledTimes(3)
+    await runner.mapPicture(campaign)
+    expect(asked).toHaveBeenCalledTimes(3)
+  })
+
+  it('shares one request between everyone who asks while it is out', async () => {
+    const { requestView, asked } = pictures(shot('a'))
+    const { runner, campaign, observers } = harness({ requestView })
+    await runner.start(campaign)
+    observers[0].emit(inLobby)
+    const [one, two] = await Promise.all([runner.mapPicture(campaign), runner.mapPicture(campaign)])
+    expect(asked).toHaveBeenCalledTimes(1)
+    expect(one).toEqual(two)
+  })
+
+  it('puts the picture on the board once the table leaves its lobby, and keeps it through later edits', async () => {
+    const { requestView, asked } = pictures(shot('board'))
+    const { runner, campaign, observers, edited } = harness({ requestView })
+    await runner.start(campaign)
+    observers[0].emit(inLobby)
+    await settle()
+    expect(asked).not.toHaveBeenCalled() // nothing to draw in a lobby
+
+    observers[0].emit({ type: 'table', state: { started: true } })
+    await settle()
+    const withPicture = edited.at(-1)!
+    expect(withPicture.files?.map((f) => f.data.toString())).toEqual(['board'])
+    expect(withPicture.spec.media).toEqual([
+      { url: `attachment://${withPicture.files![0].name}`, alt: 'The map as the players see it' },
+    ])
+
+    // An ordinary refresh keeps pointing at the same picture and sends no file.
+    observers[0].emit({ type: 'player-joined', player: { identityId: 'p2', name: 'Mira', role: 'player', connected: true } })
+    vi.advanceTimersByTime(EMBED_EDIT_MS)
+    const later = edited.at(-1)!
+    expect(later).not.toBe(withPicture)
+    expect(later.files).toBeUndefined()
+    expect(later.spec.media).toEqual(withPicture.spec.media)
+  })
+
+  it('shows no picture on the board when the table has none to give', async () => {
+    const { runner, campaign, observers, edited } = harness()
+    await runner.start(campaign)
+    observers[0].emit(twoScenes)
+    await settle()
+    vi.advanceTimersByTime(EMBED_EDIT_MS)
+    expect(edited.every((e) => e.spec.media === undefined && e.files === undefined)).toBe(true)
+  })
+
+  it('posts a scene card with the new picture when the party moves, and refreshes the board', async () => {
+    const { requestView } = pictures(shot('start'), shot('vault', 'scene-2'))
+    const { runner, campaign, observers, posted, edited } = harness({ requestView })
+    await runner.start(campaign)
+    observers[0].emit(twoScenes)
+    await settle()
+    posted.length = 0
+    vi.advanceTimersByTime(1_000)
+    observers[0].emit({ type: 'scene-changed', sceneId: 'scene-2' })
+    await settle()
+
+    const cards = sceneCards(posted)
+    expect(cards).toHaveLength(1)
+    expect(cards[0].channelId).toBe('player-chan')
+    expect(cards[0].spec.blocks).toEqual(['The party moves to The Vault.'])
+    expect(cards[0].files?.map((f) => f.data.toString())).toEqual(['vault'])
+    expect(cards[0].spec.media?.[0]).toMatchObject({ url: `attachment://${cards[0].files![0].name}` })
+    expect(edited.at(-1)!.files?.map((f) => f.data.toString())).toEqual(['vault'])
+  })
+
+  it('posts the scene card without a picture when none is available', async () => {
+    const { runner, campaign, observers, posted } = harness()
+    await runner.start(campaign)
+    observers[0].emit(twoScenes)
+    observers[0].emit({ type: 'scene-changed', sceneId: 'scene-2' })
+    await settle()
+
+    const cards = sceneCards(posted)
+    expect(cards).toHaveLength(1)
+    expect(cards[0].spec.blocks).toEqual(['The party moves to The Vault.'])
+    expect(cards[0].spec.media).toBeUndefined()
+    expect(cards[0].files).toBeUndefined()
+  })
+
+  it('posts no scene card for the first scene, for the same scene again, or while the table is in its lobby', async () => {
+    const { runner, campaign, observers, posted } = harness()
+    await runner.start(campaign)
+    // Before any snapshot the scene is the first one.
+    observers[0].emit({ type: 'scene-changed', sceneId: 'scene-1' })
+    observers[0].emit(inLobby)
+    observers[0].emit({ type: 'scene-changed', sceneId: 'scene-2' })
+    observers[0].emit({ type: 'table', state: { started: true } })
+    observers[0].emit({ type: 'scene-changed', sceneId: 'scene-2' })
+    await settle()
+    expect(sceneCards(posted)).toHaveLength(0)
+  })
+
+  it('ends with a fresh picture when the DM tab has one, before telling the server', async () => {
+    const order: string[] = []
+    const { requestView } = pictures(shot('old'), shot('fresh'))
+    const { runner, campaign, observers, posted } = harness({
+      requestView: async (...args) => {
+        order.push('picture')
+        return requestView(...args)
+      },
+    })
+    await runner.start(campaign)
+    observers[0].emit(twoScenes)
+    await settle()
+    vi.advanceTimersByTime(1_000)
+    await runner.end(campaign)
+
+    const card = replayCards(posted)[0]
+    expect(card.files!.some((f) => f.data.toString() === 'fresh')).toBe(true)
+    expect(card.files!.some((f) => f.data.toString() === 'old')).toBe(false)
+    expect(order).toEqual(['picture', 'picture'])
+  })
+
+  it('falls back to the last picture it kept when the table cannot give a fresh one', async () => {
+    const { requestView } = pictures(shot('kept'))
+    const { runner, campaign, observers, posted } = harness({ requestView })
+    await runner.start(campaign)
+    observers[0].emit(twoScenes)
+    await settle()
+    await runner.end(campaign)
+
+    const card = replayCards(posted)[0]
+    expect(card.files!.some((f) => f.data.toString() === 'kept')).toBe(true)
+    expect(card.spec.media).toHaveLength(1)
+  })
+
+  it('uses the last kept picture when the table is closed from the table itself', async () => {
+    const { requestView, asked } = pictures(shot('kept'))
+    const { runner, campaign, observers, posted } = harness({ requestView })
+    await runner.start(campaign)
+    observers[0].emit(twoScenes)
+    await settle()
+    observers[0].emit({ type: 'session-ended' })
+    await settle()
+
+    expect(asked).toHaveBeenCalledTimes(1)
+    expect(replayCards(posted)[0].files!.some((f) => f.data.toString() === 'kept')).toBe(true)
+  })
+
+  it('has no picture on the end card when there never was one', async () => {
+    const { runner, campaign, observers, posted } = harness()
+    await runner.start(campaign)
+    observers[0].emit(twoScenes)
+    await runner.end(campaign)
+
+    const card = replayCards(posted)[0]
+    expect(card.spec.media).toBeUndefined()
+    expect(card.files?.map((f) => f.name)).toEqual(['thumb-campaign.png'])
+  })
+
+  it('drops the picture when the session finalises', async () => {
+    const { requestView } = pictures(shot('kept'))
+    const { runner, campaign, observers } = harness({ requestView })
+    await runner.start(campaign)
+    observers[0].emit(twoScenes)
+    await settle()
+    expect(await runner.mapPicture(campaign)).not.toBe('no-session')
+    await runner.end(campaign)
+    expect(await runner.mapPicture(campaign)).toBe('no-session')
   })
 })

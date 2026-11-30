@@ -87,7 +87,7 @@ import {
   voteConfirmation,
   winningOption,
 } from '../features/schedule'
-import { sessionEndedReply, sessionStartedReply } from '../features/session'
+import { mapCard, sessionEndedReply, sessionStartedReply } from '../features/session'
 import { statusCard, tableHost } from '../features/health'
 import { log } from '../lib/log'
 import { campaignStatus } from '../features/status'
@@ -110,6 +110,7 @@ import {
   initiative as initiativeCommand,
   recruit as recruitCommand,
   loot as lootCommand,
+  map as mapCommand,
   mycharacters as mycharactersCommand,
   note as noteCommand,
   ping,
@@ -809,6 +810,42 @@ export const registry: Registry = {
       throw notFound("I don't have that session subcommand.")
     },
     autocomplete: sceneAutocomplete,
+  },
+
+  // Public in the channel it was run in; whatever goes wrong is only ever said to the one who
+  // asked. The reply is deferred privately, so the post is made by the bot and the reply removed.
+  map: {
+    data: mapCommand,
+    authorize: (ctx, deps) => {
+      const campaign = campaignForChannel(ctx, deps)
+      if (campaign.dmDiscordId !== ctx.userId && !ctx.roleIds.includes(campaign.roleId))
+        throw notAuthorized("You're not in this campaign.")
+    },
+    execute: async (interaction, deps) => {
+      const campaign = await freshSeats(requireCampaign(interaction, deps), deps)
+      const found = await deps.sessionRunner.mapPicture(campaign)
+      if (found === 'no-session') {
+        await interaction.editReply(card(notice('No table is open for this campaign.')))
+        return
+      }
+      if (found === 'not-available') {
+        await interaction.editReply(
+          card(notice("The map isn't available right now — the DM's table needs to be open and the game started.")),
+        )
+        return
+      }
+      const { picture, sceneName } = found
+      const posted = await deps.announce(
+        interaction.channelId,
+        mapCard(campaign.name, sceneName, picture.name),
+        [{ name: picture.name, data: picture.bytes }],
+      )
+      if (!posted) {
+        await interaction.editReply(card(notice("I can't post in this channel.")))
+        return
+      }
+      await interaction.deleteReply()
+    },
   },
 
   handout: {

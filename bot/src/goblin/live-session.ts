@@ -14,19 +14,44 @@ import type {
   Sessions,
 } from '../db/stores'
 import { calendarLine } from '../features/calendar'
-import { joinUrl, liveSessionBoard, replayUrl, sessionClosedBoard, sessionReplayCard } from '../features/session'
+import {
+  joinUrl,
+  liveSessionBoard,
+  replayUrl,
+  sceneChangeCard,
+  sessionClosedBoard,
+  sessionReplayCard,
+} from '../features/session'
 import { userInput } from '../lib/errors'
 import { log as defaultLog } from '../lib/log'
 import type { AttachedFile, ContainerSpec } from '../lib/ui'
-import type { MapToken, RegionMask } from '../render/map-svg'
 import { placeholderThumb } from '../render/placeholder'
-import type { DoorFlags, InitiativeState, Observer } from './observer'
+import type { GoblinEvent, InitiativeState, Observer } from './observer'
 import type { GoblinRest } from './rest'
 import { chunkLines, createSessionLog, mapNames, type LogLine } from './session-log'
 import { createSessionStats, type SeatView, type SessionStats } from './session-stats'
 
 /** Plan §8: at most one edit per five seconds, so a busy table cannot spend the rate limit. */
 export const EMBED_EDIT_MS = 5_000
+
+/** A picture of the same scene this young is handed out again instead of asking the table. */
+export const PICTURE_REUSE_MS = 15_000
+
+/** The last picture of one live table, as the players see it. Memory only, gone when the
+ * session finalises. */
+export interface MapPicture {
+  bytes: Buffer
+  mime: string
+  sceneId: string
+  at: number
+  /** The attachment name the cards refer to it by. */
+  name: string
+}
+
+const pictureExt = (mime: string): string =>
+  mime.includes('png') ? 'png' : mime.includes('jpeg') || mime.includes('jpg') ? 'jpg' : 'webp'
+
+const fileOf = (picture: MapPicture): AttachedFile => ({ name: picture.name, data: picture.bytes })
 
 /** How many failed connects a *resumed* session tolerates before it is presumed over. The
  * WS upgrade refuses a token whose session has ended, so this is what "the server closed the
@@ -44,7 +69,8 @@ export interface SessionRunnerDeps {
     spec: ContainerSpec,
     files?: AttachedFile[],
   ) => Promise<{ messageId: string } | undefined>
-  edit: (channelId: string, messageId: string, spec: ContainerSpec) => Promise<void>
+  /** `files` replaces the message's attachments with exactly these. */
+  edit: (channelId: string, messageId: string, spec: ContainerSpec, files?: AttachedFile[]) => Promise<void>
   /** The session's log thread under the DM channel. Undefined when the channel cannot hold
    * one — the session then simply runs without a thread. */
   createThread: (channelId: string, name: string) => Promise<{ threadId: string } | undefined>
@@ -63,14 +89,11 @@ export interface SessionRunner {
   /** Boot: pick the live rows back up (plan §11 M5). */
   resume: () => void
   stopAll: () => void
-  /** What the observer currently knows about a campaign's table — the scene it is on,
-   * the tokens it overlays, the doors as the table left them, and the swept ground a player
-   * sheet is cut to. Undefined when no session is being watched. */
-  liveState: (
-    campaignId: string,
-  ) =>
-    | { sceneId: string | null; tokens: MapToken[]; doors: Record<string, DoorFlags>; region?: RegionMask }
-    | undefined
+  /** The table as the players see it: the cached picture when it is of the same scene and
+   * under fifteen seconds old, else a fresh one from the DM's tab. */
+  mapPicture: (
+    campaign: Campaign,
+  ) => Promise<{ picture: MapPicture; sceneName: string | null } | 'no-session' | 'not-available'>
   /** The encounter the table is running, if any — what `/initiative` resolves a name against. */
   encounter: (campaignId: string) => InitiativeState | undefined
   /** The table seat a Discord member signed in to, if they did — its identityId. */
@@ -107,6 +130,7 @@ export const threadName = (row: BotSession): string =>
   )}`
 
 interface Running {
+  sessionId: string
   campaign: Campaign
   startedAt: number
   joinUrl: string
@@ -119,6 +143,16 @@ interface Running {
   /** The last initiative snapshot, kept whole so `/initiative` matches against the same roster
    * the table is looking at. Undefined until an encounter starts. */
   encounter: InitiativeState | undefined
+  /** The latest picture of the table, for `/map`, the end card and the board. */
+  picture: MapPicture | undefined
+  /** The request for one in flight, shared by everyone who asks meanwhile. */
+  capturing: Promise<MapPicture | undefined> | undefined
+  /** False while the table is in its lobby: there is no picture to take yet. */
+  started: boolean
+  /** The scene the table is on. Undefined until the first snapshot. */
+  scene: string | null | undefined
+  /** Puts a picture on the live board, replacing the one there. */
+  showOnBoard: (picture: MapPicture) => Promise<void>
   /** Flushes a refresh that fired — and found no live message id yet, so did nothing — before
    *  the initial announce() finished. The observer's own snapshot routinely beats that Discord
    *  round-trip, and without this the throttle's one guaranteed leading edge is spent on
@@ -145,7 +179,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     return campaign.serviceToken
   }
 
-  function boardFor(campaign: Campaign, row: BotSession, stats: SessionStats): ContainerSpec {
+  function boardFor(campaign: Campaign, row: BotSession, stats: SessionStats, mapFile?: string): ContainerSpec {
     return liveSessionBoard({
       campaignName: campaign.name,
       dmDiscordId: campaign.dmDiscordId,
@@ -154,6 +188,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       calendarLine: calendarLine(deps.calendar.get(campaign.goblinCampaignId)),
       live: stats.live(),
       profileOf: (seat) => profileOf(campaign, seat),
+      mapFile,
     })
   }
 
@@ -184,6 +219,8 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       deps.sessions.saveStats(row.goblinSessionId, counters)
     }
     let missedBeforeReady = false
+    /** The picture file the board's message really carries; throttled edits keep it. */
+    let shown: string | undefined
     const refresh = throttle(deps.throttleMs ?? EMBED_EDIT_MS, () => {
       const current = deps.sessions.byId(row.goblinSessionId)
       if (!current?.liveMessageId) {
@@ -191,7 +228,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         return
       }
       if (current.endedAt !== null) return
-      void deps.edit(campaign.channelId, current.liveMessageId, boardFor(campaign, current, stats)).catch(
+      void deps.edit(campaign.channelId, current.liveMessageId, boardFor(campaign, current, stats, shown)).catch(
         (error: unknown) => logger.warn('live board edit failed', { error: String(error) }),
       )
     })
@@ -262,6 +299,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
 
     const observer = deps.createObserver(tokenOf(campaign))
     const entry: Running = {
+      sessionId: row.goblinSessionId,
       campaign,
       startedAt: row.startedAt,
       joinUrl: joinUrl(deps.publicTableUrl, row.inviteCode ?? ''),
@@ -271,6 +309,18 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       logFlush,
       deadTries: resumed ? 0 : null,
       encounter: undefined,
+      picture: undefined,
+      capturing: undefined,
+      started: false,
+      scene: undefined,
+      showOnBoard: async (picture) => {
+        const current = deps.sessions.byId(row.goblinSessionId)
+        if (!current?.liveMessageId || current.endedAt !== null) return
+        await deps.edit(campaign.channelId, current.liveMessageId, boardFor(campaign, current, stats, picture.name), [
+          fileOf(picture),
+        ])
+        shown = picture.name
+      },
       flushIfMissed: () => {
         if (missedBeforeReady) refresh.call()
       },
@@ -308,6 +358,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       stats.apply(event)
       saveStats()
       if (event.type === 'initiative') entry.encounter = event.state
+      followTable(entry, event)
       // Every scene the snapshot lists, not just the active one: a resumed runner comes back on
       // whatever scene the table is on now, and a door on any other scene would otherwise read
       // as "a door" for the rest of the session. `namedScenes` makes each fetch happen once.
@@ -333,6 +384,80 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     return entry
   }
 
+  /** Asks the DM's tab for a picture; every caller meanwhile shares the one request. A failure
+   * is logged and reads as "no picture" — the cached one, if any, stays. */
+  function capture(entry: Running, campaign: Campaign): Promise<MapPicture | undefined> {
+    entry.capturing ??= (async () => {
+      try {
+        const view = await deps.rest.requestView(tokenOf(campaign), entry.sessionId)
+        if (view === 'not-available') return undefined
+        const at = Date.now()
+        const picture: MapPicture = {
+          bytes: view.bytes,
+          mime: view.mime,
+          sceneId: view.sceneId ?? entry.stats.live().sceneId ?? '',
+          at,
+          name: `map-${at}.${pictureExt(view.mime)}`,
+        }
+        entry.picture = picture
+        return picture
+      } catch (error) {
+        logger.warn('map picture request failed', { error: String(error) })
+        return undefined
+      } finally {
+        entry.capturing = undefined
+      }
+    })()
+    return entry.capturing
+  }
+
+  const sceneNameOf = (entry: Running): string | null => {
+    const { sceneName, sceneId } = entry.stats.live()
+    return sceneName && sceneName !== sceneId ? sceneName : null
+  }
+
+  /** What the table's own events mean for pictures: one when the lobby is left, and one with a
+   * card for every scene the party moves on to. Nothing on a timer. */
+  function followTable(entry: Running, event: GoblinEvent): void {
+    const live = (): boolean => running.get(entry.sessionId) === entry
+    const board = (picture: MapPicture | undefined): Promise<void> =>
+      picture && live()
+        ? entry
+            .showOnBoard(picture)
+            .catch((error: unknown) => logger.warn('live board picture failed', { error: String(error) }))
+        : Promise.resolve()
+    const setStarted = (started: boolean): void => {
+      const was = entry.started
+      entry.started = started
+      if (started && !was) void capture(entry, entry.campaign).then(board)
+    }
+    if (event.type === 'session-state') {
+      entry.scene = event.state.activeSceneId
+      const table = event.state.modules?.table as { started?: boolean } | undefined
+      setStarted(table?.started !== false)
+    } else if (event.type === 'table') {
+      setStarted(event.state.started === true)
+    } else if (event.type === 'scene-changed') {
+      const previous = entry.scene
+      entry.scene = event.sceneId
+      // The first scene is where the table opened, not somewhere the party went.
+      if (!entry.started || !previous || previous === event.sceneId) return
+      const name = sceneNameOf(entry)
+      void (async () => {
+        const picture = await capture(entry, entry.campaign)
+        if (!live()) return
+        await board(picture)
+        await deps
+          .announce(
+            entry.campaign.channelId,
+            sceneChangeCard(entry.campaign.name, name, picture?.name),
+            picture ? [fileOf(picture)] : undefined,
+          )
+          .catch((error: unknown) => logger.warn('scene card post failed', { error: String(error) }))
+      })()
+    }
+  }
+
   /**
    * Ends the session exactly once, whoever asked. `/session end`, the observer's
    * `session-ended` and the give-up path all arrive here; the `ended_at IS NULL` guard in the
@@ -352,6 +477,8 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
 
   async function finalizeOnce(campaign: Campaign, sessionId: string): Promise<SessionRecap> {
     const entry = running.get(sessionId)
+    // Taken before the entry goes: the end card carries the last picture the table gave.
+    const picture = entry?.picture
     entry?.refresh.cancel()
     entry?.logFlush.cancel()
     entry?.stopLog()
@@ -407,8 +534,14 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     await deps
       .announce(
         campaign.dmChannelId,
-        sessionReplayCard(campaign.name, recap.durationMs, replayUrl(deps.publicTableUrl, sessionId), banner.url),
-        [banner.file],
+        sessionReplayCard(
+          campaign.name,
+          recap.durationMs,
+          replayUrl(deps.publicTableUrl, sessionId),
+          banner.url,
+          picture?.name,
+        ),
+        picture ? [banner.file, fileOf(picture)] : [banner.file],
       )
       .catch((error: unknown) => logger.warn('replay card post failed', { error: String(error) }))
     // The board stops claiming a table that is over. No thumbnail: it was posted without an
@@ -431,6 +564,11 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       if (sent) {
         deps.sessions.setLiveMessageId(row.goblinSessionId, sent.messageId)
         entry.flushIfMissed()
+        // A picture that beat the board's message id still belongs on it.
+        if (entry.picture)
+          void entry
+            .showOnBoard(entry.picture)
+            .catch((error: unknown) => logger.warn('live board picture failed', { error: String(error) }))
       }
       // The session thread, under the DM channel: every table log line lands in it, private
       // rolls and secret doors included, which is exactly why it is not in the player channel.
@@ -451,6 +589,10 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     end: async (campaign) => {
       const row = deps.sessions.live().find((s) => s.campaignId === campaign.goblinCampaignId)
       if (!row) throw userInput("There's no session running for this campaign.")
+      // A fresh picture before the table closes: after that there is no DM tab to ask. Not
+      // available leaves the last one cached, which is what the card then carries.
+      const entry = running.get(row.goblinSessionId)
+      if (entry) await capture(entry, campaign)
       // Told to the server first: it is the authority, and its `session-ended` broadcast is
       // what tells the players' clients. Finalizing anyway means a server that already
       // closed the table (or never heard) still closes the board.
@@ -478,16 +620,19 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       running.clear()
     },
 
-    liveState: (campaignId) => {
-      const entry = watching(campaignId)
-      if (!entry) return undefined
-      const sceneId = entry.stats.live().sceneId
-      return {
-        sceneId,
-        tokens: sceneId ? entry.stats.tokens(sceneId) : [],
-        doors: sceneId ? entry.stats.doors(sceneId) : {},
-        region: sceneId ? entry.stats.region(sceneId) : undefined,
-      }
+    mapPicture: async (campaign) => {
+      const entry = watching(campaign.goblinCampaignId)
+      if (!entry) return 'no-session'
+      const sceneName = sceneNameOf(entry)
+      const cached = entry.picture
+      if (
+        cached &&
+        cached.sceneId === entry.stats.live().sceneId &&
+        Date.now() - cached.at < PICTURE_REUSE_MS
+      )
+        return { picture: cached, sceneName }
+      const picture = await capture(entry, campaign)
+      return picture ? { picture, sceneName } : 'not-available'
     },
 
     encounter: (campaignId) => watching(campaignId)?.encounter,

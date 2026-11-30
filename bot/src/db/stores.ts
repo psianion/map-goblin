@@ -1066,12 +1066,9 @@ export interface Sessions {
   byId: (goblinSessionId: string) => BotSession | undefined
   /** Every session no one closed — on boot, the observers to resume. */
   live: () => BotSession[]
-  /** The campaign's most recently *ended* session — the "Previously on…" source. */
-  lastEnded: (campaignId: string) => BotSession | undefined
   /** Stamps the end time and the recap together; a second call is a no-op on an ended row. */
   finish: (goblinSessionId: string, recap: SessionRecap, endedAt?: number) => BotSession
   setLiveMessageId: (goblinSessionId: string, messageId: string) => BotSession
-  setRecapMessageId: (goblinSessionId: string, messageId: string) => BotSession
   setLogThreadId: (goblinSessionId: string, threadId: string) => BotSession
   /** Overwrites the running counters — called on every counter change, so it stays a single
    * synchronous UPDATE and returns nothing to read back. */
@@ -1128,10 +1125,6 @@ export function createSessions(db: Database): Sessions {
   const liveStmt = db.prepare<[], BotSessionRow>(
     `SELECT ${SESSION_COLUMNS} FROM sessions WHERE ended_at IS NULL ORDER BY started_at`,
   )
-  const lastEndedStmt = db.prepare<[string], BotSessionRow>(
-    `SELECT ${SESSION_COLUMNS} FROM sessions
-     WHERE campaign_id = ? AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1`,
-  )
   // `ended_at IS NULL` guards a double finish: /session end and the observer's session-ended
   // both land, and the first one to arrive is the one that measured the table.
   const finishStmt = db.prepare<[number, string, string]>(
@@ -1139,9 +1132,6 @@ export function createSessions(db: Database): Sessions {
   )
   const setLiveMessageStmt = db.prepare<[string, string]>(
     'UPDATE sessions SET live_message_id = ? WHERE goblin_session_id = ?',
-  )
-  const setMessageStmt = db.prepare<[string, string]>(
-    'UPDATE sessions SET recap_message_id = ? WHERE goblin_session_id = ?',
   )
   const setLogThreadStmt = db.prepare<[string, string]>(
     'UPDATE sessions SET log_thread_id = ? WHERE goblin_session_id = ?',
@@ -1163,20 +1153,12 @@ export function createSessions(db: Database): Sessions {
       return row ? toBotSession(row) : undefined
     },
     live: () => liveStmt.all().map(toBotSession),
-    lastEnded: (campaignId) => {
-      const row = lastEndedStmt.get(campaignId)
-      return row ? toBotSession(row) : undefined
-    },
     finish: (goblinSessionId, recap, endedAt = Date.now()) => {
       finishStmt.run(endedAt, JSON.stringify(recap), goblinSessionId)
       return toBotSession(byIdStmt.get(goblinSessionId)!)
     },
     setLiveMessageId: (goblinSessionId, messageId) => {
       setLiveMessageStmt.run(messageId, goblinSessionId)
-      return toBotSession(byIdStmt.get(goblinSessionId)!)
-    },
-    setRecapMessageId: (goblinSessionId, messageId) => {
-      setMessageStmt.run(messageId, goblinSessionId)
       return toBotSession(byIdStmt.get(goblinSessionId)!)
     },
     setLogThreadId: (goblinSessionId, threadId) => {

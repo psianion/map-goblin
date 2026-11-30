@@ -6,7 +6,6 @@
 // The wire types are re-declared rather than imported from the game server — the bot depends
 // on the protocol, not on the server package.
 
-import type { RegionMask } from '../render/map-svg'
 import { log as defaultLog } from '../lib/log'
 
 /** Must match the server's PROTOCOL_VERSION, or the join frame is refused outright. */
@@ -88,14 +87,10 @@ export interface RollsState {
   log?: WireRollEvent[]
 }
 
-/**
- * Fog carries the same log shape as doors, plus the one per-scene fact the bot draws: the
- * party's `region` mask on a roomless (imported) map. Room ids stay nobody's business here —
- * the server's redactor already decides which rooms reach a player document.
- */
+/** Fog carries the same log shape as doors. Room ids stay nobody's business here — the
+ * server's redactor already decides which rooms reach a player document. */
 export interface FogState {
   log?: WireLogEntry[]
-  byScene?: Record<string, { region?: RegionMask } | undefined>
 }
 
 /** A trigger's log line arrives with its sentence already written server-side. */
@@ -200,6 +195,8 @@ export type GoblinEvent =
   | { type: 'fog'; state: FogState }
   | { type: 'triggers'; state: TriggersState }
   | { type: 'initiative'; state: InitiativeState }
+  /** The table left or re-entered its lobby. */
+  | { type: 'table'; state: { started?: boolean } }
   /** The socket went away. `fatal` means it is not coming back — a version the bot cannot
    *  speak — so the caller should surface it rather than wait for a reconnect. */
   | { type: 'closed'; fatal: boolean }
@@ -441,6 +438,7 @@ function toEvent(message: Record<string, unknown>): GoblinEvent | null {
       if (message.module === 'fog') return { type: 'fog', state: message.state as FogState }
       if (message.module === 'triggers')
         return { type: 'triggers', state: message.state as TriggersState }
+      if (message.module === 'table') return { type: 'table', state: message.state as { started?: boolean } }
       if (message.module === 'initiative')
         return { type: 'initiative', state: message.state as InitiativeState }
       return null

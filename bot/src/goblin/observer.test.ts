@@ -112,6 +112,7 @@ describe('observer', () => {
     latest().deliver({ type: 'state-update', module: 'fog', state: { log: [] } })
     latest().deliver({ type: 'state-update', module: 'triggers', state: { byScene: {} } })
     latest().deliver({ type: 'state-update', module: 'initiative', state: { log: [] } })
+    latest().deliver({ type: 'state-update', module: 'table', state: { started: true } })
     // A module the bot has no use for, and a message type that does not exist yet.
     latest().deliver({ type: 'state-update', module: 'scenes', state: {} })
     latest().deliver({ type: 'some-future-thing' })
@@ -124,6 +125,7 @@ describe('observer', () => {
       'fog',
       'triggers',
       'initiative',
+      'table',
     ])
   })
 

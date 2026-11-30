@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { dmOnly, memberOnly, ownerOnly, registry, type AuthContext, type Deps } from './command-registry'
+import { commandsToDeploy } from './sync-commands'
 import { openDb } from '../db/db'
 import {
   createCalendar,
@@ -162,10 +163,8 @@ const stubSessions = (): Deps['sessions'] => ({
   start: unused,
   byId: () => undefined,
   live: () => [],
-  lastEnded: () => undefined,
   finish: unused,
   setLiveMessageId: unused,
-  setRecapMessageId: unused,
   setLogThreadId: unused,
   saveStats: unused,
   stats: () => ({ played: 0, lastStartedAt: null }),
@@ -182,12 +181,13 @@ const stubGoblin = (): Deps['goblin'] => ({
   createCampaign: unused,
   linkDiscord: unused,
   dmLink: unused,
+  requestView: unused,
   baseUrl: 'http://goblin.test',
 })
 const stubRunner = (): Deps['sessionRunner'] => ({
   start: unused,
   end: unused,
-  liveState: () => undefined,
+  mapPicture: async () => 'no-session',
   encounter: () => undefined,
   seatOf: () => undefined,
   // No live table by default — the /roll forward is best-effort, so it must not throw here.
@@ -808,6 +808,55 @@ describe('/session — scene autocomplete', () => {
     expect(minted.sort()).toEqual(['dm', 'player'])
     expect(asked).toEqual([FRESH_DM_SEAT])
     expect(interaction.calls).toEqual([['respond', [{ name: 'The Vault', value: 's1' }]]])
+  })
+})
+
+describe('/map — the table as the players see it', () => {
+  const picture = { bytes: Buffer.from('img'), mime: 'image/webp', sceneId: 's1', at: 1, name: 'map-1.webp' }
+  const run = async (found: Awaited<ReturnType<Deps['sessionRunner']['mapPicture']>>, channelId = 'player-chan') => {
+    const { deps, sent } = seededDeps({ sessionRunner: { ...stubRunner(), mapPicture: async () => found } })
+    deps.campaigns.setTokens('camp-1', DM_SEAT, PLAYER_SEAT)
+    const interaction = { ...chatInteraction({ channelId }), deleteReply: vi.fn(async () => {}) }
+    await registry.map.execute(interaction as never, deps)
+    return { interaction, sent }
+  }
+
+  it('is a deployed command', () => {
+    expect(commandsToDeploy(registry, new Set()).map((c) => c.name)).toContain('map')
+  })
+
+  it('is for members and the DM, in either channel of a campaign, and nowhere else', () => {
+    const { deps } = seededDeps()
+    const authorize = (over: Partial<AuthContext>) => registry.map.authorize(ctx(over), deps)
+    expect(() => authorize({ roleIds: ['role-1'] })).not.toThrow()
+    expect(() => authorize({ userId: 'dm-1', channelId: 'dm-chan' })).not.toThrow()
+    expect(() => authorize({ roleIds: [] })).toThrowError(/not in this campaign/)
+    expect(() => authorize({ channelId: 'random', roleIds: ['role-1'] })).toThrowError(/campaign channel/)
+  })
+
+  it('posts the picture publicly in the channel it was run in and leaves nothing private behind', async () => {
+    const { interaction, sent } = await run({ picture, sceneName: 'The Vault' }, 'dm-chan')
+    expect(sent).toHaveLength(1)
+    expect(sent[0].channelId).toBe('dm-chan')
+    expect(sent[0].spec.header).toBe('The Vault')
+    expect(sent[0].spec.media).toEqual([{ url: 'attachment://map-1.webp', alt: 'The map as the players see it' }])
+    expect(sent[0].files?.map((f) => f.name)).toEqual(['map-1.webp'])
+    expect(interaction.deleteReply).toHaveBeenCalled()
+    expect(interaction.calls).toEqual([])
+  })
+
+  it('says privately that it is not available, and posts nothing', async () => {
+    const { interaction, sent } = await run('not-available')
+    expect(sent).toEqual([])
+    expect(payloadText((interaction.calls[0] as unknown[])[1])).toBe(
+      "The map isn't available right now — the DM's table needs to be open and the game started.",
+    )
+  })
+
+  it('says privately that no table is open, and posts nothing', async () => {
+    const { interaction, sent } = await run('no-session')
+    expect(sent).toEqual([])
+    expect(payloadText((interaction.calls[0] as unknown[])[1])).toBe('No table is open for this campaign.')
   })
 })
 
