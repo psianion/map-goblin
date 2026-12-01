@@ -27,27 +27,33 @@ export function greyPixels(data: Uint8ClampedArray): void {
   }
 }
 
-/** The map's thumbnail made into a backdrop and sent; nothing when the map has no thumbnail. */
-async function sendBackdrop(mapId: string, token: string): Promise<void> {
+/** How long to wait before asking for a thumbnail again, and how often: a scene imported at the
+ *  table gets its thumbnail a couple of seconds after the map is drawn (`renderer/thumbnail.ts`). */
+const RETRY_MS = 4000;
+const RETRIES = 3;
+
+/** The map's thumbnail made into a backdrop and sent. False when the map has no thumbnail yet. */
+async function sendBackdrop(mapId: string, token: string): Promise<boolean> {
   const url = `${endpoints.httpBase}/api/maps/${encodeURIComponent(mapId)}/`;
   const auth = { Authorization: `Bearer ${token}` };
   const thumb = await fetch(`${url}thumbnail`, { headers: auth });
-  if (!thumb.ok) return;
+  if (!thumb.ok) return false;
   const bitmap = await createImageBitmap(await thumb.blob());
   const { width, height } = backdropSize(bitmap.width, bitmap.height);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) return true;
   ctx.drawImage(bitmap, 0, 0, width, height);
   bitmap.close();
   const pixels = ctx.getImageData(0, 0, width, height);
   greyPixels(pixels.data);
   ctx.putImageData(pixels, 0, 0);
   const image = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.7));
-  if (!image) return;
+  if (!image) return true;
   await fetch(`${url}backdrop`, { method: 'PUT', headers: { ...auth, 'Content-Type': image.type }, body: image });
+  return true;
 }
 
 /** Runs `job` when the browser is idle (or soon, where there is no idle callback). Returns its cancel. */
@@ -80,10 +86,20 @@ export function watchLobbyBackdrop(): () => void {
     cancel?.();
     cancel = null;
     if (!key || !token) return;
-    cancel = whenIdle(() => {
-      cancel = null;
-      sendBackdrop(key, token).catch(() => {});
-    });
+    const attempt = (left: number): void => {
+      cancel = whenIdle(() => {
+        cancel = null;
+        sendBackdrop(key, token).then(
+          (sent) => {
+            if (sent || left === 0 || last !== key) return;
+            const timer = setTimeout(() => attempt(left - 1), RETRY_MS);
+            cancel = () => clearTimeout(timer);
+          },
+          () => {},
+        );
+      });
+    };
+    attempt(RETRIES);
   };
 
   onChange();
