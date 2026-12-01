@@ -1,5 +1,7 @@
 // The drawing page (`view.html`): the table's own renderer at the picture's size, fed only by
 // `viewer.ts`. Framed, hidden, by the DM's table when the server asks for the players' view.
+// First: every module after this one schedules its frames on timers (see frameTimers.ts).
+import './frameTimers';
 import { createRoot } from 'react-dom/client';
 import '../index.css';
 import { GameRenderer } from '../renderer/GameRenderer';
