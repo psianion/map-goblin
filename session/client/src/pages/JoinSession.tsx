@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, FloatBox, Input, PrimaryButton, SecondaryButton } from '@dnd/ui';
 import { BadgeCheck } from '@dnd/ui/icons';
+import { mixer } from '../modules/sound/mixer';
 import { navigate } from '../router';
 import {
   DISCORD_REQUIRED,
@@ -137,6 +138,8 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
    * Discord seat goes back through Discord instead, never by name.
    */
   const join = async (again?: RememberedSeat) => {
+    // Still inside the click, before any await: the browser lets sound start from here.
+    mixer.unlock();
     setBusy(true);
     setError(null);
     try {

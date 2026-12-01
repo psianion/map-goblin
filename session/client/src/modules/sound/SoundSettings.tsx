@@ -1,5 +1,6 @@
 import { SecondaryButton, SliderRow, SwitchRow } from '@dnd/ui';
 import { Volume2 } from '@dnd/ui/icons';
+import { mixer } from './mixer';
 import { setSoundSettings, useSoundSettings } from './settings';
 
 const pct = (v: number): string => `${v}%`;
@@ -25,7 +26,7 @@ export function SoundSettings({ className }: { className?: string }) {
         onValueChange={(v) => setSoundSettings({ sounds: v / 100 })}
       />
       <div>
-        <SecondaryButton icon={Volume2} data-testid="sound-test" disabled={s.muted} onClick={() => {}}>
+        <SecondaryButton icon={Volume2} data-testid="sound-test" disabled={s.muted} onClick={() => mixer.test()}>
           Test
         </SecondaryButton>
       </div>
