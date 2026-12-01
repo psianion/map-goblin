@@ -1788,13 +1788,18 @@ const notAvailable = (res: ServerResponse): void => json(res, 503, { error: 'not
  * the scene in `x-scene-id`. A table in the lobby, no DM tab open, or no upload within 10 s is
  * 503 "not available", never an older picture.
  */
+/** The scene the table is on: the DM's pick, else the campaign's first scene, as every snapshot falls back (index.ts). */
+function liveSceneOf(deps: RouteDeps, session: { active_scene_id: string | null; campaign_id: string }): string | undefined {
+  return session.active_scene_id ?? deps.stores.scenes.listByCampaign(session.campaign_id)[0]?.id
+}
+
 async function askView(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): Promise<void> {
   const identity = requireSession(deps, req, res)
   if (!identity) return
   const session = deps.stores.sessions.get(sessionId)
   if (!session || session.campaign_id !== identity.campaign_id) return json(res, 404, { error: 'no such session' })
   if (identity.role !== 'dm' || identity.service !== 1) return json(res, 403, { error: 'bot only' })
-  const sceneId = session.active_scene_id
+  const sceneId = liveSceneOf(deps, session)
   if (session.active !== 1 || session.started !== 1 || !sceneId) return notAvailable(res)
 
   const campaignId = session.campaign_id
@@ -1864,7 +1869,8 @@ function getViewState(deps: RouteDeps, req: IncomingMessage, res: ServerResponse
   if (!identity || identity.banned === 1 || identity.role !== 'player' || identity.service !== 1) {
     return json(res, 401, { error: 'invalid or expired token' })
   }
-  if (deps.stores.sessions.get(sessionId)?.active_scene_id !== pass.sceneId) {
+  const live = deps.stores.sessions.get(sessionId)
+  if (!live || liveSceneOf(deps, live) !== pass.sceneId) {
     return json(res, 409, { error: 'the scene changed' })
   }
   const state = deps.sessionManager.viewSnapshot(sessionId, { role: 'player', identityId: identity.id })

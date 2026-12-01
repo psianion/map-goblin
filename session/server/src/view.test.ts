@@ -362,6 +362,21 @@ describe('POST /api/sessions/:id/view', () => {
     })
   })
 
+  it('draws the first scene when the DM never picked one, as the table shows it', async () => {
+    await withTable(async (t) => {
+      const { dm, bot } = await startedTable(t)
+      // A session opened without a pick plays the campaign's first scene; nothing is saved for it.
+      t.server.stores.sessions.setActiveScene(t.sessionId, null)
+      const { answer, request } = await ask(t, dm)
+      expect(request.sceneId).toBe(t.sceneId)
+      expect((await api(t.base, 'GET', `/api/sessions/${t.sessionId}/view-state`, request.viewToken)).status).toBe(200)
+      await api(t.base, 'PUT', `/api/sessions/${t.sessionId}/view/${request.requestId}`, t.dmToken, PNG)
+      expect((await answer).headers.get('x-scene-id')).toBe(t.sceneId)
+      dm.socket.close()
+      bot.socket.close()
+    })
+  })
+
   it('is "not available" at once when only the bot is connected', async () => {
     await withTable(async (t) => {
       const { dm, bot } = await startedTable(t)
