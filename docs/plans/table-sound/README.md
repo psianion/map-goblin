@@ -44,7 +44,7 @@
 2. **One row of big tokens** replaces the "Your character" panel and the "At the table" list (`Lobby.tsx:46-194`). One tile per joined player: token picture (96 px, 72 px on a phone), character name, player name, status (Ready, Loading, Away, Choosing a character), sheet link mark, small Discord picture on the corner. The row wraps on a phone.
 3. **Free DM-made characters sit in the same row** after the seats, dimmed, marked "Free" or "Saved for <name>". A click claims one (`tokens.pc-claim`) when you hold none. "Make your own" is the last tile when the DM allows it.
 4. **Your own tile** carries a ring that fills with the map download (`useTableAssets`, local only) and turns into the Ready tick. Other seats show Loading or Ready as today; download fractions are not sent to the server.
-5. **Click your own tile** opens one card, "Your seat":
+5. **Click your own tile** turns the lobby card itself into "Your seat" (no second dialog; Back or Escape returns):
    - **Token:** picture, crop, ring (`TokenArtEditor`), the D&D Beyond lines (`BeyondLine`, `LinkOffer`, `SwitchOffer`, `LinkedLine`), "Choose a different one".
    - **Sound:** mute, Music volume, Sounds volume, a "Test" button.
    - **Look:** Light, Dark, System (`applyTheme`, `packages/ui/src/theme/theme.ts:52`).
@@ -149,7 +149,7 @@ All in `session/client/src/modules/sound/`:
 All in `session/client/src/shell/lobby/`, inside the v2 tokens:
 
 1. `Lobby.tsx` becomes: backdrop, header, row, the no-character panel, footer (Leave table).
-2. New `LobbyBackdrop.tsx` (2.1 item 1), `PartyRow.tsx` (items 2 to 4), `SeatCard.tsx` (item 5, on the existing sheet pattern used by `PartySheet`).
+2. New `LobbyBackdrop.tsx` (2.1 item 1), `PartyRow.tsx` (items 2 to 4), `SeatView.tsx` (item 5). The seat view is the same card transformed in place (`viewMorph.ts`), not a dialog: your token travels between its tile and the editor, the card's height animates, Back and Escape return.
 3. The Start fade (item 7) lives where the page swaps the lobby for the table (`pages/GameTable.tsx`).
 4. `CharacterPicker.tsx`, `PickCharacterCard.tsx`, `LobbyStrip.tsx`, `SeatRoster.tsx` stay as they are; the picker still serves the "Pick your character" card on a started table.
 5. **Test ids kept**, because the shared join helper and ten browser specs use them: `lobby`, `lobby-table`, `lobby-waiting`, `lobby-seat` (with `data-ready`), `lobby-loading` (with `data-state`), `lobby-pc` (with `data-state`), `lobby-mine`, `lobby-make-own`, `lobby-pc-name`, `lobby-pc-create`, `lobby-confirm`, `lobby-leave`, `lobby-edit-token`, `lobby-change`, `lobby-returning` and the `lobby-beyond20-*`, `lobby-sheet-*`, `lobby-link-*`, `lobby-switch-*` families.

@@ -164,10 +164,11 @@ export function Lobby() {
     );
 
   return (
-    <div data-page="table" className="relative min-h-full bg-bg text-text" data-testid="lobby">
+    <div data-page="table" className="relative min-h-full overflow-x-clip bg-bg text-text" data-testid="lobby">
       {lobbyShowsScene && scene && <LobbyBackdrop scene={scene} />}
-      {/* Held near the top rather than centred, so the header stays put while the card's height changes. */}
-      <div className="relative flex min-h-[100dvh] items-start justify-center p-4 sm:px-4 sm:pt-[max(2rem,10vh)] sm:pb-8">
+      {/* Held near the top rather than centred, so the header stays put while the card's height changes;
+          as wide as the window, scrollbar or not, so it does not step sideways when the page starts to scroll. */}
+      <div className="relative flex min-h-[100dvh] w-screen items-start justify-center p-4 sm:px-4 sm:pt-[max(2rem,10vh)] sm:pb-8">
         <main
           className="flex w-full max-w-[960px] flex-col gap-6 rounded-float border border-line bg-panel px-4 pt-6 pb-4 shadow-e sm:gap-9 sm:p-10"
           data-view={view}
