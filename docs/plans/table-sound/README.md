@@ -1,6 +1,6 @@
 # Lobby row and table sound: build plan
 
-**State (2026-12-02):** go given, defaults D1 to D5 taken, music default set to 30%. Line numbers are from `main` `6031fa3c`. This plan replaces the open questions in `discussion.md` (the eight defaults there are taken, see 2.3). The lobby look follows the approved mock-up; where the mock-up and section 2.1 differ, the mock-up wins.
+**State (2026-12-02):** go given, defaults D1 to D5 taken, music default set to 10% (30% was too loud on the first listen). Line numbers are from `main` `6031fa3c`. This plan replaces the open questions in `discussion.md` (the eight defaults there are taken, see 2.3). The lobby look follows the approved mock-up; where the mock-up and section 2.1 differ, the mock-up wins.
 
 | Step | State |
 |---|---|
@@ -68,7 +68,7 @@ One sound each to start, all CC0, from `D:\dev\sound-assets\test-0\`:
 1. **Music the DM sets:** three slots, Lobby, Table and Combat, each one track or None. Defaults are filled in. Lobby plays until Start, Table after it, Combat while initiative is running (D4). Changes crossfade over 2 s. Same track in two slots keeps playing through the change.
 2. **Placed sounds:** the DM drops a sound on the live map. Each has a sound, a start volume, a range in cells, a "heard through walls" switch and an on/off switch. Saved with the scene. Each player hears it from their own token.
 3. **Trap sounds:** a new "Play a sound" action on a trigger, with the same four settings. It plays once at the trigger's spot when it fires (D2).
-4. **Each player's own volume:** mute, Music, Sounds. Saved in the browser. Defaults: Music 30%, Sounds 75%, so music sits under Discord voices.
+4. **Each player's own volume:** mute, Music, Sounds. Saved in the browser. Defaults: Music 10%, Sounds 75%, so music sits under Discord voices.
 5. **One DM master switch:** "Table sound on/off".
 
 ### 2.3 How a placed sound is heard (the eight defaults from `discussion.md`)

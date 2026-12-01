@@ -65,7 +65,7 @@ class Mixer {
   private voices = new Map<string, Voice>();
   private buffers = new Map<string, Promise<AudioBuffer | null>>();
   private allowLoad = false;
-  private levels: { master: number; music: number; sounds: number } = { master: 1, music: 0.3, sounds: 0.75 };
+  private levels: { master: number; music: number; sounds: number } = { master: 1, music: 0.1, sounds: 0.75 };
   private preview: { src: AudioBufferSourceNode; env: GainNode } | null = null;
 
   /** The context, made on first need. Null where the browser has no Web Audio. */

@@ -7,9 +7,9 @@ describe('sound settings', () => {
     resetSoundSettingsCache();
   });
 
-  it('starts with music under the voices: Music 30%, Sounds 75%, not muted', () => {
-    expect(readSoundSettings()).toEqual({ muted: false, music: 0.3, sounds: 0.75 });
-    expect(SOUND_SETTINGS_DEFAULT.music).toBe(0.3);
+  it('starts with music under the voices: Music 10%, Sounds 75%, not muted', () => {
+    expect(readSoundSettings()).toEqual({ muted: false, music: 0.1, sounds: 0.75 });
+    expect(SOUND_SETTINGS_DEFAULT.music).toBe(0.1);
   });
 
   it('keeps a change in this browser and tells its readers', () => {

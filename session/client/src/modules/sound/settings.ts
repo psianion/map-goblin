@@ -8,7 +8,7 @@ export interface SoundSettings {
 }
 
 /** Music sits under Discord voices; sounds a little above it. */
-export const SOUND_SETTINGS_DEFAULT: SoundSettings = { muted: false, music: 0.3, sounds: 0.75 };
+export const SOUND_SETTINGS_DEFAULT: SoundSettings = { muted: false, music: 0.1, sounds: 0.75 };
 
 const KEY = 'gg.table.sound';
 const listeners = new Set<() => void>();
