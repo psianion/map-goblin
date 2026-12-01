@@ -17,6 +17,7 @@ import {
 } from '@dnd/ui';
 import { Eye } from '@dnd/ui/icons';
 import { useStore } from '@dnd/core/src/store/store';
+import { SoundSettings } from '../../modules/sound/SoundSettings';
 import { useTableShell } from '../tableShell';
 import { UI_SCALES, applyUiScale, useUiScale, type UiScale } from '../uiScale';
 
@@ -26,7 +27,7 @@ const THEMES: { value: ThemeChoice; label: string }[] = [
   { value: 'system', label: 'System' },
 ];
 
-/** The View menu, top right: theme (light by default, dark one click away), UI scale, grid, diagnostics. */
+/** The View menu, top right: theme (light by default, dark one click away), UI scale, sound, grid, diagnostics. */
 export function ViewMenu() {
   // Subscribes, so the radio follows a change made anywhere.
   useTheme();
@@ -65,6 +66,14 @@ export function ViewMenu() {
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Sound</DropdownMenuLabel>
+          {/* The menu's own arrow keys would take the sliders' presses. */}
+          <div className="px-2 pb-1.5" onKeyDown={(e) => e.stopPropagation()}>
+            <SoundSettings />
+          </div>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuCheckboxItem
