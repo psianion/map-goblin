@@ -105,7 +105,10 @@ class Mixer {
 
   /** The player's own levels and the DM's master switch. */
   setLevels(settings: SoundSettings, on: boolean): void {
-    this.levels = { master: settings.muted || !on ? 0 : 1, music: settings.music, sounds: settings.sounds };
+    const next = { master: settings.muted || !on ? 0 : 1, music: settings.music, sounds: settings.sounds };
+    const was = this.levels;
+    if (next.master === was.master && next.music === was.music && next.sounds === was.sounds) return;
+    this.levels = next;
     const ctx = this.ctx;
     if (!ctx || !this.master || !this.buses) return;
     const now = ctx.currentTime;
