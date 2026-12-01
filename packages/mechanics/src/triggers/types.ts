@@ -24,6 +24,7 @@ import {
 } from '@dnd/core/src/shared/world'
 import { skyFrame, type SkyFrame } from '@dnd/core/src/shared/sky'
 import type { LightAnimation } from '@dnd/core/src/shared/types'
+import type { SoundCue } from '../sound/types'
 
 // Consumers of the module (server wiring, table client) get the shared prep vocabulary from
 // here rather than deep-importing @dnd/core themselves. `normalizePrep` rides along as a
@@ -116,6 +117,8 @@ export interface TriggerLogEntry {
   /** …plus entries addressed to them (their own roll outcomes). */
   forIdentityId?: string
   detail?: Record<string, unknown>
+  /** A `sound` action's one-shot, played once by each browser that sees the line. */
+  sound?: SoundCue
 }
 
 /**

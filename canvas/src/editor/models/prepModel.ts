@@ -163,6 +163,8 @@ export function actionSummary(a: TriggerAction): string {
       return `${a.prompt === 'initiative' ? 'Initiative' : 'Attack'} prompt`;
     case 'encounter':
       return a.monsters.map((m) => `${m.count}× ${m.name}`).join(', ');
+    case 'sound':
+      return 'Sound';
   }
 }
 

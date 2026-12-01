@@ -103,6 +103,8 @@ function defaultAction(kind: TriggerAction['kind'], firstLightId: string): Trigg
         spawn: true,
         seedInitiative: true,
       };
+    case 'sound':
+      return { kind, soundId: 'click', volume: 0.8, range: 6, throughWalls: false };
   }
 }
 

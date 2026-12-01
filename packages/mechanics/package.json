@@ -15,6 +15,7 @@
     "./pins": "./src/pins/module.ts",
     "./record": "./src/record/record.ts",
     "./rolls": "./src/rolls/module.ts",
+    "./sound": "./src/sound/types.ts",
     "./story": "./src/story/module.ts",
     "./table": "./src/table/module.ts",
     "./tokens": "./src/tokens/module.ts",

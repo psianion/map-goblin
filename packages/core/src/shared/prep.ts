@@ -233,7 +233,9 @@ export type TriggerAction =
    * initiative tracker with rolled HP (NPC HP stays DM-only via the tracker's
    * existing redaction).
    */
-  | { kind: 'encounter'; name: string; monsters: MonsterEntry[]; spawn: boolean; seedInitiative: boolean };
+  | { kind: 'encounter'; name: string; monsters: MonsterEntry[]; spawn: boolean; seedInitiative: boolean }
+  /** Plays once at the trigger's spot when it fires. `volume` 0..1, `range` in cells. */
+  | { kind: 'sound'; soundId: string; volume: number; range: number; throughWalls: boolean };
 
 export interface MonsterEntry {
   id: string;
