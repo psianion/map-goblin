@@ -53,7 +53,9 @@ test.describe('@play token art', () => {
     // Saving swaps the editor for the seat's summary.
     await expect(player.getByTestId('lobby-returning')).toBeVisible();
 
-    await dmCommands(hostSession.token, [{ module: 'table', action: 'start', payload: { on: true } }]);
+    // Started from the DM's own page: a `dmCommands` socket would take the DM's seat from it,
+    // and the party sheet below is read on that page.
+    await hostSession.page.getByTestId('lobby-start').click();
     await expect(player.getByTestId('lobby')).toBeHidden({ timeout: 30_000 });
     await expect.poll(() => myToken(player)).toMatchObject({ ring: '#be185d' });
     const token = await myToken(player);

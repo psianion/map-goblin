@@ -103,7 +103,7 @@ test.describe('@sound table sound', () => {
     await expect.poll(() => musicNow(sam), { timeout: 30_000 }).toBe(music.table);
 
     // Initiative running on this scene: the combat slot; ended, back to the table's.
-    await send(dm, 'initiative', 'start', { entries: [{ name: 'Goblin' }] });
+    await send(dm, 'initiative', 'start', { entries: [{ name: 'Goblin', kind: 'npc' }] });
     await send(dm, 'initiative', 'begin', {});
     await expect.poll(() => musicNow(sam), { timeout: 30_000 }).toBe(music.combat);
     await send(dm, 'initiative', 'end', {});
