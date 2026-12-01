@@ -428,6 +428,21 @@ function linkedDef(sheetId: string): TokenDef | undefined {
   return def?.sheet?.id === sheetId ? def : undefined
 }
 
+/**
+ * Whether this tab speaks for a roll from the sheet with this id. Beyond20 hands every roll to
+ * every table tab open in the browser, so a roll from a sheet linked to a character a seat holds
+ * at this table is that seat's alone: every other tab (another player's, a seat with no
+ * character, the DM's) lets it go, or one roll is posted once per tab, each as its own seat. A
+ * sheet no held character follows is anybody's, as before: the tab that hears it posts it.
+ */
+export function speaksForSheet(sheetId: string | undefined): boolean {
+  if (!sheetId) return true
+  const { session, you } = useSessionStore.getState()
+  const library = (session?.modules?.tokens as TokensState | undefined)?.library ?? {}
+  const holders = Object.values(library).flatMap((def) => (def.sheet?.id === sheetId && def.ownerIdentityId ? [def.ownerIdentityId] : []))
+  return holders.length === 0 || (!!you?.identityId && holders.includes(you.identityId))
+}
+
 /** The line already posted for a sheet whose hit points the table does not show yet: what the
  *  sheet read and what the table held then. One sheet load sends two events with the same
  *  character, so the second finds its line already told; it is forgotten once the table shows
@@ -574,6 +589,9 @@ const onRenderedRoll = (event: Event) => {
   // here would let "Link" write the real name into shared table state off a hidden roll, so a
   // hidden roll stashes nothing at all.
   if (sheet && req.whisper !== 3) useDetectedSheet.getState().stash(sheet)
+  // After the stash, which every tab keeps for its own first link: a roll from a sheet another
+  // seat's character follows is that seat's to post, answer, track and count.
+  if (!speaksForSheet(parseSheetCharacter(obj(req.request).character)?.sheet.id)) return
 
   const post = translateRenderedRoll(detail)
   if (!post) return

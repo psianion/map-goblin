@@ -902,3 +902,80 @@ describe('a character that follows a sheet', () => {
     expect(sent(spy)).toContainEqual(['initiative', 'set', { key: 'e1', value: 15 }]);
   });
 });
+
+describe('one roll, heard by every table tab in the browser (live walk, Testing 02)', () => {
+  // Beyond20 hands each roll to every table tab open; four player tabs posted Mikko S's one
+  // Athletics roll four times, each as its own seat.
+  const MOSS = { identityId: 'p-moss', name: 'Moss (tester)', role: 'player', connected: true } as const;
+  const FERN = { identityId: 'p-fern', name: 'Fern (tester)', role: 'player', connected: true } as const;
+  const ROOK = { identityId: 'p-rook', name: 'Rook (tester)', role: 'player', connected: true } as const;
+  const SAGE = { identityId: 'p-sage', name: 'Sage (tester)', role: 'player', connected: true } as const;
+  const TABLE = [DM, MOSS, FERN, ROOK, SAGE];
+  const pc = (id: string, sheetId: string, owner: string | null) =>
+    def({ id, name: id, kind: 'pc', ownerIdentityId: owner ?? undefined, sheet: { name: id, id: sheetId }, hp: { current: 0, max: 22 } });
+  /** Mikko S follows the rolled sheet ('4711', SHEET_CHARACTER's); Dunn and Beirul follow their own. */
+  const library = [pc('Mikko S', '4711', MOSS.identityId), pc('Dunn', '169536954', FERN.identityId), pc('Beirul', '163500423', ROOK.identityId)];
+  const fire = (detail: unknown) => document.dispatchEvent(new CustomEvent('Beyond20_RenderedRoll', { detail }));
+  const posts = (spy: ReturnType<typeof seat>) => sent(spy).filter(([m, a]) => m === 'rolls' && a === 'post');
+  const ask = { log: [], requests: [{ id: 'q1', at: 0, label: 'Perception check', ability: 'perception', dc: 14, targets: null, results: [], shared: false }] };
+
+  /** Each tab in turn hears the same roll, the way one browser's tabs all do. */
+  function everyTab(detail: unknown, lib = library, rolls: unknown = { log: [] }) {
+    return TABLE.map((you) => {
+      const spy = seat({ tokens: tokensState([], lib), rolls }, you, TABLE);
+      fire(detail);
+      return { you: you.name, spy };
+    });
+  }
+
+  beforeEach(() => {
+    resetSheetStore();
+    useSheetAnswer.setState({ answer: null });
+  });
+
+  it('is posted exactly once, by the seat whose character follows the sheet', () => {
+    const tabs = everyTab(SKILL_ROLL);
+    expect(tabs.map((t) => [t.you, posts(t.spy).length])).toEqual([
+      ['Deb', 0],
+      ['Moss (tester)', 1],
+      ['Fern (tester)', 0],
+      ['Rook (tester)', 0],
+      ['Sage (tester)', 0],
+    ]);
+  });
+
+  it('still leaves every tab the sheet it heard, for that tab’s own first link', () => {
+    everyTab(SKILL_ROLL);
+    expect(useDetectedSheet.getState().sheet).toMatchObject({ name: 'Nettle', id: '4711' });
+  });
+
+  it('from a sheet no held character follows: every tab posts it, as before', () => {
+    const unheld = [pc('Mikko S', '4711', null), library[1]!, library[2]!];
+    for (const lib of [library.slice(1), unheld]) {
+      expect(everyTab(SKILL_ROLL, lib).map((t) => posts(t.spy).length)).toEqual([1, 1, 1, 1, 1]);
+    }
+  });
+
+  it('the DM’s tab never posts a player’s sheet roll, but still posts its own monster’s', () => {
+    expect(posts(seat({ tokens: tokensState([], library) }, DM, TABLE))).toEqual([]);
+    const spy = seat({ tokens: tokensState([], library) }, DM, TABLE);
+    fire(SKILL_ROLL);
+    expect(posts(spy)).toEqual([]);
+    fire(ATTACK_ROLL);
+    expect(posts(spy)).toHaveLength(1);
+  });
+
+  it('answers the DM’s request only from the owner’s tab', () => {
+    const tabs = everyTab(SKILL_ROLL, library, ask);
+    const answers = tabs.map((t) => sent(t.spy).filter(([m, a]) => m === 'rolls' && a === 'roll-result').length);
+    expect(answers).toEqual([0, 1, 0, 0, 0]);
+    expect(tabs.flatMap((t) => posts(t.spy))).toEqual([]);
+  });
+
+  it('a death save counts on the owner’s character only, once', () => {
+    const tabs = everyTab(DEATH_SAVE_ROLL(14));
+    const saves = tabs.map((t) => sent(t.spy).filter(([m, a, p]) => m === 'tokens' && a === 'pc-sync-sheet' && 'deathSaves' in (p as object)));
+    expect(saves.map((s) => s.length)).toEqual([0, 1, 0, 0, 0]);
+    expect(saves[1]![0]![2]).toEqual({ sheetId: '4711', deathSaves: { passed: 1, failed: 0 } });
+  });
+});
