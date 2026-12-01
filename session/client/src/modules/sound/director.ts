@@ -107,7 +107,8 @@ export function startSoundDirector(): () => void {
     const input = {
       sound,
       started: tableOf(session).started,
-      combat: !!sceneId && initiative?.status === 'running' && initiative.sceneId === sceneId,
+      // From "roll initiative" on, as the combat bar counts it (`useCombatBar`).
+      combat: !!sceneId && !!initiative && initiative.status !== 'idle' && initiative.sceneId === sceneId,
       sceneId,
       listeners: sceneId ? listenersOf(s, sceneId, view) : [],
       firstLevelId: core.levels[0]?.id,
