@@ -47,10 +47,12 @@ test.describe('@play lobby', () => {
     await expect(sam.getByTestId('lobby-waiting')).toHaveText(/^Waiting for .+ to start$/);
     await sam.getByTestId('lobby-pc').filter({ hasText: 'Bram' }).click();
     await expect(sam.getByTestId('lobby-mine')).toHaveText('Bram');
-    // Your seat opens on the token straight after the pick.
-    await expect(sam.getByTestId('lobby-seat-card')).toContainText('Sam, playing Bram');
-    await sam.getByTestId('lobby-seat-close').click();
-    await expect(sam.getByTestId('lobby-seat-card')).toHaveCount(0);
+    // The card turns into Your seat on the token straight after the pick, and Back turns it back.
+    await expect(sam.locator('main[data-view="seat"]')).toContainText('Sam, playing Bram');
+    await expect(sam.getByRole('dialog')).toHaveCount(0);
+    await sam.getByTestId('lobby-seat-back').click();
+    await expect(sam.locator('main[data-view="party"]')).toBeVisible();
+    await expect(sam.getByTestId('lobby-you')).toBeFocused();
 
     const ola = await joinAsPlayer('Ola');
     await ola.getByTestId('lobby-make-own').click();
@@ -58,6 +60,7 @@ test.describe('@play lobby', () => {
     await ola.getByTestId('lobby-pc-create').click();
     await expect(ola.getByTestId('lobby-mine')).toHaveText('Wren');
     await expect(ola.getByTestId('token-art-editor')).toBeVisible();
+    await ola.getByTestId('lobby-seat-back').click();
 
     // Both seats finish the download and say so; the DM's count follows.
     await expect(sam.getByTestId('lobby-loading')).toHaveAttribute('data-state', 'ready', { timeout: 60_000 });
@@ -88,20 +91,24 @@ test.describe('@play lobby', () => {
     expect(tokens.find((t) => t.name === 'Yara')).toBeUndefined();
   });
 
-  test('your own tile opens Your seat: sound and theme with no character, the token once one is claimed', async ({ joinAsPlayer }) => {
+  test('your own tile turns the card into Your seat: sound and theme with no character, the token once one is claimed', async ({ joinAsPlayer }) => {
     const sam = await joinAsPlayer('Sam');
     await sam.getByTestId('lobby-you').click();
-    await expect(sam.getByTestId('lobby-seat-card')).toContainText('Sam, no character yet');
+    await expect(sam.locator('main[data-view="seat"]')).toContainText('Sam, no character yet');
+    await expect(sam.getByRole('heading', { name: 'Your seat' })).toBeFocused();
     await expect(sam.getByTestId('sound-settings')).toBeVisible();
     await expect(sam.getByTestId('lobby-character')).toHaveCount(0);
     await sam.getByTestId('seat-theme-dark').click();
     await expect(sam.locator('html')).toHaveClass(/\bdark\b/);
     await sam.keyboard.press('Escape');
-    await expect(sam.getByTestId('lobby-seat-card')).toHaveCount(0);
+    await expect(sam.locator('main[data-view="party"]')).toBeVisible();
+    await expect(sam.getByTestId('lobby-you')).toHaveCount(1);
 
     await sam.getByTestId('lobby-pc').filter({ hasText: 'Bram' }).click();
     await expect(sam.getByTestId('token-art-editor')).toBeVisible();
+    await expect(sam.getByTestId('lobby-mine')).toHaveText('Bram');
     // Holding one, the others in the row can no longer be claimed.
+    await sam.getByTestId('lobby-seat-back').click();
     await expect(sam.getByTestId('lobby-pc').filter({ hasText: 'Yara' })).toBeDisabled();
   });
 
