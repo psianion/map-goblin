@@ -7,7 +7,7 @@ import { useTableShell } from '../../shell/tableShell';
 import { useCatalogue } from './catalogue';
 import { soundOf } from './director';
 import { sendSound } from './place';
-import { useSceneSounds } from './SoundLayer';
+import { useSceneSounds } from './sceneSounds';
 import { SoundTiles } from './SoundTiles';
 
 const SLOTS: { slot: MusicSlot; label: string }[] = [

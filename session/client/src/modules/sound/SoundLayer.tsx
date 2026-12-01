@@ -3,33 +3,21 @@
 // and a click opens its card. Players never see any of it.
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { createRoot } from 'react-dom/client';
-import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { PlacedSound } from '@dnd/mechanics/sound';
 import { cn } from '@dnd/ui';
 import { Volume2, VolumeX } from '@dnd/ui/icons';
 import { getEngineSingleton } from '@dnd/core/src/engine/engineSingleton';
 import { worldToScreen } from '../../renderer/camera';
-import { mountWhenEngineReady } from '../../renderer/overlayLayer';
-import { useSessionStore } from '../../session/store';
 import { useTableShell } from '../../shell/tableShell';
 import { useAsPlayers } from '../fog/asPlayers';
 import { useCatalogue } from './catalogue';
-import { soundOf } from './director';
-import { cellCentre, mountSoundTool, openPendingCard, sendSound } from './place';
+import { cellCentre, openPendingCard, sendSound } from './place';
+import { useSceneSounds } from './sceneSounds';
 import { SoundCard } from './SoundCard';
 import { Tip } from './SoundTiles';
 
 /** Screen px a press must travel before it is a drag. */
 const DRAG_SLOP_PX = 3;
-const NO_SOUNDS: PlacedSound[] = [];
-
-/** This scene's placed sounds, as the DM's copy holds them. */
-export function useSceneSounds(): { sceneId: string | null; sounds: PlacedSound[] } {
-  const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
-  const sounds = useSessionStore((s) => (sceneId ? soundOf(s.session).byScene[sceneId] : undefined)) ?? NO_SOUNDS;
-  return { sceneId, sounds };
-}
 
 function worldAt(e: { clientX: number; clientY: number }): { x: number; y: number } | null {
   const engine = getEngineSingleton()?.engine;
@@ -138,25 +126,4 @@ export function SoundLayer() {
       {carded ? <SoundCard key={carded.id} sceneId={sceneId} sound={carded} at={() => ({ x: carded.x, y: carded.y })} /> : null}
     </>
   );
-}
-
-/** The tab's `onMap`: the Sound tool, and the layer in its own root over the map. */
-export function soundOnMap(): () => void {
-  return mountWhenEngineReady((engine: RenderEngine) => {
-    const downTool = mountSoundTool(engine);
-    const host = document.createElement('div');
-    // No box of its own: the layer sizes to the map, and the card is fixed.
-    host.style.display = 'contents';
-    engine.canvas().closest('[data-testid="game-canvas"]')?.parentElement?.appendChild(host);
-    const root = createRoot(host);
-    root.render(<SoundLayer />);
-    return () => {
-      downTool();
-      // Outside React's own commit: the dock's effects are what tear this down.
-      queueMicrotask(() => {
-        root.unmount();
-        host.remove();
-      });
-    };
-  });
 }

@@ -15,7 +15,7 @@ import { StoryBody, StoryStrip } from '../../modules/story/StoryTab';
 import { WorldBody } from '../../modules/world/WorldTab';
 import { ScenesBody, ScenesStrip } from '../../modules/scene/ScenesTab';
 import { SoundBody, SoundStrip } from '../../modules/sound/SoundTab';
-import { soundOnMap } from '../../modules/sound/SoundLayer';
+import { soundOnMap } from '../../modules/sound/soundOnMap';
 import { useSessionStore } from '../../session/store';
 import { mountFogOverlayWhenReady } from '../../modules/fog/FogOverlay';
 import { mountLightsEditor } from '../../modules/lights/LightEditor';

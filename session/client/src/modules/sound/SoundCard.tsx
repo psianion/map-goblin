@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PlacedSound } from '@dnd/mechanics/sound';
 import { Button, SliderRow, SwitchRow } from '@dnd/ui';
 import { MapCard } from '../../shell/MapCard';
@@ -20,29 +20,30 @@ const cellsAndFeet = (n: number): string => `${n} sq · ${n * 5} ft`;
  * so a slider never jumps back under the hand.
  */
 function useSoundEdit(sceneId: string, sound: PlacedSound): [PlacedSound, (patch: Patch, now?: boolean) => void] {
-  const [draft, setDraft] = useState<Patch>({});
+  // `sentOn`: the copy of the sound the draft was sent against; once the table hands back a
+  // new copy, the draft is spent and the table's copy shows.
+  const [draft, setDraft] = useState<{ patch: Patch; sentOn: PlacedSound | null }>({ patch: {}, sentOn: null });
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pending = useRef<Patch>({});
+  const latest = useRef(sound);
+  useLayoutEffect(() => {
+    latest.current = sound;
+  });
   useEffect(() => () => clearTimeout(timer.current), []);
-  // Drop what the table has taken.
-  useEffect(() => {
-    setDraft((d) => {
-      const left = Object.fromEntries(Object.entries(d).filter(([k, v]) => sound[k as keyof Patch] !== v));
-      return Object.keys(left).length === Object.keys(d).length ? d : left;
-    });
-  }, [sound]);
+  const spent = draft.sentOn !== null && draft.sentOn !== sound;
   const edit = (patch: Patch, now = false): void => {
-    setDraft((d) => ({ ...d, ...patch }));
+    setDraft((d) => ({ patch: { ...(d.sentOn !== null && d.sentOn !== latest.current ? {} : d.patch), ...patch }, sentOn: null }));
     pending.current = { ...pending.current, ...patch };
     clearTimeout(timer.current);
     const flush = (): void => {
       sendSound('update', { sceneId, id: sound.id, patch: pending.current });
       pending.current = {};
+      setDraft((d) => ({ ...d, sentOn: latest.current }));
     };
     if (now) flush();
     else timer.current = setTimeout(flush, COMMIT_MS);
   };
-  return [{ ...sound, ...draft }, edit];
+  return [spent ? sound : { ...sound, ...draft.patch }, edit];
 }
 
 /** The card of one placed sound: which sound, how loud, how far, through walls, on, delete. */
