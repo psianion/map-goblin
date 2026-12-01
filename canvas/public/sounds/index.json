@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "sounds": [
+    {
+      "id": "forest-exploration",
+      "title": "Forest Exploration",
+      "kind": "music",
+      "file": "forest-exploration-fefc0ebb.mp3",
+      "seconds": 95.38,
+      "author": "Tsorthan Grove",
+      "licence": "CC0",
+      "source": "https://opengameart.org/content/forest-exploration"
+    },
+    {
+      "id": "battle-theme-a",
+      "title": "Battle Theme A",
+      "kind": "music",
+      "file": "battle-theme-a-331745a6.mp3",
+      "seconds": 95.85,
+      "author": "cynicmusic",
+      "licence": "CC0",
+      "source": "https://opengameart.org/content/battle-theme-a"
+    },
+    {
+      "id": "fireplace",
+      "title": "Fireplace",
+      "kind": "loop",
+      "file": "fireplace-450655be.mp3",
+      "seconds": 29.26,
+      "author": "PagDev",
+      "licence": "CC0",
+      "source": "https://opengameart.org/content/fireplace-sound-loop"
+    },
+    {
+      "id": "click",
+      "title": "Click",
+      "kind": "once",
+      "file": "click-ee7f033c.mp3",
+      "seconds": 0.33,
+      "author": "frosty ham",
+      "licence": "CC0",
+      "source": "https://opengameart.org/content/click-0"
+    }
+  ]
+}
