@@ -19,10 +19,10 @@ beforeEach(() => {
 });
 
 describe('Dock', () => {
-  it('lists the eight tabs in order, folded to the tab row', () => {
+  it('lists the nine tabs in order, folded to the tab row', () => {
     render(<Dock />);
-    expect(dockTabs().map((t) => t.id)).toEqual(['fog', 'map', 'tokens', 'encounter', 'story', 'world', 'scenes', 'dice']);
-    expect(screen.getAllByRole('tab')).toHaveLength(8);
+    expect(dockTabs().map((t) => t.id)).toEqual(['fog', 'map', 'tokens', 'encounter', 'story', 'world', 'scenes', 'dice', 'sound']);
+    expect(screen.getAllByRole('tab')).toHaveLength(9);
     expect(screen.queryByTestId('dock-body-fog')).toBeNull();
   });
 
@@ -118,10 +118,10 @@ describe('Dock', () => {
   });
 
   // F31: short tabs leave more of the map in view.
-  it('opens Fog, Sky, Scenes, Story and Dice short, and Map, Tokens and Encounter tall', () => {
+  it('opens Fog, Sky, Scenes, Story and Dice short, and Map, Tokens, Encounter and Sound tall', () => {
     // Fog is the stub `beforeEach` registers here; its real registration is in `tabs.ts`.
     const heights = Object.fromEntries(dockTabs().filter((t) => t.id !== 'fog').map((t) => [t.id, t.height ?? 'lg']));
-    expect(heights).toEqual({ map: 'lg', tokens: 'lg', encounter: 'lg', story: 'sm', world: 'sm', scenes: 'sm', dice: 'sm' });
+    expect(heights).toEqual({ map: 'lg', tokens: 'lg', encounter: 'lg', story: 'sm', world: 'sm', scenes: 'sm', dice: 'sm', sound: 'lg' });
     render(<Dock />);
     fireEvent.click(screen.getByTestId('dock-tab-dice'));
     expect(screen.getByTestId('dock-body-dice').className).toContain('h-36');

@@ -63,6 +63,8 @@ describe('table hotkeys', () => {
     expect(useTableShell.getState().dockTab).toBe('map');
     fireEvent.keyDown(window, { key: '2' });
     expect(useTableShell.getState().dockTab).toBeNull();
+    fireEvent.keyDown(window, { key: '9' });
+    expect(useTableShell.getState().dockTab).toBe('sound');
   });
 
   it('B folds an open dock and reopens it on the last tab', () => {

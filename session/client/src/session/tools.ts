@@ -9,7 +9,7 @@ import { create } from 'zustand';
  * adding a label; the two things that must be shared — the indicator and Escape — are
  * already here, and nothing else about a tool is general enough to abstract yet.
  */
-export type ToolId = 'fog' | 'ping' | 'measure' | 'template' | 'draw' | 'pin' | 'party-start';
+export type ToolId = 'fog' | 'ping' | 'measure' | 'template' | 'draw' | 'pin' | 'party-start' | 'sound';
 
 const TOOL_NAME: Record<ToolId, string> = {
   fog: 'Fog',
@@ -19,6 +19,7 @@ const TOOL_NAME: Record<ToolId, string> = {
   draw: 'Draw',
   pin: 'Pin',
   'party-start': 'Party start',
+  sound: 'Sound',
 };
 
 /**
