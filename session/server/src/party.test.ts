@@ -423,6 +423,58 @@ describe('a returning player', () => {
       ysolde.socket.close()
     })
   })
+
+  // The live walk's shape (Testing 02, 2026-12-01): characters held from an earlier session, a new
+  // session's lobby, Start, then a scene switch and back. Yoru was claimed in an earlier session by
+  // a seat named Yoru; the seat in this lobby is named Sage, so it holds nothing.
+  it('holding a character from an earlier session: placed at Start and on each new scene; a new name holds nothing', async () => {
+    await withScene(async ({ server, base, campaignId, dmToken, sceneId }) => {
+      const other = (await call(base, 'POST', `/api/campaigns/${campaignId}/maps`, { token: dmToken, raw: MAP })).body.sceneId as string
+      const pc = (id: string, name: string, owner: string, ownerName: string): TokenDef => ({
+        ...oldDef(id, name),
+        kind: 'pc',
+        ownerIdentityId: owner,
+        ownerName,
+      })
+      // As an earlier session left them: both characters held by seats that have since gone.
+      server.stores.moduleState.put(campaignId, 'tokens', {
+        library: { bram: pc('bram', 'Bram', 'pim-last-week', 'Pim'), yoru: pc('yoru', 'Yoru', 'yoru-last-week', 'Yoru') },
+        byScene: {},
+      })
+      const opened = await call(base, 'POST', '/api/sessions', {
+        token: dmToken,
+        body: { campaignId, startingRoom: { sceneId, roomId: 'west' } },
+      })
+      const dm = await seat(server.port, dmToken)
+      const join = async (name: string) => {
+        const joined = await call(base, 'POST', '/api/join', { body: { code: opened.body.inviteCode, name } })
+        return seat(server.port, joined.body.token as string)
+      }
+      const pim = await join('Pim')
+      const sage = await join('Sage (tester)')
+      const library = () => tokensOf(server, campaignId).library
+      const on = (id: string) => Object.values(tokensOf(server, campaignId).byScene[id] ?? {})
+
+      // In the lobby: Pim holds Bram again, by name; Sage holds nothing, and Yoru stays Yoru's.
+      expect(library().bram!.ownerIdentityId).toBe(pim.identityId)
+      expect(Object.values(library()).some((d) => d.ownerIdentityId === sage.identityId)).toBe(false)
+      expect(library().yoru!.ownerIdentityId).toBe('yoru-last-week')
+
+      dm.command('table', 'start', { on: true })
+      await dm.until(() => on(sceneId).length === 1)
+      expect(on(sceneId)[0]).toMatchObject({ defId: 'bram', ownerId: pim.identityId })
+
+      dm.command('scenes', 'activate', { sceneId: other })
+      await dm.until(() => on(other).length === 1)
+      expect(on(other)[0]).toMatchObject({ defId: 'bram', ownerId: pim.identityId })
+      dm.command('scenes', 'activate', { sceneId })
+      await dm.until(() => dm.frames.filter((m) => m.type === 'scene-changed').length >= 2)
+      // Nobody placed twice, and nothing for the seat with no character.
+      expect(on(sceneId)).toHaveLength(1)
+      expect([...on(sceneId), ...on(other)].some((t) => t.defId === 'yoru' || t.ownerId === sage.identityId)).toBe(false)
+      ;[dm, pim, sage].forEach((s) => s.socket.close())
+    })
+  })
 })
 
 describe('player art uploads', () => {
