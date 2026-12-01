@@ -5,7 +5,7 @@
 
 import { useState } from 'react';
 import { Button, PrimaryButton, SecondaryButton, cn } from '@dnd/ui';
-import { Copy, Link, Puzzle, Unlink } from '@dnd/ui/icons';
+import { Copy, Link, Unlink } from '@dnd/ui/icons';
 import { dndBeyondAddress, type TokenDef } from '@dnd/mechanics/tokens';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { initials } from '../../modules/tokens/TokenRenderer';
@@ -71,34 +71,24 @@ function CopyLine({ line }: { line: string }) {
   );
 }
 
-/** Beyond20 is not here: the two things a player does, and the way on without it (said only to a seat with no character yet). */
-export function SetupSteps({ pickNote = true }: { pickNote?: boolean }) {
+/** Beyond20 is not here: the two things a player does. */
+export function SetupSteps() {
   return (
-    <div className="flex flex-col gap-3" data-testid="lobby-beyond20-setup">
-      <div className="flex flex-col gap-3 rounded-float border border-line bg-panel-2 p-3.5">
-        <div className="flex items-start gap-2.5">
-          <Puzzle aria-hidden strokeWidth={1.75} className="mt-0.5 size-4 shrink-0 text-text-2" />
-          <div className="flex flex-col gap-0.5">
-            <span className="text-[13px] font-medium text-text">Bring your D&amp;D Beyond sheet</span>
-            <span className="text-xs text-text-2">Your hit points, conditions and rolls reach the table on their own.</span>
-          </div>
+    <ol className="flex list-inside list-decimal flex-col gap-2.5 text-[13px] text-text" data-testid="lobby-beyond20-setup">
+      <li>
+        Install Beyond20
+        <span className="block pl-4 text-xs text-text-3">The free extension for Chrome or Firefox. Your hit points, conditions and rolls reach the table on their own.</span>
+      </li>
+      <li>
+        Allow it on this site
+        <span className="block pl-4 text-xs text-text-3">
+          Open Beyond20 Options from its toolbar icon. Add this line to the list of custom domains, press Apply and allow the permission your browser asks for. Then reload this page.
+        </span>
+        <div className="pl-4">
+          <CopyLine line={`${window.location.origin}/*`} />
         </div>
-        <ol className="flex flex-col gap-2 pl-1 text-[13px] text-text">
-          <li className="flex flex-col">
-            Install Beyond20
-            <span className="text-xs text-text-3">The free extension for Chrome or Firefox.</span>
-          </li>
-          <li className="flex flex-col">
-            Allow it on this site
-            <span className="text-xs text-text-3">
-              Open Beyond20 Options from its toolbar icon. Add this line to the list of custom domains, press Apply and allow the permission your browser asks for. Then reload this page.
-            </span>
-            <CopyLine line={`${window.location.origin}/*`} />
-          </li>
-        </ol>
-      </div>
-      {pickNote && <p className="text-xs text-text-3">No extension? Pick a character below and roll here.</p>}
-    </div>
+      </li>
+    </ol>
   );
 }
 
@@ -120,7 +110,7 @@ export function BeyondLine({ mine, showLinked }: { mine: TokenDef; showLinked: b
             {open ? 'Hide steps' : 'Set up'}
           </Button>
         </div>
-        {open && <SetupSteps pickNote={false} />}
+        {open && <SetupSteps />}
       </div>
     );
   }

@@ -47,12 +47,17 @@ test.describe('@play lobby', () => {
     await expect(sam.getByTestId('lobby-waiting')).toHaveText(/^Waiting for .+ to start$/);
     await sam.getByTestId('lobby-pc').filter({ hasText: 'Bram' }).click();
     await expect(sam.getByTestId('lobby-mine')).toHaveText('Bram');
+    // Your seat opens on the token straight after the pick.
+    await expect(sam.getByTestId('lobby-seat-card')).toContainText('Sam, playing Bram');
+    await sam.getByTestId('lobby-seat-close').click();
+    await expect(sam.getByTestId('lobby-seat-card')).toHaveCount(0);
 
     const ola = await joinAsPlayer('Ola');
     await ola.getByTestId('lobby-make-own').click();
     await ola.getByTestId('lobby-pc-name').fill('Wren');
     await ola.getByTestId('lobby-pc-create').click();
     await expect(ola.getByTestId('lobby-mine')).toHaveText('Wren');
+    await expect(ola.getByTestId('token-art-editor')).toBeVisible();
 
     // Both seats finish the download and say so; the DM's count follows.
     await expect(sam.getByTestId('lobby-loading')).toHaveAttribute('data-state', 'ready', { timeout: 60_000 });
@@ -81,6 +86,23 @@ test.describe('@play lobby', () => {
     for (const name of ['Bram', 'Wren']) expect(inArea(tokens.find((t) => t.name === name)!, area!)).toBe(true);
     // Yara, picked by nobody, stays off the map.
     expect(tokens.find((t) => t.name === 'Yara')).toBeUndefined();
+  });
+
+  test('your own tile opens Your seat: sound and theme with no character, the token once one is claimed', async ({ joinAsPlayer }) => {
+    const sam = await joinAsPlayer('Sam');
+    await sam.getByTestId('lobby-you').click();
+    await expect(sam.getByTestId('lobby-seat-card')).toContainText('Sam, no character yet');
+    await expect(sam.getByTestId('sound-settings')).toBeVisible();
+    await expect(sam.getByTestId('lobby-character')).toHaveCount(0);
+    await sam.getByTestId('seat-theme-dark').click();
+    await expect(sam.locator('html')).toHaveClass(/\bdark\b/);
+    await sam.keyboard.press('Escape');
+    await expect(sam.getByTestId('lobby-seat-card')).toHaveCount(0);
+
+    await sam.getByTestId('lobby-pc').filter({ hasText: 'Bram' }).click();
+    await expect(sam.getByTestId('token-art-editor')).toBeVisible();
+    // Holding one, the others in the row can no longer be claimed.
+    await expect(sam.getByTestId('lobby-pc').filter({ hasText: 'Yara' })).toBeDisabled();
   });
 
   test('a late joiner picks a character and lands beside the party', async ({ hostSession, joinAsPlayer }) => {
