@@ -10,8 +10,10 @@ export function SoundSettings({ className }: { className?: string }) {
   const s = useSoundSettings();
   return (
     <div data-testid="sound-settings" className={className ?? 'flex flex-col gap-2'}>
-      <SwitchRow label="Mute everything" checked={s.muted} onCheckedChange={(muted) => setSoundSettings({ muted })} />
+      {/* The rows take the width they are given: the View menu is narrower than a row's own width. */}
+      <SwitchRow className="w-full" label="Mute everything" checked={s.muted} onCheckedChange={(muted) => setSoundSettings({ muted })} />
       <SliderRow
+        className="w-full"
         label="Music"
         value={Math.round(s.music * 100)}
         format={pct}
@@ -19,6 +21,7 @@ export function SoundSettings({ className }: { className?: string }) {
         onValueChange={(v) => setSoundSettings({ music: v / 100 })}
       />
       <SliderRow
+        className="w-full"
         label="Sounds"
         value={Math.round(s.sounds * 100)}
         format={pct}
