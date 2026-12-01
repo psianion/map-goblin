@@ -10,7 +10,16 @@ import { refusal as refusalText } from '../doors/types'
 import { fanAround } from './fan'
 import { sightPartyIds } from './links'
 import { besideParty, cellKey, partySpots, standsAt, targetLevel } from './party'
-import { CLEAR_EFFECTS, NO_OWN_PC, NO_PC_SPOT, PC_ALREADY_OWNED, PC_TAKEN, PLAYER_PCS_OFF } from './types'
+import {
+  CLEAR_EFFECTS,
+  NO_OWN_PC,
+  NO_PC_SPOT,
+  PC_ALREADY_OWNED,
+  PC_OTHER_SHEET,
+  PC_TAKEN,
+  PLAYER_PCS_OFF,
+  SHEET_NOT_LINKED,
+} from './types'
 import type {
   LevelFilterOf,
   PartyStartArea,
@@ -20,6 +29,7 @@ import type {
   Token,
   TokenDef,
   TokenEffect,
+  TokenSheet,
   TokensState,
   VisionOf,
 } from './types'
@@ -45,9 +55,16 @@ import {
   obj,
   oneOf,
   parseAc,
+  parseClasses,
+  parseConcentration,
   parseCondition,
+  parseDeathSaves,
   parseDefFields,
+  parseExhaustion,
   parseHp,
+  parseSheetLevel,
+  SHEET_ID_MAX,
+  sheetConditions,
   parseLight,
   parseSheet,
   parseSight,
@@ -69,6 +86,8 @@ export * from './walk'
 export { snap } from './validate'
 // Table v2: A's server code reads old rows through this; the client shows defaults through it.
 export { normalizeTokenDef } from './validate'
+// The sheet link: the server's portrait copy fetches only what this allows.
+export { dndBeyondAddress } from './validate'
 
 type Ctx = ModuleContext<TokensState>
 type Payload = Record<string, unknown>
@@ -155,6 +174,11 @@ export function tokensModule(
       'pc-release': ['player'],
       'set-party-start': ['dm'],
       'place-pc': ['dm'],
+      // The D&D Beyond sheet link: only the seat's own browser links or updates its character.
+      'pc-link-sheet': ['player'],
+      'pc-sync-sheet': ['player'],
+      'pc-unlink-sheet': ['player'],
+      'clear-concentration': ['dm'],
     },
     initialState: { library: {}, byScene: {} },
 
@@ -241,15 +265,16 @@ export function tokensModule(
  * that predate the field) and `owner` keep it for the owning seat only. AC goes with it, as the
  * other number behind the DM's screen. The owner always gets their own numbers (F25): a
  * character sheet without its own hit points and armour class is no sheet. Same object back
- * when nothing is cut.
+ * when nothing is cut. Temporary hit points ride inside `hp`; death saves go with it too.
  */
 function withoutHp<T extends TokenDef>(token: T, viewer: Viewer, ownerId: string | null | undefined): T {
-  if (token.hp === undefined && token.ac === undefined) return token
+  if (token.hp === undefined && token.ac === undefined && token.deathSaves === undefined) return token
   const show = token.showHp ?? 'dm'
   if (show === 'all' || (ownerId != null && ownerId === viewer.identityId)) return token
   const cut = { ...token }
   delete cut.hp
   delete cut.ac
+  delete cut.deathSaves
   return cut
 }
 
@@ -335,6 +360,15 @@ function run(
       return setPartyStart(p, ctx)
     case 'place-pc':
       return placePc(p, ctx, visionOf, terrainOf)
+    case 'pc-link-sheet':
+      return pcLinkSheet(p, ctx, tableOf)
+    case 'pc-sync-sheet':
+      return pcSyncSheet(p, ctx)
+    case 'pc-unlink-sheet':
+      // Death saves and concentration came from the sheet and go with it; temporary hit points stay.
+      return writeIfChanged(ctx, requireOwnPc(ctx), { sheet: undefined, deathSaves: undefined, concentration: undefined })
+    case 'clear-concentration':
+      return clearConcentration(p, ctx)
     default:
       bad(`tokens has no action '${action}'`)
   }
@@ -436,7 +470,10 @@ function propagateDefEdit(
       if (!def.hp) delete next.hp
       else if (next.hp?.max !== def.hp.max) {
         const taken = next.hp ? next.hp.max - next.hp.current : 0
-        next.hp = { max: def.hp.max, current: Math.max(0, def.hp.max - taken) }
+        const temp = next.hp?.temp
+        next.hp = { max: def.hp.max, current: Math.max(0, def.hp.max - taken), ...(temp ? { temp } : {}) }
+        // Lifted above 0 by the bigger pool, the death saves are over.
+        if (next.hp.current > 0) delete next.deathSaves
       }
       // A PC def handed to a player hands its placed tokens over too.
       if (def.ownerIdentityId) next.ownerId = def.ownerIdentityId
@@ -651,7 +688,14 @@ function update(p: Payload, ctx: Ctx, terrainOf: TerrainOf): void {
   if (p.showHp !== undefined) next.showHp = oneOf(p.showHp, HP_VISIBILITY, 'showHp')
   if (p.hp !== undefined) {
     if (p.hp === null) delete next.hp
-    else next.hp = parseHp(p.hp)
+    else {
+      // A pool edit that does not name temporary hit points leaves the sheet's in place.
+      const temp = next.hp?.temp
+      next.hp = parseHp(p.hp)
+      if (temp && obj(p.hp, 'hp').temp === undefined) next.hp.temp = temp
+      // Above 0 hit points the death saves are over.
+      if (next.hp.current > 0) delete next.deathSaves
+    }
   }
   if (p.ac !== undefined) {
     if (p.ac === null) delete next.ac
@@ -707,8 +751,18 @@ function changeHp(p: Payload, ctx: Ctx, sign: 1 | -1): void {
   const delta = sign * (half ? Math.floor(amount / 2) : amount)
   const changed = tokens.flatMap((t) => {
     if (!t.hp) return []
+    if (delta < 0 && t.hp.temp) {
+      // Temporary hit points soak the hit first; none left means the field is absent.
+      const left = t.hp.temp + delta
+      const { temp: _temp, ...pool } = t.hp
+      const current = Math.max(0, pool.current + Math.min(0, left))
+      return [{ ...t, hp: { ...pool, current, ...(left > 0 ? { temp: left } : {}) } }]
+    }
     const current = Math.max(0, Math.min(t.hp.max, t.hp.current + delta))
-    return [{ ...t, hp: { ...t.hp, current } }]
+    const next = { ...t, hp: { ...t.hp, current } }
+    // Healed above 0, the death saves are over.
+    if (delta > 0 && current > 0) delete next.deathSaves
+    return [next]
   })
   if (changed.length === 0) bad('none of those tokens has hit points set')
   putAll(ctx, sceneId, changed)
@@ -1012,16 +1066,21 @@ function pcClaim(p: Payload, ctx: Ctx): void {
 
 /** `pc-create {name, imageAssetId?, ring?}` — a medium PC of the sender's own, when the DM allows it. */
 function pcCreate(p: Payload, ctx: Ctx, tableOf: TableOf): void {
+  const def = newPc(p, ctx, tableOf)
+  const { state } = ctx
+  ctx.setState({ ...state, library: { ...state.library, [def.id]: def } })
+}
+
+/** The PC `pc-create` makes (and `pc-link-sheet` with no character yet), refused as it is. */
+function newPc(p: Payload, ctx: Ctx, tableOf: TableOf): TokenDef {
   if (tableOf({ campaignId: ctx.campaignId, sessionId: ctx.sessionId })?.playersMakePcs === false) {
     denied(refusalText(PLAYER_PCS_OFF, null, 'the DM has turned off making your own character'))
   }
   requireNoPc(ctx)
-  const { state } = ctx
-  if (Object.keys(state.library).length >= LIBRARY_MAX) bad('the token library is full')
+  if (Object.keys(ctx.state.library).length >= LIBRARY_MAX) bad('the token library is full')
   const name = senderName(ctx)
-  const id = mintId('def')
-  const def: TokenDef = {
-    id,
+  return {
+    id: mintId('def'),
     ...parseDefFields({
       name: p.name,
       ...(p.imageAssetId === undefined ? {} : { imageAssetId: p.imageAssetId }),
@@ -1034,7 +1093,6 @@ function pcCreate(p: Payload, ctx: Ctx, tableOf: TableOf): void {
       ...(name ? { ownerName: name } : {}),
     }),
   }
-  ctx.setState({ ...state, library: { ...state.library, [id]: def } })
 }
 
 /** `pc-update {name?, imageAssetId?, ring?}` — the sender's own PC, and every token placed from it. */
@@ -1061,6 +1119,128 @@ function pcRelease(ctx: Ctx): void {
   delete next.ownerIdentityId
   delete next.ownerName
   writePc(ctx, next, { ownerId: null, ownerIdentityId: undefined, ownerName: undefined })
+}
+
+// ─── the D&D Beyond sheet link (Beyond20) ───────────────────────────────────────
+
+/** What `pc-link-sheet` and `pc-sync-sheet` both take off the sheet; absent keys are left alone. */
+function sheetFields(p: Payload): Partial<TokenDef> {
+  const fields: Partial<TokenDef> = {}
+  if (p.name !== undefined) fields.name = str(p.name, 'name', NAME_MAX)
+  if (p.hp !== undefined) fields.hp = parseHp(p.hp)
+  if (p.ac !== undefined) fields.ac = parseAc(p.ac)
+  if (p.speed !== undefined) fields.speed = parseSpeed(p.speed)
+  // The sheet's set replaces the token's.
+  if (p.conditions !== undefined) fields.conditions = sheetConditions(p.conditions)
+  return fields
+}
+
+/** Hit points from the sheet above 0 end the death saves; at 0 they end concentration. */
+function clearedBySheet(fields: Partial<TokenDef>): Partial<TokenDef> {
+  if (!fields.hp) return fields
+  return fields.hp.current > 0 ? { ...fields, deathSaves: undefined } : { ...fields, concentration: undefined }
+}
+
+/**
+ * `pc-link-sheet {sheet, hp?, ac?, speed?, conditions?, name?, replace?}` — the seat's character
+ * follows a D&D Beyond sheet. With no character yet it makes one, as `pc-create` does and refused
+ * as it is; a character already on another sheet moves to this one only with `replace: true`.
+ */
+function pcLinkSheet(p: Payload, ctx: Ctx, tableOf: TableOf): void {
+  const parsed = parseSheet(p.sheet) ?? bad('sheet needs at least a name')
+  // Without an id no sync could ever name it.
+  if (!parsed.id) bad('sheet needs an id')
+  const replace = p.replace !== undefined && bool(p.replace, 'replace')
+  const taken = sheetFields(p)
+  const def = ownPcOf(ctx.state, ctx.sender.identityId)
+  const same = def?.sheet?.id === parsed.id
+  // What the sheet last said of conditions; a relink of the same sheet that says nothing keeps it.
+  const conditions = taken.conditions ?? (same ? def?.sheet?.conditions : undefined)
+  const sheet: TokenSheet = { ...parsed, ...(conditions ? { conditions } : {}), syncedAt: Date.now() }
+  const fields = clearedBySheet({ ...taken, sheet })
+  if (def) {
+    if (def.sheet && !same) {
+      if (!replace) denied(refusalText(PC_OTHER_SHEET, null, 'your character follows another sheet'))
+      // Death saves and concentration were the old sheet's.
+      return writeIfChanged(ctx, def, { ...fields, deathSaves: undefined, concentration: undefined })
+    }
+    return writeIfChanged(ctx, def, fields)
+  }
+  const made = withFields(newPc({ name: fields.name ?? sheet.name }, ctx, tableOf), fields)
+  ctx.setState({ ...ctx.state, library: { ...ctx.state.library, [made.id]: made } })
+}
+
+/**
+ * `pc-sync-sheet {sheetId, hp?, ac?, speed?, conditions?, exhaustion?, classes?, level?, name?,
+ * concentration?, deathSaves?}` — the linked sheet spoke. Only for the sheet the character
+ * follows; written on the def and every token placed from it, and not at all when nothing changes.
+ * `null` clears `concentration` and `deathSaves`.
+ */
+function pcSyncSheet(p: Payload, ctx: Ctx): void {
+  const def = requireOwnPc(ctx)
+  const sheetId = str(p.sheetId, 'sheetId', SHEET_ID_MAX)
+  if (!def.sheet || def.sheet.id !== sheetId) {
+    denied(refusalText(SHEET_NOT_LINKED, null, 'your character does not follow that sheet'))
+  }
+  const sheet = { ...def.sheet }
+  if (p.exhaustion !== undefined) sheet.exhaustion = parseExhaustion(p.exhaustion)
+  if (p.classes !== undefined) sheet.classes = parseClasses(p.classes)
+  if (p.level !== undefined) sheet.level = parseSheetLevel(p.level)
+  const fields: Partial<TokenDef> = { ...sheetFields(p), sheet }
+  if (fields.conditions) sheet.conditions = fields.conditions
+  if (p.concentration !== undefined) {
+    fields.concentration = p.concentration === null ? undefined : parseConcentration(p.concentration)
+  }
+  if (p.deathSaves !== undefined) {
+    fields.deathSaves = p.deathSaves === null ? undefined : parseDeathSaves(p.deathSaves)
+  }
+  const cleared = clearedBySheet(fields)
+  // Nothing new from the sheet writes nothing, not even the time it spoke.
+  if (!changes(ctx, def, cleared)) return
+  const stamped = { ...cleared, sheet: { ...sheet, syncedAt: Date.now() } }
+  writePc(ctx, withFields(def, stamped), stamped)
+}
+
+/** `clear-concentration {defId}` — the DM ends a character's concentration, everywhere it shows. */
+function clearConcentration(p: Payload, ctx: Ctx): void {
+  const defId = str(p.defId, 'defId', ID_MAX)
+  const def = ctx.state.library[defId] ?? bad('no such character')
+  writeIfChanged(ctx, def, { concentration: undefined })
+}
+
+/** `def` with `fields` laid over it; a field holding `undefined` is removed. */
+function withFields(def: TokenDef, fields: Partial<TokenDef>): TokenDef {
+  const next = { ...def, ...fields }
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === undefined) delete (next as unknown as Record<string, unknown>)[key]
+  }
+  return next
+}
+
+/** Whether the def or any token placed from it does not already hold `fields`. */
+function changes(ctx: Ctx, def: TokenDef, fields: Partial<TokenDef>): boolean {
+  const entries = Object.entries(fields)
+  const differs = (subject: TokenDef) =>
+    entries.some(([key, value]) => !sameValue((subject as unknown as Record<string, unknown>)[key], value))
+  const placed = Object.values(ctx.state.byScene).flatMap((tokens) => Object.values(tokens).filter((t) => t.defId === def.id))
+  return differs(def) || placed.some(differs)
+}
+
+/** {@link writePc}, unless the def and every token placed from it already hold `fields`. */
+function writeIfChanged(ctx: Ctx, def: TokenDef, fields: Partial<TokenDef>): void {
+  if (changes(ctx, def, fields)) writePc(ctx, withFields(def, fields), fields)
+}
+
+/** Plain-data equality: what a sheet sends against what is stored. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const ka = Object.keys(a)
+  const kb = Object.keys(b)
+  const ra = a as Record<string, unknown>
+  const rb = b as Record<string, unknown>
+  return ka.length === kb.length && ka.every((k) => k in rb && sameValue(ra[k], rb[k]))
 }
 
 /** `set-party-start {sceneId?, rect | null, levelId?}` — the DM's rectangle of cells, corners in any order. */

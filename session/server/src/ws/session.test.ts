@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import type { Role, ServerMessage } from '@dnd/core/src/shared/protocol'
-import { PROTOCOL_VERSION } from '../config'
+import { PROTOCOL_VERSION, SEAT_TAKEN_CLOSE_CODE, SERVICE_IDENTITY_NAME } from '../config'
 import { ANY_ROLE, type GameModule } from '@dnd/mechanics/contract'
 import { issueToken, startSession } from '../auth'
 import type { SessionRow } from '../db/stores'
@@ -59,16 +59,18 @@ interface Seat {
   role?: Role
   /** Defaults to `<session>-<name>`, so the same person reconnects as the same identity. */
   identity?: string
+  /** One of the bot's own seats. */
+  service?: boolean
 }
 
 /**
  * A signed session token for a seeded identity — since A4 the upgrade accepts nothing else,
  * so every socket here is authenticated exactly the way a real client is.
  */
-function ticket(server: RunningServer, { name, session = 'default', role = 'player', identity }: Seat): string {
+function ticket(server: RunningServer, { name, session = 'default', role = 'player', identity, service }: Seat): string {
   const row = table(server, session)
   const id = identity ?? `${session}-${name}`
-  if (!server.stores.identities.get(id)) server.stores.identities.mint(id, row.campaign_id, name, role)
+  if (!server.stores.identities.get(id)) server.stores.identities.mint(id, row.campaign_id, name, role, service)
   return issueToken(server.config.secrets.hmacSecret, id, row.campaign_id, role)
 }
 
@@ -160,6 +162,48 @@ describe('session lifecycle', () => {
       expect(second.state.players.map((p) => p.name)).toEqual(['Ann', 'Bob'])
       expect(second.you.role).toBe('player')
       expect((await announced).player).toMatchObject({ name: 'Bob', connected: true })
+    })
+  })
+
+  it("marks the bot's service seat in the roster and no other", async () => {
+    await withServer({}, async (server) => {
+      const dm = await connect(server, { role: 'dm', name: 'Ann', session: 'S' })
+      sendJoin(dm)
+      await next(dm, 'session-state')
+      // A person by the bot's name is a person: the mark is on the row, not the name.
+      const namesake = await connect(server, { name: SERVICE_IDENTITY_NAME, session: 'S', identity: 'namesake' })
+      sendJoin(namesake)
+      await next(namesake, 'session-state')
+
+      const bot = await connect(server, { role: 'dm', name: SERVICE_IDENTITY_NAME, session: 'S', service: true })
+      sendJoin(bot)
+      const state = await next(bot, 'session-state')
+      expect(state.you.service).toBe(true)
+      const seats = Object.fromEntries(state.state.players.map((p) => [`${p.name}/${p.role}`, p.service]))
+      expect(seats).toEqual({ 'Ann/dm': undefined, [`${SERVICE_IDENTITY_NAME}/player`]: undefined, [`${SERVICE_IDENTITY_NAME}/dm`]: true })
+    })
+  })
+
+  it("names a Discord roll's member only from the bot's service seat, never from a namesake", async () => {
+    await withServer({}, async (server) => {
+      const dm = await connect(server, { role: 'dm', name: 'Ann', session: 'S' })
+      sendJoin(dm)
+      await next(dm, 'session-state')
+      const namesake = await connect(server, { name: `${SERVICE_IDENTITY_NAME} (player)`, session: 'S', identity: 'namesake' })
+      sendJoin(namesake)
+      await next(namesake, 'session-state')
+      const bot = await connect(server, { name: SERVICE_IDENTITY_NAME, session: 'S', identity: 'bot-player', service: true })
+      sendJoin(bot)
+      await next(bot, 'session-state')
+
+      const lastRoll = async (from: WebSocket) => {
+        const update = next(dm, 'state-update')
+        sendCommand(from, 'rolls', 'post', { source: 'discord', playerName: 'Ann', total: 20, visibility: 'public' })
+        const log = ((await update).state as { log: { identityId: string; playerName: string }[] }).log
+        return log[log.length - 1]
+      }
+      expect(await lastRoll(namesake)).toMatchObject({ identityId: 'namesake', playerName: `${SERVICE_IDENTITY_NAME} (player)` })
+      expect(await lastRoll(bot)).toMatchObject({ identityId: 'bot-player', playerName: 'Ann' })
     })
   })
 
@@ -267,6 +311,24 @@ describe('session lifecycle', () => {
       secondTab.close()
       expect((await left).player).toMatchObject({ name: 'Ann', connected: false })
       await dmGone
+    })
+  })
+
+  it('closes the superseded socket with the seat-taken code, so its tab knows not to reconnect', async () => {
+    await withServer({}, async (server) => {
+      const first = await connect(server, { name: 'Bob', session: 'T', identity: 'id-bob-t' })
+      sendJoin(first)
+      await next(first, 'session-state')
+
+      const closed = once(first, 'close') as Promise<[number, Buffer]>
+      const second = await connect(server, { name: 'Bob', session: 'T', identity: 'id-bob-t' })
+      sendJoin(second)
+      await next(second, 'session-state')
+
+      const [code, reason] = await closed
+      expect(code).toBe(SEAT_TAKEN_CLOSE_CODE)
+      expect(reason.toString()).toBe('seat-taken')
+      expect(second.readyState).toBe(WebSocket.OPEN)
     })
   })
 

@@ -95,6 +95,89 @@ describe('goblin rest client', () => {
     expect(error.userMessage).toMatch(/not answering/)
   })
 
+  it('lists and creates campaigns with the admin pass', async () => {
+    const { fetch, calls } = fakeFetch((call) =>
+      call.init.method === 'GET'
+        ? ok({ campaigns: [{ id: 'c1', name: 'Emberhold', createdAt: 1, updatedAt: 2 }] })
+        : new Response(JSON.stringify({ campaignId: 'c2', identityId: 'i', token: 't' }), { status: 201 }),
+    )
+    const rest = createGoblinRest({ baseUrl: 'http://localhost:5600', fetch })
+
+    expect(await rest.listCampaigns('admin-pass')).toEqual([{ id: 'c1', name: 'Emberhold', createdAt: 1, updatedAt: 2 }])
+    expect(calls[0]).toMatchObject({ url: 'http://localhost:5600/api/campaigns', init: { method: 'GET' } })
+    expect(headerOf(calls[0], 'authorization')).toBe('Bearer admin-pass')
+    // The form must open inside Discord's three seconds, so the list gives up before that.
+    expect(calls[0].init.signal).toBeInstanceOf(AbortSignal)
+
+    expect(await rest.createCampaign('admin-pass', 'Testing 01')).toEqual({ campaignId: 'c2' })
+    expect(calls[1]).toMatchObject({ url: 'http://localhost:5600/api/campaigns', init: { method: 'POST' } })
+    expect(JSON.parse(calls[1].init.body as string)).toEqual({ name: 'Testing 01' })
+  })
+
+  it('links a campaign to its Discord server and asks for the DM’s way in, with the DM seat', async () => {
+    const { fetch, calls } = fakeFetch((call) =>
+      call.url.endsWith('/dm-link')
+        ? ok({ url: 'https://table.example/host?signin=abc' })
+        : ok({ guildName: 'Good Goblin', dmDiscordId: 'dm-1', allowGuests: false }),
+    )
+    const rest = createGoblinRest({ baseUrl: 'http://localhost:5600', fetch })
+
+    expect(await rest.linkDiscord('dm-token', 'camp-1', { guildId: 'g1', guildName: 'Good Goblin', dmDiscordId: 'dm-1' })).toEqual({
+      guildName: 'Good Goblin',
+      dmDiscordId: 'dm-1',
+      allowGuests: false,
+    })
+    expect(calls[0]).toMatchObject({ url: 'http://localhost:5600/api/campaigns/camp-1/discord', init: { method: 'PUT' } })
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ guildId: 'g1', guildName: 'Good Goblin', dmDiscordId: 'dm-1' })
+    expect(headerOf(calls[0], 'authorization')).toBe('Bearer dm-token')
+
+    expect(await rest.dmLink('dm-token', 'camp-1', 'dm-1')).toBe('https://table.example/host?signin=abc')
+    expect(calls[1]).toMatchObject({ url: 'http://localhost:5600/api/campaigns/camp-1/discord/dm-link', init: { method: 'POST' } })
+    expect(JSON.parse(calls[1].init.body as string)).toEqual({ discordId: 'dm-1' })
+
+    // With the member's name and picture, both ride along for the DM seat.
+    await rest.dmLink('dm-token', 'camp-1', 'dm-1', { name: 'Mikko', avatar: 'https://cdn.discordapp.com/avatars/dm-1/a.png' })
+    expect(JSON.parse(calls[2].init.body as string)).toEqual({
+      discordId: 'dm-1',
+      name: 'Mikko',
+      avatar: 'https://cdn.discordapp.com/avatars/dm-1/a.png',
+    })
+  })
+
+  it('calls the table healthy only when the health route says so', async () => {
+    const healthy = fakeFetch(() => ok({ ok: true }))
+    expect(await createGoblinRest({ baseUrl: 'http://localhost:5600', fetch: healthy.fetch }).health()).toEqual(expect.any(Number))
+    expect(healthy.calls[0].url).toBe('http://localhost:5600/api/health')
+
+    // Something answering is not the table answering: a proxy's 502, or a page that is not ours.
+    for (const reply of [() => fail(502, 'bad gateway'), () => ok({ status: 'fine' })]) {
+      const { fetch } = fakeFetch(reply)
+      expect(await createGoblinRest({ baseUrl: 'http://localhost:5600', fetch }).health()).toBeNull()
+    }
+    const down = (() => Promise.reject(new Error('ECONNREFUSED'))) as unknown as typeof globalThis.fetch
+    expect(await createGoblinRest({ baseUrl: 'http://localhost:5600', fetch: down }).health()).toBeNull()
+  })
+
+  it('asks for the players view with the DM token and reads the picture and scene off the answer', async () => {
+    const bytes = Buffer.from([1, 2, 3])
+    const { fetch, calls } = fakeFetch(
+      () => new Response(bytes, { status: 200, headers: { 'content-type': 'image/webp', 'x-scene-id': 'scene-9' } }),
+    )
+    const rest = createGoblinRest({ baseUrl: 'http://localhost:5600', fetch })
+    const view = await rest.requestView('dm-token', 'sess-1')
+    expect(calls[0].url).toBe('http://localhost:5600/api/sessions/sess-1/view')
+    expect(calls[0].init.method).toBe('POST')
+    expect(headerOf(calls[0], 'authorization')).toBe('Bearer dm-token')
+    expect(view).toEqual({ bytes, mime: 'image/webp', sceneId: 'scene-9' })
+  })
+
+  it('reads a 503 from the view route as not available and any other failure as an error', async () => {
+    const unavailable = fakeFetch(() => fail(503, 'not available'))
+    expect(await createGoblinRest({ baseUrl: 'http://x', fetch: unavailable.fetch }).requestView('t', 's')).toBe('not-available')
+    const broken = fakeFetch(() => fail(500, 'boom'))
+    await expect(createGoblinRest({ baseUrl: 'http://x', fetch: broken.fetch }).requestView('t', 's')).rejects.toBeInstanceOf(BotError)
+  })
+
   it('hands back asset bytes with the mime the server declared', async () => {
     const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47])
     const { fetch } = fakeFetch(

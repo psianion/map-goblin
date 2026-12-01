@@ -7,6 +7,7 @@ import { restoreCustomImages, registerImageBlob } from '@dnd/core/src/assets/tex
 import { preloadLayerTextures } from '@dnd/core/src/engine/floorWallRenderer';
 import { SPLAT_IMAGE_KEYS } from '@dnd/core/src/engine/terrain/terrainShared';
 import { ensureSceneAssets } from '../renderer/assetLoading';
+import { curtainGate } from '../renderer/curtain/controller';
 import { sceneTokens } from '../modules/tokens/play';
 import { endpoints } from '../endpoints';
 import { useSessionStore } from './store';
@@ -341,6 +342,11 @@ export async function swapSceneMap(
   await warmSceneTextures(doc, sceneId);
 
   if (gen !== swapGen) return; // superseded by a newer switch mid-flight
+
+  // On a seat with scene-change clouds, a new scene's map waits for them to shut: nothing of it
+  // is drawn before then. A table that has moved on meanwhile drops it unseen.
+  const gate = curtainGate(sceneId);
+  if (gate && (!(await gate) || gen !== swapGen)) return;
 
   const fresh = useSessionStore.getState();
   fresh.setMapData(forViewer(doc.data, fresh.you?.role, sceneId), doc.splatPngs, {

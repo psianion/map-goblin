@@ -111,6 +111,11 @@ export function resolveTexture(rawId: string): Texture {
   return missingTexture();
 }
 
+/** Whether `texture` is the magenta "missing texture" indicator (art asked for and not in yet). */
+export function isMissingTexture(texture: Texture | null | undefined): boolean {
+  return !!texture && !!fallbackTexture && (texture === fallbackTexture || texture.source === fallbackTexture.source);
+}
+
 /** The 1x1 magenta "missing texture" indicator, made once. */
 function missingTexture(): Texture {
   if (!fallbackTexture) {

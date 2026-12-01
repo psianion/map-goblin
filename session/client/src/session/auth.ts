@@ -1,8 +1,6 @@
-// D6/D9 — the one module that mints client-side credentials. Two issuance calls today:
-// the DM's (admin pass → DM token) and the player's (invite code → player token).
-// Discord OAuth becomes a third function right here — `joinAsDiscordUser(oauthCode)`,
-// POSTing the OAuth code and returning the same `{identityId, campaignId, token}` shape —
-// and nothing else in the client moves: pages call this module, the store holds the token.
+// D6/D9 — the one module that mints client-side credentials: the DM's (admin pass → DM
+// token), the player's (invite code → player token), and a Discord sign-in's (a single-use
+// sign-in code → either one). Pages call this module, the store holds the token.
 
 import type { ScenePrep } from '@dnd/core/src/shared/prep';
 import { endpoints, setServerUrl } from '../endpoints';
@@ -154,9 +152,111 @@ export interface OpenedSession {
   resumed?: boolean;
 }
 
+/**
+ * What the join page learns from a code before anyone sits down. `signIn`: `discord` means
+ * players sign in with Discord, `optional` that guests may also join by name, `none` (or absent,
+ * from an older server) that a name is all it takes.
+ */
+export interface ResolvedInvite {
+  campaignId: string;
+  sessionId: string;
+  signIn?: 'discord' | 'optional' | 'none';
+  campaignName?: string;
+  guildName?: string;
+  sceneName?: string;
+}
+
 /** Public code check — JoinSession calls it before asking for a name (§2.3). */
-export function resolveInviteCode(code: string): Promise<{ campaignId: string; sessionId: string }> {
+export function resolveInviteCode(code: string): Promise<ResolvedInvite> {
   return request(`/api/resolve/${encodeURIComponent(code)}`, { method: 'GET' });
+}
+
+// ─── Discord sign-in ────────────────────────────────────────
+
+/**
+ * Who is signing in: a player by invite code, the DM of one campaign, or the DM of every
+ * campaign their account runs (`dm`). `switchAccount` has Discord show its approval screen
+ * again, where the person can change account; without it, someone who approved before is
+ * sent straight back.
+ */
+export type DiscordSignInTo = ({ code: string } | { campaignId: string } | { dm: true }) & { switchAccount?: boolean };
+
+/** Where "Continue with Discord" sends the browser. */
+export function discordSignInUrl(to: DiscordSignInTo): string {
+  const query =
+    'code' in to ? `code=${encodeURIComponent(to.code)}` : 'campaignId' in to ? `campaign=${encodeURIComponent(to.campaignId)}&as=dm` : 'as=dm';
+  return `${endpoints.httpBase}/api/auth/discord/start?${query}${to.switchAccount ? '&switch=1' : ''}`;
+}
+
+/** A full page visit, not a fetch: the server answers with a redirect to Discord. */
+export function startDiscordSignIn(to: DiscordSignInTo): void {
+  window.location.assign(discordSignInUrl(to));
+}
+
+/** GET /api/auth/discord — whether this server signs people in with Discord; false when it cannot be asked. */
+export async function discordSignInEnabled(): Promise<boolean> {
+  try {
+    const res = await fetch(`${endpoints.httpBase}/api/auth/discord`);
+    return res.ok && ((await res.json()) as { enabled?: unknown }).enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+/** A player's seat from a Discord sign-in: what a name join answers, plus their Discord name and picture. */
+export interface DiscordPlayerSeat extends PlayerSession {
+  name: string;
+  avatar?: string;
+}
+
+/** A DM's sign-in: every campaign it seats them in, one or many, each with its DM token. */
+export interface DiscordDmSeats {
+  campaigns: { campaignId: string; campaignName: string; token: string }[];
+}
+
+/**
+ * The single-use `?signin=` code → the seat it stands for. `expired`: unknown, used, or past its
+ * minute. Not through `request`: the callers branch on the outcome.
+ */
+export async function redeemDiscordSignIn<T extends DiscordPlayerSeat | DiscordDmSeats>(
+  code: string,
+): Promise<T | 'expired' | 'unreachable'> {
+  try {
+    const res = await fetch(`${endpoints.httpBase}/api/auth/discord/redeem`, postJson({ code }));
+    if (res.status === 404) return 'expired';
+    if (!res.ok) return 'unreachable';
+    return (await res.json()) as T;
+  } catch {
+    return 'unreachable';
+  }
+}
+
+/** A campaign's Discord server, as the DM sees it. */
+export interface DiscordLink {
+  guildName: string;
+  dmDiscordId: string;
+  allowGuests: boolean;
+}
+
+/** GET /api/campaigns/:id/discord — null for a campaign with no Discord server, or no answer. */
+export async function getDiscordLink(campaignId: string, token: string): Promise<DiscordLink | null> {
+  try {
+    const res = await fetch(`${endpoints.httpBase}/api/campaigns/${encodeURIComponent(campaignId)}/discord`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    return res.status === 200 ? ((await res.json()) as DiscordLink) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** PATCH /api/campaigns/:id/discord — let players without Discord join by name, or stop them. */
+export function setAllowGuests(campaignId: string, token: string, allowGuests: boolean): Promise<DiscordLink> {
+  return request(
+    `/api/campaigns/${encodeURIComponent(campaignId)}/discord`,
+    { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ allowGuests }) },
+    token,
+  );
 }
 
 /**
@@ -318,6 +418,9 @@ export async function renewSeat(token: string): Promise<SeatRenewal> {
 
 export const UNREACHABLE = 'Could not reach the server. Check the address, and that it is running.';
 
+/** A name join on a table whose players sign in with Discord. */
+export const DISCORD_REQUIRED = 'This table asks players to sign in with Discord. Use Continue with Discord above.';
+
 /** Statuses whose server-side wording is too terse to put in front of a person. */
 const FRIENDLY: Record<number, string> = {
   401: 'The server did not accept that admin pass.',
@@ -351,6 +454,7 @@ async function request<T>(path: string, init: RequestInit, credential?: string):
   }
 
   const body = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (body.error === 'discord-required') throw new Error(DISCORD_REQUIRED);
   if (!res.ok) throw new Error(FRIENDLY[res.status] ?? body.error ?? `Server error ${res.status}.`);
   return body;
 }

@@ -20,6 +20,7 @@ import {
   swapSceneMap,
 } from './loadSceneMap';
 import { renewSeat } from './auth';
+import { tokenSeat } from './dmTokens';
 import { decodePaintedArea } from './paintedArea';
 import { WebSocketClient } from './WebSocketClient';
 import type { ConnectionStatus } from './WebSocketClient';
@@ -72,6 +73,11 @@ export interface SessionStore {
    * reason: a refused seat is not a transport state.
    */
   seatRefused: boolean;
+  /**
+   * This seat was opened in another tab or device, which now holds it. Not terminal: the seat
+   * stays saved, and `takeSeatBack` reconnects here (and so closes the other one).
+   */
+  seatTaken: boolean;
   /**
    * The server answered `join` with `protocol-mismatch`: it was updated past this page. Terminal
    * until a reload, which fetches the new client; the seat stays saved so the reload takes it back.
@@ -129,6 +135,8 @@ export interface SessionStore {
   history: { undo: HistoryStep | null; redo: HistoryStep | null };
 
   connect: (token: string, url?: string) => void;
+  /** After `seatTaken`: reconnect this tab, which takes the seat back from the other. */
+  takeSeatBack: () => void;
   disconnect: () => void;
   setMapData: (
     data: unknown,
@@ -218,6 +226,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
   connection: 'closed',
   sessionEnded: false,
   seatRefused: false,
+  seatTaken: false,
   tableUpdated: false,
   you: null,
   session: null,
@@ -251,16 +260,23 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
         clearSeat();
         set({ client: null, seatRefused: true, connection: 'closed' });
       },
+      // The client stays, stopped, so "Use it here" can reopen it; the seat stays saved.
+      onSeatTaken: () => set({ seatTaken: true, connection: 'closed' }),
     });
-    set({ client, token, connection: 'connecting', sessionEnded: false, seatRefused: false });
+    set({ client, token, connection: 'connecting', sessionEnded: false, seatRefused: false, seatTaken: false });
     saveSeat({ token, url, inviteCode: get().inviteCode });
     client.connect();
+  },
+
+  takeSeatBack: () => {
+    set({ seatTaken: false });
+    get().client?.connect();
   },
 
   disconnect: () => {
     get().client?.close();
     clearSeat();
-    set({ client: null, token: null, connection: 'closed' });
+    set({ client: null, token: null, connection: 'closed', seatTaken: false });
   },
 
   setMapData: (mapData, splatPngs, loadedScene) => {
@@ -459,6 +475,19 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
           set({ history: { undo: msg.undo, redo: msg.redo } });
           break;
 
+        case 'view-request': {
+          // Bot step B: the players' view, drawn by a hidden page of its own and uploaded. Nothing
+          // here is read by it or changed for it. Loaded on the first ask, so a table never asked
+          // pays nothing.
+          const { you, session, token } = get();
+          if (you?.role !== 'dm' || !session || !token) break;
+          const { requestId, sceneId, viewToken } = msg;
+          void import('../view/frameHost').then(({ answerViewRequest }) =>
+            answerViewRequest({ requestId, sceneId, viewToken }, { sessionId: session.sessionId, dmToken: token }),
+          );
+          break;
+        }
+
         default:
           // ponytail: dm-* and pong land here. Nothing reads them from the store —
           // components that care add their cases.
@@ -492,6 +521,36 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
 
 /** Your role at this table; `undefined` until the join snapshot lands. */
 export const useRole = (): Role | undefined => useSessionStore((s) => s.you?.role);
+
+/**
+ * The scene whose map is on screen. Through a scene switch the outgoing map stays up until the
+ * new one lands (`loadedScene`), and what is drawn on a map belongs to that map's scene: a layer
+ * keyed on `activeSceneId` would put the next scene's tokens, lights and pins on the old map.
+ * Usable as a selector too.
+ */
+export const shownSceneId = (s: Pick<SessionStore, 'loadedScene' | 'session'> = useSessionStore.getState()): string | null =>
+  s.loadedScene?.sceneId ?? s.session?.activeSceneId ?? null;
+
+/**
+ * This tab's role, known before the join snapshot names it: the seat's own pass carries it (the
+ * server signs the role into the token), whether it is in hand or still saved for a refresh to
+ * take back. A refreshed table draws its first frame before `resumeSeat` has reconnected, so
+ * the saved seat is the one thing that can say "player" by then. Undefined when nothing says.
+ * Usable as a selector too.
+ */
+export function seatRole(s: Pick<SessionStore, 'you' | 'token'> = useSessionStore.getState()): Role | undefined {
+  if (s.you) return s.you.role;
+  let token = s.token;
+  if (!token) {
+    try {
+      token = (JSON.parse(sessionStorage.getItem(SEAT_KEY) ?? 'null') as Partial<SavedSeat> | null)?.token ?? null;
+    } catch {
+      token = null;
+    }
+  }
+  const role = typeof token === 'string' ? tokenSeat(token)?.role : undefined;
+  return role === 'dm' || role === 'player' ? role : undefined;
+}
 
 /**
  * A module's slice of the session snapshot, already redacted for you by the

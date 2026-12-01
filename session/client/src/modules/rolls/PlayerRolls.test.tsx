@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { RollsState } from '@dnd/mechanics/rolls';
 import { useDetectedSheet } from '../../session/detectedSheet';
-import { BRAM, DM, seat, sent, token, tokensState } from '../tokens/playTestSeat';
+import { closeSheet, openSheet } from '../../shell/sheets/registry';
+import { BRAM, DM, def, seat, sent, token, tokensState } from '../tokens/playTestSeat';
 import { CharacterSheet } from './CharacterSheet';
 import { PlayOverlays } from './PlayOverlays';
 import { InitiativePromptCard, PlayerRollBar, RollChips, RollPromptCard } from './PlayerRolls';
-import { beyond20State, owedRequests } from './dice';
+import { beyond20State, owedRequests, useSheetAnswer } from './dice';
 
 vi.mock('@dnd/ui/toast', () => ({ notify: { info: vi.fn(), error: vi.fn() } }));
 vi.mock('../../shell/findMyToken', () => ({ findMyToken: vi.fn(() => true) }));
@@ -70,6 +71,51 @@ describe('roll prompt card', () => {
   });
 });
 
+describe('roll prompt card for a seat that follows a sheet', () => {
+  const linked = def({ id: 'd-nettle', name: 'Nettle', kind: 'pc', ownerIdentityId: BRAM.identityId, sheet: { name: 'Nettle', id: 'k1' } });
+
+  it('tells the sheet is the first way to answer, and keeps the typed modifier as the fallback', () => {
+    const spy = seat({ rolls: { ...asked, requests: [{ ...asked.requests![0], ability: 'perception' }] }, tokens: tokensState([], [linked]) }, BRAM);
+    render(<RollPromptCard />);
+    expect(screen.getByTestId('roll-prompt-sheet').textContent).toBe('Roll Perception on your sheet. It lands here.');
+    expect(screen.getByText('or roll here')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('roll-prompt-roll'));
+    expect(sent(spy)).toEqual([['rolls', 'roll-result', { requestId: 'q1', formula: '1d20' }]]);
+  });
+
+  it('is the card it always was for a seat with no sheet', () => {
+    seat({ rolls: asked, tokens: tokensState([], [def({ id: 'd2', name: 'Bram', kind: 'pc', ownerIdentityId: BRAM.identityId })]) }, BRAM);
+    render(<RollPromptCard />);
+    expect(screen.queryByTestId('roll-prompt-sheet')).toBeNull();
+    expect(screen.queryByText('or roll here')).toBeNull();
+  });
+
+  it('shows the total the sheet sent, then closes a moment later', () => {
+    vi.useFakeTimers();
+    try {
+      const answered: RollsState = {
+        ...asked,
+        requests: [{ ...asked.requests![0], results: [{ identityId: BRAM.identityId, playerName: 'Sam', total: 16, at: 1 }] }],
+      };
+      seat({ rolls: answered, tokens: tokensState([], [linked]) }, BRAM);
+      act(() => useSheetAnswer.getState().set({ requestId: 'q1', total: 16, formula: '1d20 + 5' }));
+      render(<RollPromptCard />);
+      expect(screen.getByTestId('roll-prompt-answer').textContent).toBe('16');
+      expect(screen.getByTestId('roll-prompt-answered').textContent).toContain('from your sheet');
+      expect(screen.getByTestId('roll-prompt-answered').textContent).toContain('Sent to the DM');
+      expect(screen.getByTestId('roll-prompt-answered').textContent).toContain('1d20 + 5');
+      act(() => {
+        vi.advanceTimersByTime(2300);
+      });
+      expect(screen.queryByTestId('roll-prompt-answered')).toBeNull();
+      expect(useSheetAnswer.getState().answer).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      useSheetAnswer.setState({ answer: null });
+    }
+  });
+});
+
 describe('result chips', () => {
   it('stand by the roller’s token for a fresh roll with a total', () => {
     const now = Date.now();
@@ -119,8 +165,34 @@ describe('Character sheet', () => {
   });
 
   it('beyond20State: linked, seen, or not connected', () => {
-    expect(beyond20State('Bram', 'x').label).toBe('Beyond20: Bram');
-    expect(beyond20State(undefined, undefined)).toEqual({ label: 'Beyond20 not connected', live: false });
+    expect(beyond20State('Bram', 'x', true).label).toBe('Beyond20: Bram');
+    expect(beyond20State(undefined, 'x', true).label).toBe('Beyond20 sees x');
+    expect(beyond20State(undefined, undefined, false)).toEqual({ label: 'Beyond20 not connected', live: false });
+  });
+
+  it('beyond20State: a linked sheet this browser is not hearing is said as it is, not shown live', () => {
+    expect(beyond20State('Bram', undefined, false)).toEqual({
+      label: 'Linked to Bram, but Beyond20 is not connected in this browser',
+      live: false,
+      wide: true,
+    });
+  });
+
+  it('tells a linked player whether Beyond20 is connected in this tab: a hollow dot when it is not', () => {
+    seat({ tokens: tokensState([token({ id: 'b', name: 'Bram', kind: 'pc', ownerId: BRAM.identityId, sheet: { name: 'Thalia', id: '4711' } })]) }, BRAM);
+    useDetectedSheet.setState({ sheet: null, connected: false });
+    const { unmount } = render(<CharacterSheet />);
+    const chip = screen.getByTestId('character-beyond20');
+    expect(chip.textContent).toBe('Linked to Thalia, but Beyond20 is not connected in this browser');
+    expect(chip.getAttribute('data-live')).toBeNull();
+    expect(chip.querySelector('span')?.className).not.toContain('bg-text-2');
+    unmount();
+    act(() => useDetectedSheet.setState({ connected: true }));
+    render(<CharacterSheet />);
+    expect(screen.getByTestId('character-beyond20').textContent).toBe('Beyond20: Thalia');
+    expect(screen.getByTestId('character-beyond20').getAttribute('data-live')).toBe('true');
+    expect(screen.getByTestId('character-beyond20').querySelector('span')?.className).toContain('bg-text-2');
+    useDetectedSheet.setState({ connected: false });
   });
 });
 
@@ -188,5 +260,19 @@ describe('the prompt stack (F23)', () => {
     expect(cards).toEqual(['initiative-prompt', 'roll-prompt']);
     // Neither card places itself: the stack does, so they cannot land on each other.
     for (const card of stack.querySelectorAll('[role="dialog"]')) expect(card.className).not.toMatch(/\babsolute\b/);
+  });
+
+  it('stands clear of the open right-hand sheet, and comes back to the corner when it closes', () => {
+    seat({ rolls: asked }, BRAM);
+    render(<PlayOverlays />);
+    const stack = screen.getByTestId('prompt-stack');
+    expect(stack.className).toContain('right-3');
+    act(() => openSheet('character'));
+    // The sheet's frame is 20rem wide with the 4rem tab column beside it: the stack sits left of both.
+    expect(stack.className).toContain('right-[24.75rem]');
+    expect(stack.className).not.toMatch(/(^|\s)right-3(\s|$)/);
+    expect(screen.getByTestId('roll-prompt')).toBeTruthy();
+    act(() => closeSheet());
+    expect(stack.className).toContain('right-3');
   });
 });

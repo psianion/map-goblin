@@ -4,15 +4,19 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FloatBox, Input, PrimaryButton, SecondaryButton, Seg, cn } from '@dnd/ui';
+import { Check, Link } from '@dnd/ui/icons';
 import { notify } from '@dnd/ui/toast';
 import { roll as rollDice } from '@dnd/mechanics/dice';
 import type { InitiativeState } from '@dnd/mechanics/initiative';
 import type { RollEvent, RollMode, RollsState } from '@dnd/mechanics/rolls';
-import type { TokensState } from '@dnd/mechanics/tokens';
+import { ownPcOf, type TokensState } from '@dnd/mechanics/tokens';
 import { worldToScreen } from '../../renderer/camera';
 import { lastRollTotal, myPendingEntry } from '../../session/initiativeView';
 import { useModuleState, useSessionStore } from '../../session/store';
-import { MODE_LABEL, PLAYER_MODES, QUICK_DICE, owedRequests, recentResults, requestTitle, rollFormula, sendRolls, tokenOfSeat, withMod, type Advantage } from './dice';
+import { MODE_LABEL, PLAYER_MODES, QUICK_DICE, checkLabel, owedRequests, recentResults, requestTitle, rollFormula, sendRolls, tokenOfSeat, useSheetAnswer, withMod, type Advantage } from './dice';
+
+/** How long the answer that came from the sheet stays on the card before it closes. */
+export const SHEET_ANSWER_MS = 2200;
 
 export function PlayerRollBar() {
   const [formula, setFormula] = useState('');
@@ -75,11 +79,51 @@ export function PlayerRollBar() {
 /** The DM asked for a check: one card per request this seat still owes, Roll sends the answer. */
 export function RollPromptCard() {
   const rolls = useModuleState<RollsState>('rolls');
+  const tokens = useModuleState<TokensState>('tokens');
   const you = useSessionStore((s) => s.you?.identityId);
+  const sheetAnswer = useSheetAnswer((s) => s.answer);
   const [mod, setMod] = useState('');
+  useEffect(() => {
+    if (!sheetAnswer) return;
+    const timer = setTimeout(() => useSheetAnswer.getState().set(null), SHEET_ANSWER_MS);
+    return () => clearTimeout(timer);
+  }, [sheetAnswer]);
   const owed = owedRequests(rolls, you);
   const req = owed.at(-1);
+  // The sheet answered: the card shows the total it sent, then leaves.
+  const answered = sheetAnswer ? rolls?.requests?.find((r) => r.id === sheetAnswer.requestId) : undefined;
+  if (sheetAnswer && answered) {
+    return (
+      <FloatBox
+        className="flex w-72 flex-col gap-2 px-3 py-2.5"
+        data-testid="roll-prompt-answered"
+        data-chrome
+        role="dialog"
+        aria-label={requestTitle(answered)}
+      >
+        <span className="text-xs text-text-3">The DM asks for a roll</span>
+        <span className="text-sm font-medium text-text">{requestTitle(answered)}</span>
+        <div className="flex items-baseline gap-2">
+          <span className="font-mono text-xl font-semibold text-text" data-testid="roll-prompt-answer">
+            {sheetAnswer.total}
+          </span>
+          {sheetAnswer.formula && <span className="font-mono text-[11px] text-text-3">{sheetAnswer.formula}</span>}
+          <span className="ml-auto flex items-center gap-1 text-xs text-text-3">
+            <Link aria-hidden strokeWidth={1.75} className="size-3" />
+            from your sheet
+          </span>
+        </div>
+        <span className="flex items-center gap-1 text-xs text-text-2">
+          <Check aria-hidden strokeWidth={1.75} className="size-3" />
+          Sent to the DM
+        </span>
+      </FloatBox>
+    );
+  }
   if (!req) return null;
+  // A seat that follows a sheet is told the sheet is the first way to answer; the typed
+  // modifier stays as the fallback, since the sheet's bonuses only arrive with a roll.
+  const linked = !!(you && tokens?.library && ownPcOf(tokens, you)?.sheet);
   const m = Number(mod);
   const answer = () => sendRolls('roll-result', { requestId: req.id, formula: withMod(20, Number.isInteger(m) ? m : 0) });
   return (
@@ -94,6 +138,15 @@ export function RollPromptCard() {
       <span className="text-sm font-medium text-text" data-testid="roll-prompt-title">
         {requestTitle(req)}
       </span>
+      {linked && (
+        <>
+          <span className="flex items-center gap-1.5 text-xs text-text-2" data-testid="roll-prompt-sheet">
+            <Link aria-hidden strokeWidth={1.75} className="size-3 shrink-0" />
+            Roll {req.ability ? checkLabel(req.ability) : req.label} on your sheet. It lands here.
+          </span>
+          <span className="text-xs text-text-3">or roll here</span>
+        </>
+      )}
       <div className="flex items-center gap-1.5">
         <span className="font-mono text-xs text-text-2">1d20 +</span>
         <Input className="w-14 font-mono" inputMode="numeric" placeholder="0" aria-label="Modifier" data-testid="roll-prompt-mod" value={mod} onChange={(e) => setMod(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />

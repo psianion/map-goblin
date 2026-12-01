@@ -1,10 +1,17 @@
 // src/shared/protocol.ts
 // Session wire protocol — shared by @dnd/server and @dnd/session-client.
-// Pure types + one constant; no runtime deps.
+// Pure types + two constants; no runtime deps.
 
 import type { AnyChild, Room, WallSegment } from './types';
 
 export const PROTOCOL_VERSION = 7;
+
+/**
+ * The close code of a socket whose seat was taken by a newer socket on the same identity (a
+ * second tab or device). The client must not reconnect on it: that would take the seat back
+ * and close the other one, which reconnects in turn, for ever.
+ */
+export const SEAT_TAKEN_CLOSE_CODE = 4001;
 // v7 (table lobby pass) — the `table` slice says whether the table has started, so a client
 // from before it would mount the map in a lobby and have every move refused. A command may
 // carry a `group` (steps the DM's undo merges into one); new `history` frames both ways.
@@ -32,6 +39,10 @@ export interface PlayerInfo {
   name: string;
   role: Role;
   connected: boolean;
+  /** The Discord account this seat signed in with; absent for a guest. Additive: absent from a server before it. */
+  discord?: { id: string; name: string; avatar?: string };
+  /** The Discord bot's service seat, not a person. Additive: absent from a server before it. */
+  service?: true;
 }
 
 export interface SessionState {
@@ -166,4 +177,8 @@ export type ServerMessage =
   // v6 — DM seats only: timers that ran out when the round turned.
   | { type: 'effects-ended'; sceneId: string; ended: { tokenId: string; tokenName: string; name: string }[] }
   // v7 — DM seats only: the next step each way, after every change to the lists.
-  | { type: 'history'; undo: HistoryStep | null; redo: HistoryStep | null };
+  | { type: 'history'; undo: HistoryStep | null; redo: HistoryStep | null }
+  // One human DM seat only: draw the players' view of `sceneId` and upload it under `requestId`
+  // (`PUT /api/sessions/:id/view/:requestId`). `viewToken` is a short player pass the drawing
+  // loads the table with. Additive, so no version bump: a client that does not know it ignores it.
+  | { type: 'view-request'; requestId: string; sceneId: string; viewToken: string };

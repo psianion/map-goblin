@@ -58,6 +58,9 @@ export const LOBBY_COMMANDS: readonly string[] = [
   'tokens.pc-claim',
   'tokens.pc-release',
   'tokens.pc-update',
+  'tokens.pc-link-sheet',
+  'tokens.pc-sync-sheet',
+  'tokens.pc-unlink-sheet',
   'table.ready',
   'story.dismiss',
 ]

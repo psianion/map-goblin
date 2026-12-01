@@ -16,6 +16,7 @@ import {
   type TokenDef,
   type TokenEffect,
   type TokenKind,
+  type TokenSheet,
   type TokenSize,
 } from './types'
 
@@ -173,6 +174,25 @@ function dndbeyondUrl(v: unknown, max: number): string | undefined {
 }
 
 /**
+ * An address on D&D Beyond itself: `https:`, host `dndbeyond.com` or one under it, no
+ * credentials, no port. The one rule for every address a sheet hands the table that some other
+ * seat's browser loads (a shown card's picture) or the server fetches (the portrait copy). A
+ * look-alike (`dndbeyond.com.evil.test`, `evildndbeyond.com`) is not under it.
+ */
+export function dndBeyondAddress(raw: unknown, max: number): URL | null {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > max) return null
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return null
+  const host = url.hostname.toLowerCase()
+  return host === 'dndbeyond.com' || host.endsWith('.dndbeyond.com') ? url : null
+}
+
+/**
  * A player's D&D Beyond sheet, captured off a Beyond20 payload and stashed on the token that
  * claims it — display/link data only, never re-derived from or trusted for anything else.
  * Unlike `parseSight`/`parseLight`, a bad `name` does not reject the whole command: it returns
@@ -180,7 +200,7 @@ function dndbeyondUrl(v: unknown, max: number): string | undefined {
  * way it refuses any other malformed field). `id`/`url`/`avatar` are each optional and dropped
  * independently when invalid rather than sinking a sheet that otherwise has a good name.
  */
-export function parseSheet(v: unknown): Token['sheet'] {
+export function parseSheet(v: unknown): TokenSheet | undefined {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return undefined
   const o = v as Record<string, unknown>
   const name = typeof o.name === 'string' ? o.name.trim() : ''
@@ -189,7 +209,78 @@ export function parseSheet(v: unknown): Token['sheet'] {
     typeof o.id === 'string' && o.id.length > 0 && o.id.length <= SHEET_ID_MAX ? o.id : undefined
   const url = dndbeyondUrl(o.url, SHEET_URL_MAX)
   const avatar = httpsUrl(o.avatar, SHEET_URL_MAX)
-  return { name, ...(id ? { id } : {}), ...(url ? { url } : {}), ...(avatar ? { avatar } : {}) }
+  const classes = o.classes === undefined ? undefined : quietly(() => parseClasses(o.classes))
+  const level = o.level === undefined ? undefined : quietly(() => parseSheetLevel(o.level))
+  const race = o.race === undefined ? undefined : quietly(() => str(o.race, 'race', SHEET_RACE_MAX))
+  const exhaustion = o.exhaustion === undefined ? undefined : quietly(() => parseExhaustion(o.exhaustion))
+  return {
+    name,
+    ...(id ? { id } : {}),
+    ...(url ? { url } : {}),
+    ...(avatar ? { avatar } : {}),
+    ...(classes ? { classes } : {}),
+    ...(level !== undefined ? { level } : {}),
+    ...(race ? { race } : {}),
+    ...(exhaustion !== undefined ? { exhaustion } : {}),
+  }
+}
+
+/** A sheet's optional part that is bad is dropped, not refused (see `parseSheet`). */
+function quietly<T>(parse: () => T): T | undefined {
+  try {
+    return parse()
+  } catch (err) {
+    if (err instanceof Reject) return undefined
+    throw err
+  }
+}
+
+export const SHEET_CLASSES_MAX = 6
+export const SHEET_CLASS_NAME_MAX = 40
+export const SHEET_RACE_MAX = 40
+export const EXHAUSTION_MAX = 10
+export const CONCENTRATION_MAX = 60
+/** How many condition names one sheet update may carry before the filter runs. */
+export const SHEET_CONDITIONS_MAX = 30
+
+/** `{name ≤ 40, level 1..20}[]`, at most 6. */
+export function parseClasses(v: unknown): NonNullable<TokenSheet['classes']> {
+  if (!Array.isArray(v) || v.length > SHEET_CLASSES_MAX) bad(`classes must be an array of at most ${SHEET_CLASSES_MAX}`)
+  return v.map((raw, i) => {
+    const o = obj(raw, `classes[${i}]`)
+    return { name: str(o.name, `classes[${i}].name`, SHEET_CLASS_NAME_MAX), level: whole(o.level, `classes[${i}].level`, 1, 20) }
+  })
+}
+
+export function parseSheetLevel(v: unknown): number {
+  return whole(v, 'level', 1, 20)
+}
+
+export function parseExhaustion(v: unknown): number {
+  return whole(v, 'exhaustion', 0, EXHAUSTION_MAX)
+}
+
+export function parseConcentration(v: unknown): string {
+  return str(v, 'concentration', CONCENTRATION_MAX)
+}
+
+/** `{passed 0..3, failed 0..3}`. */
+export function parseDeathSaves(v: unknown): NonNullable<TokenDef['deathSaves']> {
+  const o = obj(v, 'deathSaves')
+  return { passed: whole(o.passed, 'deathSaves.passed', 0, 3), failed: whole(o.failed, 'deathSaves.failed', 0, 3) }
+}
+
+/**
+ * A sheet's conditions: D&D Beyond's names, lower-cased, kept only when they are one of
+ * {@link CONDITIONS}; anything else (a homebrew condition, a typo) is dropped, not refused.
+ */
+export function sheetConditions(v: unknown): string[] {
+  if (!Array.isArray(v) || v.length > SHEET_CONDITIONS_MAX) {
+    bad(`conditions must be an array of at most ${SHEET_CONDITIONS_MAX}`)
+  }
+  const known: readonly string[] = CONDITIONS
+  const names = v.flatMap((c) => (typeof c === 'string' ? [c.trim().toLowerCase()] : []))
+  return [...new Set(names.filter((c) => known.includes(c)))]
 }
 
 export function parseLight(v: unknown): TokenDef['light'] {
@@ -232,12 +323,16 @@ function whole(v: unknown, field: string, min: number, max: number): number {
   return n
 }
 
-/** `{max, current?}`; `current` defaults to `max` and is clamped into `0..max`. */
-export function parseHp(v: unknown): { current: number; max: number } {
+/**
+ * `{max, current?, temp?}`; `current` defaults to `max` and is clamped into `0..max`. `temp`
+ * is 0..9999 and 0 is stored as absent.
+ */
+export function parseHp(v: unknown): NonNullable<TokenDef['hp']> {
   const o = obj(v, 'hp')
   const max = whole(o.max, 'hp.max', 1, HP_MAX)
   const current = o.current === undefined ? max : whole(o.current, 'hp.current', -HP_MAX, HP_MAX)
-  return { current: Math.max(0, Math.min(max, current)), max }
+  const temp = o.temp === undefined ? 0 : whole(o.temp, 'hp.temp', 0, HP_MAX)
+  return { current: Math.max(0, Math.min(max, current)), max, ...(temp > 0 ? { temp } : {}) }
 }
 
 export function parseCondition(v: unknown, field = 'name'): Condition {
@@ -306,8 +401,12 @@ function optional<T>(p: Record<string, unknown>, key: string, base: T | undefine
 
 export function parseDefFields(p: Record<string, unknown>, base?: TokenDef): DefFields {
   const packAsset = p.packAsset !== undefined ? parsePackAsset(p.packAsset) : base?.packAsset
-  const hp = optional(p, 'hp', base?.hp, parseHp)
-  const ac = optional(p, 'ac', base?.ac, parseAc)
+  let hp = optional(p, 'hp', base?.hp, parseHp)
+  // A pool edit that does not name temporary hit points leaves the sheet's in place, as `update` does.
+  if (hp && p.hp !== undefined && base?.hp?.temp && obj(p.hp, 'hp').temp === undefined) hp = { ...hp, temp: base.hp.temp }
+  // A pool named above 0 ends the death saves.
+  const deathSaves = p.hp !== undefined && hp && hp.current > 0 ? undefined : base?.deathSaves
+  const ac =optional(p, 'ac', base?.ac, parseAc)
   const speed = optional(p, 'speed', base?.speed, parseSpeed)
   const passive = optional(p, 'passive', base?.passive, parsePassive)
   const ownerIdentityId = optional(p, 'ownerIdentityId', base?.ownerIdentityId, (v) => str(v, 'ownerIdentityId', ID_MAX))
@@ -339,5 +438,11 @@ export function parseDefFields(p: Record<string, unknown>, base?: TokenDef): Def
     ...(ownerIdentityId ? { ownerIdentityId } : {}),
     ...(ownerName ? { ownerName } : {}),
     ...(ring ? { ring } : {}),
+    // The sheet link and what it brings are the player's (`pc-link-sheet`, `pc-sync-sheet`):
+    // never taken from this payload, only carried from the def, so a token placed from it
+    // follows the same sheet and a DM's library edit leaves the link alone.
+    ...(base?.sheet ? { sheet: base.sheet } : {}),
+    ...(base?.concentration ? { concentration: base.concentration } : {}),
+    ...(deathSaves ? { deathSaves } : {}),
   }
 }

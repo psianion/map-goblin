@@ -137,6 +137,28 @@ describe('Presence', () => {
     expect(avatars.map((a) => a.textContent)).toEqual(['DA', 'PS', 'BO']);
     expect(avatars[2]!.getAttribute('data-connected')).toBe('false');
   });
+
+  it('shows a signed-in seat by its Discord picture under the seat’s own name, a seat without one as a guest, and never the id', () => {
+    const aino: PlayerInfo = { ...pia, name: 'Nettle', discord: { id: '81234567890123456', name: 'Aino', avatar: 'https://cdn.discordapp.com/avatars/8/a.png' } };
+    useSessionStore.setState({ session: session([dm, aino, bo]) });
+    const { container } = render(<Presence />);
+    const avatars = screen.getAllByTestId('presence-avatar');
+    expect(avatars[1]!.querySelector('img')!.getAttribute('src')).toBe('https://cdn.discordapp.com/avatars/8/a.png');
+    // F6: the seat's name (their name in that Discord server), not the Discord account's own.
+    expect(avatars[1]!.getAttribute('title')).toBe('Nettle');
+    expect(container.innerHTML).not.toContain('Aino');
+    expect(avatars[2]!.getAttribute('title')).toBe('Bo · guest · away');
+    expect(avatars[2]!.textContent).toBe('BO');
+    // The DM is never called a guest.
+    expect(avatars[0]!.getAttribute('title')).toBe('Dana (you) · DM');
+    expect(container.innerHTML).not.toContain('81234567890123456');
+  });
+
+  it('calls nobody a guest when no seat signed in with Discord', () => {
+    useSessionStore.setState({ session: session([dm, pia, bo]) });
+    render(<Presence />);
+    expect(screen.getAllByTestId('presence-avatar').map((a) => a.getAttribute('title'))).toEqual(['Dana (you) · DM', 'Pia Stone', 'Bo · away']);
+  });
 });
 
 describe('Invite', () => {
@@ -195,6 +217,58 @@ describe('SessionMenu', () => {
     expect(screen.getByTestId('library-download').textContent).toMatch(/^Download the full library/);
     fireEvent.click(screen.getByTestId('end-session'));
     expect(screen.getByTestId('end-session-confirm')).toBeTruthy();
+  });
+
+  it('lists a signed-in seat by its own name and Discord picture, and one without as a guest', async () => {
+    const aino: PlayerInfo = { ...pia, name: 'Nettle', discord: { id: '81234567890123456', name: 'Aino', avatar: 'https://cdn.discordapp.com/avatars/8/a.png' } };
+    useSessionStore.setState({ session: session([dm, aino, { ...bo, connected: true }]) });
+    render(<SessionMenu />);
+    fireEvent.click(screen.getByTestId('session-menu'));
+    const rows = within(await screen.findByTestId('session-roster')).getAllByRole('listitem');
+    expect(rows[1]!.textContent).toContain('Nettle');
+    expect(rows[1]!.textContent).not.toContain('Aino');
+    expect(rows[1]!.querySelector('img')!.getAttribute('src')).toBe('https://cdn.discordapp.com/avatars/8/a.png');
+    expect(rows[2]!.textContent).toContain('Boguest');
+    expect(rows[1]!.textContent).not.toContain('guest');
+    expect(screen.getByTestId('session-popover').innerHTML).not.toContain('81234567890123456');
+  });
+
+  it('offers Allow guests without Discord on a linked campaign, and saves it with the DM token', async () => {
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) =>
+      Response.json({ guildName: 'Good Goblin', dmDiscordId: '1', allowGuests: init?.method === 'PATCH' }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    try {
+      useSessionStore.setState({ token: 'dm-token', session: session([dm], { table: { paused: false, movementLocked: false } }) });
+      render(<SessionMenu />);
+      fireEvent.click(screen.getByTestId('session-menu'));
+      const toggle = await screen.findByRole('switch', { name: 'Allow guests without Discord' });
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+      expect(fetch.mock.calls[0]![0]).toMatch(/\/api\/campaigns\/c1\/discord$/);
+      expect((fetch.mock.calls[0]![1]!.headers as Record<string, string>).Authorization).toBe('Bearer dm-token');
+      fireEvent.click(toggle);
+      await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
+      const patch = fetch.mock.calls[1]!;
+      expect(patch[1]!.method).toBe('PATCH');
+      expect(JSON.parse(String(patch[1]!.body))).toEqual({ allowGuests: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows no guests switch on a campaign with no Discord server', async () => {
+    const fetch = vi.fn(async () => Response.json({ error: 'not-linked' }, { status: 404 }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      useSessionStore.setState({ token: 'dm-token', session: session([dm], { table: { paused: false, movementLocked: false } }) });
+      render(<SessionMenu />);
+      fireEvent.click(screen.getByTestId('session-menu'));
+      await screen.findByRole('switch', { name: 'Pause the table' });
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      expect(screen.queryByTestId('allow-guests')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('gives a player Leave table and no DM controls', async () => {

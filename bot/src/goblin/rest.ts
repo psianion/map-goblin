@@ -1,4 +1,4 @@
-// The game server's REST surface, as the six calls the bot actually makes (plan §4). A thin
+// The game server's REST surface, as the calls the bot actually makes (plan §4). A thin
 // wrapper over `fetch`, not a client library: every route is one line of URL and the token
 // is an argument rather than instance state, because the bot holds a different one per
 // campaign and per role.
@@ -37,6 +37,35 @@ export interface GoblinAsset {
   mime: string
 }
 
+/** The picture of the table as the players see it, from the DM's open tab. */
+export interface GoblinView {
+  bytes: Buffer
+  mime: string
+  sceneId: string | null
+}
+
+/** How long a picture may take: the server waits about ten seconds on the DM's tab. */
+const VIEW_TIMEOUT_MS = 13_000
+
+/** One row of the admin pass's campaign list. */
+export interface GoblinCampaign {
+  id: string
+  name: string
+  createdAt: number
+  updatedAt: number
+}
+
+/** A campaign's Discord link, as the server reads it back. */
+export interface DiscordLink {
+  guildName: string
+  dmDiscordId: string
+  allowGuests: boolean
+}
+
+/** How long the campaign list may take: the setup form has to open inside Discord's three
+ * seconds, and an answer that arrives after that has nowhere to go. */
+const LIST_TIMEOUT_MS = 2_500
+
 export interface GoblinRestOptions {
   /** GOBLIN_SERVER_URL. Trailing slashes are tolerated. */
   baseUrl: string
@@ -52,6 +81,30 @@ export interface GoblinRest {
   /** Milestone 6's map renderer input. A player token gets the server-redacted document. */
   getMap: (token: string, sceneId: string) => Promise<unknown>
   getAsset: (token: string, assetId: string) => Promise<GoblinAsset>
+  /** Admin-pass gated: every campaign on the server, for `/campaign setup` to offer by name. */
+  listCampaigns: (adminPass: string) => Promise<GoblinCampaign[]>
+  /** Admin-pass gated: a new, empty campaign under this name. */
+  createCampaign: (adminPass: string, name: string) => Promise<{ campaignId: string }>
+  /** DM seat: ties the campaign to the Discord server its players sign in through. */
+  linkDiscord: (
+    token: string,
+    campaignId: string,
+    link: { guildId: string; guildName: string; dmDiscordId: string },
+  ) => Promise<DiscordLink>
+  /** DM seat: a table address that signs this member in as the DM, when they are the DM. Their
+   * name in the server and picture (an https address) go on the DM seat. */
+  dmLink: (
+    token: string,
+    campaignId: string,
+    discordId: string,
+    member?: { name: string; avatar?: string },
+  ) => Promise<string>
+  /** DM seat: the table as players see it right now, or 'not-available' when there is no open
+   * DM tab, no live scene or the table is not started. Any other failure throws. */
+  requestView: (token: string, sessionId: string) => Promise<GoblinView | 'not-available'>
+  /** Round-trip to the health route in ms when it answered `{ ok: true }` within 3s, else null. */
+  health: () => Promise<number | null>
+  baseUrl: string
 }
 
 export function createGoblinRest(options: GoblinRestOptions): GoblinRest {
@@ -63,6 +116,7 @@ export function createGoblinRest(options: GoblinRestOptions): GoblinRest {
     method: string,
     path: string,
     body?: unknown,
+    timeoutMs?: number,
   ): Promise<Response> {
     let response: Response
     try {
@@ -73,6 +127,7 @@ export function createGoblinRest(options: GoblinRestOptions): GoblinRest {
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(timeoutMs === undefined ? {} : { signal: AbortSignal.timeout(timeoutMs) }),
       })
     } catch {
       // A DNS miss, a refused connection, a dead box — one message, because the user can do
@@ -83,8 +138,8 @@ export function createGoblinRest(options: GoblinRestOptions): GoblinRest {
     return response
   }
 
-  async function json<T>(credential: string, method: string, path: string, body?: unknown): Promise<T> {
-    return (await call(credential, method, path, body)).json() as Promise<T>
+  async function json<T>(credential: string, method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
+    return (await call(credential, method, path, body, timeoutMs)).json() as Promise<T>
   }
 
   return {
@@ -109,6 +164,53 @@ export function createGoblinRest(options: GoblinRestOptions): GoblinRest {
     // would otherwise get the raw file, whose older rooms keep their names elsewhere.
     getMap: (token, sceneId) => json<unknown>(token, 'GET', `/api/maps/${enc(sceneId)}?rooms=derived`),
 
+    listCampaigns: async (adminPass) =>
+      (await json<{ campaigns: GoblinCampaign[] }>(adminPass, 'GET', '/api/campaigns', undefined, LIST_TIMEOUT_MS)).campaigns,
+
+    createCampaign: async (adminPass, name) => {
+      const created = await json<{ campaignId: string }>(adminPass, 'POST', '/api/campaigns', { name })
+      return { campaignId: created.campaignId }
+    },
+
+    linkDiscord: (token, campaignId, link) =>
+      json<DiscordLink>(token, 'PUT', `/api/campaigns/${enc(campaignId)}/discord`, link),
+
+    dmLink: async (token, campaignId, discordId, member) =>
+      (await json<{ url: string }>(token, 'POST', `/api/campaigns/${enc(campaignId)}/discord/dm-link`, { discordId, ...member })).url,
+
+    requestView: async (token, sessionId) => {
+      let response: Response
+      try {
+        response = await doFetch(`${base}/api/sessions/${enc(sessionId)}/view`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(VIEW_TIMEOUT_MS),
+        })
+      } catch {
+        throw internal('The game server is not answering right now.')
+      }
+      if (response.status === 503) return 'not-available'
+      if (!response.ok) throw await toBotError(response)
+      return {
+        bytes: Buffer.from(await response.arrayBuffer()),
+        mime: response.headers.get('content-type') ?? 'image/webp',
+        sceneId: response.headers.get('x-scene-id'),
+      }
+    },
+
+    baseUrl: base,
+    // Not just "something answered": a proxy in front of a dead server answers too.
+    health: async () => {
+      const started = Date.now()
+      try {
+        const response = await doFetch(`${base}/api/health`, { method: 'GET', signal: AbortSignal.timeout(3000) })
+        if (!response.ok) return null
+        const body = (await response.json()) as { ok?: unknown }
+        return body?.ok === true ? Date.now() - started : null
+      } catch {
+        return null
+      }
+    },
     getAsset: async (token, assetId) => {
       const response = await call(token, 'GET', `/api/assets/${enc(assetId)}`)
       return {

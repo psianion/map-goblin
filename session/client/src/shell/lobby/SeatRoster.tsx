@@ -10,10 +10,13 @@ import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { TokenDef, TokensState } from '@dnd/mechanics/tokens';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { sceneTokens } from '../../modules/tokens/play';
+import { LinkMark, RowButton } from '../../modules/tokens/SheetMarks';
+import { classLevel, linkTip } from '../../modules/tokens/tokenMarks';
 import { TokenArtEditor } from '../../modules/tokens/TokenArtEditor';
 import { TokenPortrait } from '../../modules/tokens/TokenPortrait';
 import { seatColour } from '../seatColour';
-import { withoutSupersededSeats } from '../top/roster';
+import { DiscordAvatar } from '../top/DiscordAvatar';
+import { isGuest, withoutSupersededSeats } from '../top/roster';
 import { handCharacter, pcDefs, pcStatus, sendCommand, useLiveSceneKey, useRoster, useTable, type PcStatus } from './lobbyState';
 
 /** Ready, still loading the live scene, or away: the same words in the roster and the lobby. */
@@ -97,7 +100,7 @@ function Picker({ seat, pcs, held, onPick, id }: { seat: PlayerInfo; pcs: TokenD
   );
 }
 
-function SeatRow({ seat, pcs, readyKey }: { seat: PlayerInfo; pcs: TokenDef[]; readyKey: string | null }) {
+function SeatRow({ seat, pcs, readyKey, guest }: { seat: PlayerInfo; pcs: TokenDef[]; readyKey: string | null; guest: boolean }) {
   const tokens = useModuleState<TokensState>('tokens');
   const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
   const { ready, started } = useTable();
@@ -115,17 +118,23 @@ function SeatRow({ seat, pcs, readyKey }: { seat: PlayerInfo; pcs: TokenDef[]; r
   return (
     <li className="flex flex-col gap-2 border-b border-line py-3 first:pt-1 last:border-b-0" data-testid="roster-seat" data-ready={isReady || undefined}>
       <div className="flex items-center gap-2">
-        <span aria-hidden className={cn('size-2.5 shrink-0 rounded-pill', !seat.connected && 'opacity-40')} style={{ backgroundColor: seatColour(seat.identityId) }} />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-text">{seat.name}</span>
+        <DiscordAvatar
+          src={seat.discord?.avatar}
+          className={cn('size-5', !seat.connected && 'opacity-40')}
+          fallback={<span aria-hidden className={cn('size-2.5 shrink-0 rounded-pill', !seat.connected && 'opacity-40')} style={{ backgroundColor: seatColour(seat.identityId) }} />}
+        />
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-text">
+          {seat.name}
+          {guest && <span className="font-normal text-text-3"> · guest</span>}
+        </span>
         <SeatStatus seat={seat} ready={isReady} />
       </div>
       <div className="flex items-center gap-1.5">
-        <button
+        <RowButton
           ref={trigger}
-          type="button"
           aria-expanded={picking}
           aria-controls={pickerId}
-          aria-label={`Character for ${seat.name}: ${pc ? pc.name : 'none'}`}
+          aria-label={`Character for ${seat.name}: ${pc ? pc.name : 'none'}${pc?.sheet ? `, ${linkTip(pc.sheet)}` : ''}`}
           data-testid={`roster-pc-${seat.identityId}`}
           className="flex h-12 min-w-0 flex-1 items-center gap-2.5 rounded-control border border-line bg-panel px-2 text-left outline-none transition-colors hover:bg-panel-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus aria-expanded:bg-panel-2"
           onClick={() => setPicking((v) => !v)}
@@ -136,11 +145,16 @@ function SeatRow({ seat, pcs, readyKey }: { seat: PlayerInfo; pcs: TokenDef[]; r
             <span aria-hidden className="size-9 shrink-0 rounded-pill border border-dashed border-line-strong" />
           )}
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className={cn('truncate text-[13px]', pc ? 'text-text' : 'text-text-2')}>{pc ? pc.name : 'No character'}</span>
-            <span className="truncate text-[11px] text-text-3">{pc ? 'Change character' : 'Choose a character'}</span>
+            <span className="flex min-w-0 items-center gap-1">
+              <span className={cn('truncate text-[13px]', pc ? 'text-text' : 'text-text-2')}>{pc ? pc.name : 'No character'}</span>
+              {pc?.sheet && <LinkMark sheet={pc.sheet} />}
+            </span>
+            <span className="truncate text-[11px] text-text-3">
+              {pc ? `${pc.sheet && classLevel(pc.sheet) ? `${classLevel(pc.sheet)} · ` : ''}Change character` : 'Choose a character'}
+            </span>
           </span>
           <ChevronDown aria-hidden strokeWidth={1.75} className={cn('size-4 shrink-0 text-text-3 transition-transform duration-150', picking && 'rotate-180')} />
-        </button>
+        </RowButton>
         <SecondaryButton disabled={!pc} className="h-12 px-2.5" data-testid={`roster-edit-${seat.identityId}`} active={editing} onClick={() => setEditing((v) => !v)}>
           Edit token
         </SecondaryButton>
@@ -216,7 +230,7 @@ export function SeatRoster() {
   return (
     <ul className="flex flex-col" data-testid="roster-seats">
       {seats.map((p) => (
-        <SeatRow key={p.identityId} seat={p} pcs={pcs} readyKey={key} />
+        <SeatRow key={p.identityId} seat={p} pcs={pcs} readyKey={key} guest={isGuest(p, roster)} />
       ))}
     </ul>
   );

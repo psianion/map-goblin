@@ -8,6 +8,7 @@ import type { SerializedMapData } from '@dnd/core/src/store/types'
 import { SCENE, firstHalf, recordMap, startTable, type Table } from '../scripts/record-script'
 import { issueToken } from './auth'
 import { startServer, type RunningServer } from './index'
+import { playedMs } from './modules/journal'
 
 let dir = ''
 beforeAll(() => {
@@ -77,6 +78,7 @@ describe('the record route (§4.1) and the list (§4.3)', () => {
           rows: rows.length,
           firstAt: rows[0]!.at,
           lastAt: rows.at(-1)!.at,
+          playedMs: playedMs(rows),
         },
       ])
       expect(await (await get(server, `/api/campaigns/${other.campaignId}/records`, other.token)).json()).toEqual([])

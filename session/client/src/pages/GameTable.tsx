@@ -8,6 +8,7 @@ import { LightCard } from '../modules/lights/LightCard';
 import { StoryOverlay } from '../modules/story/StoryOverlay';
 import { TokenMenu } from '../modules/tokens/TokenMenu';
 import { GameRenderer } from '../renderer/GameRenderer';
+import { UnderCurtain } from '../renderer/curtain/UnderCurtain';
 import { ConnectionNotice } from '../shell/Connection';
 import { DiagnosticsChip } from '../shell/DiagnosticsChip';
 import { CombatBar } from '../shell/combat/CombatBar';
@@ -27,6 +28,7 @@ import { TableToaster } from '../shell/TableToaster';
 import { Lobby } from '../shell/lobby/Lobby';
 import { LobbyStrip } from '../shell/lobby/LobbyStrip';
 import { useInLobby } from '../shell/lobby/lobbyState';
+import { useSayReady } from '../shell/lobby/loading';
 import { PartyStartLayer } from '../shell/lobby/PartyStartLayer';
 import { PickCharacterCard } from '../shell/lobby/PickCharacterCard';
 import { useFrameMyToken } from '../shell/lobby/useFrameMyToken';
@@ -81,6 +83,8 @@ export default function GameTable() {
   // then the camera goes to their token.
   const lobby = useInLobby();
   useFrameMyToken(role === 'player' && !lobby);
+  // The DM's Party panel shows each seat Ready once its map is on screen.
+  useSayReady(role === 'player' && !lobby);
   if (lobby) return <Lobby />;
 
   return (
@@ -94,16 +98,23 @@ export default function GameTable() {
         {/* The renderer's true pixel size is what is visible, so fit-to-screen fits (D9). */}
         <div className="absolute inset-0">
           <GameRenderer />
-          <MarksLayer />
-          <PartyStartLayer />
+          {/* What is pinned to the map goes while the scene-change clouds are up. */}
+          <UnderCurtain>
+            <MarksLayer />
+            <PartyStartLayer />
+          </UnderCurtain>
         </div>
 
-        <CrossingMenu />
-        <CrossingChips />
+        <UnderCurtain>
+          <CrossingMenu />
+          <CrossingChips />
+        </UnderCurtain>
         <TokenMenu />
-        <DoorCard />
-        <LightCard />
-        <PinCard />
+        <UnderCurtain>
+          <DoorCard />
+          <LightCard />
+          <PinCard />
+        </UnderCurtain>
 
         <TitleCard />
         <LobbyStrip />

@@ -5,6 +5,7 @@
 // either side owns.
 
 import { create } from 'zustand';
+import type { SheetCharacter } from '../modules/rolls/sheetCharacter';
 
 /** Display/link data only, matched to `@dnd/mechanics/tokens`' `Token['sheet']` shape —
  *  untrusted, never re-derived from or used for anything else. */
@@ -25,6 +26,14 @@ interface DetectedSheetStore {
    *  hide the prompt for a different one detected later in the same tab. */
   dismissed: Set<string>;
   dismiss: (key: string) => void;
+  /** Beyond20 has said something in this tab (its loaded signal, a settings update, a roll or a
+   *  sheet update). False means nothing was heard, which leaves every screen as it was. */
+  connected: boolean;
+  markConnected: () => void;
+  /** The whole character off the latest sheet update, and when this tab heard it. */
+  character: SheetCharacter | null;
+  heardAt: number | null;
+  hear: (character: SheetCharacter) => void;
 }
 
 export const useDetectedSheet = create<DetectedSheetStore>()((set) => ({
@@ -32,6 +41,11 @@ export const useDetectedSheet = create<DetectedSheetStore>()((set) => ({
   stash: (sheet) => set({ sheet }),
   dismissed: new Set(),
   dismiss: (key) => set((s) => ({ dismissed: new Set(s.dismissed).add(key) })),
+  connected: false,
+  markConnected: () => set((s) => (s.connected ? s : { connected: true })),
+  character: null,
+  heardAt: null,
+  hear: (character) => set({ connected: true, character, heardAt: Date.now() }),
 }));
 
 /** The stable key a sheet is dismissed by — its own id when it has one, else its name. */

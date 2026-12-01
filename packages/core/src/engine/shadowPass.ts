@@ -136,9 +136,19 @@ function inSun(reach: SunReach | null, x: number, y: number): boolean {
 
 const byLayer = new Map<string, LayerShadows>();
 
+/**
+ * A layer's state while its engine lives. The map outlives the engine: a page that tears one
+ * down and sets another up (the table's lobby, then Start) finds the old engine's state here,
+ * its Pixi destroyed, until the first frame replaces it.
+ */
+function liveShadows(layerId: string): LayerShadows | null {
+  const state = byLayer.get(layerId);
+  return state && !state.graphics.destroyed ? state : null;
+}
+
 function shadowsOf(layerId: string): LayerShadows | null {
-  const existing = byLayer.get(layerId);
-  if (existing && !existing.graphics.destroyed) return existing;
+  const existing = liveShadows(layerId);
+  if (existing) return existing;
   const entry = getLayerEntry(layerId);
   if (!entry?.sublayers) return null;
 
@@ -517,7 +527,7 @@ export function syncPropShadows(
   props: readonly { sprite: Sprite; obj: AssetChild }[],
 ): void {
   propInputs.set(layerId, props);
-  if (byLayer.has(layerId)) drawPropShadows(layerId, shadowLookNow());
+  if (liveShadows(layerId)) drawPropShadows(layerId, shadowLookNow());
 }
 
 /**
@@ -528,7 +538,7 @@ export function syncPropShadows(
  * first comes up over a map whose props were synced while the sky was empty.
  */
 function drawPropShadows(layerId: string, look: ShadowLook | null): void {
-  const state = byLayer.get(layerId);
+  const state = liveShadows(layerId);
   const parent = getLayerEntry(layerId)?.sublayers?.shadows;
   if (!state || !parent) return;
   const props = propInputs.get(layerId) ?? [];

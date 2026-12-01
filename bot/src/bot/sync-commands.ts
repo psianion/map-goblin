@@ -37,11 +37,20 @@ function restFor(env: Env): REST {
   return new REST({ version: '10' }).setToken(env.DISCORD_BOT_TOKEN)
 }
 
+async function deployedCommands(env: Env, rest: REST): Promise<{ id: string; name: string }[]> {
+  return (await rest.get(Routes.applicationGuildCommands(env.DISCORD_APP_ID, env.DISCORD_GUILD_ID))) as {
+    id: string
+    name: string
+  }[]
+}
+
 export async function deployedCommandNames(env: Env, rest = restFor(env)): Promise<string[]> {
-  const live = (await rest.get(
-    Routes.applicationGuildCommands(env.DISCORD_APP_ID, env.DISCORD_GUILD_ID),
-  )) as { name: string }[]
-  return live.map((c) => c.name)
+  return (await deployedCommands(env, rest)).map((c) => c.name)
+}
+
+/** Name → id of every command deployed to the guild: what a `</name:id>` chip needs. */
+export async function deployedCommandIds(env: Env, rest = restFor(env)): Promise<Map<string, string>> {
+  return new Map((await deployedCommands(env, rest)).map((c) => [c.name, c.id]))
 }
 
 /** PUTs the full declared set (a PUT is also the deletion path) and reports what changed. */

@@ -33,7 +33,7 @@ import {
   type TriggersState,
 } from '@dnd/mechanics/triggers';
 import type { TokensState } from '@dnd/mechanics/tokens';
-import { useSessionStore } from '../../session/store';
+import { shownSceneId, useSessionStore } from '../../session/store';
 // The Sky tab's two client-only values (the slider under the DM's thumb, "Show me
 // everything lit") live in worldPrefs; this sync reads them and re-installs on any change.
 import { dmLit, getDarknessPreview, subscribeWorldPrefs } from './worldPrefs';
@@ -41,7 +41,7 @@ import { dmLit, getDarknessPreview, subscribeWorldPrefs } from './worldPrefs';
 /** The sky over the scene the table is playing, or `null` before the join snapshot lands. */
 function activeSky(): SkyFrame | null {
   const session = useSessionStore.getState().session;
-  const sceneId = session?.activeSceneId;
+  const sceneId = shownSceneId();
   const triggers = session?.modules?.triggers as TriggersState | undefined;
   if (!sceneId || !triggers) return null;
   const freeze = freezeOf();
@@ -58,7 +58,7 @@ function activeSky(): SkyFrame | null {
 /** The table's live room places for the scene, by room id. */
 function activeRoomPlaces(): Record<string, Environment> | null {
   const session = useSessionStore.getState().session;
-  const sceneId = session?.activeSceneId;
+  const sceneId = shownSceneId();
   const triggers = session?.modules?.triggers as TriggersState | undefined;
   if (!sceneId || !triggers) return null;
   const places: Record<string, Environment> = {};
@@ -71,7 +71,7 @@ function activeRoomPlaces(): Record<string, Environment> | null {
 /** The level this seat is looking at, or null when the map has one level (or none yet). */
 function activeLevel(): string | null {
   const { session, you } = useSessionStore.getState();
-  const sceneId = session?.activeSceneId;
+  const sceneId = shownSceneId();
   const levels = useStore.getState().levels ?? [];
   if (!sceneId || !you || levels.length <= 1) return null;
   const triggers = session?.modules?.triggers as TriggersState | undefined;
@@ -94,7 +94,7 @@ export function syncWorldToScene(): () => void {
     const next = [
       session?.modules?.triggers,
       session?.modules?.tokens,
-      session?.activeSceneId,
+      shownSceneId(),
       you,
       core.mapSettings,
       core.levels,

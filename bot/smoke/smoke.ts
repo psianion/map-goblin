@@ -16,8 +16,6 @@ import { toggleVote, winningOption } from '../src/features/schedule'
 import { PROTOCOL_VERSION } from '../src/goblin/observer'
 import { createSessionStats } from '../src/goblin/session-stats'
 import { renderCharacterCard } from '../src/render/card-kit'
-import { playerMap, tokens as mapTokens } from '../src/render/__fixtures__/two-rooms'
-import { mapSvg } from '../src/render/map-svg'
 import { rasterize } from '../src/render/raster'
 import { container } from '../src/lib/ui'
 
@@ -221,19 +219,20 @@ export function m5Checks(env: Env): Check[] {
   ]
 }
 
-/** Milestone 6 surface: the map pipeline, offline. Rendering the fixture end to end proves the
- * fonts are in the image and resvg loaded its native binding — the two things that break in a
- * container and nowhere else. */
+/** Milestone 6 surface: the image pipeline, offline. Drawing a line of text proves the fonts are
+ * in the image and resvg loaded its native binding — the two things that break in a container
+ * and nowhere else. */
 export function m6Checks(): Check[] {
   return [
     {
-      name: 'map snapshot render',
+      name: 'image render',
       run: async () => {
-        const svg = mapSvg(playerMap, { tokens: mapTokens })
-        if (!svg.includes('West Hall')) throw new Error('room labels missing from the schematic')
-        const png = rasterize(svg)
-        if (png.length === 0) throw new Error('rasterizer produced no bytes')
-        return `${png.length} byte PNG from the two-room fixture`
+        const text =
+          '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="120"><text x="10" y="80" font-size="64">Goblin</text></svg>'
+        const blank = '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="120"></svg>'
+        const png = rasterize(text)
+        if (png.length <= rasterize(blank).length) throw new Error('no glyphs were drawn: the fonts did not load')
+        return `${png.length} byte PNG with bundled fonts`
       },
     },
   ]

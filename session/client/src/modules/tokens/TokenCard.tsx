@@ -22,6 +22,7 @@ import { Eye, EyeOff, LocateFixed, Pencil, Swords, Trash2, Users } from '@dnd/ui
 import { useStore } from '@dnd/core/src/store/store';
 import type { InitiativeState } from '@dnd/mechanics/initiative';
 import { SIZE_CELLS, type HpVisibility, type Nameplate, type Token, type TokensState } from '@dnd/mechanics/tokens';
+import { clearConcentration } from '../rolls/sheetLink';
 import { frameWorldPoint, worldToScreen } from '../../renderer/camera';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { openSheet } from '../../shell/sheets/registry';
@@ -40,6 +41,9 @@ import {
   sendTokens,
 } from './play';
 import { seatColour } from '../../shell/seatColour';
+import { BADGE_ICON } from './badgeIcons';
+import { ConcentrationRow, DeathDots, LinkMark } from './SheetMarks';
+import { classLevel, type BadgeKey } from './tokenMarks';
 import { TokenArtEditor } from './TokenArtEditor';
 import { TokenPortrait } from './TokenPortrait';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
@@ -123,13 +127,20 @@ export function ConditionChips({ targets, testId }: { targets: Token[]; testId: 
   const shown = adding ? CATALOGUE : anyOn;
   const toggle = (c: string) =>
     sendTokens('set-condition', { targets: targets.map((t) => t.id), name: c, on: !on(c) });
+  // One token's exhaustion carries the level its sheet gave.
+  const level = targets.length === 1 ? targets[0].sheet?.exhaustion : undefined;
   return (
     <div className="flex flex-wrap items-center gap-1" data-testid={`${testId}-conditions`}>
-      {shown.map((c) => (
-        <Chip key={c} pressed={on(c)} data-testid={`${testId}-condition-${c}`} onPressedChange={() => toggle(c)}>
-          {conditionLabel(c)}
-        </Chip>
-      ))}
+      {shown.map((c) => {
+        const Icon = BADGE_ICON[c as BadgeKey];
+        return (
+          <Chip key={c} pressed={on(c)} data-testid={`${testId}-condition-${c}`} onPressedChange={() => toggle(c)}>
+            <Icon aria-hidden strokeWidth={1.75} className="size-3" />
+            {conditionLabel(c)}
+            {c === 'exhaustion' && level ? ` ${level}` : ''}
+          </Chip>
+        );
+      })}
       <Chip pressed={adding} data-testid={`${testId}-condition-add`} onPressedChange={() => setAdding((v) => !v)}>
         {adding ? 'Done' : anyOn.length ? 'Add' : 'Add condition'}
       </Chip>
@@ -210,6 +221,7 @@ export function TokenCard({ token }: { token: Token }) {
           <div className="flex flex-1 flex-col">
             <span className={cn('font-mono text-sm tabular-nums', hpDanger(token) ? 'text-danger' : 'text-text')} data-testid="token-card-hp">
               {token.hp ? `${token.hp.current} / ${token.hp.max} HP` : 'No HP set'}
+              {token.hp?.temp ? <span className="text-text-3" data-testid="token-card-temp">{` +${token.hp.temp} temp`}</span> : null}
             </span>
             <span className="text-xs text-text-3">
               {token.ac !== undefined ? `AC ${token.ac}` : 'No AC set'}
@@ -218,9 +230,28 @@ export function TokenCard({ token }: { token: Token }) {
             </span>
           </div>
         </div>
+        {token.sheet && (
+          <div className="flex items-center gap-1.5 text-xs text-text-2" data-testid="token-card-sheet">
+            <LinkMark sheet={token.sheet} />
+            <span className="min-w-0 truncate">
+              Follows {token.sheet.name}&apos;s sheet
+              {classLevel(token.sheet) ? `, ${[token.sheet.race, classLevel(token.sheet)].filter(Boolean).join(' ')}` : ''}
+            </span>
+          </div>
+        )}
         {token.hp && <HpControls targets={[token]} testId="token-card" />}
+        {token.deathSaves && <DeathDots token={token} />}
+        {token.concentration && token.defId && (
+          <ConcentrationRow
+            testId="token-card-concentration"
+            concentration={token.concentration}
+            endLabel="Clear"
+            onEnd={() => clearConcentration(token.defId as string)}
+          />
+        )}
         <Section title="Conditions">
           <ConditionChips targets={[token]} testId="token-card" />
+          {token.sheet && <p className="text-xs text-text-3">From the sheet. A change made here lasts until its next update.</p>}
         </Section>
         <div className="flex flex-col gap-px">
           <SelectRow

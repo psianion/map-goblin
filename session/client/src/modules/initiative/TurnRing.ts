@@ -19,7 +19,7 @@ import {
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { SceneGraph } from '@dnd/core/src/engine/sceneGraph';
 import { addScreenOverlay, mountWhenEngineReady, sightMaskOf } from '../../renderer/overlayLayer';
-import { useSessionStore } from '../../session/store';
+import { shownSceneId, useSessionStore } from '../../session/store';
 import { tokensOf } from '../tokens/TokenRenderer';
 import { useAsPlayers } from '../fog/asPlayers';
 
@@ -125,7 +125,7 @@ function mountTurnRing(engine: RenderEngine, sceneGraph: SceneGraph): () => void
     target = activeTurnToken(
       session?.modules?.initiative as InitiativeState | undefined,
       session?.modules?.tokens as TokensState | undefined,
-      session?.activeSceneId,
+      shownSceneId(),
     );
     // Position is followed per frame; only size and identity change what is drawn, and the store
     // fires on every ping, so the signature is what keeps this off the redraw path.

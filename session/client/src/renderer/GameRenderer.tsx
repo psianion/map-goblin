@@ -21,7 +21,7 @@ import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { TokensState } from '@dnd/mechanics/tokens';
 import { attachCameraInput, fitMap, visibleViewport } from './cameraInput';
 import { watchSceneThumbnails } from './thumbnail';
-import { useSessionStore } from '../session/store';
+import { seatRole, useSessionStore } from '../session/store';
 import { swapSceneMap } from '../session/loadSceneMap';
 import { syncDoorsToLighting } from '../modules/doors/doorLighting';
 import { syncLightsToScene } from '../modules/triggers/lightSync';
@@ -30,6 +30,9 @@ import { mountPlayerFogWhenReady } from '../modules/fog/FogRenderer';
 import { releaseEngine } from './overlayLayer';
 import { installTableDesk } from './desk';
 import { markFirstSceneDone, startAssetBoot, useTableAssets } from './assetLoading';
+import { useReplaying } from '../replay/replaying';
+import { Curtain } from './curtain/Curtain';
+import { curtainEngineHolds, curtainSeat, useCurtain } from './curtain/controller';
 
 const FIRST_SCENE_STEPS = ['Waiting for the DM', 'Loading map', 'Map textures'];
 
@@ -75,8 +78,11 @@ function frame(engine: RenderEngine): boolean {
   return true;
 }
 
-export function GameRenderer() {
+/** `manualFrames`: the ticker never runs on its own; something else draws each frame by hand (the players' view page). */
+export function GameRenderer({ manualFrames = false }: { manualFrames?: boolean } = {}) {
   const containerRef = useRef<HTMLDivElement>(null);
+  // Read once, at boot: the engine is never restarted for it.
+  const manual = useRef(manualFrames);
   const framedScene = useRef<string | null>(null);
   const [engine, setEngine] = useState<PixiRenderEngine | null>(null);
   const [initFailed, setInitFailed] = useState(false);
@@ -97,6 +103,11 @@ export function GameRenderer() {
   const token = useSessionStore((s) => s.token);
   const firstSceneDone = useTableAssets((s) => s.firstSceneDone);
   const textures = useTableAssets((s) => (s.map?.mode === 'screen' ? s.map.progress : null));
+  // Read off the seat's pass until the snapshot names it, so a refreshed player seat opens on
+  // shut clouds and a DM's never shows them.
+  const role = useSessionStore(seatRole);
+  const replaying = useReplaying();
+  const joining = useCurtain((s) => s.joining);
 
   // ── Engine boot ───────────────────────────────────────────────────────────
   useEffect(() => {
@@ -118,7 +129,7 @@ export function GameRenderer() {
       const assetBoot = startAssetBoot();
       try {
         // The back buffer is what lets the fog's greyscale darkvision tier ('saturation' blend) draw.
-        await Promise.all([pixiEngine.init(container, { useBackBuffer: true }), initClipper()]);
+        await Promise.all([pixiEngine.init(container, { useBackBuffer: true, autoStart: !manual.current }), initClipper()]);
       } catch (err) {
         console.error('[GameRenderer] engine/Clipper2 init failed:', err);
         if (!destroyed) setInitFailed(true);
@@ -150,7 +161,7 @@ export function GameRenderer() {
       const unsubLabels = subscribeToTextLabels();
       const unsubBoundLabels = installBoundLabelSync();
       setEngineSingleton(pixiEngine, sceneGraph);
-      pixiEngine.startRenderLoop();
+      if (!manual.current) pixiEngine.startRenderLoop();
 
       const unregFogResize = pixiEngine.onResize((w, h) => sceneGraph.fogTransition.resize(w, h));
       const cleanupDpr = listenDprChanges(pixiEngine);
@@ -178,6 +189,8 @@ export function GameRenderer() {
 
     return () => {
       destroyed = true;
+      // The next engine has drawn nothing yet: the clouds wait for it to say so itself.
+      curtainEngineHolds(null);
       // The overlays mounted on this engine come off before any of it is torn down.
       releaseEngine(() => {
         teardown?.();
@@ -278,11 +291,20 @@ export function GameRenderer() {
     // Table fix pass F17: keyed on the scene whose document this is, not the scene the table
     // just switched to. The old map is still held when the switch lands, so keying on the
     // active scene marked the new one framed before its map had arrived to frame.
-    if (!framedId || framedScene.current === framedId) return;
-    if (frame(engine)) {
-      framedScene.current = framedId;
+    //
+    // Every load tells the scene-change clouds what the engine now holds and whether its
+    // opening view is framed: they part on nothing less.
+    if (!framedId) return;
+    if (framedScene.current === framedId) {
+      curtainEngineHolds(framedId, mapData);
       return;
     }
+    if (frame(engine)) {
+      framedScene.current = framedId;
+      curtainEngineHolds(framedId, mapData);
+      return;
+    }
+    curtainEngineHolds(framedId, mapData, false);
     // Nothing to frame yet. A player seat is handed a document stripped to what it has
     // revealed, and the floor union the bounds are measured from is rebuilt a beat after the
     // document lands — so keep watching rather than leaving the seat parked over empty space
@@ -290,6 +312,7 @@ export function GameRenderer() {
     const stop = useStore.subscribe(() => {
       if (framedScene.current === framedId || !frame(engine)) return;
       framedScene.current = framedId;
+      curtainEngineHolds(framedId, mapData);
       stop();
     });
     return stop;
@@ -302,21 +325,33 @@ export function GameRenderer() {
       : fetchError
         ? `Could not load the map: ${fetchError}`
         : null;
+  // A player's seat and the replay get the scene-change clouds; with a failure to show, nothing
+  // is left to wait for, so they come down and the message shows instead.
+  const curtainOn = !failure && curtainSeat({ manualFrames, role, replaying });
   // The first scene loads behind the loading screen, its steps standing in for the status
   // lines; later scenes swap with the old map on screen. The map can be in hand before the
-  // engine is, so the screen stays until both are.
-  const loading = !failure && !firstSceneDone && (!sceneId || !mapData || !engine);
+  // engine is, so the screen stays until both are. Under the clouds, the steps sit on them for
+  // as long as they are shut on a first join, and every later swap happens behind them.
+  const loading = !failure && (curtainOn ? joining : !firstSceneDone && (!sceneId || !mapData || !engine));
   const status =
-    failure ?? (firstSceneDone && !sceneId ? 'Waiting for the DM to pick a scene…' : firstSceneDone && !mapData ? 'Loading map…' : null);
+    failure ??
+    (firstSceneDone && !sceneId ? 'Waiting for the DM to pick a scene…' : firstSceneDone && !mapData && !curtainOn ? 'Loading map…' : null);
   const step = !sceneId ? 0 : textures || mapData ? 2 : 1;
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-bg">
       {/* Hidden until the engine is up: Pixi clears to black before the desk is installed. */}
       <div ref={containerRef} className={`h-full w-full touch-none ${engine ? "" : "opacity-0"}`} data-testid="game-canvas" />
+      <Curtain enabled={curtainOn} />
       {loading && (
         // Under the chrome and the waiting card: the DM keeps the table's controls while it loads.
-        <LoadingScreen className="z-0" title="Joining the table" steps={FIRST_SCENE_STEPS} current={step} progress={step === 2 ? textures : null} />
+        <LoadingScreen
+          className={curtainOn ? 'z-0 bg-transparent' : 'z-0'}
+          title="Joining the table"
+          steps={FIRST_SCENE_STEPS}
+          current={step}
+          progress={step === 2 ? textures : null}
+        />
       )}
       {status && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center">

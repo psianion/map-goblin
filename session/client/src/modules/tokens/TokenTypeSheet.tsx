@@ -3,8 +3,9 @@
 // defaults) or a tile's double-click (that def). Save is one `library-upsert`; the server
 // carries the def-owned fields onto every token already placed from it.
 
-import { useState } from 'react';
-import { Caption, ColourRow, InputRow, PrimaryButton, SecondaryButton, Seg, SelectRow, SwitchRow } from '@dnd/ui';
+import { useRef, useState } from 'react';
+import { Button, Caption, ColourRow, InputRow, PrimaryButton, SecondaryButton, Seg, SelectRow, SwitchRow, Tooltip, TooltipContent, TooltipTrigger } from '@dnd/ui';
+import { Trash2 } from '@dnd/ui/icons';
 import { notify } from '@dnd/ui/toast';
 import type { TokenDef, TokenKind, TokenSize, TokensState, Nameplate, HpVisibility } from '@dnd/mechanics/tokens';
 import { useModuleState, useSessionStore } from '../../session/store';
@@ -13,7 +14,7 @@ import { closeSheet } from '../../shell/sheets/registry';
 import { HP_LABEL, KIND_LABEL, NAMEPLATE_LABEL, SIZE_LABEL, numText, parseWhole, sendTokens, useNewTokenDefaults } from './play';
 import { seatColour } from '../../shell/seatColour';
 import { DEFAULT_LIGHT, DEFAULT_SIGHT, mapScale, toCells, toUnits } from './sight';
-import { TokenArtEditor } from './TokenArtEditor';
+import { TokenArtEditor, type TokenArt } from './TokenArtEditor';
 import { TokenPortrait } from './TokenPortrait';
 import { DISPOSITION_COLOR } from './TokenRenderer';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
@@ -77,6 +78,9 @@ export function TokenTypeSheet({ defId }: { defId?: string }) {
   const players = useSessionStore((s) => s.session?.players ?? NO_PLAYERS).filter((p) => p.role === 'player');
   const [draft, setDraft] = useState<Draft>(() => draftOf(def, scale.value, useNewTokenDefaults.getState()));
   const [editingArt, setEditingArt] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const commitArt = useRef<(() => Promise<TokenArt>) | null>(null);
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   const unit = scale.unit;
   // The editor opens on the ring the map draws today: the player's seat colour for a PC with
@@ -88,9 +92,11 @@ export function TokenTypeSheet({ defId }: { defId?: string }) {
     draft.ring ??
     (seated ? seatColour(owner.identityId) : `#${(DISPOSITION_COLOR[disposition] ?? DISPOSITION_COLOR.neutral).toString(16).padStart(6, '0')}`);
 
-  const save = () => {
+  // A disposition ring nobody touched stays absent, so it follows the disposition.
+  const ringOf = (art: TokenArt) => (!seated && draft.ring === undefined && art.ring === startRing ? undefined : art.ring);
+
+  const send = (imageAssetId: string | null, ring: string | undefined) => {
     const name = draft.name.trim();
-    if (!name) return notify.error('A token type needs a name.');
     const hpMax = parseWhole(draft.hpMax, 1, 9999);
     const range = Number(draft.sightRange);
     const radius = Number(draft.lightRadius);
@@ -99,7 +105,7 @@ export function TokenTypeSheet({ defId }: { defId?: string }) {
       ...(defId ? { id: defId } : { disposition: draft.kind === 'pc' ? 'friendly' : defaults.disposition }),
       name,
       kind: draft.kind,
-      imageAssetId: draft.imageAssetId,
+      imageAssetId,
       size: draft.size,
       // A new pool keeps the damage the type's tokens carry; the server works that out.
       hp: hpMax === undefined ? null : { max: hpMax, ...(def?.hp ? { current: Math.min(def.hp.current, hpMax) } : {}) },
@@ -117,11 +123,38 @@ export function TokenTypeSheet({ defId }: { defId?: string }) {
         : null,
       nameplate: draft.nameplate,
       showHp: draft.showHp,
-      ...(draft.ring !== undefined ? { ring: draft.ring } : {}),
+      ...(ring !== undefined ? { ring } : {}),
       ownerIdentityId: draft.kind === 'pc' && owner ? owner.identityId : null,
       ownerName: draft.kind === 'pc' && owner ? owner.name : null,
     });
     closeSheet();
+  };
+
+  // The player a saved character belongs to, by their seat's name, else the name the character keeps.
+  const playedBy =
+    def?.kind === 'pc' && def.ownerIdentityId
+      ? (players.find((p) => p.identityId === def.ownerIdentityId)?.name ?? def.ownerName ?? 'A player')
+      : null;
+
+  /** Removes the type from the library. Tokens already placed from it stay on the map as they are. */
+  const remove = () => {
+    if (!defId) return;
+    sendTokens('library-delete', { id: defId });
+    closeSheet();
+  };
+
+  /** The footer Save: whatever is open in the picture editor goes up first, then one upsert. */
+  const save = () => {
+    if (!draft.name.trim()) return notify.error('A token type needs a name.');
+    const pending = commitArt.current;
+    if (!pending) return send(draft.imageAssetId, draft.ring);
+    setSaving(true);
+    pending()
+      .then((art) => send(art.imageAssetId, ringOf(art)))
+      .catch((err) => {
+        notify.error(err instanceof Error ? err.message : 'That picture could not be saved.');
+        setSaving(false);
+      });
   };
 
   return (
@@ -131,12 +164,42 @@ export function TokenTypeSheet({ defId }: { defId?: string }) {
       onClose={closeSheet}
       testId="token-type-sheet"
       footer={
-        <div className="flex justify-end gap-1.5 border-t border-line px-3 py-2">
-          <SecondaryButton onClick={closeSheet}>Cancel</SecondaryButton>
-          <PrimaryButton data-testid="token-type-save" onClick={save}>
-            Save
-          </PrimaryButton>
-        </div>
+        confirmDelete && def ? (
+          <div className="flex items-center gap-1.5 border-t border-line px-3 py-2" data-testid="token-type-delete-confirm">
+            <p className="min-w-0 flex-1 text-xs text-text-2">
+              Delete {def.name}?
+              {playedBy && ` ${playedBy} plays this character: the D&D Beyond link and rejoin-by-name are lost.`} Tokens already on
+              the map stay there.
+            </p>
+            <SecondaryButton data-testid="token-type-delete-keep" onClick={() => setConfirmDelete(false)}>
+              Keep
+            </SecondaryButton>
+            <SecondaryButton className="text-danger" data-testid="token-type-delete-confirm-yes" onClick={remove}>
+              Delete
+            </SecondaryButton>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5 border-t border-line px-3 py-2">
+            {def && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button variant="ghost" size="sm" className="size-6 px-0 text-text-2" aria-label="Delete token type" data-testid="token-type-delete" onClick={() => setConfirmDelete(true)}>
+                      <Trash2 aria-hidden strokeWidth={1.75} className="size-3.5" />
+                    </Button>
+                  }
+                />
+                <TooltipContent>Delete token type</TooltipContent>
+              </Tooltip>
+            )}
+            <div className="ml-auto flex gap-1.5">
+              <SecondaryButton onClick={closeSheet}>Cancel</SecondaryButton>
+              <PrimaryButton disabled={saving} data-testid="token-type-save" onClick={save}>
+                {saving ? 'Saving…' : 'Save'}
+              </PrimaryButton>
+            </div>
+          </div>
+        )
       }
     >
       <div className="flex flex-col gap-3 px-3 py-3">
@@ -146,11 +209,10 @@ export function TokenTypeSheet({ defId }: { defId?: string }) {
             imageAssetId={draft.imageAssetId}
             ring={draft.ring}
             defaultRing={startRing}
+            commitRef={commitArt}
             onCancel={() => setEditingArt(false)}
             onSave={(art) => {
-              // A disposition ring nobody touched stays absent, so it follows the disposition.
-              const untouched = !seated && draft.ring === undefined && art.ring === startRing;
-              set({ imageAssetId: art.imageAssetId, ring: untouched ? undefined : art.ring });
+              set({ imageAssetId: art.imageAssetId, ring: ringOf(art) });
               setEditingArt(false);
             }}
           />

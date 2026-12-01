@@ -39,6 +39,9 @@ services:
       # Where the canvas's "Open the table" sends the DM (http.ts mintHandoff); the bot's
       # invite links use the same address.
       PUBLIC_TABLE_URL: "${PUBLIC_TABLE_URL:-http://localhost:5622}"
+      # Discord sign-in at the table (http.ts, /api/auth/discord). Both empty = off.
+      DISCORD_CLIENT_ID: "${DISCORD_CLIENT_ID:-}"
+      DISCORD_CLIENT_SECRET: "${DISCORD_CLIENT_SECRET:-}"
     volumes:
       # Named, not a bind mount: the admin pass is printed once and only its hash is kept
       # here, alongside the HMAC secret that signs every session token. Losing this volume

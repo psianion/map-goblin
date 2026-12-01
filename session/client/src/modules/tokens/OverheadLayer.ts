@@ -15,7 +15,7 @@ import type { SceneGraph } from '@dnd/core/src/engine/sceneGraph';
 import { overheadEntries, setOverheadFade } from '@dnd/core/src/engine/subscribeToAssets';
 import type { Obb } from '@dnd/core/src/engine/tools/propPlacement';
 import { mountWhenEngineReady } from '../../renderer/overlayLayer';
-import { useSessionStore } from '../../session/store';
+import { shownSceneId, useSessionStore } from '../../session/store';
 import { approach } from './drag';
 import { tokensOf } from './TokenRenderer';
 
@@ -53,7 +53,7 @@ export function mountOverheadLayer(engine: RenderEngine, sceneGraph: SceneGraph)
   const tick = (ticker: Ticker) => {
     const { session } = useSessionStore.getState();
     // Any token this seat holds counts: the wire already drops the ones a player may not see.
-    const tokens = tokensOf(session?.modules?.tokens as TokensState | undefined, session?.activeSceneId);
+    const tokens = tokensOf(session?.modules?.tokens as TokensState | undefined, shownSceneId());
     for (const { childId, obb } of overheadEntries()) {
       const target = tokens.some((t) => obbContains(obb, t.x, t.y)) ? OVERHEAD_FADE : 1;
       const from = fades.get(childId) ?? 1;

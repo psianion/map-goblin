@@ -163,10 +163,12 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
       useAsPlayers.getState().set(true);
       useSessionStore.setState({ token });
       useMarks.setState({ marks: [] });
-      apply([timeline.snapshot(0)]);
-      useSessionStore.setState({ presence: presenceAt(timeline, 0) });
-      set({ session: answer.session, timeline });
-      const first = timeline.frames[0]!;
+      // Time 0 is the table's start: the DM's setup before it is already on the table.
+      const start = timeline.indexAt(0);
+      apply([timeline.snapshot(start), ...timeline.standing(start)]);
+      useSessionStore.setState({ presence: presenceAt(timeline, start) });
+      set({ session: answer.session, timeline, index: start });
+      const first = timeline.frames[start]!;
       const scene = first.scenes.find((s) => s.id === first.activeSceneId);
       try {
         if (scene) await prefetchSceneMap(scene.id, scene.mapId, token);

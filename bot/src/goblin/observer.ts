@@ -16,6 +16,8 @@ export interface PlayerInfo {
   name: string
   role: 'dm' | 'player'
   connected: boolean
+  /** The Discord account this seat signed in with; absent for a guest (protocol.ts). */
+  discord?: { id: string; name: string; avatar?: string }
 }
 
 export interface SceneRef {
@@ -63,6 +65,8 @@ export interface DoorsState {
 export interface WireRollEvent {
   id: string
   at: number
+  /** The seat that rolled, stamped server-side. */
+  identityId?: string
   playerName?: string
   characterName?: string
   title?: string
@@ -72,13 +76,19 @@ export interface WireRollEvent {
   text?: string
   total?: number
   visibility?: string
+  /** What the roll was, when the sheet link said (`ROLL_KINDS` on the game side). Absent on
+   * rows written before it. */
+  kind?: string
+  /** What was rolled — "Perception", "Longsword". */
+  subject?: string
 }
 
 export interface RollsState {
   log?: WireRollEvent[]
 }
 
-/** Fog carries the same log shape as doors; its per-scene fog facts are nobody's here. */
+/** Fog carries the same log shape as doors. Room ids stay nobody's business here — the
+ * server's redactor already decides which rooms reach a player document. */
 export interface FogState {
   log?: WireLogEntry[]
 }
@@ -90,32 +100,56 @@ export interface WireTriggerEntry {
   text: string
 }
 
-export interface TriggersState {
-  byScene?: Record<string, { log?: WireTriggerEntry[] }>
+/** A card the DM shared with the whole table (`share-note` / `share-card`). Session-scoped,
+ * not per scene, and already redacted to what every role may read. */
+export interface WireJournalEntry {
+  id: string
+  at: number
+  kicker: 'place' | 'person' | 'missive' | 'lore'
+  title: string
+  body: string
+  imageKeys?: string[]
+  sceneId?: string
 }
 
-/** A combatant, narrowed to what `/initiative` needs to find the right one. */
+export interface StoryWire {
+  handouts?: { id: string; assetId?: string; text?: string; caption?: string }[]
+  shown?: { handoutId: string; audience: 'all' | string[]; shownAt: number } | null
+}
+
+export interface TriggersState {
+  byScene?: Record<string, { log?: WireTriggerEntry[] }>
+  journal?: WireJournalEntry[]
+}
+
+/** A combatant: what `/initiative` finds the right one by, and what the board lists. */
 export interface WireInitiativeEntry {
   key: string
   name: string
+  /** `pc` belongs to a seat; `npc` to the DM. */
+  kind?: 'pc' | 'npc'
   /** The table seat that owns it, when a linked player claimed the token. */
   identityId?: string
+  /** The table token the turn ring is drawn on. */
+  tokenId?: string
   initiative: number | null
 }
 
 /**
- * The initiative tracker, narrowed to what the bot reads: the sentences it mirrors into the
- * thread, and the roster `/initiative` resolves a Discord member against. The sentences are
- * composed server-side for exactly this reason — the table's log and this thread say the same
- * words because neither of them writes any.
+ * The initiative tracker as it arrives: the sentences the thread mirrors, the roster
+ * `/initiative` resolves a Discord member against, and the round and turn the board shows.
+ * Once running, `entries` *is* the turn order and `turn` indexes into it.
  */
 export interface InitiativeState {
   status?: 'idle' | 'gathering' | 'running'
+  /** 0 while gathering; 1 on the first locked round. */
+  round?: number
+  turn?: number
   entries?: WireInitiativeEntry[]
   log?: WireTriggerEntry[]
 }
 
-/** A placed token, narrowed to the fields the map snapshot draws (plan §5). */
+/** A placed token: what the map snapshot draws, plus what the board reads off a PC. */
 export interface WireToken {
   id: string
   name: string
@@ -126,6 +160,23 @@ export interface WireToken {
   disposition: string
   /** DM-only. The bot's observer holds the DM's seat, so these do arrive here. */
   hidden: boolean
+  /** `pc` belongs to a seat. Absent reads as `npc`. */
+  kind?: 'pc' | 'npc' | 'monster'
+  /** identityId of the seat that owns it. */
+  ownerId?: string | null
+  hp?: { current: number; max: number }
+  /** Who may see the hit points: the DM, the owner too, or everyone. */
+  showHp?: 'dm' | 'owner' | 'all'
+  conditions?: string[]
+  /** The linked D&D Beyond sheet — display data only. */
+  sheet?: {
+    name: string
+    id?: string
+    url?: string
+    avatar?: string
+    classes?: { name: string; level: number }[]
+    level?: number
+  }
 }
 
 /** The `tokens` module's whole state, keyed scene → token id. */
@@ -142,13 +193,17 @@ export type GoblinEvent =
   | { type: 'dm-disconnected' }
   | { type: 'dm-reconnected' }
   | { type: 'doors'; state: DoorsState }
-  /** Where everyone is standing — the overlay `/map` and the recap snapshot draw (§5). */
+  /** Where everyone is standing — the overlay the recap snapshot draws (§5). */
   | { type: 'tokens'; state: TokensState }
   /** The session thread's feed (session-log.ts): dice, fog lines, trigger text. */
   | { type: 'rolls'; state: RollsState }
   | { type: 'fog'; state: FogState }
   | { type: 'triggers'; state: TriggersState }
   | { type: 'initiative'; state: InitiativeState }
+  /** The DM's handouts and what is on show.  is 'all' or the seats it is for. */
+  | { type: 'story'; state: StoryWire }
+  /** The table left or re-entered its lobby. */
+  | { type: 'table'; state: { started?: boolean } }
   /** The socket went away. `fatal` means it is not coming back — a version the bot cannot
    *  speak — so the caller should surface it rather than wait for a reconnect. */
   | { type: 'closed'; fatal: boolean }
@@ -157,7 +212,11 @@ export interface SocketLike {
   on: (event: string, listener: (...args: unknown[]) => void) => unknown
   send: (data: string) => void
   close: () => void
+  /** ws's readyState (1 = OPEN). Absent on a fake counts as open. */
+  readyState?: number
 }
+
+const SOCKET_OPEN = 1
 
 export type SocketFactory = (url: string) => SocketLike
 
@@ -189,6 +248,8 @@ export interface Observer {
    * which nothing here is waiting on.
    */
   command: (module: string, action: string, payload: unknown) => boolean
+  /** Health: joined on an open socket, and how many reconnects the current outage has cost. */
+  state: () => { connected: boolean; attempts: number }
   stop: () => void
 }
 
@@ -316,12 +377,18 @@ export function createObserver(options: ObserverOptions): Observer {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
+    state: () => ({
+      connected: !!socket && joined && (socket.readyState ?? SOCKET_OPEN) === SOCKET_OPEN,
+      attempts,
+    }),
     command: (module, action, payload) => {
       // `joined`, not merely "the socket object exists": the server refuses everything sent
       // before the join frame is answered, so a command posted into that window is dropped
       // silently — worse than reporting it never went.
       const live = socket
-      if (!live || !joined) return false
+      // A socket that is closing still accepts `send` without throwing and drops the frame;
+      // seen live once when the observer reconnected mid-command. Report it as not sent.
+      if (!live || !joined || (live.readyState ?? SOCKET_OPEN) !== SOCKET_OPEN) return false
       seq += 1
       try {
         live.send(JSON.stringify({ type: 'command', module, action, payload, seq }))
@@ -378,6 +445,8 @@ function toEvent(message: Record<string, unknown>): GoblinEvent | null {
       if (message.module === 'fog') return { type: 'fog', state: message.state as FogState }
       if (message.module === 'triggers')
         return { type: 'triggers', state: message.state as TriggersState }
+      if (message.module === 'story') return { type: 'story', state: message.state as StoryWire }
+      if (message.module === 'table') return { type: 'table', state: message.state as { started?: boolean } }
       if (message.module === 'initiative')
         return { type: 'initiative', state: message.state as InitiativeState }
       return null

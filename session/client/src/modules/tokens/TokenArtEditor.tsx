@@ -73,6 +73,7 @@ export function TokenArtEditor({
   defaultRing,
   onSave,
   onCancel,
+  commitRef,
 }: {
   name: string;
   imageAssetId: string | null;
@@ -82,6 +83,8 @@ export function TokenArtEditor({
   defaultRing: string;
   onSave: (art: TokenArt) => void;
   onCancel?: () => void;
+  /** For a caller with a Save of its own: holds a function that uploads whatever is unsaved here and answers it, or null while nothing is. */
+  commitRef?: { current: (() => Promise<TokenArt>) | null };
 }) {
   const current = usePortrait(imageAssetId);
   const [picked, setPicked] = useState<Picture | null>(null);
@@ -184,11 +187,34 @@ export function TokenArtEditor({
     pointers.current.delete(e.pointerId);
   };
 
+  const draw = async (): Promise<TokenArt> => {
+    const id = changed && picture ? await uploadArt(await encodeArt(picture.img, crop)) : imageAssetId;
+    return { imageAssetId: id, ring };
+  };
+
+  // The caller's own Save keeps what is open here: a new or moved picture, or another ring.
+  const unsaved = changed || ring !== (initialRing ?? defaultRing);
+  useEffect(() => {
+    if (!commitRef) return;
+    commitRef.current = unsaved
+      ? async () => {
+          setSaving(true);
+          try {
+            return await draw();
+          } finally {
+            setSaving(false);
+          }
+        }
+      : null;
+    return () => {
+      commitRef.current = null;
+    };
+  });
+
   const save = async () => {
     setSaving(true);
     try {
-      const id = changed && picture ? await uploadArt(await encodeArt(picture.img, crop)) : imageAssetId;
-      onSave({ imageAssetId: id, ring });
+      onSave(await draw());
       setChanged(false);
     } catch (err) {
       notify.error(err instanceof Error ? err.message : 'That picture could not be saved.');

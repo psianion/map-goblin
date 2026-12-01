@@ -8,7 +8,7 @@
 // refused handshake Node 22's (undici 6) fires error, stays CONNECTING and never
 // fires close, while browsers and Node 24 fire error then close. `ws` does the
 // browser thing on every Node.
-import { PROTOCOL_VERSION } from '@dnd/core/src/shared/protocol';
+import { PROTOCOL_VERSION, SEAT_TAKEN_CLOSE_CODE } from '@dnd/core/src/shared/protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocket as WsClient, WebSocketServer } from 'ws';
 import type { WebSocket as WsSocket } from 'ws';
@@ -34,7 +34,8 @@ interface Conn {
   token: string | null;
 }
 
-function startServer() {
+/** `supersede`: a new socket on a token closes the older one, as SessionManager#join does. */
+function startServer({ supersede = false } = {}) {
   // A refusing server answers the upgrade 401, the way an expired or ended seat is turned away.
   let refusing = false;
   let attempts = 0;
@@ -50,6 +51,11 @@ function startServer() {
 
   wss.on('connection', (socket, req) => {
     const token = new URL(req.url ?? '/', 'ws://x').searchParams.get('token');
+    if (supersede) {
+      for (const c of conns) {
+        if (c.token === token && c.socket.readyState === c.socket.OPEN) c.socket.close(SEAT_TAKEN_CLOSE_CODE, 'seat-taken');
+      }
+    }
     conns.push({ socket, token });
   });
 
@@ -102,6 +108,7 @@ afterEach(async () => {
     latencyMs: null,
     sessionEnded: false,
     seatRefused: false,
+    seatTaken: false,
   });
   await server?.close();
   server = null;
@@ -325,6 +332,58 @@ describe('WebSocketClient', () => {
     expect(server.conns).toHaveLength(1);
     expect(useSessionStore.getState()).toMatchObject({ connection: 'closed', client: null });
     useSessionStore.setState({ tableUpdated: false });
+  });
+});
+
+describe('a seat taken by another tab', () => {
+  it('does not retry on the seat-taken close, and says so', async () => {
+    server = startServer();
+    const url = await server.ready;
+
+    useSessionStore.getState().connect('tok-taken', url);
+    const conn = await server.nth(1);
+    await vi.waitFor(() => expect(useSessionStore.getState().connection).toBe('open'));
+
+    conn.socket.close(SEAT_TAKEN_CLOSE_CODE, 'seat-taken');
+    await vi.waitFor(() => expect(useSessionStore.getState().seatTaken).toBe(true));
+    expect(useSessionStore.getState().connection).toBe('closed');
+
+    // A transient drop would be back inside 500ms; this one stays down.
+    const asked = server.attempts();
+    await wait(900);
+    expect(server.attempts()).toBe(asked);
+    expect(useSessionStore.getState().connection).toBe('closed');
+
+    // "Use it here" reconnects, on the same token.
+    useSessionStore.getState().takeSeatBack();
+    const again = await server.nth(2);
+    expect(again.token).toBe('tok-taken');
+    await vi.waitFor(() => expect(useSessionStore.getState().connection).toBe('open'));
+    expect(useSessionStore.getState().seatTaken).toBe(false);
+  });
+
+  it('two clients on one seat settle: the newer holds it, the older stays closed', async () => {
+    server = startServer({ supersede: true });
+    const url = await server.ready;
+    const onSeatTaken = vi.fn();
+    const older = new WebSocketClient({ token: 'tok-one', url, onSeatTaken });
+    const newer = new WebSocketClient({ token: 'tok-one', url });
+    try {
+      older.connect();
+      await vi.waitFor(() => expect(older.status).toBe('open'));
+      newer.connect();
+      await vi.waitFor(() => expect(older.status).toBe('closed'));
+
+      // Before the fix each side retook the seat inside a second, for ever.
+      await wait(1200);
+      expect(server.conns).toHaveLength(2);
+      expect(older.status).toBe('closed');
+      expect(newer.status).toBe('open');
+      expect(onSeatTaken).toHaveBeenCalledTimes(1);
+    } finally {
+      older.close();
+      newer.close();
+    }
   });
 });
 

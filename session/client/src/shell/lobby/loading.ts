@@ -8,7 +8,7 @@ import { prefetchSceneMap } from '../../session/loadSceneMap';
 import { useSessionStore } from '../../session/store';
 import { sceneTokens } from '../../modules/tokens/play';
 import { preloadTokenArt } from '../../modules/tokens/TokenRenderer';
-import { sendCommand, useLiveSceneKey } from './lobbyState';
+import { sendCommand, tableOf, useLiveSceneKey } from './lobbyState';
 
 /** Warm everything the map draws for `sceneId` without a renderer. */
 export async function loadLobbyScene(sceneId: string, mapId: string, token: string): Promise<void> {
@@ -49,4 +49,19 @@ export function useLobbyLoading(): LobbyLoad {
 
   if (!key) return { key, state: 'loading' };
   return { key, state: done?.key === key ? (done.ok ? 'ready' : 'failed') : 'loading' };
+}
+
+/**
+ * A player's seat on a started table says it has the live scene once its map is on screen, as
+ * the lobby's download does: the DM's Party panel reads Ready, not Loading for good. Said again
+ * whenever the table no longer holds it (a scene change, a table opened again).
+ */
+export function useSayReady(on: boolean): void {
+  const live = useLiveSceneKey();
+  const shown = useSessionStore((s) => (s.loadedScene ? `${s.loadedScene.sceneId}:${s.loadedScene.mapId}` : null));
+  const held = useSessionStore((s) => (s.you ? tableOf(s.session).ready[s.you.identityId] : undefined));
+  useEffect(() => {
+    if (!on || !live || shown !== live || held === live) return;
+    sendCommand('table', 'ready', { key: live });
+  }, [on, live, shown, held]);
 }

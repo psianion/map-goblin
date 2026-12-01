@@ -15,6 +15,8 @@ import { closeSheet } from '../../shell/sheets/registry';
 import { seatColour } from '../../shell/seatColour';
 import { useTokenInteraction } from './drag';
 import { conditionLabel, hpDanger, hpFraction, kindOf, sceneTokens } from './play';
+import { ConditionMarks, DeathDots, LinkMark, RowButton, TempStrip } from './SheetMarks';
+import { classLevel, isDown } from './tokenMarks';
 import { TokenPortrait } from './TokenPortrait';
 
 const NO_PLAYERS: readonly PlayerInfo[] = [];
@@ -44,8 +46,7 @@ export function PartySheet() {
             const left = hpFraction(t);
             return (
               <li key={t.id} className="border-b border-line">
-                <button
-                  type="button"
+                <RowButton
                   className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-panel-2"
                   data-testid="party-row"
                   onClick={() => {
@@ -57,6 +58,12 @@ export function PartySheet() {
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="flex items-center gap-1.5">
                       <span className="truncate text-sm font-medium text-text">{t.name}</span>
+                      {t.sheet && <LinkMark sheet={t.sheet} />}
+                      {t.sheet && classLevel(t.sheet) && (
+                        <span className="text-xs text-text-3" data-testid="party-class">
+                          {classLevel(t.sheet)}
+                        </span>
+                      )}
                       {t.ac !== undefined && <span className="text-xs text-text-3">AC {t.ac}</span>}
                     </span>
                     <span className="flex items-center gap-1.5 text-xs text-text-3">
@@ -76,19 +83,36 @@ export function PartySheet() {
                     </span>
                     {left !== null && t.hp && (
                       <span className="flex items-center gap-1.5">
-                        <span className="h-1 flex-1 overflow-hidden rounded-pill bg-panel-3">
-                          <span className={cn('block h-full', hpDanger(t) ? 'bg-danger' : 'bg-text-2')} style={{ width: `${left * 100}%` }} />
+                        <span className="relative h-1 flex-1 rounded-pill bg-panel-3">
+                          <span className="block h-full overflow-hidden rounded-pill">
+                            <span className={cn('block h-full', hpDanger(t) ? 'bg-danger' : 'bg-text-2')} style={{ width: `${left * 100}%` }} />
+                          </span>
+                          <TempStrip token={t} />
                         </span>
                         <span className={cn('font-mono text-xs tabular-nums', hpDanger(t) ? 'text-danger' : 'text-text-2')} data-testid="party-hp">
                           {t.hp.current}/{t.hp.max}
                         </span>
+                        {t.hp.temp ? <span className="font-mono text-xs text-text-3 tabular-nums">+{t.hp.temp}</span> : null}
                       </span>
                     )}
-                    {(t.conditions ?? []).length > 0 && (
-                      <span className="truncate text-xs text-text-2">{(t.conditions ?? []).map(conditionLabel).join(', ')}</span>
+                    {isDown(t) ? (
+                      <span className="flex items-center gap-1.5 text-xs text-text-2" data-testid="party-down">
+                        <ConditionMarks token={{ ...t, conditions: [], concentration: undefined }} />
+                        Down
+                        <DeathDots token={t} />
+                      </span>
+                    ) : (
+                      (t.conditions ?? []).length > 0 || t.concentration ? (
+                        <span className="flex min-w-0 items-center gap-1.5 text-xs text-text-2">
+                          <ConditionMarks token={t} />
+                          <span className="truncate">
+                            {[...(t.concentration ? ['Concentrating'] : []), ...(t.conditions ?? []).map((c) => (c === 'exhaustion' && t.sheet?.exhaustion ? `Exhaustion ${t.sheet.exhaustion}` : conditionLabel(c)))].join(', ')}
+                          </span>
+                        </span>
+                      ) : null
                     )}
                   </span>
-                </button>
+                </RowButton>
               </li>
             );
           })}

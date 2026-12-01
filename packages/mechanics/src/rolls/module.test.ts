@@ -7,6 +7,9 @@ import type { RollEvent, RollPost, RollsState } from './types'
 const ALICE: PlayerInfo = { identityId: 'alice', name: 'Alice', role: 'player', connected: true }
 const BOB: PlayerInfo = { identityId: 'bob', name: 'Bob', role: 'player', connected: true }
 const DM: PlayerInfo = { identityId: 'dm', name: 'Deb', role: 'dm', connected: true }
+const BOT: PlayerInfo = { identityId: 'bot', name: 'Goblin Bot', role: 'dm', connected: true, service: true }
+/** A person who named their seat like the bot: the name alone earns nothing. */
+const FAKE_BOT: PlayerInfo = { identityId: 'fake', name: 'Goblin Bot (player)', role: 'player', connected: true }
 
 /** A ModuleContext that just records what setState was handed. */
 function harness(sender: PlayerInfo = ALICE, state: RollsState = { log: [] }) {
@@ -14,8 +17,8 @@ function harness(sender: PlayerInfo = ALICE, state: RollsState = { log: [] }) {
     campaignId: 'c1',
     sessionId: 's1',
     activeSceneId: null,
-    sender: { role: sender.role, identityId: sender.identityId },
-    players: [ALICE, BOB, DM],
+    sender: { role: sender.role, identityId: sender.identityId, ...(sender.service ? { service: true as const } : {}) },
+    players: [ALICE, BOB, DM, BOT, FAKE_BOT],
     state,
     setState: (next) => {
       ctx.state = next
@@ -45,6 +48,28 @@ describe('rolls.post validation', () => {
     const { post, ctx } = harness()
     expect(post({ source: 'discord', characterName: 'Zed', total: 17, visibility: 'public' })).toBeUndefined()
     expect(ctx.state.log[0]).toMatchObject({ source: 'discord', characterName: 'Zed', total: 17 })
+  })
+
+  it("credits a Discord roll to the member the bot names, and only on the bot's own seat", () => {
+    const fromBot = harness(BOT)
+    expect(fromBot.post({ source: 'discord', playerName: 'Mikko | Barbarian', total: 6, visibility: 'public' })).toBeUndefined()
+    expect(fromBot.ctx.state.log[0]).toMatchObject({ source: 'discord', playerName: 'Mikko | Barbarian' })
+    // Any other seat keeps its own name: attribution is never client-supplied.
+    const fromPlayer = harness(ALICE)
+    expect(fromPlayer.post({ source: 'discord', playerName: 'Mikko | Barbarian', total: 6, visibility: 'public' })).toBeUndefined()
+    expect(fromPlayer.ctx.state.log[0]).toMatchObject({ playerName: 'Alice' })
+    const manual = harness(BOT)
+    manual.post({ source: 'manual', playerName: 'Mikko', text: 'hi', visibility: 'public' })
+    expect(manual.ctx.state.log[0]).toMatchObject({ playerName: 'Goblin Bot' })
+  })
+
+  it("trusts the bot's service mark, never a seat named like the bot", () => {
+    const fake = harness(FAKE_BOT)
+    expect(fake.post({ source: 'discord', playerName: 'Alice', total: 20, visibility: 'public' })).toBeUndefined()
+    expect(fake.ctx.state.log[0]).toMatchObject({ identityId: 'fake', playerName: 'Goblin Bot (player)' })
+    const real = harness(BOT)
+    expect(real.post({ source: 'discord', playerName: 'Mikko', total: 3, visibility: 'public' })).toBeUndefined()
+    expect(real.ctx.state.log[0]).toMatchObject({ identityId: 'bot', playerName: 'Mikko' })
   })
 
   it('rejects an unknown visibility', () => {
@@ -198,5 +223,93 @@ describe('rolls redact', () => {
     const twice = rollsModule.redact!(once, viewer)
     expect(twice).toEqual(once)
     expect(state.log).toHaveLength(3)
+  })
+})
+
+describe('rolls.post sheet fields (Beyond20 kind and what it carries)', () => {
+  const ATTACK = {
+    source: 'dndbeyond',
+    visibility: 'public',
+    title: 'Longsword: Attack',
+    total: 17,
+    kind: 'attack',
+    subject: 'Longsword',
+    nat: 20,
+    toHit: 17,
+    damage: [
+      { amount: 9, type: 'slashing', crit: true },
+      { amount: 3, type: 'fire' },
+    ],
+  }
+
+  it('keeps kind, subject, nat, toHit and damage on the line', () => {
+    const { post, ctx } = harness()
+    expect(post(ATTACK)).toBeUndefined()
+    expect(ctx.state.log[0]).toMatchObject({
+      kind: 'attack',
+      subject: 'Longsword',
+      nat: 20,
+      toHit: 17,
+      damage: [{ amount: 9, type: 'slashing', crit: true }, { amount: 3, type: 'fire' }],
+    })
+  })
+
+  it('keeps a spell’s facts and a shown card', () => {
+    const { post, ctx } = harness()
+    const spell = { levelSchool: '1st-level Enchantment', castAt: '2nd', range: '90 ft', duration: '1 minute', concentration: true, ritual: false }
+    expect(post({ source: 'dndbeyond', visibility: 'public', kind: 'spell', subject: 'Bless', spell })).toBeUndefined()
+    // A false flag is left out, like an empty string.
+    expect(ctx.state.log[0]!.spell).toEqual({ levelSchool: '1st-level Enchantment', castAt: '2nd', range: '90 ft', duration: '1 minute', concentration: true })
+    const card = { what: 'item', name: 'Bag of Holding', facts: ['Wondrous item', 'Uncommon'], image: 'https://www.dndbeyond.com/avatars/1/2.png' }
+    expect(post({ source: 'dndbeyond', visibility: 'public', kind: 'shown', card })).toBeUndefined()
+    expect(ctx.state.log[1]!.card).toEqual(card)
+  })
+
+  it.each([
+    ['an unknown kind', { kind: 'cantrip' }],
+    ['a subject over 40', { subject: 'x'.repeat(41) }],
+    ['nat other than 20 or 1', { nat: 19 }],
+    ['a toHit that is not a number', { toHit: '17' }],
+    ['more than 8 damage lines', { damage: Array.from({ length: 9 }, () => ({ amount: 1 })) }],
+    ['a damage amount that is not whole', { damage: [{ amount: 2.5 }] }],
+    ['a damage type over 20', { damage: [{ amount: 2, type: 'x'.repeat(21) }] }],
+    ['a spell fact over 40', { spell: { range: 'x'.repeat(41) } }],
+    ['a card off kind shown', { kind: 'spell', card: { what: 'spell', name: 'Bless', facts: [] } }],
+    ['a card name over 100', { kind: 'shown', card: { what: 'spell', name: 'x'.repeat(101), facts: [] } }],
+    ['more than 6 card facts', { kind: 'shown', card: { what: 'spell', name: 'Bless', facts: Array(7).fill('a') } }],
+    ['a card fact over 60', { kind: 'shown', card: { what: 'spell', name: 'Bless', facts: ['x'.repeat(61)] } }],
+    ['a card picture off D&D Beyond', { kind: 'shown', card: { what: 'item', name: 'Bag', facts: [], image: 'https://dndbeyond.com.evil.test/a.png' } }],
+    ['a card picture over http', { kind: 'shown', card: { what: 'item', name: 'Bag', facts: [], image: 'http://www.dndbeyond.com/a.png' } }],
+  ])('refuses %s, and posts nothing', (_name, extra) => {
+    const { post, ctx } = harness()
+    expect(post({ ...PUBLIC_MANUAL, ...extra })).toMatchObject({ code: 'invalid-command' })
+    expect(ctx.state.log).toHaveLength(0)
+  })
+
+  it('keeps a sheet’s hit-point line with the DM, whatever mode the client sent', () => {
+    const { post, ctx } = harness()
+    const line = { source: 'dndbeyond', kind: 'sheet-hp', text: 'Thalia: 14/22 hit points' }
+    expect(post({ ...line, mode: 'public' })).toBeUndefined()
+    expect(post({ ...line, visibility: 'public' })).toBeUndefined()
+    expect(post({ ...line, mode: 'blind' })).toBeUndefined()
+    for (const e of ctx.state.log) expect(e).toMatchObject({ mode: 'gmonly', visibility: 'private' })
+    expect(rollsModule.redact!(ctx.state, { role: 'player', identityId: 'alice' }).log).toHaveLength(0)
+    expect(rollsModule.redact!(ctx.state, { role: 'dm', identityId: 'dm' }).log).toHaveLength(3)
+  })
+
+  it('a blind roll keeps what was rolled and cuts the results', () => {
+    const { post, ctx } = harness()
+    post({ ...ATTACK, visibility: undefined, mode: 'blind' })
+    const [mine] = rollsModule.redact!(ctx.state, { role: 'player', identityId: 'alice' }).log
+    expect(mine).toMatchObject({ blind: true, kind: 'attack', subject: 'Longsword' })
+    for (const cut of ['nat', 'toHit', 'damage', 'total'] as const) expect(mine![cut]).toBeUndefined()
+  })
+
+  it('reads a line saved before the fields existed', () => {
+    const old: RollEvent = { id: 'r1', at: 1, identityId: 'alice', playerName: 'Alice', source: 'dndbeyond', visibility: 'public', title: 'Stealth', total: 12 }
+    const { post, ctx } = harness(ALICE, { log: [old] })
+    expect(post(PUBLIC_MANUAL)).toBeUndefined()
+    expect(ctx.state.log[0]).toEqual(old)
+    expect(rollsModule.redact!(ctx.state, { role: 'player', identityId: 'bob' }).log[0]).toEqual(old)
   })
 })

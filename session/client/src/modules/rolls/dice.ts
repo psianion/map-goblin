@@ -4,7 +4,7 @@
 
 import { create } from 'zustand';
 import { isValidFormula } from '@dnd/mechanics/dice';
-import type { RollEvent, RollMode, RollRequest, RollsState } from '@dnd/mechanics/rolls';
+import type { RollEvent, RollMode, RollPost, RollRequest, RollsState } from '@dnd/mechanics/rolls';
 import type { Token, TokensState } from '@dnd/mechanics/tokens';
 import { useSessionStore } from '../../session/store';
 
@@ -85,6 +85,39 @@ export function owedRequests(state: RollsState | undefined, identityId: string |
   );
 }
 
+/** "Sleight of Hand" and `sleight-of-hand` are the same check. */
+const plainCheck = (s: string): string => s.toLowerCase().replace(/[^a-z]/g, '');
+
+/**
+ * The open request a roll from the sheet answers: a skill, ability check or save whose subject
+ * is the check that was asked for, with a total to answer it with. A check asked for as a save
+ * is answered by a save and nothing else. Anything that does not match is no answer.
+ */
+export function requestAnsweredBy(
+  state: RollsState | undefined,
+  identityId: string | undefined,
+  roll: Pick<RollPost, 'kind' | 'subject' | 'total'>,
+): RollRequest | undefined {
+  if (roll.total === undefined || !roll.subject) return undefined;
+  if (roll.kind !== 'skill' && roll.kind !== 'ability' && roll.kind !== 'save') return undefined;
+  const subject = plainCheck(roll.subject);
+  return owedRequests(state, identityId)
+    .filter((r) => /\bsave\b/i.test(r.label) === (roll.kind === 'save') && plainCheck(r.ability ?? r.label.replace(/\s+(check|saving throw|save)$/i, '')) === subject)
+    .at(-1);
+}
+
+/** The answer the sheet just gave, held for a moment so the prompt can show it before it closes. */
+export interface SheetAnswer {
+  requestId: string;
+  total: number;
+  formula?: string;
+}
+
+export const useSheetAnswer = create<{ answer: SheetAnswer | null; set: (a: SheetAnswer | null) => void }>()((set) => ({
+  answer: null,
+  set: (answer) => set({ answer }),
+}));
+
 /** A player's token on the live scene: the PC they own (the one a request's quick action lands on). */
 export function tokenOfSeat(tokens: TokensState | undefined, sceneId: string | null, identityId: string): Token | undefined {
   const scene = sceneId ? tokens?.byScene?.[sceneId] : undefined;
@@ -114,8 +147,17 @@ export function recentResults(log: readonly RollEvent[] | undefined, now: number
 /** The dock row's context while the Dice tab is open. */
 export const diceContext = (): string => modeContext(useDiceSettings.getState().mode);
 
-/** What the sheet says about Beyond20: linked, seen but not linked, or not heard from. */
-export function beyond20State(linked: string | undefined, detected: string | undefined): { label: string; live: boolean } {
+/**
+ * What the sheet says about Beyond20: linked, seen but not linked, or not heard from. A character
+ * can follow a sheet that this browser is not hearing (the extension is not loaded here), which
+ * is said as it is. `wide` marks the words that need a row to themselves.
+ */
+export function beyond20State(
+  linked: string | undefined,
+  detected: string | undefined,
+  connected: boolean,
+): { label: string; live: boolean; wide?: true } {
+  if (linked && !connected) return { label: `Linked to ${linked}, but Beyond20 is not connected in this browser`, live: false, wide: true };
   if (linked) return { label: `Beyond20: ${linked}`, live: true };
   if (detected) return { label: `Beyond20 sees ${detected}`, live: true };
   return { label: 'Beyond20 not connected', live: false };

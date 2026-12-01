@@ -13,6 +13,49 @@
  */
 export type RollMode = 'public' | 'dm' | 'gmonly' | 'blind'
 
+/** What a roll is (Beyond20's `type`, read by the client). `shown` is a card sent with "Display to VTT". */
+export type RollKind =
+  | 'skill'
+  | 'save'
+  | 'ability'
+  | 'attack'
+  | 'spell'
+  | 'initiative'
+  | 'death-save'
+  | 'hit-dice'
+  | 'item'
+  | 'trait'
+  | 'table'
+  | 'chat'
+  | 'sheet-hp'
+  | 'shown'
+
+/** One damage line of a roll. `amount` is a whole number 0..9999; `type` ≤ 20, e.g. "fire". */
+export interface RollDamage {
+  amount: number
+  type?: string
+  crit?: boolean
+  healing?: boolean
+}
+
+/** A spell roll's facts, display only; each string ≤ 40. */
+export interface RollSpell {
+  levelSchool?: string
+  castAt?: string
+  range?: string
+  duration?: string
+  concentration?: boolean
+  ritual?: boolean
+}
+
+/** A `shown` roll's card: `name` ≤ 100, up to 6 `facts` of ≤ 60, `image` a D&D Beyond https address. */
+export interface RollCard {
+  what: 'spell' | 'item' | 'trait' | 'portrait'
+  name: string
+  facts: string[]
+  image?: string
+}
+
 export interface RollEvent {
   /** Server-minted. Unique inside the log, which is all a render key needs. */
   id: string
@@ -50,6 +93,22 @@ export interface RollEvent {
   blind?: true
   /** The roll request this answers, when it answers one. */
   requestId?: string
+  /*
+   * The sheet link (Beyond20). Every field below is optional, display data only, and absent on
+   * rows written before them.
+   */
+  kind?: RollKind
+  /** What was rolled, e.g. "Perception" or "Longsword", ≤ 40. */
+  subject?: string
+  /** A natural 20 or a natural 1 on the kept die. */
+  nat?: 20 | 1
+  /** The attack's total to hit. */
+  toHit?: number
+  /** At most 8. */
+  damage?: RollDamage[]
+  spell?: RollSpell
+  /** Only on `kind: 'shown'`. */
+  card?: RollCard
 }
 
 /** One player's answer to a request. */

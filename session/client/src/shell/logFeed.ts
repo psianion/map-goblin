@@ -11,6 +11,7 @@ import type { InitiativeState } from '@dnd/mechanics/initiative';
 import type { RollEvent } from '@dnd/mechanics/rolls';
 import type { TriggersState } from '@dnd/mechanics/triggers';
 import { sceneTriggersOf } from '@dnd/mechanics/triggers';
+import { readSheetRoll, type SheetRoll } from '../modules/rolls/rollKinds';
 import { useReplaySince } from '../replay/replaying';
 import { captureFromRoll } from '../session/initiativeView';
 import { useModuleState, useSessionStore } from '../session/store';
@@ -27,6 +28,8 @@ export interface Entry {
   description?: string;
   total?: string;
   text?: string;
+  /** What a roll with a kind carries; absent on every row saved before kinds, which read as they always did. */
+  sheet?: SheetRoll;
   whisper: boolean;
   presence: boolean;
   /** What kind of line this is — the drawer's filter chips key off it. */
@@ -34,6 +37,12 @@ export interface Entry {
 }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+
+/** The row's kind fields, as one optional key, so a row without a kind keeps the shape it always had. */
+const sheetOf = (row: unknown): { sheet: SheetRoll } | Record<string, never> => {
+  const sheet = readSheetRoll(row);
+  return sheet ? { sheet } : {};
+};
 
 const withCharacter = (player: string, character: string | undefined): string =>
   character && character !== player ? `${player} (${character})` : player;
@@ -73,6 +82,7 @@ export function useLogEntries(): Entry[] {
       description: str(e?.description),
       total: Number.isFinite(e?.total) ? String(e.total) : undefined,
       text: str(e?.text),
+      ...sheetOf(e),
       whisper: e?.visibility === 'private',
       presence: false,
       kind: 'roll',

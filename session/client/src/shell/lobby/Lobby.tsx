@@ -6,20 +6,26 @@ import { SecondaryButton, cn, progressFraction } from '@dnd/ui';
 import { Check } from '@dnd/ui/icons';
 import { notify } from '@dnd/ui/toast';
 import type { TokensState } from '@dnd/mechanics/tokens';
+import { useState } from 'react';
 import { useTableAssets } from '../../renderer/assetLoading';
+import { useDetectedSheet } from '../../session/detectedSheet';
 import { useModuleState, useSessionStore } from '../../session/store';
+import { classLevel } from '../../modules/tokens/tokenMarks';
+import { LinkMark } from '../../modules/tokens/SheetMarks';
 import { SceneThumb } from '../../modules/scene/SceneThumb';
 import { TokenArtEditor } from '../../modules/tokens/TokenArtEditor';
 import { TokenPortrait } from '../../modules/tokens/TokenPortrait';
 import { ConnectionNotice } from '../Connection';
 import { seatColour } from '../seatColour';
 import { TableToaster } from '../TableToaster';
-import { withoutSupersededSeats } from '../top/roster';
+import { DiscordAvatar } from '../top/DiscordAvatar';
+import { isGuest, withoutSupersededSeats } from '../top/roster';
 import { leaveTable } from '../top/sessionActions';
 import { CharacterPicker } from './CharacterPicker';
 import { pcOf, sendCommand, useRoster, useTable } from './lobbyState';
 import { useLobbyLoading, type LobbyLoad } from './loading';
 import { SeatStatus } from './SeatRoster';
+import { BeyondLine, BeyondStatus, LinkOffer, LinkedLine, SetupSteps, SheetCard, SwitchOffer, WaitingForSheet } from './SheetCard';
 
 const LOAD_WORDS: Record<LobbyLoad['state'], string> = {
   loading: 'Getting the map ready',
@@ -29,44 +35,105 @@ const LOAD_WORDS: Record<LobbyLoad['state'], string> = {
 
 const PANEL = 'rounded-float border border-line bg-panel';
 
+/** The human DM the table waits for: never the bot's service seat, a connected seat first. */
+function useDmName(): string | undefined {
+  return useSessionStore((s) => {
+    const dms = s.session?.players.filter((p) => p.role === 'dm' && !p.service) ?? [];
+    return (dms.find((p) => p.connected) ?? dms[0])?.name;
+  });
+}
+
 function YourCharacter() {
   const tokens = useModuleState<TokensState>('tokens');
   const you = useSessionStore((s) => s.you?.identityId);
+  const dm = useDmName();
+  const connected = useDetectedSheet((s) => s.connected);
+  const character = useDetectedSheet((s) => s.character);
+  const { playersMakePcs } = useTable();
+  const [editing, setEditing] = useState(false);
+  // The character this seat has just saved the token of: from then on the summary, not the editor.
+  const [savedId, setSavedId] = useState<string | null>(null);
   const mine = pcOf(tokens, you);
+  // Saved here, or linked with the same sheet open and a picture already on the token: nothing is left to do.
+  const returning = !!mine && (savedId === mine.id || (!!mine.sheet && !!character && character.sheet.id === mine.sheet.id && !!mine.imageAssetId));
   return (
     <section className={cn(PANEL, 'flex flex-col gap-4 p-4 sm:p-5')} aria-labelledby="lobby-character" data-testid="lobby-character">
       <div className="flex items-baseline justify-between gap-3">
         <h2 id="lobby-character" className="text-sm font-medium text-text">
           Your character
         </h2>
-        {mine && (
-          <SecondaryButton data-testid="lobby-change" onClick={() => sendCommand('tokens', 'pc-release', {})}>
+        {mine ? (
+          <SecondaryButton
+            data-testid="lobby-change"
+            onClick={() => {
+              setSavedId(null);
+              sendCommand('tokens', 'pc-release', {});
+            }}
+          >
             Choose a different one
           </SecondaryButton>
+        ) : (
+          <BeyondStatus />
         )}
       </div>
       {mine && you ? (
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-6">
-          <div className="flex min-w-0 flex-col gap-1 sm:w-40 sm:pt-1">
-            <span className="truncate text-lg font-medium text-text" data-testid="lobby-mine">
-              {mine.name}
-            </span>
-            <span className="text-xs text-text-3">Set the picture and ring the table sees on the map.</span>
-          </div>
-          <TokenArtEditor
-            key={mine.id}
-            name={mine.name}
-            imageAssetId={mine.imageAssetId}
-            ring={mine.ring}
-            defaultRing={seatColour(you)}
-            onSave={(art) => {
-              sendCommand('tokens', 'pc-update', art);
-              notify.subtle('Token saved');
-            }}
-          />
+        <div className="flex flex-col gap-4">
+          <BeyondLine mine={mine} showLinked={returning && !editing} />
+          {!mine.sheet && character && <LinkOffer mine={mine} character={character} />}
+          {mine.sheet && character && character.sheet.id !== mine.sheet.id && <SwitchOffer character={character} />}
+          {returning && !editing ? (
+            <div className="flex items-center gap-3" data-testid="lobby-returning">
+              <TokenPortrait name={mine.name} assetId={mine.imageAssetId} ring={mine.ring} className="size-10" />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-[15px] font-medium text-text">You&apos;re {mine.name}</span>
+                <span className="text-xs text-text-3">
+                  {mine.sheet ? 'Your sheet is linked. ' : ''}Waiting for {dm ?? 'the DM'} to start.
+                </span>
+              </div>
+              <SecondaryButton data-testid="lobby-edit-token" onClick={() => setEditing(true)}>
+                Edit token
+              </SecondaryButton>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-6">
+              <div className="flex min-w-0 flex-col gap-1 sm:w-40 sm:pt-1">
+                <span className="truncate text-lg font-medium text-text" data-testid="lobby-mine">
+                  {mine.name}
+                </span>
+                {mine.sheet ? <LinkedLine mine={mine} /> : <span className="text-xs text-text-3">Set the picture and ring the table sees on the map.</span>}
+              </div>
+              <TokenArtEditor
+                key={mine.id}
+                name={mine.name}
+                imageAssetId={mine.imageAssetId}
+                ring={mine.ring}
+                defaultRing={seatColour(you)}
+                onSave={(art) => {
+                  sendCommand('tokens', 'pc-update', art);
+                  notify.subtle('Token saved');
+                  setSavedId(mine.id);
+                  setEditing(false);
+                }}
+              />
+            </div>
+          )}
         </div>
       ) : (
-        <CharacterPicker />
+        <>
+          {!connected && <SetupSteps />}
+          {connected && !character && <WaitingForSheet />}
+          {connected && character ? (
+            <div className="grid gap-4 sm:grid-cols-[minmax(0,260px)_minmax(0,1fr)]">
+              <SheetCard character={character} canMake={playersMakePcs} />
+              <div className="flex min-w-0 flex-col gap-2">
+                <span className="text-[11px] text-text-3">Or pick one the DM made</span>
+                <CharacterPicker />
+              </div>
+            </div>
+          ) : (
+            <CharacterPicker />
+          )}
+        </>
       )}
     </section>
   );
@@ -94,7 +161,11 @@ function Seats({ load }: { load: LobbyLoad }) {
               data-testid="lobby-seat"
               data-ready={isReady || undefined}
             >
-              <span aria-hidden className={cn('size-2.5 shrink-0 rounded-pill', !p.connected && 'opacity-40')} style={{ backgroundColor: seatColour(p.identityId) }} />
+              <DiscordAvatar
+                src={p.discord?.avatar}
+                className={cn('size-5', !p.connected && 'opacity-40')}
+                fallback={<span aria-hidden className={cn('size-2.5 shrink-0 rounded-pill', !p.connected && 'opacity-40')} style={{ backgroundColor: seatColour(p.identityId) }} />}
+              />
               {pc ? (
                 <TokenPortrait name={pc.name} assetId={pc.imageAssetId} ring={pc.ring} className="size-8" />
               ) : (
@@ -104,8 +175,12 @@ function Seats({ load }: { load: LobbyLoad }) {
                 <span className="truncate text-[13px] text-text">
                   {p.name}
                   {p.identityId === you && <span className="text-text-3"> (you)</span>}
+                  {isGuest(p, roster) && <span className="text-text-3"> · guest</span>}
                 </span>
-                <span className="truncate text-[11px] text-text-3">{pc ? pc.name : 'Choosing a character'}</span>
+                <span className="flex min-w-0 items-center gap-1 text-[11px] text-text-3">
+                  <span className="truncate">{pc ? (pc.sheet && classLevel(pc.sheet) ? `${pc.name}, ${classLevel(pc.sheet)}` : pc.name) : 'Choosing a character'}</span>
+                  {pc?.sheet && <LinkMark sheet={pc.sheet} />}
+                </span>
               </span>
               <span className="shrink-0">
                 <SeatStatus seat={p} ready={isReady} />
@@ -147,7 +222,7 @@ function Footer({ load }: { load: LobbyLoad }) {
 
 /** A player's page on a table that has not started. */
 export function Lobby() {
-  const dm = useSessionStore((s) => s.session?.players.find((p) => p.role === 'dm')?.name);
+  const dm = useDmName();
   const campaign = useSessionStore((s) => s.session?.campaignName);
   const scene = useSessionStore((s) => s.session?.scenes.find((sc) => sc.id === s.session?.activeSceneId) ?? null);
   const { lobbyShowsScene } = useTable();

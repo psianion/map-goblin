@@ -1,14 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { Token, TokensState } from '@dnd/mechanics/tokens';
 import { Button, Caption, Popover, PopoverContent, PopoverTrigger, Separator, SwitchRow, formatBytes } from '@dnd/ui';
 import { Users } from '@dnd/ui/icons';
-import { endSession } from '../../session/auth';
+import { endSession, getDiscordLink, setAllowGuests, type DiscordLink } from '../../session/auth';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { librarySize, runLibrary, useTableAssets } from '../../renderer/assetLoading';
 import { seatColour } from '../seatColour';
 import { useInviteCode } from './inviteCode';
-import { withoutSupersededSeats } from './roster';
+import { DiscordAvatar } from './DiscordAvatar';
+import { isGuest, withoutSupersededSeats } from './roster';
 import { openSheet } from '../sheets/registry';
 import { exportCampaign, leaveTable, setTableSwitch, type TableSwitches } from './sessionActions';
 
@@ -33,13 +34,20 @@ function Roster({ dm }: { dm: boolean }) {
         const owned = tokens.find((t) => t.ownerId === p.identityId);
         return (
           <li key={p.identityId} className="flex h-8 items-center gap-2 text-xs text-text-2" data-connected={p.connected}>
-            <span
-              aria-hidden
-              className={p.connected ? 'size-2 shrink-0 rounded-pill' : 'size-2 shrink-0 rounded-pill opacity-40'}
-              style={{ backgroundColor: seatColour(p.identityId) }}
+            <DiscordAvatar
+              src={p.discord?.avatar}
+              className={p.connected ? 'size-5' : 'size-5 opacity-40'}
+              fallback={
+                <span
+                  aria-hidden
+                  className={p.connected ? 'size-2 shrink-0 rounded-pill' : 'size-2 shrink-0 rounded-pill opacity-40'}
+                  style={{ backgroundColor: seatColour(p.identityId) }}
+                />
+              }
             />
             <span className="min-w-0 truncate text-text">{p.name}</span>
             {p.identityId === youId && <span className="text-text-3">(you)</span>}
+            {isGuest(p, roster) && <span className="text-text-3">guest</span>}
             {!p.connected && <span className="text-text-3">away</span>}
             {p.role === 'dm' && <span className="ml-auto rounded-key border border-line px-1.5 text-text-3">DM</span>}
             {dm && p.role === 'player' && (
@@ -160,6 +168,55 @@ function LibraryDownload() {
   );
 }
 
+/**
+ * On a campaign linked to a Discord server: whether players without Discord may join by name.
+ * Asked for when the menu opens, and absent unless the server says the campaign is linked.
+ * The lobby's settings show the same switch: the server's answer is the one state both read.
+ */
+export function AllowGuests() {
+  const [link, setLink] = useState<DiscordLink | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const { session, token } = useSessionStore.getState();
+    if (!session || !token) return;
+    let live = true;
+    void getDiscordLink(session.campaignId, token).then((found) => live && setLink(found));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!link) return null;
+  return (
+    <div className="flex flex-col gap-1" data-testid="allow-guests">
+      <SwitchRow
+        label="Allow guests without Discord"
+        className="w-full"
+        checked={link.allowGuests}
+        disabled={busy}
+        onCheckedChange={async (on) => {
+          const { session, token } = useSessionStore.getState();
+          if (!session || !token) return;
+          setBusy(true);
+          setError(null);
+          try {
+            setLink(await setAllowGuests(session.campaignId, token, on));
+          } catch {
+            setError("That didn't save. Try again.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+      {error && (
+        <p role="alert" className="text-xs text-danger">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** The DM's half: invite code, the table switches, export, the library, End session. */
 function DmControls() {
   const code = useInviteCode();
@@ -191,6 +248,7 @@ function DmControls() {
         disabled={!table}
         onCheckedChange={(on) => setTableSwitch('lock-movement', on)}
       />
+      <AllowGuests />
       <BackToLobby />
       <Separator />
       <div className="flex flex-col gap-1">

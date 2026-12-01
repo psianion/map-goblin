@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { commandsToDeploy, syncDiff } from './sync-commands'
+import { commandsToDeploy, deployedCommandIds, syncDiff } from './sync-commands'
 import { registry, type Command, type Registry } from './command-registry'
+import type { Env } from '../env'
 
 const stub = (name: string, devOnly?: boolean): Command => ({
   data: { toJSON: () => ({ name }) },
@@ -22,6 +23,25 @@ describe('commandsToDeploy', () => {
 
   it('deploys every real command declared in the registry', () => {
     expect(commandsToDeploy(registry, new Set()).map((c) => c.name)).toEqual(Object.keys(registry))
+  })
+})
+
+describe('deployedCommandIds', () => {
+  it("maps each deployed command's name to its id, from one read of the guild's commands", async () => {
+    const asked: string[] = []
+    const rest = {
+      get: async (route: string) => {
+        asked.push(route)
+        return [
+          { id: '111', name: 'session' },
+          { id: '222', name: 'campaign' },
+        ]
+      },
+    }
+    const env = { DISCORD_APP_ID: '10000000000000001', DISCORD_GUILD_ID: '20000000000000002' } as Env
+    const ids = await deployedCommandIds(env, rest as never)
+    expect(ids).toEqual(new Map([['session', '111'], ['campaign', '222']]))
+    expect(asked).toEqual(['/applications/10000000000000001/guilds/20000000000000002/commands'])
   })
 })
 

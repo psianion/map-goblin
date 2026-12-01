@@ -17,8 +17,10 @@ import { getCatalogEntry } from '@dnd/core/src/assets/packCatalog';
 import { load as loadPackTexture, resolveTexture } from '@dnd/core/src/assets/textureLoader';
 import { endpoints } from '../../endpoints';
 import { addScreenOverlay, mountWhenEngineReady, sightMaskOf } from '../../renderer/overlayLayer';
-import { useModuleState, useSessionStore } from '../../session/store';
+import { shownSceneId, useModuleState, useSessionStore } from '../../session/store';
 import { useAsPlayers } from '../fog/asPlayers';
+import { glyphTexture, type GlyphName } from './tokenGlyphs';
+import { badgeKeys, badgeSlots, deathSavesOf, isDown, tempShare } from './tokenMarks';
 import { isReplaying } from '../../replay/replaying';
 import {
   SETTLE_MS,
@@ -82,9 +84,10 @@ export function tokensOf(state: TokensState | undefined, sceneId: string | null 
   );
 }
 
+/** The tokens of the scene whose map is on screen: through a switch, the old map keeps its own. */
 function activeTokens(): Token[] {
   const session = useSessionStore.getState().session;
-  return tokensOf(session?.modules?.tokens as TokensState | undefined, session?.activeSceneId);
+  return tokensOf(session?.modules?.tokens as TokensState | undefined, shownSceneId());
 }
 
 const ownerName = (ownerId: string | null): string | null =>
@@ -142,9 +145,21 @@ interface View {
   dragging: boolean;
   /** Position we dropped at, awaiting the server's echo (D9 reconcile). */
   pending: { x: number; y: number; until: number } | null;
+  /** The condition badges and the one dot that stands for them at far zoom; both built with the view. */
+  badges: Container | null;
+  farDot: Graphics | null;
 }
 
-const signature = (t: Token, isDm: boolean): string =>
+/** At or under this many pixels a cell, the badge row gives way to a single dot (the mock's far size). */
+export const FAR_ZOOM = 28;
+
+/** Far zoom shows the dot in place of the badges; near zoom the other way round. Flips two flags, builds nothing. */
+function showFar(view: View, far: boolean): void {
+  if (view.badges) view.badges.visible = !far;
+  if (view.farDot) view.farDot.visible = far;
+}
+
+export const signature = (t: Token, isDm: boolean): string =>
   [
     t.name,
     t.size,
@@ -157,9 +172,13 @@ const signature = (t: Token, isDm: boolean): string =>
     ownerName(t.ownerId),
     isDm,
     // Table v2: the pool, the conditions and the nameplate rule all draw on the sprite.
-    t.hp ? `${t.hp.current}/${t.hp.max}` : '',
+    t.hp ? `${t.hp.current}/${t.hp.max}/${t.hp.temp ?? 0}` : '',
     (t.conditions ?? []).join(','),
     t.nameplate ?? 'hover',
+    // The sheet link: whether there is one, and what the marks read off it.
+    t.sheet ? '1' : '',
+    t.concentration ?? '',
+    t.deathSaves ? `${t.deathSaves.passed}/${t.deathSaves.failed}` : '',
   ].join('|');
 
 /** How faint a hidden token draws on the DM's seat (board 3: ghosted, with its badge). */
@@ -195,28 +214,118 @@ function hpBar(token: Token, r: number): Graphics | null {
   return g;
 }
 
-/** Up to four condition badges along the top edge, each its condition's first letter. */
+/** Pixels a badge glyph is painted at: one texture per glyph, shared by every token. */
+const GLYPH_PX = 32;
+
+/** A glyph sprite `size` world units square, centred on the origin. */
+function glyphSprite(name: GlyphName, size: number, tint = 0xffffff): Sprite {
+  const sprite = new Sprite(glyphTexture(name, GLYPH_PX));
+  sprite.anchor.set(0.5);
+  sprite.setSize(size);
+  sprite.tint = tint;
+  return sprite;
+}
+
+/**
+ * Up to three badges along the top edge (a "+N" in the third slot when there are more), each a
+ * Lucide glyph on the same dark disc with a white edge. Built when the token's signature
+ * changes and not again: nothing here is touched per frame. Down is not a badge on the map, it
+ * is the grey disc and the heart in the middle (`downMark`).
+ */
 function conditionBadges(token: Token, r: number): Container | null {
-  const conditions = token.conditions ?? [];
-  if (conditions.length === 0) return null;
+  const { shown, hidden } = badgeSlots(badgeKeys(token).filter((key) => key !== 'down'));
+  if (shown.length === 0) return null;
   const row = new Container();
   row.label = 'conditions';
   const d = r * 0.42;
-  const shown = conditions.slice(0, 4);
-  shown.forEach((c, i) => {
+  const disc = (): Container => {
     const badge = new Container();
     badge.addChild(new Graphics().circle(0, 0, d / 2).fill({ color: 0x111827 }).stroke({ width: d * 0.08, color: 0xffffff }));
-    const letter = new Text({
-      text: (conditions.length > 4 && i === 3 ? '+' : c.charAt(0)).toUpperCase(),
-      style: { fill: 0xffffff, fontFamily: 'sans-serif', fontSize: 32, fontWeight: 'bold' },
-    });
-    letter.anchor.set(0.5);
-    letter.scale.set((d * 0.62) / (letter.height || 32));
-    badge.addChild(letter);
-    badge.position.set((i - (shown.length - 1) / 2) * d * 1.05, -r * 0.95);
+    return badge;
+  };
+  const slots = shown.length + (hidden.length > 0 ? 1 : 0);
+  const place = (badge: Container, i: number) => {
+    badge.position.set((i - (slots - 1) / 2) * d * 1.05, -r * 0.95);
     row.addChild(badge);
+  };
+  shown.forEach((key, i) => {
+    const badge = disc();
+    badge.addChild(glyphSprite(key, d * 0.62));
+    place(badge, i);
   });
+  if (hidden.length > 0) {
+    const badge = disc();
+    const count = new Text({ text: `+${hidden.length}`, style: { fill: 0xffffff, fontFamily: 'sans-serif', fontSize: 32, fontWeight: 'bold' } });
+    count.anchor.set(0.5);
+    count.scale.set((d * 0.55) / (count.height || 32));
+    badge.addChild(count);
+    place(badge, shown.length);
+  }
   return row;
+}
+
+/** The one dot that says "has conditions" when the badges are too small to read, at the top edge. */
+function conditionDot(token: Token, r: number): Graphics | null {
+  if (badgeKeys(token).every((key) => key === 'down')) return null;
+  const d = r * 0.58;
+  const g = new Graphics().circle(0, 0, d / 2).fill({ color: 0xf5f5f5 }).stroke({ width: d * 0.19, color: 0x111827 });
+  g.position.set(0, -r * 0.8);
+  g.label = 'conditions-far';
+  return g;
+}
+
+/** Temporary hit points: a dotted strip on top of the bar, as long as their share of the maximum. */
+function tempStrip(token: Token, r: number): Graphics | null {
+  const share = tempShare(token);
+  if (share <= 0) return null;
+  const w = r * 1.6;
+  const h = Math.max(0.06, r * 0.14);
+  const dots = Math.max(2, Math.round(share * 10));
+  const dot = (w * share) / dots;
+  const g = new Graphics();
+  for (let i = 0; i < dots; i += 1) g.rect(-w / 2 + i * dot, 0, dot * 0.62, h * 0.55).fill({ color: 0xf5f5f5 });
+  g.position.set(0, r * 0.82 - h * 0.75);
+  g.label = 'temp-strip';
+  return g;
+}
+
+/** Down: the disc greyed, the cracked heart in the middle. */
+function downMark(r: number): Container {
+  const mark = new Container();
+  mark.label = 'down';
+  mark.addChild(new Graphics().circle(0, 0, r).fill({ color: 0x6b7280, alpha: 0.62 }));
+  mark.addChild(glyphSprite('down', r * 0.9));
+  return mark;
+}
+
+/** The white link mark on the right edge: inverted, so it never reads as a condition. */
+function linkMark(r: number): Container {
+  const d = r * 0.4;
+  const mark = new Container();
+  mark.label = 'sheet-link';
+  mark.addChild(new Graphics().circle(0, 0, d / 2).fill({ color: 0xf5f5f5 }));
+  mark.addChild(glyphSprite('link', d * 0.64, 0x111827));
+  mark.position.set(r * 0.98, 0);
+  return mark;
+}
+
+/** The death saves of a downed token under its bar: passes to the left, fails to the right. */
+function deathDots(token: Token, r: number, hasBar: boolean): Graphics | null {
+  const saves = deathSavesOf(token);
+  if (!saves) return null;
+  const size = Math.max(0.05, r * 0.11);
+  const gap = size * 2.4;
+  const g = new Graphics();
+  const dot = (x: number, filled: boolean, color: number) => {
+    g.circle(x, 0, size);
+    if (filled) g.fill({ color });
+    else g.stroke({ width: size * 0.4, color, alpha: 0.7 });
+  };
+  for (let i = 0; i < 3; i += 1) dot(-gap * (i + 1.2), i < saves.passed, 0xf5f5f5);
+  for (let i = 0; i < 3; i += 1) dot(gap * (i + 1.2), i < saves.failed, 0xdc2626);
+  g.position.set(0, r * 0.82 + (hasBar ? Math.max(0.06, r * 0.14) + size * 1.8 : size));
+  g.label = 'death-saves';
+  return g;
 }
 
 function buildView(token: Token, isDm: boolean): View {
@@ -285,8 +394,19 @@ function buildView(token: Token, isDm: boolean): View {
 
   const bar = hpBar(token, r);
   if (bar) container.addChild(bar);
+  const temp = tempStrip(token, r);
+  if (temp) container.addChild(temp);
+  if (isDown(token)) container.addChild(downMark(r));
+  const dots = deathDots(token, r, !!bar);
+  if (dots) container.addChild(dots);
   const badges = conditionBadges(token, r);
   if (badges) container.addChild(badges);
+  const farDot = conditionDot(token, r);
+  if (farDot) {
+    farDot.visible = false;
+    container.addChild(farDot);
+  }
+  if (token.sheet) container.addChild(linkMark(r));
 
   const owner = ownerName(token.ownerId);
   const label = new Text({
@@ -314,6 +434,8 @@ function buildView(token: Token, isDm: boolean): View {
     target: { x: token.x, y: token.y },
     dragging: false,
     pending: null,
+    badges,
+    farDot,
   };
 }
 
@@ -326,12 +448,13 @@ function eyeSlash(r: number): Graphics {
   g.circle(0, 0, s * 0.25).stroke(stroke);
   g.moveTo(-s, s * 0.7).lineTo(s, -s * 0.7).stroke(stroke);
   g.position.set(r * 0.8, -r * 0.8);
+  g.label = 'hidden-badge';
   return g;
 }
 
 // ─── Mount / unmount ────────────────────────────────────────
 
-function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => void {
+export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => void {
   const layer = new Container();
   layer.sortableChildren = true;
   // Screen space, above the player's mask and the lighting multiply, mirroring the camera: a
@@ -351,6 +474,9 @@ function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => vo
   let lastSelected: string | null | undefined;
   let lastPicked: readonly string[] | undefined;
   let lastHovered: string | null | undefined;
+  let lastAsPlayers: boolean | undefined;
+  /** Whether the map is zoomed out to where the badges are replaced by a dot; flipped by the ticker on a crossing only. */
+  let far = world.scale.x <= FAR_ZOOM;
 
   const drop = (view: View) => {
     if (!view.container.destroyed) view.container.destroy({ children: true });
@@ -360,7 +486,10 @@ function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => vo
     const { session, you } = useSessionStore.getState();
     const isDm = you?.role === 'dm';
     const { selectedId: selected, selectedIds, hoveredId } = useTokenInteraction.getState();
-    tokens = activeTokens();
+    // "As players see it" and the replay's Players' view: a hidden token is not there at all,
+    // as on a player's seat. Only the DM's own view ghosts it with its badge.
+    const asPlayers = useAsPlayers.getState().on;
+    tokens = asPlayers ? activeTokens().filter((t) => !t.hidden) : activeTokens();
 
     const live = new Set<string>();
     for (const token of tokens) {
@@ -373,6 +502,7 @@ function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => vo
       }
       if (!view) {
         view = buildView(token, isDm);
+        showFar(view, far);
         views.set(token.id, view);
         layer.addChild(view.container);
       }
@@ -397,10 +527,11 @@ function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => vo
       views.delete(id);
     }
     lastSlice = session?.modules?.tokens;
-    lastScene = session?.activeSceneId;
+    lastScene = shownSceneId();
     lastSelected = selected;
     lastPicked = selectedIds;
     lastHovered = hoveredId;
+    lastAsPlayers = asPlayers;
   };
 
   // The store fires on every ping too — only the three things this layer draws from
@@ -409,10 +540,11 @@ function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => vo
     const { session } = useSessionStore.getState();
     return (
       session?.modules?.tokens !== lastSlice ||
-      session?.activeSceneId !== lastScene ||
+      shownSceneId() !== lastScene ||
       useTokenInteraction.getState().selectedId !== lastSelected ||
       useTokenInteraction.getState().selectedIds !== lastPicked ||
-      useTokenInteraction.getState().hoveredId !== lastHovered
+      useTokenInteraction.getState().hoveredId !== lastHovered ||
+      useAsPlayers.getState().on !== lastAsPlayers
     );
   };
   const onChange = () => {
@@ -422,6 +554,10 @@ function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => vo
   const tick = (ticker: Ticker) => {
     layer.position.copyFrom(world.position);
     layer.scale.copyFrom(world.scale);
+    if (world.scale.x <= FAR_ZOOM !== far) {
+      far = !far;
+      for (const view of views.values()) showFar(view, far);
+    }
     // Looked up per frame rather than once: the fog layer mounts on its own schedule, and the
     // seat is not known until the join snapshot lands.
     const stencil = isPlayer() || useAsPlayers.getState().on ? sightMaskOf(sceneGraph) : null;
@@ -476,6 +612,7 @@ function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => vo
   const detachInput = isReplaying() ? () => {} : attachTokenInput(engine, api);
   const unsubSession = useSessionStore.subscribe(onChange);
   const unsubUi = useTokenInteraction.subscribe(onChange);
+  const unsubAsPlayers = useAsPlayers.subscribe(onChange);
   const ticker = engine.ticker();
   ticker.add(tick);
   sync();
@@ -484,6 +621,7 @@ function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): () => vo
     detachInput();
     unsubSession();
     unsubUi();
+    unsubAsPlayers();
     // The engine may already be gone (GameRenderer unmounting first) — its objects are
     // destroyed, and touching them throws. Nothing left to clean up in that case.
     try {

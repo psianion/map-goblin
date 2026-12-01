@@ -196,6 +196,42 @@ describe('the party at Start (table lobby pass §3.5)', () => {
     })
   })
 
+  it('a seat that makes its character from a sheet after Start lands beside the party too', async () => {
+    await withScene(async (fixture) => {
+      const t = await lobby(fixture, { Pim: 'bram' })
+      await t.start(1)
+      const bram = t.onScene()[0]!
+      const late = await call(fixture.base, 'POST', '/api/join', { body: { code: t.opened.body.inviteCode, name: 'Late' } })
+      const seated = await seat(fixture.server.port, late.body.token as string)
+      seated.command('tokens', 'pc-link-sheet', { sheet: { name: 'Thalia', id: '12345' }, hp: { max: 22 } })
+      await t.dm.until(() => t.onScene().length === 2)
+      const made = t.onScene().find((tok) => tok.id !== bram.id)!
+      expect(made).toMatchObject({ name: 'Thalia', ownerId: late.body.identityId, sheet: { name: 'Thalia', id: '12345' } })
+      expect(Math.max(Math.abs(made.x - bram.x), Math.abs(made.y - bram.y))).toBeLessThanOrEqual(1)
+      seated.socket.close()
+      t.close()
+    })
+  })
+
+  it('a seat that links a sheet to the character it already holds is not put back on the map', async () => {
+    await withScene(async (fixture) => {
+      const t = await lobby(fixture, { Pim: 'bram' })
+      await t.start(1)
+      const bram = t.onScene()[0]!
+      t.dm.command('tokens', 'delete', { sceneId: fixture.sceneId, id: bram.id })
+      await t.dm.until(() => t.onScene().length === 0)
+      const linked = () => tokensOf(fixture.server, fixture.campaignId).library.bram!.sheet
+      t.players.Pim!.command('tokens', 'pc-link-sheet', { sheet: { name: 'Thalia', id: '12345' }, hp: { max: 22 } })
+      await t.dm.until(() => linked()?.id === '12345')
+      // Placement runs in the same dispatch as the link, so it would be there by now.
+      expect(t.onScene()).toEqual([])
+      t.players.Pim!.command('tokens', 'pc-link-sheet', { sheet: { name: 'Thalia', id: '12345' }, hp: { max: 20 } })
+      await t.dm.until(() => tokensOf(fixture.server, fixture.campaignId).library.bram!.hp?.max === 20)
+      expect(t.onScene()).toEqual([])
+      t.close()
+    })
+  })
+
   it('the DM puts a character on the map, or hands one to a seat, beside the party (finishing pass 12.1)', async () => {
     await withScene(async (fixture) => {
       const t = await lobby(fixture, { Pim: 'bram' })
@@ -217,6 +253,78 @@ describe('the party at Start (table lobby pass §3.5)', () => {
       await t.dm.until(() => t.dm.frames.some((m) => m.type === 'error'))
       expect(t.onScene()).toHaveLength(3)
       yara.socket.close()
+      t.close()
+    })
+  })
+})
+
+describe('a scene change on a started table (walk finding W8)', () => {
+  const library = {
+    bram: { ...oldDef('bram', 'Bram'), kind: 'pc' as const },
+    ysolde: { ...oldDef('ysolde', 'Ysolde'), kind: 'pc' as const },
+    cora: { ...oldDef('cora', 'Cora'), kind: 'pc' as const },
+    goblin: oldDef('goblin', 'Goblin'),
+  }
+
+  /** The table open on the first scene with Pim on Bram and Yara on Ysolde, and a second scene from a map with no rooms or party start stored. */
+  async function twoScenes({ server, base, campaignId, dmToken, sceneId }: Fixture) {
+    const other = (await call(base, 'POST', `/api/campaigns/${campaignId}/maps`, { token: dmToken, raw: MAP })).body.sceneId as string
+    server.stores.moduleState.put(campaignId, 'tokens', { library, byScene: {} })
+    const opened = await call(base, 'POST', '/api/sessions', { token: dmToken, body: { campaignId, sceneId } })
+    const dm = await seat(server.port, dmToken)
+    const seats: Awaited<ReturnType<typeof seat>>[] = []
+    for (const [name, defId] of [['Pim', 'bram'], ['Yara', 'ysolde']] as const) {
+      const joined = await call(base, 'POST', '/api/join', { body: { code: opened.body.inviteCode, name } })
+      const player = await seat(server.port, joined.body.token as string)
+      player.command('tokens', 'pc-claim', { defId })
+      await dm.until(() => !!tokensOf(server, campaignId).library[defId]!.ownerIdentityId)
+      seats.push(player)
+    }
+    const on = (id: string) => Object.values(tokensOf(server, campaignId).byScene[id] ?? {})
+    const close = () => [dm, ...seats].forEach((s) => s.socket.close())
+    return { other, dm, on, close }
+  }
+
+  it('brings each seated character into the new scene’s party start; one already there stays, NPCs stay behind', async () => {
+    await withScene(async (fixture) => {
+      const { server, campaignId, sceneId } = fixture
+      const t = await twoScenes(fixture)
+      t.dm.command('table', 'start', { on: true })
+      await t.dm.until(() => t.on(sceneId).length === 2)
+      t.dm.command('tokens', 'place', { sceneId, defId: 'goblin', x: 4.5, y: 4.5 })
+      // Ysolde is already on the next scene, put there by hand.
+      t.dm.command('tokens', 'place', { sceneId: t.other, defId: 'ysolde', x: 3.5, y: 3.5 })
+      await t.dm.until(() => t.on(sceneId).length === 3 && t.on(t.other).length === 1)
+      expect(tokensOf(server, campaignId).partyStart?.[t.other]).toBeUndefined()
+
+      t.dm.command('scenes', 'activate', { sceneId: t.other })
+      await t.dm.until(() => t.on(t.other).length === 2)
+      const area = tokensOf(server, campaignId).partyStart![t.other]!
+      const at = (defId: string) => t.on(t.other).find((tok) => tok.defId === defId)
+      expect(at('ysolde')).toMatchObject({ x: 3.5, y: 3.5 })
+      const bram = at('bram')!
+      expect(bram).toMatchObject({ kind: 'pc', ownerId: tokensOf(server, campaignId).library.bram!.ownerIdentityId })
+      expect(bram.x).toBeGreaterThanOrEqual(area.x0)
+      expect(bram.x).toBeLessThanOrEqual(area.x1 + 1)
+      expect(bram.y).toBeGreaterThanOrEqual(area.y0)
+      expect(bram.y).toBeLessThanOrEqual(area.y1 + 1)
+      expect(at('goblin')).toBeUndefined()
+      expect(at('cora')).toBeUndefined()
+      // The first scene keeps its tokens; switching back places nobody twice.
+      expect(t.on(sceneId)).toHaveLength(3)
+      t.dm.command('scenes', 'activate', { sceneId })
+      await t.dm.until(() => t.dm.frames.filter((m) => m.type === 'scene-changed').length >= 2)
+      expect(t.on(sceneId)).toHaveLength(3)
+      t.close()
+    })
+  })
+
+  it('places nobody on a switch before Start', async () => {
+    await withScene(async (fixture) => {
+      const t = await twoScenes(fixture)
+      t.dm.command('scenes', 'activate', { sceneId: t.other })
+      await t.dm.until(() => !!tokensOf(fixture.server, fixture.campaignId).partyStart?.[t.other])
+      expect(t.on(t.other)).toEqual([])
       t.close()
     })
   })
@@ -313,6 +421,58 @@ describe('a returning player', () => {
       expect(snapshot(ysolde).titleCard).toMatchObject({ text: 'Chapter One', dismissed: [] })
       pim.socket.close()
       ysolde.socket.close()
+    })
+  })
+
+  // The live walk's shape (Testing 02, 2026-12-01): characters held from an earlier session, a new
+  // session's lobby, Start, then a scene switch and back. Yoru was claimed in an earlier session by
+  // a seat named Yoru; the seat in this lobby is named Sage, so it holds nothing.
+  it('holding a character from an earlier session: placed at Start and on each new scene; a new name holds nothing', async () => {
+    await withScene(async ({ server, base, campaignId, dmToken, sceneId }) => {
+      const other = (await call(base, 'POST', `/api/campaigns/${campaignId}/maps`, { token: dmToken, raw: MAP })).body.sceneId as string
+      const pc = (id: string, name: string, owner: string, ownerName: string): TokenDef => ({
+        ...oldDef(id, name),
+        kind: 'pc',
+        ownerIdentityId: owner,
+        ownerName,
+      })
+      // As an earlier session left them: both characters held by seats that have since gone.
+      server.stores.moduleState.put(campaignId, 'tokens', {
+        library: { bram: pc('bram', 'Bram', 'pim-last-week', 'Pim'), yoru: pc('yoru', 'Yoru', 'yoru-last-week', 'Yoru') },
+        byScene: {},
+      })
+      const opened = await call(base, 'POST', '/api/sessions', {
+        token: dmToken,
+        body: { campaignId, startingRoom: { sceneId, roomId: 'west' } },
+      })
+      const dm = await seat(server.port, dmToken)
+      const join = async (name: string) => {
+        const joined = await call(base, 'POST', '/api/join', { body: { code: opened.body.inviteCode, name } })
+        return seat(server.port, joined.body.token as string)
+      }
+      const pim = await join('Pim')
+      const sage = await join('Sage (tester)')
+      const library = () => tokensOf(server, campaignId).library
+      const on = (id: string) => Object.values(tokensOf(server, campaignId).byScene[id] ?? {})
+
+      // In the lobby: Pim holds Bram again, by name; Sage holds nothing, and Yoru stays Yoru's.
+      expect(library().bram!.ownerIdentityId).toBe(pim.identityId)
+      expect(Object.values(library()).some((d) => d.ownerIdentityId === sage.identityId)).toBe(false)
+      expect(library().yoru!.ownerIdentityId).toBe('yoru-last-week')
+
+      dm.command('table', 'start', { on: true })
+      await dm.until(() => on(sceneId).length === 1)
+      expect(on(sceneId)[0]).toMatchObject({ defId: 'bram', ownerId: pim.identityId })
+
+      dm.command('scenes', 'activate', { sceneId: other })
+      await dm.until(() => on(other).length === 1)
+      expect(on(other)[0]).toMatchObject({ defId: 'bram', ownerId: pim.identityId })
+      dm.command('scenes', 'activate', { sceneId })
+      await dm.until(() => dm.frames.filter((m) => m.type === 'scene-changed').length >= 2)
+      // Nobody placed twice, and nothing for the seat with no character.
+      expect(on(sceneId)).toHaveLength(1)
+      expect([...on(sceneId), ...on(other)].some((t) => t.defId === 'yoru' || t.ownerId === sage.identityId)).toBe(false)
+      ;[dm, pim, sage].forEach((s) => s.socket.close())
     })
   })
 })

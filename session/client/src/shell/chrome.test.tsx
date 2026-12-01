@@ -94,6 +94,21 @@ describe('connection notice', () => {
       expect(screen.queryByTestId('seat-refused')).toBeNull();
     });
   });
+
+  it('says the seat is open elsewhere, and takes it back here on request', () => {
+    const takeSeatBack = vi.fn();
+    const original = useSessionStore.getState().takeSeatBack;
+    useSessionStore.setState({ seatTaken: true, connection: 'closed', takeSeatBack });
+    try {
+      render(<ConnectionNotice />);
+      expect(screen.getByTestId('seat-taken').textContent).toContain('This seat is open in another tab or device.');
+      expect(screen.queryByTestId('connection-chip')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Use it here' }));
+      expect(takeSeatBack).toHaveBeenCalledTimes(1);
+    } finally {
+      useSessionStore.setState({ seatTaken: false, takeSeatBack: original });
+    }
+  });
 });
 
 describe('diagnostics', () => {

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { createRollsModule, type RollRequest, type RollsState } from '@dnd/mechanics/rolls';
 import { useLogEntries } from '../../shell/logFeed';
-import { BRAM, YARA, seat, sent, token, tokensState } from '../tokens/playTestSeat';
+import { BRAM, YARA, def, seat, sent, token, tokensState } from '../tokens/playTestSeat';
 import { AskCheck, DiceBody, DiceStrip } from './DiceTab';
 import { parseTableRows, useDiceSettings } from './dice';
 
@@ -75,6 +75,51 @@ describe('Dice tab strip', () => {
       ['tokens', 'set-condition', { target: 'yara', name: 'restrained', on: true }],
       ['rolls', 'share-request', { requestId: 'q1' }],
     ]);
+  });
+
+  it('counts who has answered, lists passes before fails, and names who is still to answer', () => {
+    seat({
+      rolls: {
+        log: [],
+        requests: [request({ id: 'q2', results: [{ identityId: YARA.identityId, playerName: 'Ola', total: 9, at: 1 }] })],
+      },
+    });
+    const { unmount } = render(<DiceStrip />);
+    expect(screen.getByTestId('request-count').textContent).toBe('1 of 2 answered');
+    expect(screen.getByTestId('request-card').textContent).toContain('Sam: waiting');
+    unmount();
+    seat({
+      rolls: {
+        log: [],
+        requests: [
+          request({
+            results: [
+              { identityId: YARA.identityId, playerName: 'Ola', total: 9, at: 1 },
+              { identityId: BRAM.identityId, playerName: 'Sam', total: 17, at: 2 },
+            ],
+          }),
+        ],
+      },
+    });
+    render(<DiceStrip />);
+    expect(screen.getByTestId('request-count').textContent).toBe('2 of 2 answered');
+    expect(screen.getAllByTestId('request-result').map((r) => r.textContent?.slice(0, 7))).toEqual(['Sam17pa', 'Ola9fai']);
+  });
+
+  it('names each row by the seat’s character, and by the player when the seat has none', () => {
+    const nettle = def({ id: 'd-nettle', name: 'Nettle', kind: 'pc', ownerIdentityId: BRAM.identityId });
+    seat({
+      rolls: { log: [], requests: [request({ results: [{ identityId: YARA.identityId, playerName: 'Ola', total: 9, at: 1 }] })] },
+      tokens: tokensState([], [nettle]),
+    });
+    render(<DiceStrip />);
+    // Ola's seat has no character: her own name. Sam's seat has Nettle, and has not answered.
+    expect(screen.getAllByTestId('request-result').map((r) => r.textContent?.slice(0, 3))).toEqual(['Ola']);
+    expect(screen.getByTestId('request-card').textContent).toContain('Nettle: waiting');
+    cleanup();
+    seat({ rolls: { log: [], requests: [request()] }, tokens: tokensState([], [nettle]) });
+    render(<DiceStrip />);
+    expect(screen.getAllByTestId('request-result').map((r) => r.textContent?.slice(0, 7))).toEqual(['Nettle1', 'Ola9fai']);
   });
 
   it('rolls a table and a saved roll, and adds both', () => {

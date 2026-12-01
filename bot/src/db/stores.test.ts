@@ -30,7 +30,7 @@ describe('createCampaigns', () => {
   it('resolves a campaign by either the player or DM channel', () => {
     const campaigns = createCampaigns(openDb(':memory:'))
     campaigns.upsert(campaignInput)
-    const stored = { ...campaignInput, nextSessionAt: null, serviceToken: null, playerToken: null }
+    const stored = { ...campaignInput, nextSessionAt: null, serviceToken: null, playerToken: null, ddbUrl: null }
     expect(campaigns.byChannel('player-chan')).toEqual(stored)
     expect(campaigns.byChannel('dm-chan')).toEqual(stored)
     expect(campaigns.byChannel('random')).toBeUndefined()
@@ -42,6 +42,16 @@ describe('createCampaigns', () => {
     campaigns.upsert({ ...campaignInput, name: 'Renamed', channelId: 'new-player-chan' })
     expect(campaigns.byChannel('player-chan')).toBeUndefined()
     expect(campaigns.byChannel('new-player-chan')).toMatchObject({ name: 'Renamed' })
+  })
+
+  it('keeps the D&D Beyond link when setup is re-run without one', () => {
+    const campaigns = createCampaigns(openDb(':memory:'))
+    const ddbUrl = 'https://www.dndbeyond.com/campaigns/1234567'
+    campaigns.upsert({ ...campaignInput, ddbUrl })
+    expect(campaigns.upsert({ ...campaignInput, name: 'Renamed' }).ddbUrl).toBe(ddbUrl)
+    expect(campaigns.upsert({ ...campaignInput, ddbUrl: 'https://www.dndbeyond.com/campaigns/7' }).ddbUrl).toBe(
+      'https://www.dndbeyond.com/campaigns/7',
+    )
   })
 
   it('resolves by goblin id, for lookups that are not channel-based', () => {
@@ -119,11 +129,10 @@ describe('createSessions', () => {
     expect(sessions.live()).toHaveLength(1)
   })
 
-  it('remembers the two message refs a session leaves behind', () => {
+  it('remembers the live message a session leaves behind', () => {
     const sessions = sessionsStore()
     sessions.start('sess-1', 'camp-1', 'AB2CD3')
     expect(sessions.setLiveMessageId('sess-1', 'msg-live').liveMessageId).toBe('msg-live')
-    expect(sessions.setRecapMessageId('sess-1', 'msg-recap').recapMessageId).toBe('msg-recap')
   })
 
   it('remembers the log thread, and starts without one', () => {
@@ -133,16 +142,16 @@ describe('createSessions', () => {
     expect(sessions.byId('sess-1')?.logThreadId).toBe('thread-1')
   })
 
-  it('lastEnded is the most recent finished table, never the live one', () => {
+  it('saves the running counters so a restarted bot can resume them', () => {
     const sessions = sessionsStore()
-    sessions.start('sess-1', 'camp-1', 'A')
-    sessions.finish('sess-1', recap, 1_000)
-    sessions.start('sess-2', 'camp-1', 'B')
-    sessions.finish('sess-2', { ...recap, scenes: ['Newer'] }, 2_000)
-    sessions.start('sess-3', 'camp-1', 'C')
+    expect(sessions.start('sess-1', 'camp-1', 'AB2CD3').stats).toBeNull()
 
-    expect(sessions.lastEnded('camp-1')?.goblinSessionId).toBe('sess-2')
-    expect(sessions.lastEnded('other')).toBeUndefined()
+    const counters = { scenes: ['The Vault'], doorsOpened: 4, players: ['Zed', 'Mira'], peakPlayers: 2 }
+    sessions.saveStats('sess-1', counters)
+    expect(sessions.byId('sess-1')?.stats).toEqual(counters)
+
+    sessions.saveStats('sess-1', { ...counters, doorsOpened: 5 })
+    expect(sessions.byId('sess-1')?.stats?.doorsOpened).toBe(5)
   })
 
   it('counts sessions played and when the last one started', () => {
@@ -395,6 +404,17 @@ describe('createLfgPosts', () => {
     expect(posts.openForCampaign('camp-2')).toBeUndefined()
     expect(camp2.blurb).toBe('Looking for a cleric')
   })
+
+  it('keeps the seat count and the tags, and reads a post that answered neither', () => {
+    const posts = createLfgPosts(seededDb())
+    const withBoth = posts.create('camp-1', 'Need a rogue', 'lfg-chan', 'msg-1', 3, ['Voice', 'Weekly'])
+    expect(withBoth).toMatchObject({ seats: 3, tags: ['Voice', 'Weekly'] })
+    expect(posts.openForCampaign('camp-1')).toMatchObject({ seats: 3, tags: ['Voice', 'Weekly'] })
+
+    posts.close('camp-1')
+    const bare = posts.create('camp-1', 'Need a cleric', 'lfg-chan', 'msg-2')
+    expect(bare).toMatchObject({ seats: null, tags: [] })
+  })
 })
 
 describe('createLfgApplications', () => {
@@ -405,14 +425,30 @@ describe('createLfgApplications', () => {
     const withoutMessage = applications.add('camp-1', 'user-2', null)
     expect(withoutMessage.message).toBeNull()
   })
+
+  it('keeps what the form asks beyond the pitch, and nulls for a row that answered neither', () => {
+    const applications = createLfgApplications(seededDb())
+    expect(applications.add('camp-1', 'user-1', null, 'Veteran', 'Weeknights after 8')).toMatchObject({
+      experience: 'Veteran',
+      availability: 'Weeknights after 8',
+    })
+    expect(applications.add('camp-1', 'user-2', null)).toMatchObject({ experience: null, availability: null })
+  })
 })
 
 describe('createFeedback', () => {
   it('stores feedback with no author column at all — the row shape itself is anonymous', () => {
     const feedback = createFeedback(seededDb())
-    const entry = feedback.add('camp-1', 'Loved the ambush, pacing dragged in act 2')
-    expect(entry).toEqual({ id: entry.id, campaignId: 'camp-1', text: 'Loved the ambush, pacing dragged in act 2', createdAt: entry.createdAt })
+    const entry = feedback.add('camp-1', 'Loved the ambush, pacing dragged in act 2', 'Praise')
+    expect(entry).toEqual({
+      id: entry.id,
+      campaignId: 'camp-1',
+      text: 'Loved the ambush, pacing dragged in act 2',
+      category: 'Praise',
+      createdAt: entry.createdAt,
+    })
     expect(Object.keys(entry)).not.toContain('discordId')
+    expect(feedback.add('camp-1', 'No category here').category).toBeNull()
   })
 })
 
@@ -464,5 +500,41 @@ describe('createCalendar', () => {
     const calendar = createCalendar(seededDb())
     expect(calendar.advance('camp-1', 5).day).toBe(5)
     expect(calendar.advance('camp-1', 3).day).toBe(8)
+  })
+})
+
+describe('campaigns holding channels', () => {
+  const second: CampaignInput = { ...campaignInput, goblinCampaignId: 'camp-2', name: 'Testing 01', channelId: 'c2', dmChannelId: 'd2' }
+
+  it('lists the other campaigns holding either channel, in either slot', () => {
+    const campaigns = createCampaigns(openDb(':memory:'))
+    campaigns.upsert(campaignInput)
+    campaigns.upsert(second)
+    expect(campaigns.holders('camp-9', ['player-chan', 'd2']).map((c) => c.goblinCampaignId)).toEqual(['camp-2', 'camp-1'])
+    expect(campaigns.holders('camp-1', ['player-chan', 'dm-chan'])).toEqual([])
+    expect(campaigns.holders(undefined, ['dm-chan', 'dm-chan']).map((c) => c.name)).toEqual(['The Sunken Keep'])
+    expect(campaigns.holders('camp-9', ['free-1', 'free-2'])).toEqual([])
+  })
+
+  it('answers a plain upsert onto a held channel with a plain message, never the SQL one', () => {
+    const campaigns = createCampaigns(openDb(':memory:'))
+    campaigns.upsert(campaignInput)
+    let message = ''
+    try {
+      campaigns.upsert({ ...second, channelId: 'player-chan' })
+    } catch (err) {
+      message = (err as { userMessage?: string }).userMessage ?? 'raw: ' + String(err)
+    }
+    expect(message).toBe('Another campaign already uses one of those channels.')
+  })
+
+  it('takeOver unlinks only the slots that were taken, and keeps the old campaign', () => {
+    const campaigns = createCampaigns(openDb(':memory:'))
+    campaigns.upsert(campaignInput)
+    campaigns.upsert(second)
+    campaigns.takeOver({ ...campaignInput, goblinCampaignId: 'camp-3', name: 'New', channelId: 'c2', dmChannelId: 'free' })
+    expect(campaigns.byId('camp-2')).toMatchObject({ channelId: 'unlinked:camp-2:channel', dmChannelId: 'd2' })
+    expect(campaigns.byChannel('c2')?.goblinCampaignId).toBe('camp-3')
+    expect(campaigns.byId('camp-1')).toMatchObject({ channelId: 'player-chan' })
   })
 })

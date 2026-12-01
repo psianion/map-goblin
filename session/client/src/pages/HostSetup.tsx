@@ -1,24 +1,30 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MAP_FILE_ACCEPT } from '@dnd/core/src/shared/mapFile';
 import { useStore } from '@dnd/core/src/store/store';
-import { Button, Caption, FloatBox, Input, PrimaryButton, QrCode, Tile, cn, timeAgo } from '@dnd/ui';
+import { Button, Caption, FloatBox, Input, PrimaryButton, QrCode, SecondaryButton, Tile, cn, timeAgo } from '@dnd/ui';
 import { ArrowLeft, FilePlus2, Flag, LocateFixed, Upload } from '@dnd/ui/icons';
 import { endpoints, setServerUrl } from '../endpoints';
 import { navigate } from '../router';
 import {
+  UNREACHABLE,
   createCampaignAsDm,
+  discordSignInEnabled,
   fetchActiveSession,
   fetchMapDoc,
   listCampaignsAsAdmin,
   listScenes,
   mintDmToken,
   redeemHandoff,
+  startDiscordSignIn,
   startSession,
   uploadMapFile,
   type CampaignSummary,
+  type DiscordDmSeats,
   type SceneMeta,
   type StartingPoint,
 } from '../session/auth';
+import { clearSignInReturn, readSignInReturn, redeemSignInOnce, type SignInReturn } from '../session/discordSignIn';
+import { dmRefusal } from './SignInRefusal';
 import { forgetDmToken, freshDmToken, saveDmToken, storedCampaigns, type StoredCampaign } from '../session/dmTokens';
 import { SceneThumb } from '../modules/scene/SceneThumb';
 import { Recordings } from '../replay/Recordings';
@@ -110,6 +116,26 @@ function RoomOutline({ ring }: { ring: [number, number][] }) {
   );
 }
 
+/**
+ * A DM's refused Discord sign-in, above the admin pass that is the other way in. With sign-in on,
+ * `onAnotherAccount` goes back through Discord's approval screen, where the account can change.
+ */
+function DmRefusal({ refusal, onAnotherAccount }: { refusal: NonNullable<SignInReturn['refusal']>; onAnotherAccount?: () => void }) {
+  const words = dmRefusal(refusal.reason, refusal.who);
+  return (
+    <div role="alert" className="flex flex-col gap-1 rounded-control border border-line p-3 text-xs text-text-2" data-testid="host-refused" data-reason={refusal.reason}>
+      <p className="text-sm font-medium text-text">{words.title}</p>
+      <p>{words.why}</p>
+      <p>{words.next}</p>
+      {onAnotherAccount && (
+        <Button variant="link" size="sm" className="self-start px-0" data-testid="host-other-account" onClick={onAnotherAccount}>
+          Use another account
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function Stepper({ step }: { step: Step }) {
   const at = STEPS.findIndex((s) => s.id === step);
   return (
@@ -166,6 +192,9 @@ export default function HostSetup() {
   const [resumed, setResumed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<SignInReturn['refusal']>(null);
+  /** F4: this server signs DMs in with Discord, so the connect step offers it beside the pass. */
+  const [discordOn, setDiscordOn] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const handoff = useRef(false);
 
@@ -207,9 +236,37 @@ export default function HostSetup() {
   };
 
   // The canvas handed the DM over: redeem the code once, keep the token, open its library.
+  // A DM back from Discord (`?signin=`) lands the same way, in the same stored campaigns.
   useEffect(() => {
     if (handoff.current) return;
     handoff.current = true;
+    const back = readSignInReturn();
+    if (back.code || back.refusal) clearSignInReturn();
+    if (back.refusal) {
+      setRefusal(back.refusal);
+      setStep('connect');
+    }
+    if (back.code) {
+      const signIn = back.code;
+      void run(async () => {
+        const res = await redeemSignInOnce<DiscordDmSeats>(signIn);
+        if (res === 'unreachable') throw new Error(UNREACHABLE);
+        if (res === 'expired') {
+          setRefusal({ reason: 'expired' });
+          setStep('connect');
+          return;
+        }
+        // Saved last to first, so the stored list keeps the server's order (each save goes on top).
+        for (const c of [...res.campaigns].reverse()) {
+          saveDmToken({ campaignId: c.campaignId, name: c.campaignName, server: endpoints.httpBase }, c.token);
+        }
+        // One campaign (Open the table from Discord) opens its library; several are picked from.
+        const only = res.campaigns.length === 1 ? res.campaigns[0]! : null;
+        if (only) await enterCampaign({ campaignId: only.campaignId, name: only.campaignName, token: only.token });
+        else setStep('campaign');
+      });
+      return;
+    }
     const code = readHandoffCode();
     if (!code) return;
     void run(async () => {
@@ -234,9 +291,19 @@ export default function HostSetup() {
     // Once, on load.
   }, []);
 
+  useEffect(() => {
+    let live = true;
+    void discordSignInEnabled().then((on) => live && setDiscordOn(on));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const toDiscord = () => startDiscordSignIn({ dm: true });
+
   const connect = () =>
     run(async () => {
       const { campaigns } = await listCampaignsAsAdmin(resolvedServer, adminPass);
+      setRefusal(null);
       setServerCampaigns(campaigns);
       setStep('campaign');
     });
@@ -354,6 +421,7 @@ export default function HostSetup() {
         <FloatBox className="flex flex-col gap-4 p-5">
           {step === 'connect' && (
             <Section title="Your server and pass" testId="host-connect" onBack={stored.length > 0 ? () => setStep('campaign') : undefined}>
+              {refusal && <DmRefusal refusal={refusal} onAnotherAccount={discordOn ? () => startDiscordSignIn({ dm: true, switchAccount: true }) : undefined} />}
               <p className="text-xs text-text-2">
                 The game server prints an admin pass the first time it starts (<code className="font-mono">docker compose logs game-server</code>). It is
                 only asked for once: this browser keeps a DM pass per campaign for 30 days.
@@ -371,9 +439,19 @@ export default function HostSetup() {
                 Admin pass
                 <Input id="admin-pass" type="password" autoComplete="off" value={adminPass} onChange={(e) => setAdminPass(e.target.value)} />
               </label>
-              <PrimaryButton className="self-start" disabled={!adminPass.trim() || serverError !== null || busy} onClick={connect}>
-                {busy ? 'Checking…' : 'Continue'}
-              </PrimaryButton>
+              <div className="flex flex-wrap items-center gap-2">
+                <PrimaryButton disabled={!adminPass.trim() || serverError !== null || busy} onClick={connect}>
+                  {busy ? 'Checking…' : 'Continue'}
+                </PrimaryButton>
+                {discordOn && (
+                  <SecondaryButton className="h-7" data-testid="host-with-discord" disabled={busy} onClick={toDiscord}>
+                    Continue with Discord
+                  </SecondaryButton>
+                )}
+              </div>
+              {discordOn && (
+                <p className="text-xs text-text-2">Run a campaign in a Discord server? Continue with Discord and skip the pass. You'll see every campaign you run from that account.</p>
+              )}
             </Section>
           )}
 

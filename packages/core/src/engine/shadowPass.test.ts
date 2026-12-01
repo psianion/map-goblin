@@ -69,6 +69,11 @@ vi.mock('pixi.js', () => {
     alpha = 1;
     tint = 0;
     texture: unknown;
+    // As Pixi's: a destroyed container lets go of its transform.
+    destroy(): void {
+      super.destroy();
+      this.position = null as never;
+    }
   }
   class MockBlurFilter {
     strength = 0;
@@ -84,8 +89,8 @@ vi.mock('../geometry/Clipper2Engine', () => ({
   clipper2Engine: { intersection: (subjects: unknown[], clips: unknown[]) => (clips.length > 0 ? subjects : []) },
 }));
 
-import { Container } from 'pixi.js';
-import { updateShadows } from './shadowPass';
+import { Container, Sprite } from 'pixi.js';
+import { syncPropShadows, updateShadows } from './shadowPass';
 import { setTableWorld } from './worldOverride';
 import { type MapEnvironment } from '../shared/world';
 import { skyFrame, type SkyFrame } from '../shared/sky';
@@ -93,7 +98,7 @@ import type { TimeOfDay } from '../shared/prep';
 import { SHADOW_STEPS } from '../shared/shadows';
 import { useStore } from '../store/store';
 import { getLayerEntry } from './sceneGraph';
-import type { DungeonLayer, Polygon } from '../store/types';
+import type { AssetChild, DungeonLayer, Polygon } from '../store/types';
 
 const MAP: MapEnvironment = { environment: 'outdoor', naturalLight: true, orientation: 90 };
 /** Dusk — a low sun, still clear of the sunset zero. */
@@ -204,5 +209,57 @@ describe('the shadow clip', () => {
     updateShadows([layer], 1, frameAt(EVENING));
     expect(entry.sublayers.shadows.mask).toBeNull();
     expect(entry.container.children.some((c) => c.label === 'shadowClip')).toBe(false);
+  });
+});
+
+describe('a second engine on the same page', () => {
+  /** A fresh scene-graph entry for the layer, as `buildSceneGraph` makes one per engine. */
+  const mountEntry = () => {
+    const container = new Container();
+    const shadows = new Container();
+    container.addChild(shadows);
+    vi.mocked(getLayerEntry).mockReturnValue({ container, sublayers: { shadows } } as never);
+    return shadows;
+  };
+  /** The engine's teardown: the stage and everything under it destroyed, children too. */
+  const destroyTree = (c: InstanceType<typeof Container>): void => {
+    for (const child of c.children) destroyTree(child);
+    c.destroy();
+  };
+  const litProp = (): { sprite: InstanceType<typeof Sprite>; obj: AssetChild } => {
+    const sprite = new Sprite();
+    sprite.texture = { width: 10, height: 10 } as never;
+    const obj = { id: 'torch', position: { x: 10, y: 50 }, width: 1, height: 1, scale: 1, visible: true } as unknown as AssetChild;
+    return { sprite, obj };
+  };
+
+  beforeEach(() => {
+    useStore.getState().resetToDefault();
+    useStore.setState((s) => {
+      s.mapSettings.environment = MAP.environment;
+    });
+    // The table's clock, as `syncWorldToScene` states it: the sun every asset sync casts by.
+    setTableWorld(frameAt(EVENING));
+  });
+  afterEach(() => setTableWorld(null));
+
+  it('casts a prop shadow again after the engine is torn down and set up with the map still loaded', () => {
+    const layer = freshLayer();
+    layer.mergedFloor = COURTYARD;
+
+    // First engine: a frame under the sun, then the asset sync mints the prop's silhouette.
+    const first = mountEntry();
+    updateShadows([layer], 1, frameAt(EVENING));
+    syncPropShadows(layer.id, [litProp()]);
+    expect(first.children.some((c) => c.label === 'prop-shadow-torch')).toBe(true);
+    destroyTree(first);
+
+    // Second engine: the asset sync fires before any frame (subscribeToAssets' fireImmediately).
+    const second = mountEntry();
+    expect(() => syncPropShadows(layer.id, [litProp()])).not.toThrow();
+    updateShadows([layer], 1, frameAt(EVENING));
+    const shadow = second.children.find((c) => c.label === 'prop-shadow-torch');
+    expect(shadow?.visible).toBe(true);
+    expect(shadow?.destroyed).toBe(false);
   });
 });

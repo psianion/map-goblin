@@ -25,11 +25,16 @@ export interface Campaign {
   /** Its player-role twin. Anything player-facing is fetched with this one, so the server's
    * redactor decides what a player may see and the bot never filters map data itself (§4). */
   playerToken: string | null
+  /** The campaign's D&D Beyond page, when the DM gave one at setup. */
+  ddbUrl?: string | null
 }
 
 /** `/campaign setup` never touches the schedule, and mints the tokens separately — both are
  * upsert-preserved, not input. */
 export type CampaignInput = Omit<Campaign, 'nextSessionAt' | 'serviceToken' | 'playerToken'>
+
+/** False for the placeholder a taken-over slot reads as: there is no Discord channel to post to. */
+export const hasChannel = (channelId: string): boolean => !channelId.startsWith('unlinked:')
 
 export interface Campaigns {
   /** The campaign a channel belongs to — player or DM channel. Undefined outside a campaign. */
@@ -39,10 +44,17 @@ export interface Campaigns {
   /** Keyed on goblinCampaignId — re-running `/campaign setup` updates the same row and
    * leaves nextSessionAt untouched. */
   upsert: (input: CampaignInput) => Campaign
+  /** Other campaigns that hold either of these channels (in either slot) — what a setup would collide with. */
+  holders: (goblinCampaignId: string | undefined, channelIds: string[]) => Campaign[]
+  /** Upsert that first takes the channels off whoever holds them: those campaigns keep their row
+   * and history, but the slot reads as unlinked until their own setup is run again. */
+  takeOver: (input: CampaignInput) => Campaign
   /** Writes the winning poll date (plan §11 M4's /schedule close). */
   setNextSession: (goblinCampaignId: string, at: number) => Campaign
   /** Stores a fresh pair of game-server tokens (plan §11 M5's `/campaign setup` mint). */
   setTokens: (goblinCampaignId: string, serviceToken: string, playerToken: string | null) => Campaign
+  /** Every registered campaign, by name — the seat sweep in /ping. */
+  all: () => Campaign[]
 }
 
 interface CampaignRow {
@@ -55,10 +67,11 @@ interface CampaignRow {
   next_session_at: number | null
   game_server_token: string | null
   player_token: string | null
+  ddb_url: string | null
 }
 
 const CAMPAIGN_COLUMNS =
-  'goblin_campaign_id, name, channel_id, dm_channel_id, dm_discord_id, role_id, next_session_at, game_server_token, player_token'
+  'goblin_campaign_id, name, channel_id, dm_channel_id, dm_discord_id, role_id, next_session_at, game_server_token, player_token, ddb_url'
 
 function toCampaign(row: CampaignRow): Campaign {
   return {
@@ -71,6 +84,7 @@ function toCampaign(row: CampaignRow): Campaign {
     nextSessionAt: row.next_session_at,
     serviceToken: row.game_server_token,
     playerToken: row.player_token,
+    ddbUrl: row.ddb_url,
   }
 }
 
@@ -81,6 +95,7 @@ export function createCampaigns(db: Database): Campaigns {
   const byIdStmt = db.prepare<[string], CampaignRow>(
     `SELECT ${CAMPAIGN_COLUMNS} FROM campaigns WHERE goblin_campaign_id = ?`,
   )
+  const allStmt = db.prepare<[], CampaignRow>(`SELECT ${CAMPAIGN_COLUMNS} FROM campaigns ORDER BY name`)
   const upsertStmt = db.prepare<{
     goblinCampaignId: string
     name: string
@@ -88,17 +103,33 @@ export function createCampaigns(db: Database): Campaigns {
     dmChannelId: string
     dmDiscordId: string
     roleId: string
+    ddbUrl: string | null
     createdAt: number
   }>(`
-    INSERT INTO campaigns (goblin_campaign_id, name, channel_id, dm_channel_id, dm_discord_id, role_id, created_at)
-    VALUES (@goblinCampaignId, @name, @channelId, @dmChannelId, @dmDiscordId, @roleId, @createdAt)
+    INSERT INTO campaigns (goblin_campaign_id, name, channel_id, dm_channel_id, dm_discord_id, role_id, ddb_url, created_at)
+    VALUES (@goblinCampaignId, @name, @channelId, @dmChannelId, @dmDiscordId, @roleId, @ddbUrl, @createdAt)
     ON CONFLICT (goblin_campaign_id) DO UPDATE SET
       name = excluded.name,
       channel_id = excluded.channel_id,
       dm_channel_id = excluded.dm_channel_id,
       dm_discord_id = excluded.dm_discord_id,
-      role_id = excluded.role_id
+      role_id = excluded.role_id,
+      ddb_url = COALESCE(excluded.ddb_url, ddb_url)
   `)
+  const holdersStmt = db.prepare<[string, string, string, string, string], CampaignRow>(
+    `SELECT ${CAMPAIGN_COLUMNS} FROM campaigns
+     WHERE goblin_campaign_id != ? AND (channel_id IN (?, ?) OR dm_channel_id IN (?, ?)) ORDER BY name`,
+  )
+  const detachStmt = db.prepare<[string, string, string, string, string, string, string]>(
+    `UPDATE campaigns SET
+       channel_id = CASE WHEN channel_id IN (?, ?) THEN ? ELSE channel_id END,
+       dm_channel_id = CASE WHEN dm_channel_id IN (?, ?) THEN ? ELSE dm_channel_id END
+     WHERE goblin_campaign_id = ?`,
+  )
+  const holders = (id: string | undefined, channelIds: string[]): Campaign[] => {
+    const [a, b = a] = channelIds
+    return holdersStmt.all(id ?? '', a, b, a, b).map(toCampaign)
+  }
   const setNextSessionStmt = db.prepare<[number, string]>(
     'UPDATE campaigns SET next_session_at = ? WHERE goblin_campaign_id = ?',
   )
@@ -107,6 +138,7 @@ export function createCampaigns(db: Database): Campaigns {
   )
 
   return {
+    all: () => allStmt.all().map(toCampaign),
     byChannel: (channelId) => {
       const row = byChannelStmt.get(channelId, channelId)
       return row ? toCampaign(row) : undefined
@@ -116,9 +148,31 @@ export function createCampaigns(db: Database): Campaigns {
       return row ? toCampaign(row) : undefined
     },
     upsert: (input) => {
-      upsertStmt.run({ ...input, createdAt: Date.now() })
+      try {
+        upsertStmt.run({ ...input, ddbUrl: input.ddbUrl ?? null, createdAt: Date.now() })
+      } catch (err) {
+        if (isUniqueViolation(err)) throw userInput('Another campaign already uses one of those channels.')
+        throw err
+      }
       return toCampaign(byIdStmt.get(input.goblinCampaignId)!)
     },
+    holders,
+    takeOver: db.transaction((input: CampaignInput) => {
+      for (const other of holders(input.goblinCampaignId, [input.channelId, input.dmChannelId])) {
+        const id = other.goblinCampaignId
+        detachStmt.run(
+          input.channelId,
+          input.dmChannelId,
+          `unlinked:${id}:channel`,
+          input.channelId,
+          input.dmChannelId,
+          `unlinked:${id}:dm`,
+          id,
+        )
+      }
+      upsertStmt.run({ ...input, ddbUrl: input.ddbUrl ?? null, createdAt: Date.now() })
+      return toCampaign(byIdStmt.get(input.goblinCampaignId)!)
+    }),
     setNextSession: (goblinCampaignId, at) => {
       setNextSessionStmt.run(at, goblinCampaignId)
       return toCampaign(byIdStmt.get(goblinCampaignId)!)
@@ -737,6 +791,8 @@ export interface SchedulePolls {
   /** Replaces the whole votes map — the caller (features/schedule.ts's toggleVote) computes it. */
   setVotes: (id: number, votes: Record<string, number>) => SchedulePoll
   close: (id: number) => SchedulePoll
+  /** Closes every poll the campaign still has open — when its channels are taken away. */
+  closeAllFor: (campaignId: string) => void
 }
 
 interface SchedulePollRow {
@@ -777,6 +833,9 @@ export function createSchedulePolls(db: Database): SchedulePolls {
   )
   const setVotesStmt = db.prepare<[string, number]>('UPDATE schedule_polls SET votes = ? WHERE id = ?')
   const closeStmt = db.prepare<[number]>(`UPDATE schedule_polls SET status = 'closed' WHERE id = ?`)
+  const closeAllStmt = db.prepare<[string]>(
+    `UPDATE schedule_polls SET status = 'closed' WHERE campaign_id = ? AND status = 'open'`,
+  )
 
   return {
     create: (campaignId, options) => {
@@ -799,6 +858,9 @@ export function createSchedulePolls(db: Database): SchedulePolls {
       closeStmt.run(id)
       return toSchedulePoll(byIdStmt.get(id)!)
     },
+    closeAllFor: (campaignId) => {
+      closeAllStmt.run(campaignId)
+    },
   }
 }
 
@@ -808,6 +870,10 @@ export interface LfgPost {
   id: number
   campaignId: string
   blurb: string
+  /** How many seats the table has open, or null for a post from before the form asked. */
+  seats: number | null
+  /** What the DM is after ("Voice", "Weekly"), stored as a comma list (see migration v17). */
+  tags: string[]
   channelId: string
   messageId: string
   status: PollStatus
@@ -815,7 +881,14 @@ export interface LfgPost {
 }
 
 export interface LfgPosts {
-  create: (campaignId: string, blurb: string, channelId: string, messageId: string) => LfgPost
+  create: (
+    campaignId: string,
+    blurb: string,
+    channelId: string,
+    messageId: string,
+    seats?: number | null,
+    tags?: string[],
+  ) => LfgPost
   /** Every currently-open post — the pool /apply's autocomplete filters. */
   open: () => LfgPost[]
   openForCampaign: (campaignId: string) => LfgPost | undefined
@@ -826,19 +899,23 @@ interface LfgPostRow {
   id: number
   campaign_id: string
   blurb: string
+  seats: number | null
+  tags: string | null
   channel_id: string
   message_id: string
   status: PollStatus
   created_at: number
 }
 
-const LFG_POST_COLUMNS = 'id, campaign_id, blurb, channel_id, message_id, status, created_at'
+const LFG_POST_COLUMNS = 'id, campaign_id, blurb, seats, tags, channel_id, message_id, status, created_at'
 
 function toLfgPost(row: LfgPostRow): LfgPost {
   return {
     id: row.id,
     campaignId: row.campaign_id,
     blurb: row.blurb,
+    seats: row.seats,
+    tags: row.tags ? row.tags.split(',') : [],
     channelId: row.channel_id,
     messageId: row.message_id,
     status: row.status,
@@ -847,9 +924,17 @@ function toLfgPost(row: LfgPostRow): LfgPost {
 }
 
 export function createLfgPosts(db: Database): LfgPosts {
-  const insertStmt = db.prepare<{ campaignId: string; blurb: string; channelId: string; messageId: string; createdAt: number }>(`
-    INSERT INTO lfg_posts (campaign_id, blurb, channel_id, message_id, created_at)
-    VALUES (@campaignId, @blurb, @channelId, @messageId, @createdAt)
+  const insertStmt = db.prepare<{
+    campaignId: string
+    blurb: string
+    seats: number | null
+    tags: string | null
+    channelId: string
+    messageId: string
+    createdAt: number
+  }>(`
+    INSERT INTO lfg_posts (campaign_id, blurb, seats, tags, channel_id, message_id, created_at)
+    VALUES (@campaignId, @blurb, @seats, @tags, @channelId, @messageId, @createdAt)
   `)
   const byIdStmt = db.prepare<[number], LfgPostRow>(`SELECT ${LFG_POST_COLUMNS} FROM lfg_posts WHERE id = ?`)
   const openStmt = db.prepare<[], LfgPostRow>(`SELECT ${LFG_POST_COLUMNS} FROM lfg_posts WHERE status = 'open'`)
@@ -859,8 +944,16 @@ export function createLfgPosts(db: Database): LfgPosts {
   const closeStmt = db.prepare<[string]>(`UPDATE lfg_posts SET status = 'closed' WHERE campaign_id = ? AND status = 'open'`)
 
   return {
-    create: (campaignId, blurb, channelId, messageId) => {
-      const info = insertStmt.run({ campaignId, blurb, channelId, messageId, createdAt: Date.now() })
+    create: (campaignId, blurb, channelId, messageId, seats = null, tags = []) => {
+      const info = insertStmt.run({
+        campaignId,
+        blurb,
+        seats,
+        tags: tags.length ? tags.join(',') : null,
+        channelId,
+        messageId,
+        createdAt: Date.now(),
+      })
       return toLfgPost(byIdStmt.get(Number(info.lastInsertRowid))!)
     },
     open: () => openStmt.all().map(toLfgPost),
@@ -881,11 +974,20 @@ export interface LfgApplication {
   campaignId: string
   discordId: string
   message: string | null
+  /** One of the form's experience levels, or null for a row from before it asked. */
+  experience: string | null
+  availability: string | null
   createdAt: number
 }
 
 export interface LfgApplications {
-  add: (campaignId: string, discordId: string, message: string | null) => LfgApplication
+  add: (
+    campaignId: string,
+    discordId: string,
+    message: string | null,
+    experience?: string | null,
+    availability?: string | null,
+  ) => LfgApplication
 }
 
 interface LfgApplicationRow {
@@ -893,23 +995,40 @@ interface LfgApplicationRow {
   campaign_id: string
   discord_id: string
   message: string | null
+  experience: string | null
+  availability: string | null
   created_at: number
 }
 
 export function createLfgApplications(db: Database): LfgApplications {
-  const insertStmt = db.prepare<{ campaignId: string; discordId: string; message: string | null; createdAt: number }>(`
-    INSERT INTO lfg_applications (campaign_id, discord_id, message, created_at)
-    VALUES (@campaignId, @discordId, @message, @createdAt)
+  const insertStmt = db.prepare<{
+    campaignId: string
+    discordId: string
+    message: string | null
+    experience: string | null
+    availability: string | null
+    createdAt: number
+  }>(`
+    INSERT INTO lfg_applications (campaign_id, discord_id, message, experience, availability, created_at)
+    VALUES (@campaignId, @discordId, @message, @experience, @availability, @createdAt)
   `)
   const byIdStmt = db.prepare<[number], LfgApplicationRow>(
-    'SELECT id, campaign_id, discord_id, message, created_at FROM lfg_applications WHERE id = ?',
+    'SELECT id, campaign_id, discord_id, message, experience, availability, created_at FROM lfg_applications WHERE id = ?',
   )
 
   return {
-    add: (campaignId, discordId, message) => {
-      const info = insertStmt.run({ campaignId, discordId, message, createdAt: Date.now() })
+    add: (campaignId, discordId, message, experience = null, availability = null) => {
+      const info = insertStmt.run({ campaignId, discordId, message, experience, availability, createdAt: Date.now() })
       const row = byIdStmt.get(Number(info.lastInsertRowid))!
-      return { id: row.id, campaignId: row.campaign_id, discordId: row.discord_id, message: row.message, createdAt: row.created_at }
+      return {
+        id: row.id,
+        campaignId: row.campaign_id,
+        discordId: row.discord_id,
+        message: row.message,
+        experience: row.experience,
+        availability: row.availability,
+        createdAt: row.created_at,
+      }
     },
   }
 }
@@ -930,10 +1049,15 @@ export interface BotSession {
   recap: SessionRecap | null
   /** The live board being edited in place, so a restart keeps editing it. */
   liveMessageId: string | null
-  recapMessageId: string | null
   /** The session's log thread under the DM channel — kept for the same restart reason. */
   logThreadId: string | null
+  /** The running counters, saved as they change: what a resumed observer starts from. */
+  stats: SessionCounters | null
 }
+
+/** The recap's cumulative half. durationMs is derived from startedAt and the calendar line is
+ * read at the end, so neither is worth storing while the table is still going. */
+export type SessionCounters = Omit<SessionRecap, 'durationMs' | 'calendarLine'>
 
 /** What the observer's accumulator produced — stored verbatim so "Previously on…" and
  * `/campaign status` read it back without re-deriving anything. */
@@ -952,13 +1076,13 @@ export interface Sessions {
   byId: (goblinSessionId: string) => BotSession | undefined
   /** Every session no one closed — on boot, the observers to resume. */
   live: () => BotSession[]
-  /** The campaign's most recently *ended* session — the "Previously on…" source. */
-  lastEnded: (campaignId: string) => BotSession | undefined
   /** Stamps the end time and the recap together; a second call is a no-op on an ended row. */
   finish: (goblinSessionId: string, recap: SessionRecap, endedAt?: number) => BotSession
   setLiveMessageId: (goblinSessionId: string, messageId: string) => BotSession
-  setRecapMessageId: (goblinSessionId: string, messageId: string) => BotSession
   setLogThreadId: (goblinSessionId: string, threadId: string) => BotSession
+  /** Overwrites the running counters — called on every counter change, so it stays a single
+   * synchronous UPDATE and returns nothing to read back. */
+  saveStats: (goblinSessionId: string, stats: SessionCounters) => void
   /** Sessions played and when the last one started — `/campaign status`'s M5 block. */
   stats: (campaignId: string) => { played: number; lastStartedAt: number | null }
 }
@@ -973,10 +1097,11 @@ interface BotSessionRow {
   live_message_id: string | null
   recap_message_id: string | null
   log_thread_id: string | null
+  stats: string | null
 }
 
 const SESSION_COLUMNS =
-  'goblin_session_id, campaign_id, invite_code, started_at, ended_at, recap, live_message_id, recap_message_id, log_thread_id'
+  'goblin_session_id, campaign_id, invite_code, started_at, ended_at, recap, live_message_id, recap_message_id, log_thread_id, stats'
 
 function toBotSession(row: BotSessionRow): BotSession {
   return {
@@ -987,8 +1112,8 @@ function toBotSession(row: BotSessionRow): BotSession {
     endedAt: row.ended_at,
     recap: row.recap ? (JSON.parse(row.recap) as SessionRecap) : null,
     liveMessageId: row.live_message_id,
-    recapMessageId: row.recap_message_id,
     logThreadId: row.log_thread_id,
+    stats: row.stats ? (JSON.parse(row.stats) as SessionCounters) : null,
   }
 }
 
@@ -1009,10 +1134,6 @@ export function createSessions(db: Database): Sessions {
   const liveStmt = db.prepare<[], BotSessionRow>(
     `SELECT ${SESSION_COLUMNS} FROM sessions WHERE ended_at IS NULL ORDER BY started_at`,
   )
-  const lastEndedStmt = db.prepare<[string], BotSessionRow>(
-    `SELECT ${SESSION_COLUMNS} FROM sessions
-     WHERE campaign_id = ? AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1`,
-  )
   // `ended_at IS NULL` guards a double finish: /session end and the observer's session-ended
   // both land, and the first one to arrive is the one that measured the table.
   const finishStmt = db.prepare<[number, string, string]>(
@@ -1021,11 +1142,11 @@ export function createSessions(db: Database): Sessions {
   const setLiveMessageStmt = db.prepare<[string, string]>(
     'UPDATE sessions SET live_message_id = ? WHERE goblin_session_id = ?',
   )
-  const setMessageStmt = db.prepare<[string, string]>(
-    'UPDATE sessions SET recap_message_id = ? WHERE goblin_session_id = ?',
-  )
   const setLogThreadStmt = db.prepare<[string, string]>(
     'UPDATE sessions SET log_thread_id = ? WHERE goblin_session_id = ?',
+  )
+  const saveStatsStmt = db.prepare<[string, string]>(
+    'UPDATE sessions SET stats = ? WHERE goblin_session_id = ?',
   )
   const statsStmt = db.prepare<[string], { played: number; last_started_at: number | null }>(
     'SELECT count(*) AS played, max(started_at) AS last_started_at FROM sessions WHERE campaign_id = ?',
@@ -1041,10 +1162,6 @@ export function createSessions(db: Database): Sessions {
       return row ? toBotSession(row) : undefined
     },
     live: () => liveStmt.all().map(toBotSession),
-    lastEnded: (campaignId) => {
-      const row = lastEndedStmt.get(campaignId)
-      return row ? toBotSession(row) : undefined
-    },
     finish: (goblinSessionId, recap, endedAt = Date.now()) => {
       finishStmt.run(endedAt, JSON.stringify(recap), goblinSessionId)
       return toBotSession(byIdStmt.get(goblinSessionId)!)
@@ -1053,13 +1170,12 @@ export function createSessions(db: Database): Sessions {
       setLiveMessageStmt.run(messageId, goblinSessionId)
       return toBotSession(byIdStmt.get(goblinSessionId)!)
     },
-    setRecapMessageId: (goblinSessionId, messageId) => {
-      setMessageStmt.run(messageId, goblinSessionId)
-      return toBotSession(byIdStmt.get(goblinSessionId)!)
-    },
     setLogThreadId: (goblinSessionId, threadId) => {
       setLogThreadStmt.run(threadId, goblinSessionId)
       return toBotSession(byIdStmt.get(goblinSessionId)!)
+    },
+    saveStats: (goblinSessionId, stats) => {
+      saveStatsStmt.run(JSON.stringify(stats), goblinSessionId)
     },
     stats: (campaignId) => {
       const row = statsStmt.get(campaignId)
@@ -1076,26 +1192,37 @@ export interface FeedbackEntry {
   id: number
   campaignId: string
   text: string
+  /** Bug, Idea or Praise — null for a row from before the form asked. */
+  category: string | null
   createdAt: number
 }
 
 export interface Feedback {
-  add: (campaignId: string, text: string) => FeedbackEntry
+  add: (campaignId: string, text: string, category?: string | null) => FeedbackEntry
+}
+
+interface FeedbackRow {
+  id: number
+  campaign_id: string
+  text: string
+  category: string | null
+  created_at: number
 }
 
 export function createFeedback(db: Database): Feedback {
-  const insertStmt = db.prepare<{ campaignId: string; text: string; createdAt: number }>(`
-    INSERT INTO feedback (campaign_id, text, created_at) VALUES (@campaignId, @text, @createdAt)
+  const insertStmt = db.prepare<{ campaignId: string; text: string; category: string | null; createdAt: number }>(`
+    INSERT INTO feedback (campaign_id, text, category, created_at)
+    VALUES (@campaignId, @text, @category, @createdAt)
   `)
-  const byIdStmt = db.prepare<[number], { id: number; campaign_id: string; text: string; created_at: number }>(
-    'SELECT id, campaign_id, text, created_at FROM feedback WHERE id = ?',
+  const byIdStmt = db.prepare<[number], FeedbackRow>(
+    'SELECT id, campaign_id, text, category, created_at FROM feedback WHERE id = ?',
   )
 
   return {
-    add: (campaignId, text) => {
-      const info = insertStmt.run({ campaignId, text, createdAt: Date.now() })
+    add: (campaignId, text, category = null) => {
+      const info = insertStmt.run({ campaignId, text, category, createdAt: Date.now() })
       const row = byIdStmt.get(Number(info.lastInsertRowid))!
-      return { id: row.id, campaignId: row.campaign_id, text: row.text, createdAt: row.created_at }
+      return { id: row.id, campaignId: row.campaign_id, text: row.text, category: row.category, createdAt: row.created_at }
     },
   }
 }

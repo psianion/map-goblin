@@ -42,7 +42,11 @@ function manualChunks(id: string, { getModuleInfo }: { getModuleInfo: ModuleInfo
 export default defineConfig({
   plugins: [react()],
   build: {
-    rollupOptions: { output: { manualChunks } },
+    rollupOptions: {
+      // `view.html` is the hidden page the DM's table draws the players' view in (bot step B).
+      input: { main: path.resolve(__dirname, 'index.html'), view: path.resolve(__dirname, 'view.html') },
+      output: { manualChunks },
+    },
   },
   // ponytail: the renderer resolves floor/wall textures from the bundled asset
   // pack, which @dnd/core hardcodes to `/packs/…`. Serving canvas's public dir

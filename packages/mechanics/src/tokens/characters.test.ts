@@ -1,10 +1,19 @@
 // Table lobby pass §3.3 to 3.5 — a seat's own character (claim, make, edit, let go), its ring,
 // and the DM's party start area.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Viewer } from '../contract'
 import { tokensModule as buildTokens } from './module'
-import { NO_OWN_PC, NO_PC_SPOT, PC_ALREADY_OWNED, PC_TAKEN, PLAYER_PCS_OFF, SOLID_GROUND } from './types'
+import {
+  NO_OWN_PC,
+  NO_PC_SPOT,
+  PC_ALREADY_OWNED,
+  PC_OTHER_SHEET,
+  PC_TAKEN,
+  PLAYER_PCS_OFF,
+  SHEET_NOT_LINKED,
+  SOLID_GROUND,
+} from './types'
 import type { SceneVision, TableFlags, Token, TokenDef, TokensState } from './types'
 
 const DM: Viewer = { role: 'dm', identityId: 'dm-1' }
@@ -206,6 +215,348 @@ describe('the party start area', () => {
     const { run, module } = harness()
     const set = run(start, DM, 'set-party-start', { rect: { x0: 0, y0: 0, x1: 2, y1: 2 } }).next
     expect(module.forgetScene!(set, SCENE).partyStart).toEqual({})
+  })
+})
+
+describe('the D&D Beyond sheet link (pc-link-sheet, pc-sync-sheet, pc-unlink-sheet)', () => {
+  const SHEET = { name: 'Thalia Brightwood', id: '12345', url: 'https://www.dndbeyond.com/characters/12345' }
+  const held = () => harness().run(start, P1, 'pc-claim', { defId: 'bram' }).next
+  const linked = () =>
+    harness().run(held(), P1, 'pc-link-sheet', { sheet: SHEET, hp: { current: 20, max: 22, temp: 5 } }).next
+
+  it('links the seat’s character and every token placed from it, with the sheet’s numbers', () => {
+    const { run } = harness()
+    const { error, next } = run(held(), P1, 'pc-link-sheet', {
+      sheet: { ...SHEET, classes: [{ name: 'Rogue', level: 3 }], level: 3, race: 'Elf', exhaustion: 1 },
+      hp: { current: 20, max: 22, temp: 5 },
+      ac: 15,
+      speed: 30,
+      conditions: ['Poisoned', 'PRONE', 'Hexed', 'poisoned'],
+      name: 'Thalia',
+    })
+    expect(error).toBeUndefined()
+    const want = {
+      name: 'Thalia',
+      sheet: { ...SHEET, classes: [{ name: 'Rogue', level: 3 }], level: 3, race: 'Elf', exhaustion: 1 },
+      hp: { current: 20, max: 22, temp: 5 },
+      ac: 15,
+      speed: 30,
+      conditions: ['poisoned', 'prone'],
+    }
+    expect(next.library.bram).toMatchObject(want)
+    expect(next.byScene[SCENE]!.t1).toMatchObject(want)
+  })
+
+  it('with no character, makes one from the sheet, unless the DM turned that off', () => {
+    const { error, next } = harness().run(start, P2, 'pc-link-sheet', { sheet: SHEET, hp: { max: 22 } })
+    expect(error).toBeUndefined()
+    const made = Object.values(next.library).find((d) => d.ownerIdentityId === 'p-2')
+    expect(made).toMatchObject({ name: 'Thalia Brightwood', kind: 'pc', sheet: SHEET, hp: { current: 22, max: 22 }, ownerName: 'Cass' })
+    const off = harness(false).run(start, P2, 'pc-link-sheet', { sheet: SHEET })
+    expect(off.error?.message.startsWith(PLAYER_PCS_OFF)).toBe(true)
+    expect(off.next).toBe(start)
+    // With the setting off, a character the DM gave still links.
+    expect(harness(false).run(held(), P1, 'pc-link-sheet', { sheet: SHEET }).error).toBeUndefined()
+  })
+
+  it('refuses another sheet unless replace is set, a sheet with no id, and the DM', () => {
+    const { run } = harness()
+    const other = { name: 'Grum', id: '999' }
+    const refused = run(linked(), P1, 'pc-link-sheet', { sheet: other })
+    expect(refused.error?.message.startsWith(PC_OTHER_SHEET)).toBe(true)
+    const moved = run(linked(), P1, 'pc-link-sheet', { sheet: other, replace: true })
+    expect(moved.error).toBeUndefined()
+    expect(moved.next.library.bram!.sheet).toEqual({ ...other, syncedAt: expect.any(Number) })
+    expect(run(held(), P1, 'pc-link-sheet', { sheet: { name: 'No id' } }).error).toMatchObject({ code: 'invalid-command' })
+    expect(run(held(), P1, 'pc-link-sheet', { sheet: SHEET, hp: { max: 0 } }).error).toMatchObject({ code: 'invalid-command' })
+    for (const action of ['pc-link-sheet', 'pc-sync-sheet', 'pc-unlink-sheet']) {
+      expect(run(start, DM, action, { sheet: SHEET, sheetId: SHEET.id }).error).toMatchObject({ code: 'unauthorized' })
+    }
+  })
+
+  it('syncs only the sheet the character follows, and only the seat’s own character', () => {
+    const { run } = harness()
+    const { error, next } = run(linked(), P1, 'pc-sync-sheet', {
+      sheetId: SHEET.id,
+      hp: { current: 14, max: 22 },
+      exhaustion: 2,
+      classes: [{ name: 'Rogue', level: 4 }],
+      level: 4,
+      conditions: ['Blinded'],
+      concentration: 'Hex',
+    })
+    expect(error).toBeUndefined()
+    for (const subject of [next.library.bram!, next.byScene[SCENE]!.t1!]) {
+      expect(subject).toMatchObject({ hp: { current: 14, max: 22 }, conditions: ['blinded'], concentration: 'Hex' })
+      expect(subject.hp!.temp).toBeUndefined()
+      expect(subject.sheet).toEqual({
+        ...SHEET,
+        exhaustion: 2,
+        classes: [{ name: 'Rogue', level: 4 }],
+        level: 4,
+        conditions: ['blinded'],
+        syncedAt: expect.any(Number),
+      })
+    }
+    expect(run(linked(), P1, 'pc-sync-sheet', { sheetId: '999', hp: { max: 5 } }).error?.message.startsWith(SHEET_NOT_LINKED)).toBe(true)
+    expect(run(held(), P1, 'pc-sync-sheet', { sheetId: SHEET.id }).error?.message.startsWith(SHEET_NOT_LINKED)).toBe(true)
+    // Another seat has no character, so nothing of Borin's is within its reach.
+    expect(run(linked(), P2, 'pc-sync-sheet', { sheetId: SHEET.id, hp: { max: 5 } }).error?.message.startsWith(NO_OWN_PC)).toBe(true)
+    for (const bad of [{ exhaustion: 11 }, { level: 0 }, { classes: 'Rogue' }, { concentration: 'x'.repeat(61) }, { deathSaves: { passed: 4, failed: 0 } }]) {
+      expect(run(linked(), P1, 'pc-sync-sheet', { sheetId: SHEET.id, ...bad }).error, JSON.stringify(bad)).toMatchObject({ code: 'invalid-command' })
+    }
+  })
+
+  it('writes nothing when the sync changes nothing', () => {
+    const { run } = harness()
+    const state = linked()
+    const { error, next } = run(state, P1, 'pc-sync-sheet', { sheetId: SHEET.id, hp: { current: 20, max: 22, temp: 5 } })
+    expect(error).toBeUndefined()
+    expect(next).toBe(state)
+    // A token the DM hurt at the table is brought back to the sheet's word, so that is a write.
+    const hurt = { ...state, byScene: { [SCENE]: { t1: { ...state.byScene[SCENE]!.t1!, hp: { current: 3, max: 22, temp: 5 } } } } }
+    expect(run(hurt, P1, 'pc-sync-sheet', { sheetId: SHEET.id, hp: { current: 20, max: 22, temp: 5 } }).next.byScene[SCENE]!.t1!.hp).toEqual({ current: 20, max: 22, temp: 5 })
+  })
+
+  it('clears death saves above 0 hit points and concentration at 0', () => {
+    const { run } = harness()
+    const down = run(linked(), P1, 'pc-sync-sheet', { sheetId: SHEET.id, concentration: 'Bless' }).next
+    const at0 = run(down, P1, 'pc-sync-sheet', { sheetId: SHEET.id, hp: { current: 0, max: 22 }, deathSaves: { passed: 1, failed: 2 } }).next
+    expect(at0.library.bram!.concentration).toBeUndefined()
+    expect(at0.byScene[SCENE]!.t1!.deathSaves).toEqual({ passed: 1, failed: 2 })
+    const up = run(at0, P1, 'pc-sync-sheet', { sheetId: SHEET.id, hp: { current: 4, max: 22 } }).next
+    expect(up.library.bram!.deathSaves).toBeUndefined()
+    expect(up.byScene[SCENE]!.t1!.deathSaves).toBeUndefined()
+    // `null` ends either one by hand.
+    const casting = run(up, P1, 'pc-sync-sheet', { sheetId: SHEET.id, concentration: 'Hex' }).next
+    expect(run(casting, P1, 'pc-sync-sheet', { sheetId: SHEET.id, concentration: null }).next.library.bram!.concentration).toBeUndefined()
+  })
+
+  it('unlinks the character and its tokens; with nothing linked, writes nothing', () => {
+    const { run } = harness()
+    const { error, next } = run(linked(), P1, 'pc-unlink-sheet')
+    expect(error).toBeUndefined()
+    expect(next.library.bram!.sheet).toBeUndefined()
+    expect(next.byScene[SCENE]!.t1!.sheet).toBeUndefined()
+    expect(run(next, P1, 'pc-unlink-sheet').next).toBe(next)
+    expect(run(start, P2, 'pc-unlink-sheet').error?.message.startsWith(NO_OWN_PC)).toBe(true)
+  })
+
+  it('a token placed from a linked character follows the same sheet; a DM edit keeps the link', () => {
+    const { run } = harness()
+    const state = linked()
+    const placedNow = run(state, DM, 'place', { defId: 'bram', x: 4.5, y: 4.5 }).next
+    const fresh = Object.values(placedNow.byScene[SCENE]!).find((t) => t.id !== 't1')!
+    expect(fresh).toMatchObject({ sheet: SHEET, hp: { current: 20, max: 22, temp: 5 } })
+    const edited = run(state, DM, 'library-upsert', { id: 'bram', ring: '#ff0000', sheet: { name: 'Forged', id: '1' } }).next
+    expect(edited.library.bram!.sheet).toEqual(state.library.bram!.sheet)
+    expect(edited.library.bram!.sheet).toMatchObject(SHEET)
+    // A DM's pool edit that does not name temporary hit points leaves them.
+    expect(run(state, DM, 'update', { id: 't1', hp: { current: 9, max: 22 } }).next.byScene[SCENE]!.t1!.hp).toEqual({ current: 9, max: 22, temp: 5 })
+  })
+
+  it('hides temporary hit points and death saves with hp; concentration, conditions and class stay seen', () => {
+    const { run, module } = harness()
+    const saves = run(linked(), P1, 'pc-sync-sheet', {
+      sheetId: SHEET.id,
+      hp: { current: 0, max: 22, temp: 5 },
+      deathSaves: { passed: 1, failed: 0 },
+      level: 3,
+      conditions: ['prone'],
+    }).next
+    const state = run(saves, P1, 'pc-sync-sheet', { sheetId: SHEET.id, concentration: 'Hex' }).next
+    const seen = module.redact!(state, P2)
+    for (const subject of [seen.library.bram!, seen.byScene[SCENE]!.t1!]) {
+      expect(subject.hp).toBeUndefined()
+      expect(subject.deathSaves).toBeUndefined()
+      expect(subject).toMatchObject({ concentration: 'Hex', conditions: ['prone'], sheet: { level: 3 } })
+    }
+    const own = module.redact!(state, P1)
+    expect(own.byScene[SCENE]!.t1).toMatchObject({ hp: { current: 0, max: 22, temp: 5 }, deathSaves: { passed: 1, failed: 0 } })
+  })
+
+  it('the DM clears a character’s concentration everywhere it shows; a player cannot', () => {
+    const { run } = harness()
+    const casting = run(linked(), P1, 'pc-sync-sheet', { sheetId: SHEET.id, concentration: 'Hex' }).next
+    const { error, next } = run(casting, DM, 'clear-concentration', { defId: 'bram' })
+    expect(error).toBeUndefined()
+    expect(next.library.bram!.concentration).toBeUndefined()
+    expect(next.byScene[SCENE]!.t1!.concentration).toBeUndefined()
+    expect(run(next, DM, 'clear-concentration', { defId: 'bram' }).next).toBe(next)
+    expect(run(casting, DM, 'clear-concentration', { defId: 'nobody' }).error).toMatchObject({ code: 'invalid-command' })
+    expect(run(casting, P1, 'clear-concentration', { defId: 'bram' }).error).toMatchObject({ code: 'unauthorized' })
+  })
+
+  it('reads state saved before the move: no sheet on the character, an old sheet on a token', () => {
+    const { run, module } = harness()
+    const old: TokensState = {
+      library: { bram: { ...free, ownerIdentityId: 'p-1', ownerName: 'Borin' } },
+      byScene: { [SCENE]: { t1: { ...placed(free, 't1'), ownerId: 'p-1', sheet: { name: 'Thalia' }, hp: { current: 5, max: 10 } } } },
+    }
+    expect(module.redact!(old, P1).byScene[SCENE]!.t1!.sheet).toEqual({ name: 'Thalia' })
+    expect(run(old, P1, 'update', { id: 't1', name: 'Bram' }).next.byScene[SCENE]!.t1!.sheet).toEqual({ name: 'Thalia' })
+    // The character has no sheet of its own, so a link goes straight on, and reaches the token.
+    const relinked = run(old, P1, 'pc-link-sheet', { sheet: SHEET }).next
+    expect(relinked.byScene[SCENE]!.t1!.sheet).toEqual({ ...SHEET, syncedAt: expect.any(Number) })
+    expect(run(old, P1, 'pc-sync-sheet', { sheetId: '12345' }).error?.message.startsWith(SHEET_NOT_LINKED)).toBe(true)
+  })
+
+  /** Linked, at 0 hit points with 5 temporary, death saves 1/1 and concentrating on Hex. */
+  const downAndCasting = () => {
+    const { run } = harness()
+    const down = run(linked(), P1, 'pc-sync-sheet', { sheetId: SHEET.id, hp: { current: 0, max: 22, temp: 5 }, deathSaves: { passed: 1, failed: 1 } }).next
+    return run(down, P1, 'pc-sync-sheet', { sheetId: SHEET.id, concentration: 'Hex' }).next
+  }
+
+  it('unlinking ends death saves and concentration with the link, and keeps temporary hit points', () => {
+    const { run } = harness()
+    const state = downAndCasting()
+    expect(state.byScene[SCENE]!.t1).toMatchObject({ deathSaves: { passed: 1, failed: 1 }, concentration: 'Hex' })
+    const { error, next } = run(state, P1, 'pc-unlink-sheet')
+    expect(error).toBeUndefined()
+    for (const subject of [next.library.bram!, next.byScene[SCENE]!.t1!]) {
+      expect(subject.sheet).toBeUndefined()
+      expect(subject.deathSaves).toBeUndefined()
+      expect(subject.concentration).toBeUndefined()
+      expect(subject.hp).toEqual({ current: 0, max: 22, temp: 5 })
+    }
+  })
+
+  it('a move to another sheet leaves the old sheet’s death saves and concentration behind', () => {
+    const { run } = harness()
+    const state = downAndCasting()
+    const moved = run(state, P1, 'pc-link-sheet', { sheet: { name: 'Grum', id: '999' }, replace: true }).next
+    for (const subject of [moved.library.bram!, moved.byScene[SCENE]!.t1!]) {
+      expect(subject.deathSaves).toBeUndefined()
+      expect(subject.concentration).toBeUndefined()
+    }
+    // Linking the same sheet again is no move: they stay.
+    const again = run(state, P1, 'pc-link-sheet', { sheet: SHEET }).next
+    expect(again.byScene[SCENE]!.t1).toMatchObject({ deathSaves: { passed: 1, failed: 1 }, concentration: 'Hex' })
+  })
+
+  it('healing, a DM pool edit and a DM library edit above 0 hit points end the death saves', () => {
+    const { run } = harness()
+    const state = downAndCasting()
+    const saves = { passed: 1, failed: 1 }
+    expect(run(state, DM, 'heal', { targets: ['t1'], amount: 3 }).next.byScene[SCENE]!.t1!.deathSaves).toBeUndefined()
+    expect(run(state, DM, 'update', { id: 't1', hp: { current: 5, max: 22 } }).next.byScene[SCENE]!.t1!.deathSaves).toBeUndefined()
+    expect(run(state, DM, 'update', { id: 't1', hp: { current: 0, max: 22 } }).next.byScene[SCENE]!.t1!.deathSaves).toEqual(saves)
+    const upsert = run(state, DM, 'library-upsert', { id: 'bram', hp: { current: 6, max: 30 } }).next
+    expect(upsert.library.bram!.deathSaves).toBeUndefined()
+    // The bigger pool lifts the placed token to 8 of 30, so its saves end too.
+    expect(upsert.byScene[SCENE]!.t1!.hp).toEqual({ current: 8, max: 30, temp: 5 })
+    expect(upsert.byScene[SCENE]!.t1!.deathSaves).toBeUndefined()
+    expect(run(state, DM, 'library-upsert', { id: 'bram', ring: '#ff0000' }).next.library.bram!.deathSaves).toEqual(saves)
+    expect(run(state, DM, 'library-upsert', { id: 'bram', hp: { current: 0, max: 22 } }).next.library.bram!.deathSaves).toEqual(saves)
+  })
+
+  it('a DM library pool edit that does not name temporary hit points leaves them', () => {
+    const { run } = harness()
+    const state = linked()
+    expect(run(state, DM, 'library-upsert', { id: 'bram', hp: { current: 9, max: 22 } }).next.library.bram!.hp).toEqual({ current: 9, max: 22, temp: 5 })
+    expect(run(state, DM, 'library-upsert', { id: 'bram', hp: { current: 9, max: 22, temp: 0 } }).next.library.bram!.hp).toEqual({ current: 9, max: 22 })
+    expect(run(state, DM, 'library-upsert', { id: 'bram', hp: { current: 9, max: 22, temp: 2 } }).next.library.bram!.hp).toEqual({ current: 9, max: 22, temp: 2 })
+  })
+
+  it('stamps the time of the link and of each sync that writes, never a time the client sends', () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    try {
+      const { run } = harness()
+      const state = run(held(), P1, 'pc-link-sheet', { sheet: { ...SHEET, syncedAt: 5 } }).next
+      expect(state.library.bram!.sheet!.syncedAt).toBe(1_000)
+      expect(state.byScene[SCENE]!.t1!.sheet!.syncedAt).toBe(1_000)
+      now.mockReturnValue(2_000)
+      const synced = run(state, P1, 'pc-sync-sheet', { sheetId: SHEET.id, ac: 14 }).next
+      expect(synced.library.bram!.sheet!.syncedAt).toBe(2_000)
+      expect(synced.byScene[SCENE]!.t1!.sheet!.syncedAt).toBe(2_000)
+      now.mockReturnValue(3_000)
+      // Nothing changed: nothing written, not even the time.
+      expect(run(synced, P1, 'pc-sync-sheet', { sheetId: SHEET.id, ac: 14 }).next).toBe(synced)
+      expect(run(synced, P1, 'pc-sync-sheet', { sheetId: SHEET.id, syncedAt: 9 }).next).toBe(synced)
+      // A link saved before the stamp existed syncs as before and gains one when it writes.
+      const strip = <T extends TokenDef>(s: T): T => ({ ...s, sheet: { ...s.sheet! } })
+      const old: TokensState = {
+        ...synced,
+        library: { bram: strip(synced.library.bram!) },
+        byScene: { [SCENE]: { t1: strip(synced.byScene[SCENE]!.t1!) } },
+      }
+      delete old.library.bram!.sheet!.syncedAt
+      delete old.byScene[SCENE]!.t1!.sheet!.syncedAt
+      expect(run(old, P1, 'pc-sync-sheet', { sheetId: SHEET.id, ac: 14 }).next).toBe(old)
+      expect(run(old, P1, 'pc-sync-sheet', { sheetId: SHEET.id, ac: 13 }).next.library.bram!.sheet!.syncedAt).toBe(3_000)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  it('keeps the sheet’s own condition set beside the token’s live one', () => {
+    const { run } = harness()
+    const state = run(held(), P1, 'pc-link-sheet', { sheet: SHEET, conditions: ['Poisoned', 'Hexed'] }).next
+    expect(state.library.bram!.sheet!.conditions).toEqual(['poisoned'])
+    expect(state.byScene[SCENE]!.t1!.conditions).toEqual(['poisoned'])
+    // The DM's own condition goes on the token only; the sheet's record says what the sheet said.
+    const dmSet = run(state, DM, 'set-condition', { targets: ['t1'], name: 'prone', on: true }).next
+    expect(dmSet.byScene[SCENE]!.t1!.conditions).toEqual(['poisoned', 'prone'])
+    expect(dmSet.byScene[SCENE]!.t1!.sheet!.conditions).toEqual(['poisoned'])
+    const synced = run(dmSet, P1, 'pc-sync-sheet', { sheetId: SHEET.id, conditions: ['BLINDED'] }).next
+    expect(synced.library.bram!.sheet!.conditions).toEqual(['blinded'])
+    expect(synced.byScene[SCENE]!.t1!.conditions).toEqual(['blinded'])
+    // A sync or a relink of the same sheet that does not speak of conditions keeps the record.
+    expect(run(synced, P1, 'pc-sync-sheet', { sheetId: SHEET.id, ac: 12 }).next.library.bram!.sheet!.conditions).toEqual(['blinded'])
+    expect(run(synced, P1, 'pc-link-sheet', { sheet: SHEET }).next.library.bram!.sheet!.conditions).toEqual(['blinded'])
+    expect(run(synced, P1, 'pc-sync-sheet', { sheetId: SHEET.id, conditions: [] }).next.library.bram!.sheet!.conditions).toEqual([])
+    // Another sheet starts with its own record, and unlinking drops it with the link.
+    expect(run(synced, P1, 'pc-link-sheet', { sheet: { name: 'Grum', id: '999' }, replace: true }).next.library.bram!.sheet!.conditions).toBeUndefined()
+    expect(run(synced, P1, 'pc-unlink-sheet').next.library.bram!.sheet).toBeUndefined()
+  })
+
+  it('hides temporary hit points and death saves under each showHp setting', () => {
+    const { run, module } = harness()
+    const state = downAndCasting()
+    const hp = { current: 0, max: 22, temp: 5 }
+    const deathSaves = { passed: 1, failed: 1 }
+    for (const showHp of [undefined, 'dm', 'owner', 'all'] as const) {
+      const shown = showHp ? run(state, DM, 'library-upsert', { id: 'bram', showHp }).next : state
+      const other = module.redact!(shown, P2)
+      const own = module.redact!(shown, P1)
+      for (const [seen, mine] of [
+        [other.library.bram!, own.library.bram!],
+        [other.byScene[SCENE]!.t1!, own.byScene[SCENE]!.t1!],
+      ] as const) {
+        if (showHp === 'all') expect(seen, String(showHp)).toMatchObject({ hp, deathSaves })
+        else {
+          expect(seen.hp, String(showHp)).toBeUndefined()
+          expect(seen.deathSaves, String(showHp)).toBeUndefined()
+        }
+        expect(mine, String(showHp)).toMatchObject({ hp, deathSaves })
+        expect(seen.concentration).toBe('Hex')
+      }
+      expect(module.redact!(shown, DM).byScene[SCENE]!.t1).toMatchObject({ hp, deathSaves })
+    }
+  })
+
+  it('a second seat with its own character cannot reach the first seat’s', () => {
+    const { run } = harness()
+    const GRUM = { name: 'Grum', id: '999' }
+    const both = run(linked(), P2, 'pc-link-sheet', { sheet: GRUM }).next
+    const grum = () => Object.values(both.library).find((d) => d.ownerIdentityId === 'p-2')!
+    expect(grum().sheet).toMatchObject(GRUM)
+    const syncing = run(both, P2, 'pc-sync-sheet', { sheetId: SHEET.id, hp: { max: 5 } })
+    expect(syncing.error?.message.startsWith(SHEET_NOT_LINKED)).toBe(true)
+    expect(syncing.next).toBe(both)
+    const taking = run(both, P2, 'pc-link-sheet', { sheet: SHEET, hp: { max: 5 } })
+    expect(taking.error?.message.startsWith(PC_OTHER_SHEET)).toBe(true)
+    expect(taking.next).toBe(both)
+    // With replace, the second seat's own character moves; the first seat's is untouched.
+    const replaced = run(both, P2, 'pc-link-sheet', { sheet: SHEET, hp: { max: 5 }, replace: true }).next
+    expect(replaced.library[grum().id]).toMatchObject({ sheet: SHEET, hp: { current: 5, max: 5 } })
+    expect(replaced.library.bram).toBe(both.library.bram)
+    expect(replaced.byScene[SCENE]!.t1).toBe(both.byScene[SCENE]!.t1)
+    const unlinked = run(both, P2, 'pc-unlink-sheet').next
+    expect(unlinked.library[grum().id]!.sheet).toBeUndefined()
+    expect(unlinked.library.bram).toBe(both.library.bram)
+    expect(run(both, P2, 'pc-update', { name: 'Not Thalia' }).next.library.bram).toBe(both.library.bram)
   })
 })
 

@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import { TABLE_INITIAL } from '@dnd/mechanics/table';
 import { useSessionStore } from '../../session/store';
@@ -21,11 +21,29 @@ beforeEach(() => useActiveTool.getState().setActiveTool(null));
 afterEach(cleanup);
 
 describe('the DM lobby strip', () => {
+  it('reads the ready count as text and opens the seats and switches from a control named Lobby settings', () => {
+    seat({ table: notStarted }, DM, players);
+    render(<LobbyStrip />);
+    const opener = screen.getByRole('button', { name: 'Lobby settings' });
+    expect(opener).toBe(screen.getByTestId('lobby-ready-count'));
+    expect(opener.textContent).toBe('Lobby settings');
+    expect(opener.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+    expect(screen.getByTestId('lobby-ready').textContent).toBe('1 of 2 ready');
+    expect(screen.getByTestId('lobby-ready').closest('button')).toBeNull();
+    // Its words also show as a tooltip on keyboard focus.
+    fireEvent.focus(opener);
+    expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toBe('Lobby settings');
+    cleanup();
+    seat({ table: notStarted }, DM, [DM]);
+    render(<LobbyStrip />);
+    expect(screen.getByTestId('lobby-ready').textContent).toBe('No players yet');
+  });
+
   it('says the table is not started, counts the seats ready for the live scene, and starts it', () => {
     const spy = seat({ table: notStarted, tokens: tokensState([], [bram]) }, DM, players);
     render(<LobbyStrip />);
     expect(screen.getByTestId('lobby-strip').textContent).toContain('Not started');
-    expect(screen.getByTestId('lobby-ready-count').textContent).toBe('1 of 2 ready');
+    expect(screen.getByTestId('lobby-ready').textContent).toBe('1 of 2 ready');
     fireEvent.click(screen.getByTestId('lobby-start'));
     expect(sent(spy)).toEqual([['table', 'start', { on: true }]]);
   });
@@ -70,6 +88,41 @@ describe('the DM lobby strip', () => {
     expect(sent(spy)).toContainEqual(['table', 'set-lobby', { playersMakePcs: false }]);
     fireEvent.click(screen.getByTestId('lobby-party-start'));
     expect(useActiveTool.getState().activeTool).toBe('party-start');
+  });
+
+  it('W4: holds the Session menu’s Allow guests without Discord switch on a linked campaign, saved the same way', async () => {
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) =>
+      Response.json({ guildName: 'Good Goblin', dmDiscordId: '1', allowGuests: init?.method === 'PATCH' }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    try {
+      seat({ table: notStarted }, DM, players);
+      render(<LobbyStrip />);
+      fireEvent.click(screen.getByTestId('lobby-ready-count'));
+      const toggle = await screen.findByRole('switch', { name: 'Allow guests without Discord' });
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+      expect(fetch.mock.calls[0]![0]).toMatch(/\/api\/campaigns\/c\/discord$/);
+      fireEvent.click(toggle);
+      await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
+      expect(fetch.mock.calls[1]![1]!.method).toBe('PATCH');
+      expect(JSON.parse(String(fetch.mock.calls[1]![1]!.body))).toEqual({ allowGuests: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows no guests switch in the lobby settings of a campaign with no Discord server', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'not-linked' }, { status: 404 })));
+    try {
+      seat({ table: notStarted }, DM, players);
+      render(<LobbyStrip />);
+      fireEvent.click(screen.getByTestId('lobby-ready-count'));
+      await screen.findByTestId('lobby-roster');
+      await new Promise((r) => setTimeout(r, 0));
+      expect(screen.queryByTestId('allow-guests')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('takes a character back with No character, and Esc closes the picker', async () => {
@@ -141,5 +194,30 @@ describe('Back to lobby', () => {
     expect(sent(spy)).toEqual([]);
     fireEvent.click(screen.getByTestId('back-to-lobby-confirm'));
     expect(sent(spy)).toEqual([['table', 'start', { on: false }]]);
+  });
+});
+
+describe('the DM’s roster, for a seat whose character follows a sheet', () => {
+  const nettle = def({
+    id: 'd-nettle',
+    name: 'Nettle',
+    kind: 'pc',
+    ownerIdentityId: BRAM.identityId,
+    ownerName: BRAM.name,
+    sheet: { name: 'Nettle', id: '4711', classes: [{ name: 'Rogue', level: 3 }] },
+  });
+
+  it('marks it with its class and level and the link, and says nothing new of a seat without one', () => {
+    seat({ table: notStarted, tokens: tokensState([], [nettle, yara]) }, DM, players);
+    render(<SeatRoster />);
+    const linked = screen.getByTestId(`roster-pc-${BRAM.identityId}`);
+    expect(linked.textContent).toContain('Rogue 3 · Change character');
+    // The seat's button is one control: the mark in it is no tab stop, and its words are in the button's name.
+    expect(linked.querySelector('[role="img"], [tabindex]')).toBeNull();
+    expect(linked.querySelector('[data-mark]')!.getAttribute('data-mark')).toBe("Follows Nettle's D&D Beyond sheet");
+    expect(linked.getAttribute('aria-label')).toBe("Character for Sam: Nettle, Follows Nettle's D&D Beyond sheet");
+    const plain = screen.getByTestId(`roster-pc-${KIT.identityId}`);
+    expect(plain.textContent).toBe('YAYaraChange character');
+    expect(plain.querySelector('[role="img"]')).toBeNull();
   });
 });

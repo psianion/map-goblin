@@ -80,9 +80,12 @@ export function placeParty(
  * DM's roster shows that seat without a token.
  */
 export function partyPlacement(vision: Pick<Vision, 'visionOf'>, flagsOf: (sessionId: string) => TableFlags | null): AfterWrite {
-  return ({ module, action }, ctx, registry) => {
+  return ({ module, action, before }, ctx, registry) => {
     const start = module === 'table' && action === 'start'
-    const pick = module === 'tokens' && (action === 'pc-claim' || action === 'pc-create')
+    // A sheet link places only the character it made; linking one the seat already held does not.
+    const made =
+      action === 'pc-link-sheet' && !!before && !ownPcOf(before as TokensState, ctx.sender.identityId)
+    const pick = module === 'tokens' && (action === 'pc-claim' || action === 'pc-create' || made)
     if (!(start || pick) || !flagsOf(ctx.sessionId)?.started) return
     const sceneId = ctx.activeSceneId
     const state = registry.readState(ctx.campaignId, 'tokens') as TokensState | undefined
@@ -195,11 +198,39 @@ export function ensurePartyStart(
   if (refused) console.warn(`[party] party start refused: ${refused.message}`)
 }
 
-/** A scene the DM switches to gets its party start area then (`ensurePartyStart`). */
-export function partyStartOnSwitch(vision: Pick<Vision, 'sceneMapOf' | 'visionOf'>): AfterWrite {
+/**
+ * A scene the DM switches to gets its party start area then (`ensurePartyStart`). On a started
+ * table the seated players' characters follow (walk finding W8): every PC a seat at this table
+ * holds that has no token on the new scene goes into that area, the way Start places the party,
+ * so the area round the map's start or, without one, round the open floor nearest the centre.
+ * A PC already on the scene stays where it is; NPCs and monsters stay behind.
+ */
+export function partyStartOnSwitch(
+  vision: Pick<Vision, 'sceneMapOf' | 'visionOf'>,
+  flagsOf: (sessionId: string) => TableFlags | null = () => null,
+): AfterWrite {
   return ({ module, action, sceneId }, ctx, registry) => {
     if (module !== 'scenes' || action !== 'activate' || !sceneId) return
     ensurePartyStart(registry, vision, { campaignId: ctx.campaignId, sessionId: ctx.sessionId, sceneId, broadcast: ctx.broadcast })
+    if (!flagsOf(ctx.sessionId)?.started) return
+    const state = registry.readState(ctx.campaignId, 'tokens') as TokensState | undefined
+    if (!state) return
+    const onScene = Object.values(state.byScene[sceneId] ?? {})
+    const seats = new Set(ctx.players.map((p) => p.identityId))
+    const here = new Set(onScene.map((t) => t.defId))
+    const defs = Object.values(state.library).filter(
+      (def) => def.kind === 'pc' && !!def.ownerIdentityId && seats.has(def.ownerIdentityId) && !here.has(def.id),
+    )
+    const area = state.partyStart?.[sceneId]
+    const target = area ? { area } : besideParty(onScene)
+    if (!target) return
+    placeParty(registry, vision, defs, target, {
+      campaignId: ctx.campaignId,
+      sessionId: ctx.sessionId,
+      players: ctx.players,
+      broadcast: ctx.broadcast,
+      sceneId,
+    })
   }
 }
 

@@ -19,16 +19,30 @@ import {
   startSession,
   verifyToken,
 } from './auth'
+import { DISCORD_AUTHORIZE_URL, DISCORD_SCOPES, type DiscordApi } from './discord'
 import { createHandoffStore, type HandoffStore } from './handoff'
+import {
+  DM_LINK_TTL_MS,
+  SIGNIN_TTL_MS,
+  STATE_TTL_MS,
+  createSignInStore,
+  newNonce,
+  readState,
+  signState,
+  type SignInState,
+  type SignInStore,
+} from './signin'
 import { writeCampaignExport } from './export'
+import { fetchSheetPicture, lookupHost, type FetchLike, type LookupLike } from './sheetPicture'
 import { slug, type Mirror } from './mirror'
 import { ensurePartyStart, fillTokenDefaults, reattachPc, storePartyStart } from './party'
-import { PROTOCOL_VERSION } from './config'
+import { PROTOCOL_VERSION, SERVICE_IDENTITY_NAME } from './config'
 import {
   MAX_ASSET_BYTES,
   MAX_MAP_BYTES,
   MAX_MAP_JSON_BYTES,
   MAX_THUMBNAIL_BYTES,
+  type CampaignDiscordRow,
   type Identity,
   type MapRow,
   type SessionRow,
@@ -44,10 +58,12 @@ import { journalOf, normalizePrep, roomKeysOf, type TriggersState } from '@dnd/m
 import { reauthoredDoors, type DoorsState } from '@dnd/mechanics/doors'
 import { carryDismissals, type StoryState } from '@dnd/mechanics/story'
 import type { DoorChild } from '@dnd/core/src/shared/types'
+import type { PlayerInfo } from '@dnd/core/src/shared/protocol'
 import { takeLineage } from './fog/roomLineage'
-import type { Journal } from './modules/journal'
+import { playedMs, type Journal } from './modules/journal'
 import type { ModuleRegistry } from './modules/registry'
-import type { SessionManager } from './ws/SessionManager'
+import type { SessionManager, ViewPicture } from './ws/SessionManager'
+import { VIEW_TOKEN_TTL_MS, createViewDesk, type ViewDesk } from './view'
 
 export interface HttpDeps {
   hmacSecret: string
@@ -67,6 +83,12 @@ export interface HttpDeps {
   mirror?: Mirror | null
   /** The session record: its waiting rows are saved before a replay reads them. */
   journal: Pick<Journal, 'flush'>
+  /** The Discord application players sign in through; null = sign-in is off (see `signInOn`). */
+  discord?: { clientId: string; api: DiscordApi } | null
+  /** How the sheet portrait copy fetches; absent = the real `fetch`. Tests pass a fake. */
+  sheetFetch?: FetchLike
+  /** How the sheet portrait copy resolves a host; absent = the real lookup. Tests pass a fake. */
+  sheetLookup?: LookupLike
 }
 
 /** Everything but a map upload is a handful of fields. */
@@ -76,7 +98,7 @@ const JSON_BODY_LIMIT = 64 * 1024
 const MISSES = 10
 const MISS_WINDOW_MS = 60_000
 
-type RouteDeps = HttpDeps & { budgets: Budgets; handoffs: HandoffStore }
+type RouteDeps = HttpDeps & { budgets: Budgets; handoffs: HandoffStore; signIns: SignInStore; views: ViewDesk }
 
 export function createRequestHandler(deps: HttpDeps) {
   // Per handler, not per module: the test suite runs several servers in one process and
@@ -85,9 +107,14 @@ export function createRequestHandler(deps: HttpDeps) {
     invite: createBudget('invite', MISSES, MISS_WINDOW_MS),
     admin: createBudget('admin', MISSES, MISS_WINDOW_MS),
     waitlist: createBudget('waitlist', MISSES, MISS_WINDOW_MS),
+    signin: createBudget('signin', MISSES, MISS_WINDOW_MS),
+    sheet: createBudget('sheet', MISSES, MISS_WINDOW_MS),
   }
   // Per handler for the same reason, and in memory on purpose: a code lives for a minute.
   const handoffs = createHandoffStore()
+  const signIns = createSignInStore()
+  // Bot step B: the asks waiting for a DM's tab, and the drawing passes. Memory, per handler.
+  const views = createViewDesk()
   // A server makes its handler once, at boot, so this is the startup pass: map rows no
   // scene points at go, then every scene gets its file and no gone scene keeps one.
   const swept = deps.stores.maps.deleteUnreferenced()
@@ -105,7 +132,7 @@ export function createRequestHandler(deps: HttpDeps) {
       res.writeHead(204).end()
       return
     }
-    route({ ...deps, mirror, budgets, handoffs }, req, res).catch((error: unknown) => {
+    route({ ...deps, mirror, budgets, handoffs, signIns, views }, req, res).catch((error: unknown) => {
       console.error('request failed:', error)
       if (!res.headersSent) json(res, 500, { error: 'internal error' })
       else res.end()
@@ -120,6 +147,24 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
   const method = req.method ?? 'GET'
   if (api !== 'api') return json(res, 404, { error: 'not found' })
 
+  if (method === 'GET' && resource === 'health' && !id) return json(res, 200, { ok: true })
+  // Answered with sign-in off too: it is how a page learns whether to offer Discord at all.
+  if (method === 'GET' && resource === 'auth' && id === 'discord' && !sub)
+    return json(res, 200, { enabled: signInOn(deps) !== null })
+  if (method === 'GET' && resource === 'auth' && id === 'discord' && sub === 'start' && !sub2)
+    return startDiscordSignIn(deps, req, res)
+  if (method === 'GET' && resource === 'auth' && id === 'discord' && sub === 'callback' && !sub2)
+    return discordCallback(deps, req, res)
+  if (method === 'POST' && resource === 'auth' && id === 'discord' && sub === 'redeem' && !sub2)
+    return redeemDiscordSignIn(deps, req, res)
+  if (method === 'PUT' && resource === 'campaigns' && id && sub === 'discord' && !sub2)
+    return putDiscordLink(deps, req, res, id)
+  if (method === 'GET' && resource === 'campaigns' && id && sub === 'discord' && !sub2)
+    return getDiscordLink(deps, req, res, id)
+  if (method === 'PATCH' && resource === 'campaigns' && id && sub === 'discord' && !sub2)
+    return patchDiscordLink(deps, req, res, id)
+  if (method === 'POST' && resource === 'campaigns' && id && sub === 'discord' && sub2 === 'dm-link' && !sub3)
+    return mintDmLink(deps, req, res, id)
   if (method === 'GET' && resource === 'campaigns' && !id) return listCampaigns(deps, req, res)
   if (method === 'POST' && resource === 'campaigns' && !id) return createCampaign(deps, req, res)
   if (method === 'POST' && resource === 'campaigns' && id && sub === 'dm-token' && sub2 === 'refresh')
@@ -136,6 +181,8 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
     return mintServiceToken(deps, req, res, id)
   if (method === 'POST' && resource === 'campaigns' && id && sub === 'maps')
     return uploadMap(deps, req, res, id)
+  if (method === 'POST' && resource === 'campaigns' && id && sub === 'assets' && sub2 === 'from-sheet' && !sub3)
+    return copySheetPicture(deps, req, res, id)
   if (method === 'POST' && resource === 'campaigns' && id && sub === 'assets')
     return uploadAsset(deps, req, res, id)
   if (method === 'PUT' && resource === 'campaigns' && id && sub === 'scenes' && sub2 === 'order')
@@ -163,6 +210,11 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
     return getRecordMap(deps, req, res, id, sub3)
   if (method === 'GET' && resource === 'sessions' && id && sub === 'record' && sub2 === 'maps' && sub3 && sub4 === 'images' && sub5)
     return getRecordMapImage(deps, req, res, id, sub3, sub5)
+  if (method === 'POST' && resource === 'sessions' && id && sub === 'view' && !sub2) return askView(deps, req, res, id)
+  if (method === 'PUT' && resource === 'sessions' && id && sub === 'view' && sub2 && !sub3)
+    return putView(deps, req, res, id, sub2)
+  if (method === 'GET' && resource === 'sessions' && id && sub === 'view-state' && !sub2)
+    return getViewState(deps, req, res, id)
   if (method === 'POST' && resource === 'identities' && id && sub === 'ban')
     return banIdentity(deps, req, res, id)
   if (resource === 'sessions' && id && (method === 'DELETE' || (method === 'POST' && sub === 'end')))
@@ -322,6 +374,388 @@ async function redeemHandoff(deps: RouteDeps, req: IncomingMessage, res: ServerR
   })
 }
 
+// ─── Discord sign-in ──────────────────────────────────────
+
+/** Where Discord sends the browser back; null while the server does not know its own address. */
+export function discordRedirectUri(): string | null {
+  const base = publicTableUrl()
+  return base ? `${base}/api/auth/discord/callback` : null
+}
+
+/** Discord sign-in is on with an application configured and a table address to come back to. */
+function signInOn(deps: HttpDeps): { clientId: string; api: DiscordApi; base: string } | null {
+  const base = publicTableUrl()
+  return deps.discord && base ? { ...deps.discord, base } : null
+}
+
+/**
+ * How a campaign's table is joined: `discord` (sign in), `optional` (sign in, or a name as a
+ * guest) or `none` (a name, as before sign-in existed: sign-in is off or there is no link).
+ */
+function joinPolicy(deps: HttpDeps, campaignId: string) {
+  const link = signInOn(deps) ? deps.stores.campaignDiscord.get(campaignId) : undefined
+  const mode: 'discord' | 'optional' | 'none' = !link ? 'none' : link.allow_guests === 1 ? 'optional' : 'discord'
+  return { mode, link }
+}
+
+const NONCE_COOKIE = 'signin_nonce'
+
+function nonceCookie(base: string, nonce: string, maxAgeS: number): string {
+  // Secure wherever the table is served over https; the local lane is plain http.
+  const secure = base.startsWith('https:') ? '; Secure' : ''
+  return `${NONCE_COOKIE}=${nonce}; HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=${maxAgeS}${secure}`
+}
+
+function cookieNonce(req: IncomingMessage): string | null {
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const [key, ...value] = part.trim().split('=')
+    if (key === NONCE_COOKIE) return value.join('=') || null
+  }
+  return null
+}
+
+function redirect(res: ServerResponse, location: string, cookie?: string): void {
+  res.writeHead(302, { location, 'cache-control': 'no-store', ...(cookie ? { 'set-cookie': cookie } : {}) })
+  res.end()
+}
+
+/** The page a sign-in returns to: the join page for a player, the host page for a DM. */
+function signInPage(base: string, state: SignInState): string {
+  return state.role === 'dm' ? `${base}/host` : `${base}/join/${encodeURIComponent(state.target)}`
+}
+
+type SignInRefusal = 'not-member' | 'not-the-dm' | 'banned' | 'expired' | 'denied' | 'unavailable'
+
+/**
+ * GET /api/auth/discord/start — `?code=<invite>` for a player, `?campaign=<id>&as=dm` for the
+ * DM of one campaign, `?as=dm` for the DM of every campaign their account runs. Sends the
+ * browser to Discord with a signed state, and the state's nonce in a cookie. Discord skips its
+ * approval screen for someone who approved before (`prompt=none`); `&switch=1` shows it again
+ * (`prompt=consent`), so the person can change account there.
+ */
+function startDiscordSignIn(deps: RouteDeps, req: IncomingMessage, res: ServerResponse): void {
+  const on = signInOn(deps)
+  if (!on) return json(res, 404, { error: 'not found' })
+  const params = new URL(req.url ?? '/', 'http://localhost').searchParams
+  const code = text(params.get('code'))
+  const campaignParam = text(params.get('campaign'))
+
+  let target: string
+  let role: SignInState['role']
+  if (code) {
+    // It answers whether a code is live, so it is charged like a guess at one.
+    if (overBudget(deps, req, res, deps.budgets.invite, 'signin-start')) return
+    const session = resolveInviteCode(deps.stores.sessions, code)
+    if (!session) {
+      miss(deps, req, deps.budgets.invite, 'signin-start')
+      return json(res, 404, { error: 'no active session for that code' })
+    }
+    target = session.invite_code
+    role = 'player'
+    if (!deps.stores.campaignDiscord.get(session.campaign_id)) {
+      return json(res, 404, { error: 'this table is not linked to a Discord server' })
+    }
+  } else if (campaignParam && params.get('as') === 'dm') {
+    if (!deps.stores.campaigns.get(campaignParam)) return json(res, 404, { error: 'no such campaign' })
+    if (!deps.stores.campaignDiscord.get(campaignParam)) {
+      return json(res, 404, { error: 'this campaign is not linked to a Discord server' })
+    }
+    target = campaignParam
+    role = 'dm'
+  } else if (params.get('as') === 'dm') {
+    // Which campaigns are theirs is known only once Discord says who this is.
+    target = ''
+    role = 'dm'
+  } else {
+    return json(res, 400, { error: 'start needs ?code=<invite>, ?campaign=<id>&as=dm or ?as=dm' })
+  }
+
+  const nonce = newNonce()
+  const state = signState(deps.hmacSecret, { target, role, nonce, exp: Date.now() + STATE_TTL_MS })
+  // Spelled out rather than URLSearchParams, which writes the scopes' space as `+`.
+  const query = [
+    ['response_type', 'code'],
+    ['client_id', on.clientId],
+    ['scope', DISCORD_SCOPES],
+    ['state', state],
+    ['redirect_uri', `${on.base}/api/auth/discord/callback`],
+    ['prompt', params.get('switch') === '1' ? 'consent' : 'none'],
+  ]
+    .map(([key, value]) => `${key}=${encodeURIComponent(value!)}`)
+    .join('&')
+  redirect(res, `${DISCORD_AUTHORIZE_URL}?${query}`, nonceCookie(on.base, nonce, STATE_TTL_MS / 1000))
+}
+
+/**
+ * GET /api/auth/discord/callback — Discord sends the browser back here. The state, its expiry
+ * and the cookie's nonce are checked first; then Discord is asked who this is and whether they
+ * are in the campaign's server. A seat is found or made, and the browser goes back to the table
+ * with a single-use `?signin=` code, or with `?signin_error=<reason>&who=<name>`.
+ */
+async function discordCallback(deps: RouteDeps, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const on = signInOn(deps)
+  if (!on) return json(res, 404, { error: 'not found' })
+  const params = new URL(req.url ?? '/', 'http://localhost').searchParams
+  // Unsigned, nothing in it can be trusted, not even which page to go back to.
+  const state = readState(deps.hmacSecret, params.get('state'))
+  if (!state) return json(res, 400, { error: 'expired' })
+
+  const page = signInPage(on.base, state)
+  const clear = nonceCookie(on.base, '', 0)
+  const refuse = (reason: SignInRefusal, who?: string): void => {
+    const query = new URLSearchParams({ signin_error: reason, ...(who ? { who } : {}) })
+    redirect(res, `${page}?${query.toString()}`, clear)
+  }
+  if (state.exp <= Date.now() || cookieNonce(req) !== state.nonce) return refuse('expired')
+  // Pressing Cancel at Discord comes back as `error=access_denied` (RFC 6749 §4.1.2.1).
+  const error = params.get('error')
+  if (error) return refuse(error === 'access_denied' ? 'denied' : 'unavailable')
+  const code = text(params.get('code'))
+  if (!code) return refuse('unavailable')
+  const unreachable = (failure: unknown): void => {
+    console.warn('discord: sign-in could not reach Discord:', failure instanceof Error ? failure.message : failure)
+    refuse('unavailable')
+  }
+  if (state.role === 'dm' && !state.target) {
+    const seats = await everyDmSeat(deps, on.api, code)
+    if (seats.outcome === 'unreachable') return unreachable(seats.failure)
+    if (seats.outcome === 'refused') return refuse(seats.reason, seats.who)
+    const signIn = deps.signIns.mint({ role: 'dm', seats: seats.seats }, SIGNIN_TTL_MS)
+    return redirect(res, `${page}?signin=${encodeURIComponent(signIn)}`, clear)
+  }
+
+  // The table or campaign may have gone in the ten minutes since start.
+  const session = state.role === 'player' ? resolveInviteCode(deps.stores.sessions, state.target) : undefined
+  const campaignId = state.role === 'player' ? session?.campaign_id : state.target
+  const link = campaignId ? deps.stores.campaignDiscord.get(campaignId) : undefined
+  if (!campaignId || !link || !deps.stores.campaigns.get(campaignId)) return refuse('expired')
+
+  let user: Awaited<ReturnType<DiscordApi['user']>>
+  let member: Awaited<ReturnType<DiscordApi['member']>>
+  try {
+    const accessToken = await on.api.exchangeCode(code)
+    user = await on.api.user(accessToken)
+    member = await on.api.member(accessToken, link.guild_id)
+  } catch (failure) {
+    return unreachable(failure)
+  }
+  if (!member) return refuse('not-member', user.name)
+  const discord = { discordId: user.id, name: user.name, avatar: user.avatar ?? null }
+
+  if (state.role === 'dm') {
+    if (user.id !== link.dm_discord_id) return refuse('not-the-dm', user.name)
+    const dm = humanDmSeat(deps, campaignId, user.id)
+    if (typeof dm === 'string') return refuse(dm, user.name)
+    deps.stores.identities.setDiscord(dm.id, discord)
+    const signIn = deps.signIns.mint({ role: 'dm', seats: [{ campaignId, identityId: dm.id }] }, SIGNIN_TTL_MS)
+    return redirect(res, `${page}?signin=${encodeURIComponent(signIn)}`, clear)
+  }
+
+  // The same seat every time: their character stays theirs, and nothing is re-attached by name.
+  const name = personName((member.nick ?? user.name).slice(0, 64))
+  const known = deps.stores.identities.findByDiscord(campaignId, 'player', user.id)
+  if (known?.banned === 1) return refuse('banned', user.name)
+  const identity = known ?? deps.stores.identities.mint(randomUUID(), campaignId, name, 'player')
+  if (known) deps.stores.identities.rename(known.id, name)
+  deps.stores.identities.setDiscord(identity.id, discord)
+  const signIn = deps.signIns.mint(
+    { campaignId, identityId: identity.id, role: 'player', sessionId: session!.id },
+    SIGNIN_TTL_MS,
+  )
+  redirect(res, `${page}?signin=${encodeURIComponent(signIn)}`, clear)
+}
+
+/**
+ * The campaign's human DM seat (the DM identity that is not the bot's), for the campaign's
+ * Discord DM; refused when that seat already belongs to another Discord account.
+ */
+function humanDmSeat(deps: HttpDeps, campaignId: string, discordId: string): Identity | 'not-the-dm' | 'banned' {
+  const dm =
+    deps.stores.identities
+      .listByCampaign(campaignId)
+      .find((i) => i.role === 'dm' && i.service === 0) ??
+    deps.stores.identities.mint(randomUUID(), campaignId, 'DM', 'dm')
+  if (dm.banned === 1) return 'banned'
+  if (dm.discord_id && dm.discord_id !== discordId) return 'not-the-dm'
+  return dm
+}
+
+/**
+ * A DM who signed in without naming a campaign: the DM seat of every campaign whose Discord DM
+ * is this account, each checked as the one-campaign path checks it (a member of that campaign's
+ * server, the human DM seat, not another account's). A campaign that fails is left out; none
+ * left is `not-the-dm`, or `not-member` when every one of theirs is in a server they have left.
+ */
+async function everyDmSeat(
+  deps: HttpDeps,
+  api: DiscordApi,
+  code: string,
+): Promise<
+  | { outcome: 'seats'; seats: { campaignId: string; identityId: string }[] }
+  | { outcome: 'refused'; reason: SignInRefusal; who: string }
+  | { outcome: 'unreachable'; failure: unknown }
+> {
+  let user: Awaited<ReturnType<DiscordApi['user']>>
+  const memberOf = new Map<string, boolean>()
+  let links: CampaignDiscordRow[]
+  try {
+    const accessToken = await api.exchangeCode(code)
+    user = await api.user(accessToken)
+    links = deps.stores.campaignDiscord.listByDm(user.id).filter((l) => deps.stores.campaigns.get(l.campaign_id))
+    // One question per server, however many campaigns are played in it.
+    for (const guildId of new Set(links.map((l) => l.guild_id))) {
+      memberOf.set(guildId, (await api.member(accessToken, guildId)) !== null)
+    }
+  } catch (failure) {
+    return { outcome: 'unreachable', failure }
+  }
+  const refused = (reason: SignInRefusal) => ({ outcome: 'refused' as const, reason, who: user.name })
+  if (links.length === 0) return refused('not-the-dm')
+  const inServer = links.filter((l) => memberOf.get(l.guild_id))
+  if (inServer.length === 0) return refused('not-member')
+
+  const discord = { discordId: user.id, name: user.name, avatar: user.avatar ?? null }
+  const seats: { campaignId: string; identityId: string }[] = []
+  for (const link of inServer) {
+    const dm = humanDmSeat(deps, link.campaign_id, user.id)
+    if (typeof dm === 'string') continue
+    deps.stores.identities.setDiscord(dm.id, discord)
+    seats.push({ campaignId: link.campaign_id, identityId: dm.id })
+  }
+  return seats.length > 0 ? { outcome: 'seats', seats } : refused('not-the-dm')
+}
+
+/**
+ * POST /api/auth/discord/redeem — public; `{code}` in. A player gets what `POST /api/join`
+ * answers plus their Discord `name` and `avatar`; a DM gets `{campaigns}`, each campaign with a
+ * DM token, whether the code named one campaign or all of theirs. A code answers once; unknown,
+ * used and expired codes all spend a miss.
+ */
+async function redeemDiscordSignIn(deps: RouteDeps, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!signInOn(deps)) return json(res, 404, { error: 'not found' })
+  if (overBudget(deps, req, res, deps.budgets.signin, 'signin')) return
+  const body = await readJson(req, res)
+  if (!body) return
+  const code = text(body.code)
+  if (!code) return json(res, 400, { error: 'code is required' })
+
+  const expired = (): void => {
+    miss(deps, req, deps.budgets.signin, 'signin')
+    json(res, 404, { error: 'expired' })
+  }
+  const signIn = deps.signIns.redeem(code)
+  if (!signIn) return expired()
+  const liveSeat = (campaignId: string, identityId: string, role: SignInState['role']) => {
+    const identity = deps.stores.identities.get(identityId)
+    const campaign = deps.stores.campaigns.get(campaignId)
+    return identity && campaign && identity.banned === 0 && identity.role === role ? { identity, campaign } : null
+  }
+  if (signIn.role === 'dm') {
+    // A seat that went (a campaign deleted, a seat banned) in the minute since is left out.
+    const campaigns = signIn.seats.flatMap(({ campaignId, identityId }) => {
+      const seat = liveSeat(campaignId, identityId, 'dm')
+      if (!seat) return []
+      return [{ campaignId, campaignName: seat.campaign.name, token: issueToken(deps.hmacSecret, identityId, campaignId, 'dm') }]
+    })
+    if (campaigns.length === 0) return expired()
+    return json(res, 200, { campaigns })
+  }
+  const seat = liveSeat(signIn.campaignId, signIn.identityId, 'player')
+  const session = deps.stores.sessions.get(signIn.sessionId)
+  if (!seat || session?.active !== 1) return expired()
+  const { identity, campaign } = seat
+  json(res, 200, {
+    identityId: identity.id,
+    campaignId: campaign.id,
+    sessionId: session!.id,
+    token: issueToken(deps.hmacSecret, identity.id, campaign.id, 'player', session!.id),
+    name: identity.discord_name ?? identity.name,
+    ...(identity.discord_avatar ? { avatar: identity.discord_avatar } : {}),
+  })
+}
+
+/** A full https address, or null: the only picture a seat may carry. */
+function httpsAddress(value: string): string | null {
+  try {
+    return new URL(value).protocol === 'https:' ? value : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * POST /api/campaigns/:id/discord/dm-link — the bot's DM service token in, `{discordId}` of the
+ * member who asked, with their `name` in that server and `avatar` (an https address) when known;
+ * for the campaign's Discord DM, a table address that signs them in (10 minutes). The name and
+ * picture go on the DM seat, which is refused when it belongs to another Discord account.
+ */
+async function mintDmLink(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): Promise<void> {
+  const on = signInOn(deps)
+  if (!on) return json(res, 404, { error: 'not found' })
+  if (!requireSession(deps, req, res, { campaignId, role: 'dm' })) return
+  const body = await readJson(req, res)
+  if (!body) return
+  const discordId = text(body.discordId)
+  if (!discordId) return json(res, 400, { error: 'discordId is required' })
+  const name = text(body.name)
+  const avatar = body.avatar === undefined ? null : httpsAddress(text(body.avatar) ?? '')
+  if (body.avatar !== undefined && !avatar) return json(res, 400, { error: 'avatar must be an https address' })
+  const link = deps.stores.campaignDiscord.get(campaignId)
+  if (!link) return json(res, 404, { error: 'not-linked' })
+  if (discordId !== link.dm_discord_id) return json(res, 403, { error: 'not-the-dm' })
+  const dm = humanDmSeat(deps, campaignId, discordId)
+  if (typeof dm === 'string') return json(res, 403, { error: dm })
+  // humanDmSeat has refused a seat that carries another account, so this one is empty or theirs.
+  // A picture not resent is kept; a seat with no name to give it gets no Discord fields.
+  if (name) {
+    const keep = dm.discord_id === discordId ? dm.discord_avatar : null
+    deps.stores.identities.setDiscord(dm.id, { discordId, name, avatar: avatar ?? keep })
+  }
+  const code = deps.signIns.mint({ role: 'dm', seats: [{ campaignId, identityId: dm.id }] }, DM_LINK_TTL_MS)
+  json(res, 200, { url: `${on.base}/host?signin=${encodeURIComponent(code)}` })
+}
+
+const linkView = (row: { guild_name: string; dm_discord_id: string; allow_guests: number }) => ({
+  guildName: row.guild_name,
+  dmDiscordId: row.dm_discord_id,
+  allowGuests: row.allow_guests === 1,
+})
+
+/** PUT /api/campaigns/:id/discord — DM token; `{guildId, guildName, dmDiscordId}` links the campaign, guests as they were. */
+async function putDiscordLink(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): Promise<void> {
+  if (!requireSession(deps, req, res, { campaignId, role: 'dm' })) return
+  const body = await readJson(req, res)
+  if (!body) return
+  const guildId = text(body.guildId)
+  const guildName = text(body.guildName)
+  const dmDiscordId = text(body.dmDiscordId)
+  if (!guildId || !guildName || !dmDiscordId) {
+    return json(res, 400, { error: 'guildId, guildName and dmDiscordId are required' })
+  }
+  deps.stores.campaignDiscord.put(campaignId, { guildId, guildName, dmDiscordId })
+  json(res, 200, linkView(deps.stores.campaignDiscord.get(campaignId)!))
+}
+
+/** GET /api/campaigns/:id/discord — DM token; the link, or 404 when there is none. */
+function getDiscordLink(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): void {
+  if (!requireSession(deps, req, res, { campaignId, role: 'dm' })) return
+  const row = deps.stores.campaignDiscord.get(campaignId)
+  if (!row) return json(res, 404, { error: 'not-linked' })
+  json(res, 200, linkView(row))
+}
+
+/** PATCH /api/campaigns/:id/discord — DM token; `{allowGuests}` lets players join by name alone, or stops it. */
+async function patchDiscordLink(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): Promise<void> {
+  if (!requireSession(deps, req, res, { campaignId, role: 'dm' })) return
+  const body = await readJson(req, res)
+  if (!body) return
+  if (typeof body.allowGuests !== 'boolean') return json(res, 400, { error: 'allowGuests must be a boolean' })
+  if (!deps.stores.campaignDiscord.setAllowGuests(campaignId, body.allowGuests)) {
+    return json(res, 404, { error: 'not-linked' })
+  }
+  json(res, 200, linkView(deps.stores.campaignDiscord.get(campaignId)!))
+}
+
 /**
  * GET /api/campaigns/:id/export — DM token in, the whole campaign out as one zip (decision
  * 14): every scene's .ggvtt, every module's state, every asset and a manifest. Streamed, so
@@ -346,10 +780,6 @@ function exportCampaign(deps: RouteDeps, req: IncomingMessage, res: ServerRespon
   })
 }
 
-/** The Discord bot's seat at a campaign. Named, so a second mint reuses it rather than
- * leaving a new permanent credential behind on every call. */
-const SERVICE_IDENTITY_NAME = 'Goblin Bot'
-
 /**
  * POST /api/campaigns/:id/service-token — admin pass in, a long-lived token for the Discord
  * bot out (bot plan §4). Same gate and shape as `mintDmToken`, unbound to any session for
@@ -373,20 +803,30 @@ async function mintServiceToken(
   if (!body) return
   const role = text(body.role) ?? 'dm'
   if (role !== 'dm' && role !== 'player') return json(res, 400, { error: "role must be 'dm' or 'player'" })
-
-  // Reused by name *and* role: `findByCampaignAndRole` would hand back the human DM's
-  // identity (or an arbitrary player's), and the bot's activity belongs to the bot.
-  const bot =
-    deps.stores.identities
-      .listByCampaign(campaignId)
-      .find((i) => i.name === SERVICE_IDENTITY_NAME && i.role === role && i.banned === 0) ??
-    deps.stores.identities.mint(randomUUID(), campaignId, SERVICE_IDENTITY_NAME, role)
+  const bot = serviceIdentity(deps, campaignId, role)
   json(res, 200, {
     token: issueToken(deps.hmacSecret, bot.id, campaignId, role, undefined, DM_TOKEN_TTL_MS),
     campaignId,
     role,
     name: SERVICE_IDENTITY_NAME,
   })
+}
+
+/**
+ * The bot's own identity in a campaign for one role, minted on first use. Found by its service
+ * mark, never by name: a person may be called "Goblin Bot" too, and `findByCampaignAndRole` would
+ * hand back the human DM's identity (or an arbitrary player's). The bot's activity belongs to the bot.
+ */
+function serviceIdentity(deps: HttpDeps, campaignId: string, role: Identity['role']): Identity {
+  return (
+    deps.stores.identities.findService(campaignId, role) ??
+    deps.stores.identities.mint(randomUUID(), campaignId, SERVICE_IDENTITY_NAME, role, true)
+  )
+}
+
+/** A person's seat name: the bot's own name gets " (player)" after it, so the roster never shows two bots. */
+function personName(name: string): string {
+  return name.trim().toLowerCase() === SERVICE_IDENTITY_NAME.toLowerCase() ? `${name} (player)` : name
 }
 
 /**
@@ -799,6 +1239,28 @@ async function uploadAsset(
   json(res, 201, { id: asset.id })
 }
 
+/**
+ * POST /api/campaigns/:id/assets/from-sheet {url} — any seat of the campaign. The server copies
+ * a D&D Beyond portrait once, so the map can draw it, and stores it like an uploaded asset. The
+ * route makes the server fetch, so every call spends from the seat's budget, whatever it comes
+ * to; counted per seat, so one seat that spends its budget holds up no other seat behind the
+ * same address. See `sheetPicture.ts`.
+ */
+async function copySheetPicture(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): Promise<void> {
+  const identity = requireSession(deps, req, res, { campaignId })
+  if (!identity) return
+  if (overBudget(deps, req, res, deps.budgets.sheet, 'from-sheet', identity.id)) return
+  deps.budgets.sheet.spend(identity.id)
+  const body = await readJson(req, res)
+  if (!body) return
+  const picture = await fetchSheetPicture(body.url, deps.sheetFetch ?? fetch, deps.sheetLookup ?? lookupHost, MAX_ASSET_BYTES)
+  if (!picture.ok) return json(res, picture.status, { error: picture.error })
+  const mime = sniffImage(picture.bytes)
+  if (!mime) return json(res, 400, { error: 'expected a png, jpeg or webp image' })
+  const asset = deps.stores.assets.insert(randomUUID(), campaignId, mime, picture.bytes)
+  json(res, 201, { id: asset.id })
+}
+
 /** GET /api/assets/:id — any valid token for the campaign that owns it. */
 function getAsset(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, assetId: string): void {
   const identity = requireSession(deps, req, res)
@@ -1046,7 +1508,11 @@ function isUnsharedNoteImage(deps: HttpDeps, campaignId: string, sceneId: string
   return hiddenNoteImageKeys(deps, campaignId, sceneId).has(key)
 }
 
-/** GET /api/resolve/:code — public; the join page calls it before asking for a name. */
+/**
+ * GET /api/resolve/:code — public; the join page calls it before asking for a name. It also
+ * says how this table is joined (`signIn`), and names what the code already reaches: the
+ * campaign, its Discord server, and the scene once players would see its name anyway.
+ */
 function resolveCode(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, code: string): void {
   if (overBudget(deps, req, res, deps.budgets.invite, 'resolve')) return
   const session = resolveInviteCode(deps.stores.sessions, code)
@@ -1054,7 +1520,20 @@ function resolveCode(deps: RouteDeps, req: IncomingMessage, res: ServerResponse,
     miss(deps, req, deps.budgets.invite, 'resolve')
     return json(res, 404, { error: 'no active session for that code' })
   }
-  json(res, 200, { campaignId: session.campaign_id, sessionId: session.id })
+  const campaign = deps.stores.campaigns.get(session.campaign_id)
+  const { mode, link } = joinPolicy(deps, session.campaign_id)
+  // The lobby shows the scene only when the DM says so; a started table shows every seat its name.
+  const sceneId = session.active_scene_id ?? deps.stores.scenes.listByCampaign(session.campaign_id)[0]?.id
+  const sceneName =
+    sceneId && (session.started === 1 || session.lobby_shows_scene === 1) ? deps.stores.scenes.get(sceneId)?.name : undefined
+  json(res, 200, {
+    campaignId: session.campaign_id,
+    sessionId: session.id,
+    signIn: mode,
+    ...(campaign ? { campaignName: campaign.name } : {}),
+    ...(link ? { guildName: link.guild_name } : {}),
+    ...(sceneName ? { sceneName } : {}),
+  })
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -1101,6 +1580,8 @@ async function joinSession(deps: RouteDeps, req: IncomingMessage, res: ServerRes
     miss(deps, req, deps.budgets.invite, 'join')
     return json(res, 404, { error: 'no active session for that code' })
   }
+  // A campaign played in a Discord server is joined by signing in, unless the DM lets guests in.
+  if (joinPolicy(deps, session.campaign_id).mode === 'discord') return json(res, 403, { error: 'discord-required' })
 
   // Always a fresh identity, never one named by the caller: identityIds are public roster
   // data (they key players client-side), so honouring a supplied one would let anyone read
@@ -1109,7 +1590,7 @@ async function joinSession(deps: RouteDeps, req: IncomingMessage, res: ServerRes
   const identity = deps.stores.identities.mint(
     randomUUID(),
     session.campaign_id,
-    name.slice(0, 64),
+    personName(name.slice(0, 64)),
     'player',
   )
   // A returning player gets their PC back by name (see `reattachPc`); the seats already at
@@ -1296,6 +1777,108 @@ function closeSession(
   json(res, 200, { sessionId, active: false })
 }
 
+// ─── Players' view (bot step B) ───────────────────────────
+
+/** Every way an ask for the picture can come back empty, in one shape the bot shows as is. */
+const notAvailable = (res: ServerResponse): void => json(res, 503, { error: 'not available' })
+
+/**
+ * POST /api/sessions/:id/view — the bot's DM service token for the session's campaign. A human
+ * DM's open table draws what the players see now and uploads it; this answers those bytes, with
+ * the scene in `x-scene-id`. A table in the lobby, no DM tab open, or no upload within 10 s is
+ * 503 "not available", never an older picture.
+ */
+/** The scene the table is on: the DM's pick, else the campaign's first scene, as every snapshot falls back (index.ts). */
+function liveSceneOf(deps: RouteDeps, session: { active_scene_id: string | null; campaign_id: string }): string | undefined {
+  return session.active_scene_id ?? deps.stores.scenes.listByCampaign(session.campaign_id)[0]?.id
+}
+
+async function askView(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): Promise<void> {
+  const identity = requireSession(deps, req, res)
+  if (!identity) return
+  const session = deps.stores.sessions.get(sessionId)
+  if (!session || session.campaign_id !== identity.campaign_id) return json(res, 404, { error: 'no such session' })
+  if (identity.role !== 'dm' || identity.service !== 1) return json(res, 403, { error: 'bot only' })
+  const sceneId = liveSceneOf(deps, session)
+  if (session.active !== 1 || session.started !== 1 || !sceneId) return notAvailable(res)
+
+  const campaignId = session.campaign_id
+  const picture = await deps.views.ask(sessionId, (requestId) => {
+    // The drawing loads the table as the bot's player seat: the server's own player cut is all it is handed.
+    const viewer = serviceIdentity(deps, campaignId, 'player')
+    const viewToken = issueToken(deps.hmacSecret, viewer.id, campaignId, 'player', sessionId, VIEW_TOKEN_TTL_MS)
+    const dmIdentityId = deps.sessionManager.requestView(sessionId, { requestId, sceneId, viewToken })
+    if (!dmIdentityId) return null
+    deps.views.issue(viewToken, sessionId, sceneId, Date.now() + VIEW_TOKEN_TTL_MS)
+    return { dmIdentityId, sceneId }
+  })
+  if (!picture) return notAvailable(res)
+  res.writeHead(200, {
+    'content-type': picture.mime,
+    'content-length': picture.bytes.length,
+    'cache-control': 'no-store',
+    'x-scene-id': picture.sceneId,
+  })
+  res.end(picture.bytes)
+}
+
+/**
+ * PUT /api/sessions/:id/view/:requestId — the DM seat the ask was sent to, raw png/jpeg/webp
+ * bytes, ≤ 300KB. Answers the waiting ask.
+ */
+async function putView(
+  deps: RouteDeps,
+  req: IncomingMessage,
+  res: ServerResponse,
+  sessionId: string,
+  requestId: string,
+): Promise<void> {
+  const identity = requireSession(deps, req, res)
+  if (!identity) return
+  const session = deps.stores.sessions.get(sessionId)
+  if (!session || session.campaign_id !== identity.campaign_id) return json(res, 404, { error: 'no such session' })
+  if (identity.role !== 'dm' || identity.service === 1) return json(res, 403, { error: 'dm only' })
+  const pending = deps.views.pending(requestId)
+  if (!pending || pending.sessionId !== sessionId || pending.dmIdentityId !== identity.id) {
+    return json(res, 404, { error: 'no such request' })
+  }
+  const body = await readBody(req, MAX_THUMBNAIL_BYTES)
+  if (!body.ok) return failBody(req, res, body)
+  const mime = sniffImage(body.bytes)
+  if (!mime) return json(res, 400, { error: 'expected a png, jpeg or webp image' })
+  const picture: ViewPicture = { bytes: body.bytes, mime, sceneId: pending.sceneId, at: Date.now() }
+  // The ask may have run out while the bytes were arriving.
+  if (!deps.views.answer(requestId, picture)) return json(res, 404, { error: 'no such request' })
+  res.writeHead(204).end()
+}
+
+/**
+ * GET /api/sessions/:id/view-state — a drawing pass minted by `askView` for this session, and
+ * nothing else. The live table as the bot's player seat is shown it: the same snapshot, cut by
+ * the same redaction, a player's `join` gets. 409 when the live scene is no longer the one the
+ * pass was minted for, so a picture is never labelled with the wrong scene.
+ */
+function getViewState(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): void {
+  const token = credential(req)
+  const claims = verifyToken(deps.hmacSecret, token)
+  const pass = token ? deps.views.pass(token, sessionId) : null
+  if (!claims || claims.sessionId !== sessionId || !pass) {
+    return json(res, 401, { error: 'invalid or expired token' })
+  }
+  const identity = deps.stores.identities.get(claims.identityId)
+  if (!identity || identity.banned === 1 || identity.role !== 'player' || identity.service !== 1) {
+    return json(res, 401, { error: 'invalid or expired token' })
+  }
+  const live = deps.stores.sessions.get(sessionId)
+  if (!live || liveSceneOf(deps, live) !== pass.sceneId) {
+    return json(res, 409, { error: 'the scene changed' })
+  }
+  const state = deps.sessionManager.viewSnapshot(sessionId, { role: 'player', identityId: identity.id })
+  if (!state) return notAvailable(res)
+  const you: PlayerInfo = { identityId: identity.id, name: identity.name, role: 'player', connected: false, service: true }
+  json(res, 200, { state, you })
+}
+
 // ─── Session record (session-replay plan §4) ──────────────
 
 /**
@@ -1380,7 +1963,10 @@ function getRecordMapImage(
   if (map) sendMapImage(res, map, rawKey)
 }
 
-/** GET /api/campaigns/:id/records — DM only. The sessions with a record, newest first. */
+/**
+ * GET /api/campaigns/:id/records — DM only. The sessions with a record, newest first, each with
+ * how long its table was in play (`playedMs`: not the setup, the lobby or a pause).
+ */
 function listRecords(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): void {
   if (!requireSession(deps, req, res, { campaignId, role: 'dm' })) return
   deps.journal.flush()
@@ -1394,6 +1980,7 @@ function listRecords(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, 
       rows: s.rows,
       firstAt: s.first_at,
       lastAt: s.last_at,
+      playedMs: playedMs(deps.stores.journal.rows(s.session_id)),
     })),
   )
 }
@@ -1506,6 +2093,10 @@ interface Budgets {
   invite: Budget
   admin: Budget
   waitlist: Budget
+  /** Discord sign-in codes (`POST /api/auth/discord/redeem`). */
+  signin: Budget
+  /** Every call to the sheet portrait copy (`POST .../assets/from-sheet`), per seat. */
+  sheet: Budget
 }
 
 /**
@@ -1546,15 +2137,16 @@ function createBudget(name: string, limit: number, windowMs: number): Budget {
   }
 }
 
-/** Answers 429 and returns true when the caller has spent the budget. */
+/** Answers 429 and returns true when the caller (its address, unless `key` names it) has spent the budget. */
 function overBudget(
   deps: RouteDeps,
   req: IncomingMessage,
   res: ServerResponse,
   budget: Budget,
   route: string,
+  key?: string,
 ): boolean {
-  const address = clientAddress(req, deps.trusted)
+  const address = key ?? clientAddress(req, deps.trusted)
   const retryAfter = budget.wait(address)
   if (retryAfter === 0) return false
   console.warn(`${budget.name}: ${address} is over budget on ${route}, waits ${retryAfter}s`)

@@ -64,6 +64,23 @@ describe('useLogEntries', () => {
     expect(result.current.map((e) => e.at)).toEqual([10, 20, 30, 40, 50]);
   });
 
+  it('gives a roll with a kind its kind fields, and a row without one the shape it always had', () => {
+    useSessionStore.setState({
+      session: session({
+        rolls: {
+          log: [
+            { id: 'old', at: 1, playerName: 'Aino', visibility: 'public', title: 'Stealth', total: 17 },
+            { id: 'new', at: 2, playerName: 'Aino', characterName: 'Nettle', visibility: 'public', kind: 'skill', subject: 'Stealth', total: 17, nat: 20 },
+            { id: 'odd', at: 3, playerName: 'Aino', visibility: 'public', kind: 'from-a-newer-build', total: 1 },
+          ],
+        },
+      }),
+    });
+    const { result } = renderHook(() => useLogEntries());
+    expect(result.current.map((e) => 'sheet' in e)).toEqual([false, true, false]);
+    expect(result.current[1].sheet).toMatchObject({ kind: 'skill', subject: 'Stealth', character: 'Nettle', player: 'Aino', nat: 20, mode: 'public' });
+  });
+
   it('reads empty before the join snapshot lands', () => {
     const { result } = renderHook(() => useLogEntries());
     expect(result.current).toEqual([]);

@@ -63,12 +63,12 @@ export class CommandRouter {
   }
 
   private contextOf(conn: ClientConnection, scope: CommandScope): DispatchContext {
-    const { identityId, role, sessionId, campaignId } = conn.identity
+    const { identityId, role, sessionId, campaignId, service } = conn.identity
     return {
       campaignId,
       sessionId,
       activeSceneId: scope.activeSceneId,
-      sender: { identityId, role },
+      sender: { identityId, role, ...(service ? { service } : {}) },
       players: scope.players,
       broadcast: (out) => this.broadcaster.broadcast(sessionId, out),
     }

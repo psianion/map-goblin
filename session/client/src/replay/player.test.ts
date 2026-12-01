@@ -118,6 +118,52 @@ describe('the replay player', () => {
     expect(useSessionStore.getState().presence).toEqual([]);
   });
 
+  it('opens on the table start, and plays across a pause without waiting for it', async () => {
+    const table = (seq: number, at: number, action: string, change: Record<string, boolean>) => ({
+      seq,
+      at,
+      kind: 'write',
+      seat: null,
+      sceneId: 's1',
+      body: { module: 'table', action, role: null, changes: { table: Object.entries(change).map(([k, v]) => ({ path: [k], after: v })) } },
+    });
+    const moveTo = (seq: number, at: number, value: number) => ({ ...rows()[1]!, seq, at, body: { ...(rows()[1]!.body as object), changes: { tokens: [{ path: ['byScene', 's1', 'a', 'x'], after: value }] } } });
+    const [first] = rows();
+    const body = first!.body as { modules: Record<string, unknown> };
+    const night = [
+      { ...first!, body: { ...body, modules: { ...body.modules, table: { paused: false, started: true } } } },
+      table(1, 10_100, 'sync', { started: false }),
+      moveTo(2, 60_000, 7),
+      table(3, 600_000, 'start', { started: true }),
+      moveTo(4, 600_500, 8),
+      table(5, 601_000, 'pause', { paused: true }),
+      moveTo(6, 900_000, 9),
+      table(7, 1_200_000, 'pause', { paused: false }),
+      moveTo(8, 1_200_400, 10),
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ session: { id: 'sess', campaignId: 'c1', createdAt: 0, active: false }, rows: night }))),
+    );
+    await usePlayer.getState().load('sess');
+    // The DM's setup is already on the table, and nothing before the start is shown.
+    expect(usePlayer.getState()).toMatchObject({ status: 'ready', index: 3, t: 0 });
+    expect(x()).toBe(7);
+    expect(usePlayer.getState().timeline!.duration).toBe(1_400);
+    usePlayer.getState().play();
+    vi.advanceTimersByTime(1_050);
+    // Past the pause (at 1000) in the same breath: the move made while paused, then the resume.
+    expect(usePlayer.getState().index).toBe(7);
+    expect(x()).toBe(9);
+    vi.advanceTimersByTime(500);
+    expect(usePlayer.getState()).toMatchObject({ index: 8, t: 1_400, playing: false });
+    expect(x()).toBe(10);
+    // Play at the end starts again from the table start, not from the setup.
+    usePlayer.getState().play();
+    expect(usePlayer.getState().index).toBe(3);
+    expect(x()).toBe(7);
+  });
+
   it('leaving puts the live table back', () => {
     usePlayer.getState().unload();
     expect(isReplaying()).toBe(false);

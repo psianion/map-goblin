@@ -22,7 +22,9 @@ import { autoExplore } from './fog/autoExplore'
 import { ensureClipperReady } from './fog/clipperBoot'
 import { createVision } from './fog/vision'
 import { createTerrain } from './fog/terrain'
-import { clientAddress, createRequestHandler } from './http'
+import { createDiscordApi, type DiscordApi } from './discord'
+import { clientAddress, createRequestHandler, discordRedirectUri } from './http'
+import type { FetchLike, LookupLike } from './sheetPicture'
 import { createMirror, mirrorRootFor } from './mirror'
 import { ensurePartyStart, partyPlacement, partyStartOnSwitch } from './party'
 import { afterWrites, effectsClear, effectsTick, hiddenCombatants } from './modules/effectsTick'
@@ -66,6 +68,17 @@ export function authenticateUpgrade(
     role: identity.role,
     sessionId: session.id,
     campaignId: session.campaign_id,
+    // Read off the row, so the roster shows the account as of this sign-in.
+    ...(identity.discord_id && identity.discord_name
+      ? {
+          discord: {
+            id: identity.discord_id,
+            name: identity.discord_name,
+            ...(identity.discord_avatar ? { avatar: identity.discord_avatar } : {}),
+          },
+        }
+      : {}),
+    ...(identity.service === 1 ? { service: true as const } : {}),
   }
 }
 
@@ -81,6 +94,12 @@ export interface StartOptions extends SessionManagerOptions {
   /** Overrides where each scene's .ggvtt is mirrored; null mirrors nothing. Default: `maps/`
    *  beside the database, and nothing for `:memory:` (decision 14). */
   mirrorRoot?: string | null
+  /** Stands in for Discord when sign-in is configured; tests pass a fake so nothing reaches the network. */
+  discord?: DiscordApi
+  /** Stands in for `fetch` on the sheet portrait copy; tests pass a fake so nothing reaches the network. */
+  sheetFetch?: FetchLike
+  /** Stands in for the host lookup on the sheet portrait copy; tests pass a fake so nothing reaches DNS. */
+  sheetLookup?: LookupLike
 }
 
 export interface RunningServer {
@@ -117,7 +136,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   // which the table module writes through. A pause refuses every player command at dispatch,
   // and so does a table still in its lobby (009) but for the lobby's own. Starting the table
   // puts the party on the map (`partyPlacement`), and a scene switched to gets a party start
-  // area when it has none (`partyStartOnSwitch`).
+  // area when it has none, with the seated characters following on a started table (`partyStartOnSwitch`).
   const table = sessionTable(stores)
   // The session record: every write the registry reports, and the seats, marks and scene changes
   // the session manager sees. Bound late to both, which are built from it below.
@@ -137,7 +156,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       effectsClear,
       hiddenCombatants,
       partyPlacement(vision, table.flagsOf),
-      partyStartOnSwitch(vision),
+      partyStartOnSwitch(vision, table.flagsOf),
       backToLobby(table.flagsOf),
     ),
     table.seatGate,
@@ -276,6 +295,15 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     trusted,
     mirror: mirrorRoot === null ? null : createMirror(mirrorRoot, stores),
     journal,
+    // Built once. Without the application's id and secret, sign-in is off whatever is passed.
+    discord: config.discord
+      ? {
+          clientId: config.discord.clientId,
+          api: options.discord ?? createDiscordApi(config.discord, () => discordRedirectUri() ?? ''),
+        }
+      : null,
+    ...(options.sheetFetch ? { sheetFetch: options.sheetFetch } : {}),
+    ...(options.sheetLookup ? { sheetLookup: options.sheetLookup } : {}),
   })
   const http = createServer(handler)
   const trustedPort = options.trustedPort ?? config.trustedPort

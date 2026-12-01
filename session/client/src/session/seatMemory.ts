@@ -9,6 +9,8 @@ export interface RememberedSeat {
   sessionId: string;
   /** The invite code the seat was taken with; seats remembered before it was kept have none. */
   code?: string;
+  /** A seat taken by signing in with Discord: the name and picture it signed in with. */
+  discord?: { name: string; avatar?: string };
 }
 
 const keyOf = (campaignId: string): string => `gg.table.seat.${campaignId}`;
@@ -24,9 +26,21 @@ export function rememberedSeat(campaignId: string): RememberedSeat | null {
       token: raw.token,
       sessionId: raw.sessionId,
       ...(typeof raw.code === 'string' ? { code: raw.code } : {}),
+      ...(raw.discord && typeof raw.discord.name === 'string'
+        ? { discord: { name: raw.discord.name, ...(typeof raw.discord.avatar === 'string' ? { avatar: raw.discord.avatar } : {}) } }
+        : {}),
     };
   } catch {
     return null;
+  }
+}
+
+/** "Not you? Sign out": this browser stops offering the seat. */
+export function forgetSeat(campaignId: string): void {
+  try {
+    localStorage.removeItem(keyOf(campaignId));
+  } catch {
+    /* storage unavailable: nothing was kept */
   }
 }
 

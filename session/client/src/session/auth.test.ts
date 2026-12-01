@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { endpoints } from '../endpoints';
-import { createCampaignAsDm, joinAsPlayer, renewSeat, startSession, uploadMapFile } from './auth';
+import { createCampaignAsDm, discordSignInEnabled, discordSignInUrl, joinAsPlayer, renewSeat, startSession, uploadMapFile } from './auth';
 
 /** One stub fetch, told what to answer with. */
 function answer(status: number, body: unknown) {
@@ -53,6 +53,29 @@ describe('createCampaignAsDm', () => {
     answer(201, {});
     await expect(createCampaignAsDm('http://', 'p', 'c')).rejects.toThrow(/not a server address/);
     expect(endpoints.httpBase).toBe(before.httpBase);
+  });
+});
+
+describe('Discord sign-in', () => {
+  it('starts a player by code, a DM of every campaign by as=dm, and asks for the approval screen only to switch account', () => {
+    const start = `${endpoints.httpBase}/api/auth/discord/start`;
+    expect(discordSignInUrl({ code: 'ABC234' })).toBe(`${start}?code=ABC234`);
+    expect(discordSignInUrl({ code: 'ABC234', switchAccount: true })).toBe(`${start}?code=ABC234&switch=1`);
+    expect(discordSignInUrl({ dm: true })).toBe(`${start}?as=dm`);
+    expect(discordSignInUrl({ dm: true, switchAccount: true })).toBe(`${start}?as=dm&switch=1`);
+    expect(discordSignInUrl({ campaignId: 'c1' })).toBe(`${start}?campaign=c1&as=dm`);
+  });
+
+  it('asks the server whether sign-in is on, and reads no answer as off', async () => {
+    const fetchMock = answer(200, { enabled: true });
+    expect(await discordSignInEnabled()).toBe(true);
+    expect(fetchMock.mock.calls[0]![0]).toBe(`${endpoints.httpBase}/api/auth/discord`);
+    answer(200, { enabled: false });
+    expect(await discordSignInEnabled()).toBe(false);
+    answer(404, {});
+    expect(await discordSignInEnabled()).toBe(false);
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError('offline')) as unknown as typeof fetch;
+    expect(await discordSignInEnabled()).toBe(false);
   });
 });
 

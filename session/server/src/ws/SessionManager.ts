@@ -4,7 +4,7 @@ import type { ClientMessage, MarkEvent, PlayerInfo, SessionState } from '@dnd/co
 import type { CommandError, Viewer } from '@dnd/mechanics/contract'
 import { TABLE_NOT_STARTED_ERROR, TABLE_PAUSED_ERROR } from '@dnd/mechanics/table'
 import type { TableFlags } from '@dnd/mechanics/tokens'
-import { PROTOCOL_VERSION } from '../config'
+import { PROTOCOL_VERSION, SEAT_TAKEN_CLOSE_CODE } from '../config'
 import type { Vision } from '../fog/vision'
 import type { Journal } from '../modules/journal'
 import type { ModuleRegistry } from '../modules/registry'
@@ -23,6 +23,14 @@ interface Session {
   dmSeen: boolean
   /** Table fix pass, decision d: the templates standing on the table, sent to every later join. */
   templates: readonly MarkEvent[]
+}
+
+/** A picture of what the players see, as the DM's tab drew it. */
+export interface ViewPicture {
+  bytes: Buffer
+  mime: string
+  sceneId: string
+  at: number
 }
 
 /** One entry of a `SceneSource` list — `visibleToPlayers` never reaches the wire itself (#47 D5); `snapshot` reads it to decide who gets told the scene exists at all. */
@@ -162,6 +170,31 @@ export class SessionManager {
   }
 
   /**
+   * Bot step B — hand a `view-request` to one DM seat a person holds, never the bot's own DM
+   * socket. The identity it went to, or null when no such seat is connected.
+   */
+  requestView(sessionId: string, request: { requestId: string; sceneId: string; viewToken: string }): string | null {
+    const session = this.sessions.get(sessionId)
+    if (!session) return null
+    let dm: ClientConnection | null = null
+    for (const client of session.clients) {
+      if (client.identity.role === 'dm' && !client.identity.service) dm = client
+    }
+    if (!dm) return null
+    this.broadcaster.sendTo(dm, { type: 'view-request', ...request })
+    return dm.identity.identityId
+  }
+
+  /**
+   * The live table as `viewer` is shown it, the snapshot a `join` would answer, without a seat
+   * joining: nothing is added to the roster or the record. Null when the table is not live here.
+   */
+  viewSnapshot(sessionId: string, viewer: Viewer): SessionState | null {
+    const session = this.sessions.get(sessionId)
+    return session ? this.snapshot(session, viewer) : null
+  }
+
+  /**
    * Table fix pass F1 — a table that carries on is switched to another scene through the dock's
    * own `scenes.activate`, sent as the server, so every seat hears it the way it hears the DM.
    */
@@ -267,7 +300,7 @@ export class SessionManager {
       return
     }
 
-    const { identityId, name, role, sessionId, campaignId } = conn.identity
+    const { identityId, name, role, sessionId, campaignId, discord } = conn.identity
     // A socket that upgraded while the table was open, then sat there through the DM
     // ending it, must not be able to `join` it back into existence: `sessionFor` creates
     // on miss, so without this the first frame after `endSession` resurrects the session.
@@ -285,14 +318,22 @@ export class SessionManager {
     // socket's close — supersedes the previous one, which leaves the roster *before* it is
     // closed so `leave()` finds nothing to announce: the identity never went anywhere.
     // Re-joining on the same socket is a snapshot refresh (§2.4.3) and skips all of this.
+    // Its own close code tells the old tab not to reconnect, which would take the seat back.
     for (const other of session.clients) {
       if (other !== conn && other.identity.identityId === identityId) {
         session.clients.delete(other)
-        other.close()
+        other.close(SEAT_TAKEN_CLOSE_CODE, 'seat-taken')
       }
     }
 
-    const player: PlayerInfo = { identityId, name, role, connected: true }
+    const player: PlayerInfo = {
+      identityId,
+      name,
+      role,
+      connected: true,
+      ...(discord ? { discord } : {}),
+      ...(conn.identity.service ? { service: true as const } : {}),
+    }
     // A second tab, or a snapshot refresh on the same socket, is not a seat joining.
     if (!session.players.get(identityId)?.connected) this.journal?.seat(sessionId, campaignId, player, 'join')
     session.players.set(identityId, player)

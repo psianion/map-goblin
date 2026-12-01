@@ -2,7 +2,7 @@
 // Nothing above this file touches the raw `ws` socket.
 
 import { WebSocket, type RawData } from 'ws'
-import type { ClientMessage, Role } from '@dnd/core/src/shared/protocol'
+import type { ClientMessage, PlayerInfo, Role } from '@dnd/core/src/shared/protocol'
 
 /** Who is on the other end. In S1 this comes from the upgrade stub; A4 signs it. */
 export interface Identity {
@@ -11,6 +11,10 @@ export interface Identity {
   role: Role
   sessionId: string
   campaignId: string
+  /** The identity row's Discord account, when the seat signed in with one. */
+  discord?: PlayerInfo['discord']
+  /** One of the bot's own seats (the identity row's service mark). */
+  service?: true
 }
 
 export class ClientConnection {
@@ -71,8 +75,8 @@ export class ClientConnection {
     this.socket.ping()
   }
 
-  close(): void {
-    this.socket.close()
+  close(code?: number, reason?: string): void {
+    this.socket.close(code, reason)
   }
 
   terminate(): void {
