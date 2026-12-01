@@ -51,7 +51,8 @@ export function LobbyBackdrop({ scene }: { scene: { mapId: string } }) {
     <div aria-hidden className="pointer-events-none fixed inset-0 overflow-hidden" data-testid="lobby-backdrop" data-image={url ? 'true' : undefined}>
       {url && (
         <span className="absolute -inset-16 block overflow-hidden blur-[22px] grayscale select-none">
-          <img src={url} alt="" className="size-full object-cover" />
+          {/* Dimmed in the dark theme, so the picture stays calm behind the dark card. */}
+          <img src={url} alt="" className="size-full object-cover dark:brightness-[0.55]" />
         </span>
       )}
       <div className="absolute inset-0 bg-bg/45" />
