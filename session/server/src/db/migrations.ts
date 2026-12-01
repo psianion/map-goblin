@@ -213,4 +213,16 @@ export const MIGRATIONS: readonly string[] = [
     GROUP BY campaign_id, role
   );
   `,
+
+  // 013 — the players' lobby backdrop: a tiny grey picture of a map row that the DM's browser
+  // makes from the thumbnail. Its own table beside the thumbnail, because the thumbnail is the
+  // unfogged map and stays the DM's; it goes with its map row the same way.
+  `
+  CREATE TABLE map_backdrops (
+    map_id     TEXT    PRIMARY KEY REFERENCES maps(id) ON DELETE CASCADE,
+    mime       TEXT    NOT NULL,
+    bytes      BLOB    NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  `,
 ]

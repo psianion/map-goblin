@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { TABLE_INITIAL } from '@dnd/mechanics/table';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { useSessionStore } from '../../session/store';
@@ -139,14 +139,41 @@ describe('the lobby', () => {
     expect(screen.getByTestId('lobby-loading').textContent).toBe('Ready');
   });
 
-  it('shows the live scene behind the lobby only while the DM lets it', () => {
-    seat({ table: { ...lobbyTable, lobbyShowsScene: true } }, BRAM);
-    render(<Lobby />);
-    expect(within(screen.getByTestId('lobby-backdrop')).getByTestId('scene-thumb')).toBeTruthy();
-    cleanup();
-    seat({ table: { ...lobbyTable, lobbyShowsScene: false } }, BRAM);
-    render(<Lobby />);
-    expect(screen.queryByTestId('lobby-backdrop')).toBeNull();
+  it('shows the live scene’s backdrop behind the lobby only while the DM lets it, and never asks for the thumbnail', async () => {
+    // A plain stand-in: a jsdom Blob inside a Node Response does not read back on every Node.
+    const fetchSpy = vi.fn(async () => ({ ok: true, blob: async () => new Blob(['x']) }));
+    vi.stubGlobal('fetch', fetchSpy);
+    URL.createObjectURL = vi.fn(() => 'blob:backdrop');
+    URL.revokeObjectURL = vi.fn();
+    try {
+      seat({ table: { ...lobbyTable, lobbyShowsScene: true }, tokens: tokensState([], [{ ...bram, ownerIdentityId: BRAM.identityId, ownerName: BRAM.name }]) }, BRAM);
+      render(<Lobby />);
+      await waitFor(() => expect(screen.getByTestId('lobby-backdrop').getAttribute('data-image')).toBe('true'));
+      expect(screen.getByTestId('lobby-backdrop').querySelector('img')?.getAttribute('src')).toBe('blob:backdrop');
+      expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/api/maps/m/backdrop'), { headers: { Authorization: 'Bearer test-token' } });
+      expect(fetchSpy.mock.calls.map((c: unknown[]) => String(c[0])).filter((u) => u.includes('/thumbnail'))).toEqual([]);
+      expect(screen.getByTestId('lobby-scene').textContent).toContain('Scene');
+      cleanup();
+
+      seat({ table: { ...lobbyTable, lobbyShowsScene: false } }, BRAM);
+      render(<Lobby />);
+      expect(screen.queryByTestId('lobby-backdrop')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the page plain when the scene has no backdrop', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })));
+    try {
+      seat({ table: { ...lobbyTable, lobbyShowsScene: true } }, BRAM);
+      render(<Lobby />);
+      await act(async () => {});
+      expect(screen.getByTestId('lobby-backdrop').getAttribute('data-image')).toBeNull();
+      expect(screen.getByTestId('lobby-backdrop').querySelector('img')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('marks each seat ready for the live scene only', () => {

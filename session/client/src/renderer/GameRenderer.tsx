@@ -21,6 +21,7 @@ import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { TokensState } from '@dnd/mechanics/tokens';
 import { attachCameraInput, fitMap, visibleViewport } from './cameraInput';
 import { watchSceneThumbnails } from './thumbnail';
+import { watchLobbyBackdrop } from '../shell/lobby/backdropUpload';
 import { seatRole, useSessionStore } from '../session/store';
 import { swapSceneMap } from '../session/loadSceneMap';
 import { syncDoorsToLighting } from '../modules/doors/doorLighting';
@@ -216,6 +217,8 @@ export function GameRenderer({ manualFrames = false }: { manualFrames?: boolean 
   useEffect(() => installTableDesk(setEditorDesk), []);
   // F20: the DM's table pictures a loaded scene that has no thumbnail yet.
   useEffect(() => watchSceneThumbnails(), []);
+  // The players' lobby backdrop, made from the thumbnail once the DM's map is drawn.
+  useEffect(() => watchLobbyBackdrop(), []);
 
   // ── Container-relative sizing (D9) ────────────────────────────────────────
   useEffect(() => {

@@ -48,6 +48,7 @@ describe('migrations', () => {
       'campaign_discord',
       'campaigns',
       'identities',
+      'map_backdrops',
       'map_thumbnails',
       'maps',
       'migrations',
