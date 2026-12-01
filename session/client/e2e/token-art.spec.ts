@@ -50,7 +50,8 @@ test.describe('@play token art', () => {
     await player.mouse.wheel(0, -300);
     await player.getByTestId('token-art-ring-be185d').click();
     await player.getByTestId('token-art-save').click();
-    await expect(editor.getByTestId('token-art-save')).toBeEnabled();
+    // Saving swaps the editor for the seat's summary.
+    await expect(player.getByTestId('lobby-returning')).toBeVisible();
 
     await dmCommands(hostSession.token, [{ module: 'table', action: 'start', payload: { on: true } }]);
     await expect(player.getByTestId('lobby')).toBeHidden({ timeout: 30_000 });
