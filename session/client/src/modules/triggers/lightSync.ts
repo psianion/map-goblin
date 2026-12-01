@@ -32,7 +32,7 @@ import { levelIdOf } from '@dnd/core/src/shared/visionGate';
 import { carriedCone } from '@dnd/mechanics/fog';
 import type { Token, TokensState } from '@dnd/mechanics/tokens';
 import { effectiveLight, sceneTriggersOf, type LightEdit, type TriggersState } from '@dnd/mechanics/triggers';
-import { useSessionStore } from '../../session/store';
+import { shownSceneId, useSessionStore } from '../../session/store';
 import { tokensOf } from '../tokens/TokenRenderer';
 
 /** The fields a DM edit can touch and `effectiveLight` overlays — a light child is one, an
@@ -125,7 +125,7 @@ const sameFields = (child: LightChild, want: EditableLight): boolean =>
  *  either way. */
 function activeLightEdits(): Record<string, LightEdit> {
   const session = useSessionStore.getState().session;
-  const sceneId = session?.activeSceneId;
+  const sceneId = shownSceneId();
   const triggers = session?.modules?.triggers as TriggersState | undefined;
   if (!sceneId || !triggers) return {};
   return sceneTriggersOf(triggers, sceneId).lightEdits;
@@ -276,7 +276,7 @@ export function tokenLightDrift(
 /** The scene's tokens, or none while there is no scene/tokens state yet. */
 function activeTokens(): Token[] {
   const session = useSessionStore.getState().session;
-  return tokensOf(session?.modules?.tokens as TokensState | undefined, session?.activeSceneId);
+  return tokensOf(session?.modules?.tokens as TokensState | undefined, shownSceneId());
 }
 
 /**
@@ -291,7 +291,7 @@ function subscribeLiveLights(onChange: () => void): () => void {
     const next = [
       session?.modules?.triggers,
       session?.modules?.tokens,
-      session?.activeSceneId,
+      shownSceneId(),
       useStore.getState().layers,
     ];
     if (next.length === last.length && next.every((v, i) => v === last[i])) return;

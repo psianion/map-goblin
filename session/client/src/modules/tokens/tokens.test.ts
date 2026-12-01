@@ -862,3 +862,54 @@ describe('a hidden token in a players’ view', () => {
     layer.unmount();
   });
 });
+
+describe('through a scene switch the token layer draws the map on screen', () => {
+  const state = (activeSceneId: string): SessionState => ({
+    protocolVersion: PROTOCOL_VERSION,
+    sessionId: 's1',
+    campaignId: 'c1',
+    activeSceneId,
+    scenes: [
+      { id: 'crypt', name: 'Crypt', mapId: 'crypt' },
+      { id: 'tower', name: 'Tower', mapId: 'tower' },
+    ],
+    players: [],
+    modules: {
+      tokens: {
+        library: {},
+        byScene: { crypt: { ghoul: token({ id: 'ghoul' }) }, tower: { wizard: token({ id: 'wizard' }) } },
+      },
+    },
+  });
+
+  it("keeps the old scene's tokens until the new map is set, then the new scene's only", () => {
+    useAsPlayers.getState().set(false);
+    useSessionStore.setState({
+      session: state('crypt'),
+      you: { identityId: 'p1', name: 'Pip', role: 'player', connected: true },
+      mapData: { version: '3.0', layers: [] },
+      loadedScene: { sceneId: 'crypt', mapId: 'crypt' },
+    });
+    const overlay = new Container();
+    const engine = {
+      canvas: () => document.createElement('canvas'),
+      screenToWorld: (x: number, y: number) => ({ x, y }),
+      ticker: () => ({ add: () => {}, remove: () => {} }),
+    } as unknown as RenderEngine;
+    const unmount = mountTokenLayer(engine, { worldContainer: new Container(), layerContainer: new Container(), overlayContainer: overlay } as never);
+    const layer = overlay.getChildByLabel('tokenLayer') as Container;
+    const drawn = (id: string) => layer.getChildByLabel(`token-${id}`) !== null;
+    expect(drawn('ghoul')).toBe(true);
+
+    // The DM moves the table on; the crypt's map is still the one in hand.
+    act(() => useSessionStore.setState({ session: state('tower') }));
+    expect(drawn('ghoul')).toBe(true);
+    expect(drawn('wizard')).toBe(false);
+
+    // The tower's map lands.
+    act(() => useSessionStore.setState({ mapData: { version: '3.0', layers: [] }, loadedScene: { sceneId: 'tower', mapId: 'tower' } }));
+    expect(drawn('ghoul')).toBe(false);
+    expect(drawn('wizard')).toBe(true);
+    unmount();
+  });
+});

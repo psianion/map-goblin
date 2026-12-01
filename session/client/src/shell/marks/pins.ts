@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { PinsState } from '@dnd/mechanics/pins';
-import { useSessionStore } from '../../session/store';
+import { shownSceneId, useSessionStore } from '../../session/store';
 import { useTableShell } from '../tableShell';
 
 /** A pin on the map (4.3 `pins`, persisted per scene by the server). */
@@ -32,10 +32,10 @@ export const useLocalPins = create<PinsStore>()((set, get) => ({
 
 const pinsModule = (): PinsState | undefined => useSessionStore.getState().session?.modules.pins as PinsState | undefined;
 
-/** The live scene's pins: the module's when the server has it, else this seat's own. */
+/** The pins of the scene on screen: the module's when the server has it, else this seat's own. */
 export function usePins(): Pin[] {
   const module = useSessionStore((s) => s.session?.modules.pins as PinsState | undefined);
-  const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
+  const sceneId = useSessionStore(shownSceneId);
   const local = useLocalPins((s) => s.pins);
   if (!module) return local;
   return (sceneId ? module.byScene[sceneId] : undefined) ?? EMPTY;

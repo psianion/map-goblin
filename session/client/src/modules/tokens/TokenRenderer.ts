@@ -17,7 +17,7 @@ import { getCatalogEntry } from '@dnd/core/src/assets/packCatalog';
 import { load as loadPackTexture, resolveTexture } from '@dnd/core/src/assets/textureLoader';
 import { endpoints } from '../../endpoints';
 import { addScreenOverlay, mountWhenEngineReady, sightMaskOf } from '../../renderer/overlayLayer';
-import { useModuleState, useSessionStore } from '../../session/store';
+import { shownSceneId, useModuleState, useSessionStore } from '../../session/store';
 import { useAsPlayers } from '../fog/asPlayers';
 import { glyphTexture, type GlyphName } from './tokenGlyphs';
 import { badgeKeys, badgeSlots, deathSavesOf, isDown, tempShare } from './tokenMarks';
@@ -84,9 +84,10 @@ export function tokensOf(state: TokensState | undefined, sceneId: string | null 
   );
 }
 
+/** The tokens of the scene whose map is on screen: through a switch, the old map keeps its own. */
 function activeTokens(): Token[] {
   const session = useSessionStore.getState().session;
-  return tokensOf(session?.modules?.tokens as TokensState | undefined, session?.activeSceneId);
+  return tokensOf(session?.modules?.tokens as TokensState | undefined, shownSceneId());
 }
 
 const ownerName = (ownerId: string | null): string | null =>
@@ -526,7 +527,7 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
       views.delete(id);
     }
     lastSlice = session?.modules?.tokens;
-    lastScene = session?.activeSceneId;
+    lastScene = shownSceneId();
     lastSelected = selected;
     lastPicked = selectedIds;
     lastHovered = hoveredId;
@@ -539,7 +540,7 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
     const { session } = useSessionStore.getState();
     return (
       session?.modules?.tokens !== lastSlice ||
-      session?.activeSceneId !== lastScene ||
+      shownSceneId() !== lastScene ||
       useTokenInteraction.getState().selectedId !== lastSelected ||
       useTokenInteraction.getState().selectedIds !== lastPicked ||
       useTokenInteraction.getState().hoveredId !== lastHovered ||

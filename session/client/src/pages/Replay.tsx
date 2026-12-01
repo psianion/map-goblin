@@ -4,6 +4,7 @@ import { Pause, Play, ScrollText } from '@dnd/ui/icons';
 import { useAsPlayers } from '../modules/fog/asPlayers';
 import { StoryOverlay } from '../modules/story/StoryOverlay';
 import { GameRenderer } from '../renderer/GameRenderer';
+import { UnderCurtain } from '../renderer/curtain/UnderCurtain';
 import { usePlayer, type ReplaySpeed, type ReplayStatus } from '../replay/player';
 import { landmarks } from '../replay/timeline';
 import { navigate } from '../router';
@@ -237,7 +238,9 @@ function ReplayTable() {
       <main className="absolute inset-x-0 top-0 bottom-16">
         <div className="absolute inset-0">
           <GameRenderer />
-          <MarksLayer />
+          <UnderCurtain>
+            <MarksLayer />
+          </UnderCurtain>
         </div>
         <ReplayTitle />
         <ReplayTopRight />

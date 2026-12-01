@@ -522,6 +522,15 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
 export const useRole = (): Role | undefined => useSessionStore((s) => s.you?.role);
 
 /**
+ * The scene whose map is on screen. Through a scene switch the outgoing map stays up until the
+ * new one lands (`loadedScene`), and what is drawn on a map belongs to that map's scene: a layer
+ * keyed on `activeSceneId` would put the next scene's tokens, lights and pins on the old map.
+ * Usable as a selector too.
+ */
+export const shownSceneId = (s: Pick<SessionStore, 'loadedScene' | 'session'> = useSessionStore.getState()): string | null =>
+  s.loadedScene?.sceneId ?? s.session?.activeSceneId ?? null;
+
+/**
  * A module's slice of the session snapshot, already redacted for you by the
  * server (D4). `undefined` before the snapshot arrives or if the module is not
  * registered server-side — callers render an empty state, they never assume.

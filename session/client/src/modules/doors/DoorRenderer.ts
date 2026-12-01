@@ -24,7 +24,7 @@ import {
   shownMaskOf,
   worldPointOf,
 } from '../../renderer/overlayLayer';
-import { useSessionStore } from '../../session/store';
+import { shownSceneId, useSessionStore } from '../../session/store';
 import { isToolActive } from '../../session/tools';
 import { useAsPlayers } from '../fog/asPlayers';
 import { isReplaying } from '../../replay/replaying';
@@ -55,7 +55,7 @@ export function liveSceneDoors(): LiveDoor[] {
   return liveDoors(
     useStore.getState().layers,
     session?.modules?.doors as DoorsState | undefined,
-    session?.activeSceneId,
+    shownSceneId(),
   );
 }
 
@@ -68,7 +68,7 @@ export function subscribeLiveDoors(onChange: () => void): () => void {
   let last: unknown[] = [];
   const check = () => {
     const session = useSessionStore.getState().session;
-    const next = [session?.modules?.doors, session?.activeSceneId, useStore.getState().layers];
+    const next = [session?.modules?.doors, shownSceneId(), useStore.getState().layers];
     if (next.length === last.length && next.every((v, i) => v === last[i])) return;
     last = next;
     // A failed pass is logged and forgotten, so the next store write tries again.
@@ -218,7 +218,7 @@ export function mountDoorLayer(engine: RenderEngine, sceneGraph: SceneGraph): ()
     const selectedId = useDoorSelection.getState().selectedId;
     const now = performance.now();
 
-    const sceneId = useSessionStore.getState().session?.activeSceneId ?? null;
+    const sceneId = shownSceneId();
     // A different scene is a different set of doors; nothing carries over.
     if (sceneId !== fadeScene) {
       fadeScene = sceneId;

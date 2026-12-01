@@ -1,6 +1,7 @@
 import { cn } from '@dnd/ui';
 import { useSessionStore } from '../../session/store';
 import { useSheet } from '../../shell/sheets/registry';
+import { UnderCurtain } from '../../renderer/curtain/UnderCurtain';
 import { InitiativePromptCard, PlayerRollBar, RollChips, RollPromptCard } from './PlayerRolls';
 
 /** The on-map roll surfaces: result chips for every seat; for players the roll bar, the DM's roll prompt and the initiative prompt. */
@@ -9,7 +10,9 @@ export function PlayOverlays() {
   const sheetOpen = useSheet() !== null;
   return (
     <>
-      <RollChips />
+      <UnderCurtain>
+        <RollChips />
+      </UnderCurtain>
       {player && (
         <>
           <PlayerRollBar />

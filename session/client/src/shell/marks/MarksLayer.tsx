@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties,
 import { EyeOff, MapPin, Navigation2 } from '@dnd/ui/icons';
 import { getEngineSingleton } from '@dnd/core/src/engine/engineSingleton';
 import { useStore } from '@dnd/core/src/store/store';
-import { useSessionStore } from '../../session/store';
+import { shownSceneId, useSessionStore } from '../../session/store';
 import { seatColour } from '../seatColour';
 import { rulerCells, shapeWord, smoothPath, templateLabelAt, templateOutline } from './geometry';
 import { distanceLabel, leaveMs, useMarks, type LiveMark, type MarkMsg } from './marks';
@@ -244,7 +244,7 @@ export function MarksLayer() {
   const edges = useRef<SVGGElement>(null);
   const all = useMarks((s) => s.marks);
   const pins = usePins();
-  const scene = useSessionStore((s) => s.session?.activeSceneId ?? null);
+  const scene = useSessionStore(shownSceneId);
   const players = useSessionStore((s) => s.session?.players);
   const me = useSessionStore((s) => s.you?.identityId);
   const scale = useStore((s) => s.mapSettings.cellScale);
