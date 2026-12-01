@@ -26,6 +26,7 @@ import type {
   StoredScenePrep,
   TriggerDef,
 } from '@dnd/core/src/shared/prep'
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the Lighting pass's level rules, pure
 import { levelIdOf } from '@dnd/core/src/shared/visionGate'
 import type { Stores } from '../db/stores'
 import { clearedRooms } from '../fog/redactMap'
