@@ -179,6 +179,24 @@ describe('triggerSummary', () => {
       'Within radius → no actions',
     );
   });
+
+  it('names a trap sound by its sound', () => {
+    const sound = { kind: 'sound', soundId: 'battle-theme-a', volume: 0.8, range: 6, throughWalls: false } as const;
+    expect(triggerSummary(trigger({ id: 't', when: { kind: 'enter-region', zoneId: 'z' }, actions: [sound] }))).toBe(
+      'Enter region → Sound · battle theme a',
+    );
+  });
+});
+
+describe('triggerInert for a sound', () => {
+  const zones = collectZones(layers());
+  const region = { kind: 'enter-region', zoneId: 'z-guard' } as const;
+  const sound = (soundId: string) => [{ kind: 'sound', soundId, volume: 0.8, range: 6, throughWalls: false } as const];
+
+  it('passes a picked sound and names a missing one', () => {
+    expect(triggerInert(trigger({ id: 't', when: region, actions: sound('click') }), zones)).toBeNull();
+    expect(triggerInert(trigger({ id: 't', when: region, actions: sound('') }), zones)).toBe('no sound picked');
+  });
 });
 
 describe('camera target', () => {
