@@ -8,6 +8,7 @@ import { PLAYER_DOOR_REACH, doorsModule } from '@dnd/mechanics/doors'
 import { fogModule } from '@dnd/mechanics/fog'
 import { createInitiativeModule } from '@dnd/mechanics/initiative'
 import { pinsModule } from '@dnd/mechanics/pins'
+import { soundModule } from '@dnd/mechanics/sound'
 import { rollsModule } from '@dnd/mechanics/rolls'
 import { storyModule } from '@dnd/mechanics/story'
 import { tokensModule, type TokensState } from '@dnd/mechanics/tokens'
@@ -195,6 +196,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   modules.register(tokens)
   modules.register(table.module)
   modules.register(pinsModule)
+  modules.register(soundModule)
   // Read-aloud goes out through the triggers module's existing share path; story journals it.
   modules.register(
     storyModule({

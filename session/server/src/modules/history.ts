@@ -22,6 +22,7 @@ export const RECORDED_MODULES: ReadonlySet<string> = new Set([
   'story',
   'pins',
   'crossings',
+  'sound',
 ])
 
 /** The modules that put a leaf back their own way. */
