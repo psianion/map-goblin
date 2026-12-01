@@ -10,6 +10,7 @@ import type { InitiativeState } from '@dnd/mechanics/initiative';
 import { SOUND_INITIAL, type SoundState } from '@dnd/mechanics/sound';
 import type { TokensState } from '@dnd/mechanics/tokens';
 import { sceneTriggersOf, type TriggerLogEntry, type TriggersState } from '@dnd/mechanics/triggers';
+import { useTableAssets } from '../../renderer/assetLoading';
 import { isReplaying } from '../../replay/replaying';
 import { shownSceneId, useSessionStore } from '../../session/store';
 import { isInLobby, tableOf } from '../../shell/lobby/lobbyState';
@@ -76,10 +77,11 @@ export function startSoundDirector(): () => void {
     const replaying = isReplaying();
     const settings = readSoundSettings();
     const selected = useTokenInteraction.getState().selectedId;
+    const drawn = useTableAssets.getState().firstSceneDone;
     const m = session?.modules;
     const next = [
       m?.sound, m?.table, m?.initiative, m?.tokens, m?.triggers, s.loadedScene, s.you, session?.activeSceneId,
-      core.layers, core.levels, core.ui.activeLevelId, selected, view, settings, replaying, lobby, lobbyPainted,
+      core.layers, core.levels, core.ui.activeLevelId, selected, view, settings, replaying, lobby, lobbyPainted, drawn,
     ];
     if (next.length === deps.length && next.every((d, i) => d === deps[i])) return;
     deps = next;
@@ -88,7 +90,7 @@ export function startSoundDirector(): () => void {
       mixer.apply([]);
       return;
     }
-    // The lobby's track is fetched once the lobby has painted; the table's once its map is up.
+    // The lobby's track is fetched once the lobby has painted; the table's once its first scene is drawn.
     if (lobby && !lobbyPainted && !paintAsked) {
       paintAsked = true;
       requestAnimationFrame(() => {
@@ -98,7 +100,7 @@ export function startSoundDirector(): () => void {
         }, 0);
       });
     }
-    mixer.setAllowLoad(lobby ? lobbyPainted : s.loadedScene !== null);
+    mixer.setAllowLoad(lobby ? lobbyPainted : drawn);
 
     const sound = soundOf(session);
     const sceneId = lobby || !s.loadedScene ? null : shownSceneId(s);
@@ -159,6 +161,7 @@ export function startSoundDirector(): () => void {
     useSessionStore.subscribe(update),
     useStore.subscribe(update),
     useTokenInteraction.subscribe(update),
+    useTableAssets.subscribe(update),
     subscribeSoundSettings(update),
   ];
   const debug = window as Window & { __soundProbe?: () => ReturnType<typeof mixer.probe> };
