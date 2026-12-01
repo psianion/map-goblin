@@ -337,8 +337,9 @@ export class SessionStore {
   constructor(db: Database) {
     this.#db = db
     this.#insert = db.prepare<[string, string, string, number]>(
-      // A new table opens in the lobby (migration 009); a row from before it keeps running.
-      'INSERT INTO sessions (id, campaign_id, invite_code, active, created_at, started, players_make_pcs, lobby_shows_scene) VALUES (?, ?, ?, 1, ?, 0, 1, 0)',
+      // A new table opens in the lobby (migration 009), showing the scene; a row from before it
+      // keeps running.
+      'INSERT INTO sessions (id, campaign_id, invite_code, active, created_at, started, players_make_pcs, lobby_shows_scene) VALUES (?, ?, ?, 1, ?, 0, 1, 1)',
     )
     this.#byId = db.prepare<[string], SessionRow>('SELECT * FROM sessions WHERE id = ?')
     this.#byCode = db.prepare<[string], SessionRow>(
@@ -372,7 +373,7 @@ export class SessionStore {
       movement_locked: 0,
       started: 0,
       players_make_pcs: 1,
-      lobby_shows_scene: 0,
+      lobby_shows_scene: 1,
     }
     this.#db.transaction(() => {
       this.#endCampaign.run(campaignId)

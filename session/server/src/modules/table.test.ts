@@ -120,7 +120,7 @@ describe('the lobby (table lobby pass)', () => {
       movementLocked: false,
       started: false,
       playersMakePcs: true,
-      lobbyShowsScene: false,
+      lobbyShowsScene: true,
     })
   })
 

@@ -262,7 +262,14 @@ describe('the full join flow', () => {
 
       const resolved = await api(base, 'GET', `/api/resolve/${inviteCode}`)
       expect(resolved.status).toBe(200)
-      expect(resolved.body).toEqual({ campaignId, sessionId: started.body.sessionId, signIn: 'none', campaignName: 'Lost Mine' })
+      // A new table shows its scene in the lobby, so the name rides along before Start.
+      expect(resolved.body).toEqual({
+        campaignId,
+        sessionId: started.body.sessionId,
+        signIn: 'none',
+        campaignName: 'Lost Mine',
+        sceneName: 'Cragmaw Hideout',
+      })
 
       const joined = await api(base, 'POST', '/api/join', { body: { code: inviteCode, name: 'Bob' } })
       expect(joined.status).toBe(200)
