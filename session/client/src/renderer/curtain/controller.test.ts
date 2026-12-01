@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionState } from '@dnd/core/src/shared/protocol';
 import { DEFAULT_FOG_LOOK } from '@dnd/core/src/shared/fogLook';
-import { useSessionStore } from '../../session/store';
+import { seatRole, useSessionStore } from '../../session/store';
 import { invalidateSceneDocs, swapSceneMap } from '../../session/loadSceneMap';
 import { attachCurtain, curtainEngineHolds, curtainGate, curtainProbe, curtainSeat, curtainState, useCurtain, LOOK_BLEND_MS } from './controller';
 import { CLOSE_MS, OPEN_MS, PLAIN_CLOSE_MS } from './machine';
@@ -105,6 +105,39 @@ describe('who gets the clouds', () => {
   it("the hidden page that draws the players' picture never does", () => {
     expect(curtainSeat({ manualFrames: true, role: 'player', replaying: false })).toBe(false);
     expect(curtainSeat({ manualFrames: true, role: 'dm', replaying: true })).toBe(false);
+  });
+
+  it('a refreshed seat is known from its saved pass before the join snapshot: a player gets clouds from the first frame, a DM never', () => {
+    const pass = (role: string): string => `${btoa(JSON.stringify({ identityId: 'i1', campaignId: 'c1', role, exp: 9e12 }))}.sig`;
+    const seat = (role: string): string => JSON.stringify({ token: pass(role), inviteCode: null });
+    const before = { you: null, token: null };
+    try {
+      sessionStorage.setItem('mg-seat', seat('player'));
+      expect(seatRole(before)).toBe('player');
+      expect(curtainSeat({ manualFrames: false, role: seatRole(before), replaying: false })).toBe(true);
+      // Even then, never in the hidden picture page.
+      expect(curtainSeat({ manualFrames: true, role: seatRole(before), replaying: false })).toBe(false);
+
+      sessionStorage.setItem('mg-seat', seat('dm'));
+      expect(seatRole(before)).toBe('dm');
+      expect(curtainSeat({ manualFrames: false, role: seatRole(before), replaying: false })).toBe(false);
+
+      // A pass already in hand (a fresh join, before the snapshot) says the same.
+      sessionStorage.removeItem('mg-seat');
+      expect(seatRole({ you: null, token: pass('player') })).toBe('player');
+      expect(seatRole({ you: null, token: pass('dm') })).toBe('dm');
+      // The snapshot's word wins once it lands.
+      expect(seatRole({ you: { identityId: 'i1', name: 'D', role: 'dm', connected: true }, token: pass('player') })).toBe('dm');
+
+      // Nothing saved, or nothing readable: no clouds, as before.
+      expect(seatRole(before)).toBeUndefined();
+      sessionStorage.setItem('mg-seat', '{not json');
+      expect(seatRole(before)).toBeUndefined();
+      sessionStorage.setItem('mg-seat', JSON.stringify({ token: 'garbage', inviteCode: null }));
+      expect(seatRole(before)).toBeUndefined();
+    } finally {
+      sessionStorage.removeItem('mg-seat');
+    }
   });
 
   it('with no clouds on the seat, a swap goes straight through', async () => {

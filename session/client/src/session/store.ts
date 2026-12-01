@@ -20,6 +20,7 @@ import {
   swapSceneMap,
 } from './loadSceneMap';
 import { renewSeat } from './auth';
+import { tokenSeat } from './dmTokens';
 import { decodePaintedArea } from './paintedArea';
 import { WebSocketClient } from './WebSocketClient';
 import type { ConnectionStatus } from './WebSocketClient';
@@ -529,6 +530,27 @@ export const useRole = (): Role | undefined => useSessionStore((s) => s.you?.rol
  */
 export const shownSceneId = (s: Pick<SessionStore, 'loadedScene' | 'session'> = useSessionStore.getState()): string | null =>
   s.loadedScene?.sceneId ?? s.session?.activeSceneId ?? null;
+
+/**
+ * This tab's role, known before the join snapshot names it: the seat's own pass carries it (the
+ * server signs the role into the token), whether it is in hand or still saved for a refresh to
+ * take back. A refreshed table draws its first frame before `resumeSeat` has reconnected, so
+ * the saved seat is the one thing that can say "player" by then. Undefined when nothing says.
+ * Usable as a selector too.
+ */
+export function seatRole(s: Pick<SessionStore, 'you' | 'token'> = useSessionStore.getState()): Role | undefined {
+  if (s.you) return s.you.role;
+  let token = s.token;
+  if (!token) {
+    try {
+      token = (JSON.parse(sessionStorage.getItem(SEAT_KEY) ?? 'null') as Partial<SavedSeat> | null)?.token ?? null;
+    } catch {
+      token = null;
+    }
+  }
+  const role = typeof token === 'string' ? tokenSeat(token)?.role : undefined;
+  return role === 'dm' || role === 'player' ? role : undefined;
+}
 
 /**
  * A module's slice of the session snapshot, already redacted for you by the

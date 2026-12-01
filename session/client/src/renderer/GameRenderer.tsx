@@ -21,7 +21,7 @@ import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { TokensState } from '@dnd/mechanics/tokens';
 import { attachCameraInput, fitMap, visibleViewport } from './cameraInput';
 import { watchSceneThumbnails } from './thumbnail';
-import { useSessionStore } from '../session/store';
+import { seatRole, useSessionStore } from '../session/store';
 import { swapSceneMap } from '../session/loadSceneMap';
 import { syncDoorsToLighting } from '../modules/doors/doorLighting';
 import { syncLightsToScene } from '../modules/triggers/lightSync';
@@ -103,7 +103,9 @@ export function GameRenderer({ manualFrames = false }: { manualFrames?: boolean 
   const token = useSessionStore((s) => s.token);
   const firstSceneDone = useTableAssets((s) => s.firstSceneDone);
   const textures = useTableAssets((s) => (s.map?.mode === 'screen' ? s.map.progress : null));
-  const role = useSessionStore((s) => s.you?.role);
+  // Read off the seat's pass until the snapshot names it, so a refreshed player seat opens on
+  // shut clouds and a DM's never shows them.
+  const role = useSessionStore(seatRole);
   const replaying = useReplaying();
   const joining = useCurtain((s) => s.joining);
 
