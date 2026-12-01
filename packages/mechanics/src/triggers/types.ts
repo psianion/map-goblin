@@ -55,6 +55,9 @@ export interface ResolvedTrigger {
   /** Set whenever the trigger carries an `encounter` action: the anchor zone's point (or an
    *  area zone's centre), where spawned tokens fan out from. */
   spawnAt?: { x: number; y: number }
+  /** Set whenever the trigger carries a `sound` action: the same anchor, plus its level.
+   *  Absent = a table-wide cue. */
+  soundAt?: { x: number; y: number; levelId?: string }
 }
 
 /** A v2 room note, resolved the way triggers are: `roomId` set only for a `showOnReveal`

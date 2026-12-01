@@ -1164,6 +1164,25 @@ function runFireAction(
     case 'encounter':
       runEncounter(scene, action, { at: t.spawnAt }, { triggerId: t.def.id }, deps, now, sceneId, ctx)
       return
+
+    case 'sound':
+      // Each browser plays the cue once, from its own listener; no words reach the table.
+      pushLog(
+        scene,
+        {
+          triggerId: t.def.id,
+          kind: 'sound',
+          text: '',
+          toPlayers: true,
+          sound: {
+            soundId: action.soundId,
+            volume: action.volume,
+            ...(t.soundAt ? { ...t.soundAt, range: action.range, throughWalls: action.throughWalls } : {}),
+          },
+        },
+        now,
+      )
+      return
   }
 }
 
