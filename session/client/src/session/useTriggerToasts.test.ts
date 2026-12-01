@@ -33,6 +33,11 @@ describe('pickToastable', () => {
     expect(pickToastable([e], new Set(), undefined)).toEqual([]);
   });
 
+  it("never toasts a trap's sound line: it is heard, not read", () => {
+    const e = entry({ kind: 'sound', text: '', sound: { soundId: 'click', volume: 0.8, x: 3, y: 4, range: 6 } });
+    expect(pickToastable([e], new Set(), undefined)).toEqual([]);
+  });
+
   it('drops entries already seen', () => {
     const e = entry();
     expect(pickToastable([e], new Set(['e1']), undefined)).toEqual([]);
