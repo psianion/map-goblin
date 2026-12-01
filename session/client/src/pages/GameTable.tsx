@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SheetLinkPrompt } from '../components/SheetLinkPrompt';
 import { TriggerPrompts } from '../components/TriggerPrompts';
 import { CrossingChips } from '../modules/crossings/CrossingChips';
@@ -85,8 +85,37 @@ export default function GameTable() {
   useFrameMyToken(role === 'player' && !lobby);
   // The DM's Party panel shows each seat Ready once its map is on screen.
   useSayReady(role === 'player' && !lobby);
-  if (lobby) return <Lobby />;
 
+  // At Start the map mounts at once and the lobby fades out over it, the same lobby kept
+  // mounted (its download is not run again). No fade with reduced motion.
+  const [wasLobby, setWasLobby] = useState(lobby);
+  const [fading, setFading] = useState(false);
+  if (wasLobby !== lobby) {
+    setWasLobby(lobby);
+    setFading(!lobby && typeof HTMLElement.prototype.animate === 'function' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  }
+  const fade = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = fade.current;
+    if (!fading || !el) return;
+    const ramp = el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 280, easing: 'ease-out', fill: 'forwards' });
+    ramp.onfinish = () => setFading(false);
+    return () => ramp.cancel();
+  }, [fading]);
+
+  return (
+    <>
+      {!lobby && <Table frozen={frozen} role={role} />}
+      {(lobby || fading) && (
+        <div ref={fade} inert={fading} className={fading ? 'pointer-events-none fixed inset-0 z-[60] overflow-hidden' : 'contents'}>
+          <Lobby />
+        </div>
+      )}
+    </>
+  );
+}
+
+function Table({ frozen, role }: { frozen: boolean; role: ReturnType<typeof useRole> }) {
   return (
     <div
       data-page="table"

@@ -58,3 +58,40 @@ describe('the table page before its session arrives', () => {
     expect(screen.getByTestId('top-right')).toBeTruthy();
   });
 });
+
+describe('Start, on a player’s page', () => {
+  const start = () =>
+    act(() => {
+      const s = useSessionStore.getState().session!;
+      useSessionStore.setState({ session: { ...s, modules: { ...s.modules, table: { ...TABLE_INITIAL } } } });
+    });
+
+  afterEach(() => {
+    delete (HTMLElement.prototype as { animate?: unknown }).animate;
+  });
+
+  it('mounts the table at once and fades the same lobby out over it in one opacity ramp', () => {
+    const ramp = { onfinish: null as null | (() => void), cancel: vi.fn() };
+    const animate = vi.fn(() => ramp);
+    Object.defineProperty(HTMLElement.prototype, 'animate', { value: animate, configurable: true });
+    seat({ table: { ...TABLE_INITIAL, started: false }, tokens: tokensState([]) }, BRAM, [DM, BRAM]);
+    render(<GameTable />);
+    const lobby = screen.getByTestId('lobby');
+    start();
+    expect(screen.getByTestId('top-right')).toBeTruthy();
+    expect(screen.getByTestId('lobby')).toBe(lobby);
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(animate).toHaveBeenCalledWith([{ opacity: 1 }, { opacity: 0 }], expect.objectContaining({ duration: 280 }));
+    act(() => ramp.onfinish!());
+    expect(screen.queryByTestId('lobby')).toBeNull();
+    expect(screen.getByTestId('top-right')).toBeTruthy();
+  });
+
+  it('swaps at once where the browser cannot animate', () => {
+    seat({ table: { ...TABLE_INITIAL, started: false }, tokens: tokensState([]) }, BRAM, [DM, BRAM]);
+    render(<GameTable />);
+    start();
+    expect(screen.queryByTestId('lobby')).toBeNull();
+    expect(screen.getByTestId('top-right')).toBeTruthy();
+  });
+});
