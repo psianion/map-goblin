@@ -5,6 +5,7 @@ import HostSetup from './pages/HostSetup';
 import JoinSession from './pages/JoinSession';
 import Landing from './pages/Landing';
 import { TableUpdatedCard } from './shell/TableUpdatedCard';
+import { SoundDirector } from './modules/sound/SoundDirector';
 
 // Its own chunk: the live table never loads the replay player.
 const Replay = lazy(() => import('./pages/Replay'));
@@ -37,6 +38,7 @@ export default function App() {
     <>
       <Page />
       <TableUpdatedCard />
+      <SoundDirector />
     </>
   );
 }
