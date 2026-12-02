@@ -624,13 +624,18 @@ export function mouthBridges(layer: { id: string; children: readonly AnyChild[];
   return out;
 }
 
-const seamBridgeMemo = new WeakMap<readonly AnyChild[], [[number, number], [number, number]][]>();
+const seamBridgeMemo = new WeakMap<readonly AnyChild[], { lines: [[number, number], [number, number]][]; caves: CaveEdge[] }>();
 
 /** `mouthBridges` at a cave's seams: the stretches of each other walled floor's outline lying in a cave it crosses. Memoised on the layer's children. */
 function seamBridges(layer: { id: string; children: readonly AnyChild[] }): [[number, number], [number, number]][] {
+  return seamBridgeData(layer).lines;
+}
+
+function seamBridgeData(layer: { id: string; children: readonly AnyChild[] }): { lines: [[number, number], [number, number]][]; caves: CaveEdge[] } {
   const hit = seamBridgeMemo.get(layer.children);
   if (hit) return hit;
   const out: [[number, number], [number, number]][] = [];
+  const caves: CaveEdge[] = [];
   const { out: seams, bridged } = seamData(layer);
   caveEdges(layer).forEach((cave, c) => {
     if (!seams[c]) return;
@@ -643,9 +648,31 @@ function seamBridges(layer: { id: string; children: readonly AnyChild[] }): [[nu
         if (ring.length >= 3 && boxesMeet(boxOf([ring]), box)) bridgeRuns(ring, (a, b) => floorEdgeOpenSpans(a, b, region), out);
       }
     }
+    while (caves.length < out.length) caves.push(cave);
   });
-  seamBridgeMemo.set(layer.children, out);
-  return out;
+  const data = { lines: out, caves };
+  seamBridgeMemo.set(layer.children, data);
+  return data;
+}
+
+/** A pointer this near the line across a mouth is over it, cells: where the Door tool hangs a door across it. */
+export const MOUTH_REACH = 0.75;
+
+/**
+ * The seam bridge (`mouthBridges` at a cave's seams) nearest `p` within MOUTH_REACH of it, and the
+ * cave it opens; null where there is none.
+ */
+export function seamBridgeAt(
+  layer: { id: string; children: readonly AnyChild[] },
+  p: [number, number],
+): { line: [[number, number], [number, number]]; cave: CaveEdge } | null {
+  const { lines, caves } = seamBridgeData(layer);
+  let best: { line: [[number, number], [number, number]]; cave: CaveEdge; d: number } | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const d = nearSegment(p, lines[i][0], lines[i][1]);
+    if (d <= MOUTH_REACH && (!best || d < best.d)) best = { line: lines[i], cave: caves[i], d };
+  }
+  return best && { line: best.line, cave: best.cave };
 }
 
 /** The open stretches of `ring` (`spans` per edge), run together, as lines from each run's first point to its last, onto `out`. */

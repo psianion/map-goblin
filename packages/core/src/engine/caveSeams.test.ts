@@ -19,7 +19,7 @@ import type { BandMeasure, ManifestEntry } from './packManifest';
 import { laidCaves } from './material/materialRenderer';
 import { bandWork } from './caveBandRenderer';
 import { computeMergedFloor } from './mergedFloor';
-import { resolveWalls } from '../shared/wallResolve';
+import { polylineLength, resolveDoors, resolveWalls } from '../shared/wallResolve';
 import { caveEdges, caveSeams, mouthBridges } from '../shared/caveFloor';
 import type { DungeonLayer } from '../store/types';
 import type { DoorGap } from './wallNodeRenderer';
@@ -149,6 +149,22 @@ describe('a brush cave crossing a stone room', () => {
       expect(b[0]).toBeCloseTo(25, 6);
       expect(Math.min(a[1], b[1])).toBeLessThan(38.55);
       expect(Math.max(a[1], b[1])).toBeGreaterThan(41.33);
+    });
+
+    it('hangs a door saved on the floor outline in the opening across it, as a door shutting it', () => {
+      const door = { id: 'd1', name: 'Door 1', childType: 'door', visible: true, wallId: '', position: [25, 40], angle: Math.PI / 2, width: 2.25, style: 'single', state: 'closed', isSecret: false };
+      const layer = ragged(END);
+      const withDoor = layerOf([...layer.children, door]);
+      const walls = resolveWalls(withDoor);
+      const [resolved] = resolveDoors(withDoor, walls);
+      expect(resolved.detached).toBe(false);
+      expect(Math.abs(resolved.position[0] - 25)).toBeLessThan(0.05);
+      expect(Math.abs(Math.cos(resolved.angle))).toBeLessThan(1e-6);
+      // Its piece is no more than the door: nothing of it stands either side.
+      expect(polylineLength(resolved.wall!.points)).toBeCloseTo(2.25, 6);
+      // A door away from any opening resolves as before, onto the nearest wall.
+      const far = layerOf([...layer.children, { ...door, position: [32, 35.2], angle: 0 }]);
+      expect(resolveDoors(far, resolveWalls(far))[0].wall?.kind).toBe('floor');
     });
 
     it('keeps the wall round a notch too big to be a sliver', () => {

@@ -5,7 +5,7 @@ import type { DoorChild, DungeonLayer, WallSegment } from '../../store/types';
 import type { DoorStyle } from '../../shared/types';
 import { nextAuthoredName } from '../../shared/authoredName';
 import { projectPointOntoLineSegment, snapToNearestWall, type WallSnapResult } from '../../shared/wallSnap';
-import { floorEdgeOpenSpans, mouthBridges } from '../../shared/caveFloor';
+import { floorEdgeOpenSpans, mouthBridges, MOUTH_REACH } from '../../shared/caveFloor';
 import { bandSize, isMeasuredBandSet } from '../../assets/packCatalog';
 import { bandPiecesFor, kitRockWidth, nearestMouthWidth, wallMouths, wallMouthWidths } from '../../assets/caveWallKit';
 import {
@@ -99,9 +99,6 @@ function placementAt(point: Point, walls: ResolvedWall[], layer: DungeonLayer): 
   if (span) return { kind: 'span', span };
   return along(holds, ALONG_REACH) ?? along(holds.filter((w) => w.kind === 'standalone'), SNAP_THRESHOLD) ?? { kind: 'free' };
 }
-
-/** A pointer this near the line across an erased mouth is over it, cells. */
-const MOUTH_REACH = 0.75;
 
 /**
  * The door across the erased mouth nearest `at` (`mouthBridges`), when `at` lies within

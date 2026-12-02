@@ -43,4 +43,29 @@ describe('a brush cave crossing a stone room', () => {
     expect(walkRefusal(view, { x: 5.5, y: 4.5 }, { x: 14.5, y: 4.5 }, 1)).toBeNull()
     expect(walkRefusal(view, { x: 14.5, y: 3.5 }, { x: 4.5, y: 3.5 }, 1)).toBeNull()
   })
+
+  it('stops the walk at a shut door saved across the opening, and lets it through an open one', () => {
+    // A cave with a ragged end against the room's west wall: in, along the wall line, a sliver dent out and back.
+    const end: [number, number][] = [[24.85, 38.45], [25.12, 38.55], [25.12, 38.73], [25, 39.45], [25, 40.5], [24.84, 40.54], [25.18, 41.33], [24.73, 41.43]]
+    const gridWith = (state: 'open' | 'closed') => {
+      const children = [
+        floor('hall', [[25, 35], [39, 35], [39, 43], [25, 43]], { styleOverrides: { wallTextureSetId: 'GG_Fieldstone' } }),
+        floor('cave', [...end, [18, 41.43], [18, 38.45]], { edgeMaterial: 'GG_Cave_Ink', styleOverrides: { wallTextureSetId: '' } }),
+        { id: 'd1', name: 'Door 1', childType: 'door', visible: true, wallId: '', position: [25, 40], angle: Math.PI / 2, width: 2.25, style: 'single', state, isSecret: false },
+      ]
+      const raw = { id: 'l', type: 'dungeon', levelId: '', children, standaloneWalls: [], style: { wallWidth: 0.5 }, mergedFloor: null } as unknown as DungeonLayer
+      return levelWalkGrid({
+        frame: { minX: 15, minY: 33, maxX: 41, maxY: 45 },
+        settings: { name: 'Joins' } as SerializedMapData['mapSettings'],
+        level: null,
+        layers: [{ ...raw, mergedFloor: computeMergedFloor(raw) }],
+        hiddenGround: false,
+        crossings: sceneCrossings(undefined, null),
+      })
+    }
+    const go = (grid: ReturnType<typeof levelWalkGrid>) =>
+      walkRefusal({ grid, known: () => true, heldDoor: () => true, doorLocked: () => false }, { x: 30.5, y: 39.5 }, { x: 21.5, y: 39.5 }, 1)
+    expect(go(gridWith('closed'))).toMatch(/^door-closed d1/)
+    expect(go(gridWith('open'))).toBeNull()
+  })
 })
