@@ -534,46 +534,73 @@ export function ringOpeningGaps(
  * Each mouth erased into a layer's floor rings and painted caves, as the straight line across it
  * from where its rock stops on one side to where it starts again on the other: the open edges of
  * a ring (`floorEdgeOpenSpans`, or a painted cave's open edges) run together, their first and last
- * point. Where the Door tool hangs a door across a mouth. None with no openings.
+ * point. Where the Door tool hangs a door across a mouth. And where a cave crosses into another
+ * floor (`caveSeams`), the line across that opening: each stretch of the other floor's outline
+ * that lies in the cave, where its wall is cut. None with neither.
  */
 export function mouthBridges(layer: { id: string; children: readonly AnyChild[]; mergedFloor?: Polygon[] | null; caveOpenings?: Polygon[] }): [[number, number], [number, number]][] {
   const openings = layer.caveOpenings;
-  if (!openings || openings.length === 0) return [];
+  const seamed = seamBridges(layer);
+  if (!openings || openings.length === 0) return seamed;
+  const out: [[number, number], [number, number]][] = [...seamed];
+  for (const ring of layer.mergedFloor ?? []) bridgeRuns(ring, (a, b) => floorEdgeOpenSpans(a, b, openings), out);
+  for (const cave of caveEdges(layer)) for (const ring of cave.rings) bridgeRuns(ring, (a, b) => (caveEdgeOpen(a, b, openings) ? [[0, 1]] : []), out);
+  return out;
+}
+
+const seamBridgeMemo = new WeakMap<readonly AnyChild[], [[number, number], [number, number]][]>();
+
+/** `mouthBridges` at a cave's seams: the stretches of each other walled floor's outline lying in a cave it crosses. Memoised on the layer's children. */
+function seamBridges(layer: { id: string; children: readonly AnyChild[] }): [[number, number], [number, number]][] {
+  const hit = seamBridgeMemo.get(layer.children);
+  if (hit) return hit;
   const out: [[number, number], [number, number]][] = [];
-  const along = (ring: Polygon, spans: (a: [number, number], b: [number, number]) => [number, number][]): void => {
-    const n = ring.length;
-    // Every open stretch, in ring order: [edge, t0, t1].
-    const open: [number, number, number][] = [];
-    for (let e = 0; e < n; e++) for (const [t0, t1] of spans(ring[e], ring[(e + 1) % n])) open.push([e, t0, t1]);
-    if (open.length === 0 || open.length === n * 1 && open.every(([, t0, t1]) => t0 < 1e-9 && t1 > 1 - 1e-9)) return;
-    // An open stretch reaches FLOOR_OPEN_REACH past the erased region: one ending that near a
-    // corner of the ring ends on the corner, where the rock stops.
-    const at = ([e, t]: [number, number]): [number, number] => {
-      const [a, b] = [ring[e], ring[(e + 1) % n]];
-      const p: [number, number] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-      for (const q of [a, b]) if (Math.hypot(p[0] - q[0], p[1] - q[1]) <= FLOOR_OPEN_REACH + 1e-6) return [q[0], q[1]];
-      return p;
-    };
-    // Join stretches that run on into each other, round the ring's seam too.
-    const runs: { from: [number, number]; to: [number, number] }[] = [];
-    for (const [e, t0, t1] of open) {
-      const last = runs[runs.length - 1];
-      if (last && t0 < 1e-9 && last.to[1] > 1 - 1e-9 && last.to[0] === (e - 1 + n) % n) last.to = [e, t1];
-      else runs.push({ from: [e, t0], to: [e, t1] });
-    }
-    if (runs.length > 1) {
-      const first = runs[0];
-      const last = runs[runs.length - 1];
-      if (first.from[1] < 1e-9 && first.from[0] === 0 && last.to[0] === n - 1 && last.to[1] > 1 - 1e-9) {
-        first.from = last.from;
-        runs.pop();
+  const seams = caveSeams(layer);
+  caveEdges(layer).forEach((cave, c) => {
+    if (!seams[c]) return;
+    const box = boxOf(cave.rings);
+    for (const s of layer.children) {
+      if (s.childType !== 'shape' || s.visible === false || s.ground || (s.edgeMaterial === cave.material && wallWidthPin(s) === cave.width)) continue;
+      for (const ring of drawnShapeRings(s)) {
+        if (ring.length >= 3 && boxesMeet(boxOf([ring]), box)) bridgeRuns(ring, (a, b) => floorEdgeOpenSpans(a, b, cave.rings), out);
       }
     }
-    for (const r of runs) out.push([at(r.from), at(r.to)]);
-  };
-  for (const ring of layer.mergedFloor ?? []) along(ring, (a, b) => floorEdgeOpenSpans(a, b, openings));
-  for (const cave of caveEdges(layer)) for (const ring of cave.rings) along(ring, (a, b) => (caveEdgeOpen(a, b, openings) ? [[0, 1]] : []));
+  });
+  seamBridgeMemo.set(layer.children, out);
   return out;
+}
+
+/** The open stretches of `ring` (`spans` per edge), run together, as lines from each run's first point to its last, onto `out`. */
+function bridgeRuns(ring: Polygon, spans: (a: [number, number], b: [number, number]) => [number, number][], out: [[number, number], [number, number]][]): void {
+  const n = ring.length;
+  // Every open stretch, in ring order: [edge, t0, t1].
+  const open: [number, number, number][] = [];
+  for (let e = 0; e < n; e++) for (const [t0, t1] of spans(ring[e], ring[(e + 1) % n])) open.push([e, t0, t1]);
+  if (open.length === 0 || open.length === n * 1 && open.every(([, t0, t1]) => t0 < 1e-9 && t1 > 1 - 1e-9)) return;
+  // An open stretch reaches FLOOR_OPEN_REACH past the erased region: one ending that near a
+  // corner of the ring ends on the corner, where the rock stops.
+  const at = ([e, t]: [number, number]): [number, number] => {
+    const [a, b] = [ring[e], ring[(e + 1) % n]];
+    const p: [number, number] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    for (const q of [a, b]) if (Math.hypot(p[0] - q[0], p[1] - q[1]) <= FLOOR_OPEN_REACH + 1e-6) return [q[0], q[1]];
+    return p;
+  };
+  // Join stretches that run on into each other, round the ring's seam too.
+  const runs: { from: [number, number]; to: [number, number] }[] = [];
+  for (const [e, t0, t1] of open) {
+    const last = runs[runs.length - 1];
+    if (last && t0 < 1e-9 && last.to[1] > 1 - 1e-9 && last.to[0] === (e - 1 + n) % n) last.to = [e, t1];
+    else runs.push({ from: [e, t0], to: [e, t1] });
+  }
+  if (runs.length > 1) {
+    const first = runs[0];
+    const last = runs[runs.length - 1];
+    if (first.from[1] < 1e-9 && first.from[0] === 0 && last.to[0] === n - 1 && last.to[1] > 1 - 1e-9) {
+      first.from = last.from;
+      runs.pop();
+    }
+  }
+  for (const r of runs) out.push([at(r.from), at(r.to)]);
 }
 
 /** Signed area of a ring, by the shoelace sum. */
