@@ -20,6 +20,7 @@ import { laidCaves } from './material/materialRenderer';
 import { bandWork } from './caveBandRenderer';
 import { computeMergedFloor } from './mergedFloor';
 import { polylineLength, resolveDoors, resolveWalls } from '../shared/wallResolve';
+import { doorWallLook, edgeStyles, ringStyles } from '../shared/wallLook';
 import { extractWallSegments } from './lighting/raycaster';
 import { pieceFillOutline, pieceOutline } from './pieceRenderer';
 import { inRingsEvenOdd } from '../shared/pieces';
@@ -221,6 +222,17 @@ describe('a brush cave crossing a stone room', () => {
       expect(sees(layer, [26, 40], [24, 40])).toBe(true);
     });
 
+    it('gives a door across the opening the door kit of the room’s stone, not of the cave’s rock', () => {
+      const door = { id: 'd1', name: 'Door 1', childType: 'door', visible: true, wallId: '', position: [25, 40], angle: Math.PI / 2, width: 2.25, style: 'single', state: 'closed', isSecret: false };
+      const shut = layerOf([...ragged(END).children, door]);
+      const walls = resolveWalls(shut);
+      const [resolved] = resolveDoors(shut, walls);
+      expect(resolved.wall?.id).toBe('bridge:d1');
+      expect(doorWallLook(resolved, shut.style, ringStyles(shut), edgeStyles(shut)).setId).toBe('GG_Fieldstone');
+      // Its rock still opens for it as a cave's.
+      expect(resolved.wall?.textureSetId).toBe(MOSS);
+    });
+
     it('keeps the wall round a notch too big to be a sliver', () => {
       const notched: Pt[] = [[24.85, 38.45], [25.12, 38.55], [25.12, 38.73], [25, 39.45], [25, 40.2], [24, 40.2], [24, 41.2], [25.18, 41.33], [24.73, 41.43]];
       const layer = ragged(notched);
@@ -252,6 +264,13 @@ describe('a brush cave crossing a stone room', () => {
     const [mossLaid, shaleLaid] = laidCaves(layer);
     expect(inGap(mossLaid.gaps, [6, 2])).toBe(true);
     expect(inGap(shaleLaid.gaps, [4, 2])).toBe(true);
+    // A door across the junction, with no stone wall at either end, follows the rock.
+    const [a, b] = mouthBridges(layer)[0];
+    const door = { id: 'd2', name: 'Door 2', childType: 'door', visible: true, wallId: '', position: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], angle: Math.PI / 2, width: 1, style: 'single', state: 'closed', isSecret: false };
+    const withDoor = layerOf([...layer.children, door]);
+    const [resolved] = resolveDoors(withDoor, resolveWalls(withDoor));
+    expect(resolved.wall?.id).toBe('bridge:d2');
+    expect([MOSS, SHALE]).toContain(doorWallLook(resolved, withDoor.style, ringStyles(withDoor), edgeStyles(withDoor)).setId);
   });
 });
 

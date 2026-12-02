@@ -27,6 +27,8 @@ export interface ResolvedWall extends WallSegment {
   edge?: number;
   /** The rock width its cave's floors pin, cells. Cave kind only; absent = the layer's wall width. */
   bandWidth?: number;
+  /** The floor ring edge whose look a door on this wall takes. A seam bridge's only (`seamBridgeWall`). */
+  doorLook?: { ring: number; edge: number };
 }
 
 /**
@@ -169,13 +171,13 @@ export function resolveWalls(layer: DungeonLayer): ResolvedWall[] {
       });
     });
     // A door saved on the floor outline (no wall of its own) across a cave's opening into another
-    // floor hangs on the line across it, on a piece of that line its own width, as a door on the
-    // cave's wall: it shuts the opening the rock left there. Its rock, door kit and walk follow
-    // the cave's, as on the wall it hung on before the opening was cut.
+    // floor hangs on the line across it, a piece from one wall end to the other: it shuts the
+    // opening the rock left there. Its rock and walk follow the cave's; its door kit the wall it
+    // stands in (`seamBridgeWall`).
     if (caves.length > 0) {
       for (const door of layer.children) {
         if (door.childType !== 'door' || door.wallId !== FLOOR_ANCHORED || door.placed) continue;
-        const piece = bridgePiece(layer, door);
+        const piece = seamBridgeWall(layer, door.position, bridgeWallId(door), walls);
         if (piece) walls.push(piece);
       }
     }
@@ -217,26 +219,26 @@ function endsOnFloor(line: readonly [number, number][], rings: readonly [number,
 const bridgeWallId = (door: Pick<DoorChild, 'id'>): string => `bridge:${door.id}`;
 
 /**
- * The seam bridge `door` lies on (`seamBridgeAt`) as a wall: the whole opening, from one wall end
- * to the other, so a shut door leaves nothing open beside it. Null off any.
- */
-function bridgePiece(layer: DungeonLayer, door: DoorChild): ResolvedWall | null {
-  return seamBridgeWall(layer, door.position, bridgeWallId(door));
-}
-
-/**
  * The seam bridge within reach of `at` (`seamBridgeAt`) as the wall a door across it hangs on,
- * named `id`: from one wall end exactly to the other. Null where there is none. The Door tool
- * places a door across it with this, as a saved door resolves onto it.
+ * named `id`: the whole opening, from one wall end exactly to the other, so a shut door leaves
+ * nothing open beside it. A door on it takes the look of the floor wall it meets at an end
+ * (`doorLook`): the opening is a gap in that wall. Where it meets none (another cave's rock), it
+ * takes the cave's. Null where there is none. The Door tool places a door across it with this,
+ * as a saved door resolves onto it. `walls` are the layer's floor walls (`resolveWalls`).
  */
-export function seamBridgeWall(layer: DungeonLayer, at: [number, number], id: string): ResolvedWall | null {
+export function seamBridgeWall(layer: DungeonLayer, at: [number, number], id: string, walls: readonly ResolvedWall[] = resolveWalls(layer)): ResolvedWall | null {
   const hit = seamBridgeAt(layer, at);
   if (!hit) return null;
   const [a, b] = hit.line;
   if (Math.hypot(b[0] - a[0], b[1] - a[1]) < APERTURE_MIN_SPAN) return null;
+  const points = endsOnFloor([a, b], layer.mergedFloor ?? []);
+  const meets = walls.find(
+    (w) => w.kind === 'floor' && w.ring !== undefined && w.edge !== undefined && w.points.some((p) => points.some((q) => p[0] === q[0] && p[1] === q[1])),
+  );
   return {
     id,
-    points: endsOnFloor([a, b], layer.mergedFloor ?? []),
+    points,
+    ...(meets ? { doorLook: { ring: meets.ring!, edge: meets.edge! } } : {}),
     wallType: 'normal',
     direction: 'both',
     color: '#000000',

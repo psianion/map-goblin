@@ -327,6 +327,11 @@ export function doorWallLook(
     const edge = wall.edge !== undefined ? edgeStyles?.[wall.ring]?.[wall.edge] : undefined;
     return styleWallLook(edge ?? ringStyles?.[wall.ring] ?? style);
   }
+  // A door across a cave's opening into a walled floor: the look of the wall it stands in.
+  if (wall?.doorLook) {
+    const { ring, edge } = wall.doorLook;
+    return styleWallLook(edgeStyles?.[ring]?.[edge] ?? ringStyles?.[ring] ?? style);
+  }
   const look = styleWallLook(style);
   // A painted cave's wall: its rock's own width when its floors pin one.
   return { ...look, setId: wall?.textureSetId || look.setId, tint: wall?.textureTint ?? look.tint, width: wall?.bandWidth ?? look.width };
