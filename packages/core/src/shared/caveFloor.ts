@@ -258,6 +258,8 @@ interface SeamData {
   out: (RingSeams[] | null)[];
   /** Per cave, the region its seam bridges are read against: its rings, and any sliver pockets at its seams wound like them. */
   bridged: Polygon[][];
+  /** Per cave, the sliver pockets at its seams, wound positively. */
+  pockets: Polygon[][];
 }
 
 const seamMemo = new Map<string, SeamData>();
@@ -282,8 +284,10 @@ function seamData(layer: { id: string; children: readonly AnyChild[] }): SeamDat
   const caves = caveEdges(layer);
   const floors = caves.length === 0 ? [] : layer.children.filter((c): c is ShapeChild => c.childType === 'shape' && c.visible !== false && !(c as ShapeChild).ground);
   const bridged: Polygon[][] = [];
+  const cavePocketList: Polygon[][] = [];
   const out = caves.map((cave, c): RingSeams[] | null => {
     bridged[c] = cave.rings;
+    cavePocketList[c] = [];
     const others = floors
       .filter((s) => s.edgeMaterial !== cave.material || wallWidthPin(s) !== cave.width)
       .map((s) => ({ rings: drawnShapeRings(s).filter((r) => r.length >= 3) }))
@@ -317,11 +321,12 @@ function seamData(layer: { id: string; children: readonly AnyChild[] }): SeamDat
       spans = spansIn([...regions.flat(), ...pockets]);
       const sign = Math.sign(signedArea(cave.rings.reduce((m, r) => (Math.abs(signedArea(r)) > Math.abs(signedArea(m)) ? r : m))));
       bridged[c] = [...bridged[c], ...pockets.map((p) => (Math.sign(signedArea(p)) === sign ? p : [...p].reverse()))];
+      cavePocketList[c].push(...pockets);
       return spans;
     });
     return any ? seams : null;
   });
-  const data = { children: layer.children, out, bridged };
+  const data = { children: layer.children, out, bridged, pockets: cavePocketList };
   seamMemo.set(layer.id, data);
   return data;
 }
@@ -331,6 +336,38 @@ function seamData(layer: { id: string; children: readonly AnyChild[] }): SeamDat
  * Clipper hands them back): each hole of their union that is a sliver (`isSliverRing`), the
  * union's merged floor drops it too. Wound positively, as the regions are.
  */
+const pocketOwnerMemo = new WeakMap<readonly AnyChild[], Map<string, Polygon[]>>();
+
+/**
+ * The sliver pockets at the layer's cave seams (`caveSeams`), by the id of the cave floor that
+ * paints each: the one of its cave's floors whose own outline runs along most of the pocket's
+ * edge. Painted as that floor, they close the junction with no chip of ground showing. Empty
+ * with none. Memoised on the layer's children.
+ */
+export function cavePockets(layer: { id: string; children: readonly AnyChild[] }): Map<string, Polygon[]> {
+  const hit = pocketOwnerMemo.get(layer.children);
+  if (hit) return hit;
+  const out = new Map<string, Polygon[]>();
+  const { pockets } = seamData(layer);
+  caveEdges(layer).forEach((cave, c) => {
+    if (!pockets[c]?.length) return;
+    const own = layer.children.filter(
+      (s): s is ShapeChild => s.childType === 'shape' && s.visible !== false && !s.ground && s.edgeMaterial === cave.material && wallWidthPin(s) === cave.width,
+    );
+    for (const pocket of pockets[c]) {
+      let best: { id: string; on: number } | null = null;
+      for (const s of own) {
+        const rings = drawnShapeRings(s);
+        const on = pocket.filter((p) => rings.some((r) => r.some((a, i) => nearSegment(p, a, r[(i + 1) % r.length]) < ON_CAVE_EDGE))).length;
+        if (on > 0 && (!best || on >= best.on)) best = { id: s.id, on };
+      }
+      if (best) out.set(best.id, [...(out.get(best.id) ?? []), pocket]);
+    }
+  });
+  pocketOwnerMemo.set(layer.children, out);
+  return out;
+}
+
 function sliverPockets(ring: Polygon, inside: Polygon[]): Polygon[] {
   const own = signedArea(ring) >= 0 ? ring : [...ring].reverse();
   const merged = clipper2Engine.union([own, ...inside], []);

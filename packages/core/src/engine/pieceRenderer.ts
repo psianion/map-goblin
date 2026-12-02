@@ -15,7 +15,7 @@ import type { DungeonLayer, DungeonStyle, PieceFade, ShapeChild } from '../store
 import type { Polygon } from '../types/geometry';
 import { clipper2Engine } from '../geometry/Clipper2Engine';
 import { bandSetArt, bandSize } from '../assets/packCatalog';
-import { wallWidthPin } from '../shared/caveFloor';
+import { cavePockets, wallWidthPin } from '../shared/caveFloor';
 import { isWaterMaterial } from '../assets/materialKit';
 import { resolveTexture } from '../assets/textureLoader';
 import { pieceRings } from '../shared/pieces';
@@ -79,6 +79,22 @@ export function pieceOutline(shape: ShapeChild): Polygon[] {
   }
   outlines.set(shape, out);
   return out;
+}
+
+const pocketFills = new WeakMap<Polygon[], Polygon[]>();
+
+/**
+ * The region a piece's fill is painted over: its own (`pieceOutline`), and for a cave floor the
+ * sliver pockets at its seams that it paints (`cavePockets`), so the junction with the floor it
+ * runs into reads as floor. Its own outline wherever it has none. Kept per set of pockets.
+ */
+export function pieceFillOutline(shape: ShapeChild, layer: Pick<DungeonLayer, 'id' | 'children'>): Polygon[] {
+  const outline = pieceOutline(shape);
+  const pockets = shape.edgeMaterial && !shape.ground ? cavePockets(layer).get(shape.id) : undefined;
+  if (!pockets) return outline;
+  let hit = pocketFills.get(pockets);
+  if (!hit) pocketFills.set(pockets, (hit = clipper2Engine.union([...outline, ...pockets], [])));
+  return hit;
 }
 
 const fadesOf = new WeakMap<ShapeChild, PieceFade[]>();
@@ -223,10 +239,12 @@ export function drawPiece(host: Container, shape: ShapeChild, ctx: PieceCtx): vo
       if (fill.waitFor) armLateTextureRebuild(layer.id, fill.waitFor);
       if (paintSoftPiece(piece, key, outline, Texture.WHITE, { scale: 1, tint: fill.color, alpha: look.alpha }, 0, fades)) ctx.soft.add(shape.id);
     } else {
+      // A cave floor fills the sliver pockets at its seams too.
+      const filled = pieceFillOutline(shape, layer);
       // Grown by the bleed: a dropped ring would be a hole in the floor, so every ring Clipper hands back is drawn.
-      const grown = bleed > 0 ? clipper2Engine.inflate(outline, bleed) : outline;
+      const grown = bleed > 0 ? clipper2Engine.inflate(filled, bleed) : filled;
       // A walled floor meets the measured kit's rock round it; ground keeps its own edge.
-      const region = shape.ground ? (grown.length > 0 ? grown : outline) : fittedFloor(grown.length > 0 ? grown : outline, ctx.fit);
+      const region = shape.ground ? (grown.length > 0 ? grown : filled) : fittedFloor(grown.length > 0 ? grown : filled, ctx.fit);
       // …and fades out across a cave mouth.
       const faded = shape.ground ? null : mouthRamp(region, ctx.mouths ?? [], ctx.mouthSeed ?? 0);
       if (faded && fill.kind === 'texture') {

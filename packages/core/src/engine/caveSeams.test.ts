@@ -21,6 +21,9 @@ import { bandWork } from './caveBandRenderer';
 import { computeMergedFloor } from './mergedFloor';
 import { polylineLength, resolveDoors, resolveWalls } from '../shared/wallResolve';
 import { extractWallSegments } from './lighting/raycaster';
+import { pieceFillOutline, pieceOutline } from './pieceRenderer';
+import { inRingsEvenOdd } from '../shared/pieces';
+import type { ShapeChild } from '../shared/types';
 
 /** Whether segments pq and rs cross. */
 function segmentsCross(p: Pt, q: Pt, r: Pt, s: Pt): boolean {
@@ -185,6 +188,16 @@ describe('a brush cave crossing a stone room', () => {
       // A door away from any opening resolves as before, onto the nearest wall.
       const far = layerOf([...layer.children, { ...door, position: [32, 35.2], angle: 0 }]);
       expect(resolveDoors(far, resolveWalls(far))[0].wall?.kind).toBe('floor');
+    });
+
+    it('paints the sliver pocket as the cave’s floor; a cave with no seam paints just its own outline', () => {
+      const layer = ragged(END);
+      const cave = layer.children.find((c) => c.id === 'cave') as ShapeChild;
+      expect(inRingsEvenOdd(24.95, 40.65, pieceOutline(cave))).toBe(false);
+      expect(inRingsEvenOdd(24.95, 40.65, pieceFillOutline(cave, layer))).toBe(true);
+      const alone = layerOf([brushed('lone', TUNNEL, MOSS)]);
+      const lone = alone.children[0] as ShapeChild;
+      expect(pieceFillOutline(lone, alone)).toBe(pieceOutline(lone));
     });
 
     it('keeps the wall round a notch too big to be a sliver', () => {
