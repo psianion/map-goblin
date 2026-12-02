@@ -20,7 +20,7 @@ import { laidCaves } from './material/materialRenderer';
 import { bandWork } from './caveBandRenderer';
 import { computeMergedFloor } from './mergedFloor';
 import { resolveWalls } from '../shared/wallResolve';
-import { caveEdges, caveSeams } from '../shared/caveFloor';
+import { caveEdges, caveSeams, mouthBridges } from '../shared/caveFloor';
 import type { DungeonLayer } from '../store/types';
 import type { DoorGap } from './wallNodeRenderer';
 
@@ -111,6 +111,53 @@ describe('a brush cave crossing a stone room', () => {
     expect(onWall(layer, [10, 4])).toBe(false);
     expect(onWall(layer, [14, 4])).toBe(true);
     expect(inGap(laidCaves(layer)[0].gaps, [10, 4])).toBe(true);
+  });
+
+  describe('with a ragged end against the room’s wall', () => {
+    const HALL: Pt[] = [[25, 35], [39, 35], [39, 43], [25, 43]];
+    /** The end, in ring order: in the room, along its wall line, a dent a sixth of a cell out of it and back. */
+    const END: Pt[] = [[24.85, 38.45], [25.12, 38.55], [25.12, 38.73], [25, 39.45], [25, 40.5], [24.84, 40.54], [25.18, 41.33], [24.73, 41.43]];
+    const ragged = (end: Pt[]) => layerOf([stone('hall', HALL), brushed('cave', [...end, [18, 41.43], [18, 38.45]], MOSS)]);
+    const nearOpening = (layer: DungeonLayer) =>
+      resolveWalls(layer).some((w) =>
+        w.points.slice(1).some((b, i) => {
+          const a = w.points[i];
+          return Array.from({ length: 21 }, (_, k) => [a[0] + ((b[0] - a[0]) * k) / 20, a[1] + ((b[1] - a[1]) * k) / 20]).some(([x, y]) => y > 38.6 && y < 41.3 && Math.abs(x - 25) < 0.3);
+        }),
+      );
+
+    it('is one opening: no stub of wall round the sliver pocket, rock open across it, one bridge', () => {
+      const layer = ragged(END);
+      const walls = caveWalls(layer);
+      expect(walls).toHaveLength(1);
+      const run = walls[0].points as Pt[];
+      expect(run[0][0]).toBeCloseTo(25, 6);
+      expect(run[run.length - 1][0]).toBeCloseTo(25, 6);
+      expect(nearOpening(layer)).toBe(false);
+      const { gaps } = laidCaves(layer)[0];
+      const open = END.slice(1, 7);
+      for (let i = 0; i + 1 < open.length; i++) {
+        for (let k = 0; k <= 4; k++) {
+          const p: Pt = [open[i][0] + ((open[i + 1][0] - open[i][0]) * k) / 4, open[i][1] + ((open[i + 1][1] - open[i][1]) * k) / 4];
+          expect(inGap(gaps, p)).toBe(true);
+        }
+      }
+      const bridges = mouthBridges(layer);
+      expect(bridges).toHaveLength(1);
+      const [[a, b]] = bridges;
+      expect(a[0]).toBeCloseTo(25, 6);
+      expect(b[0]).toBeCloseTo(25, 6);
+      expect(Math.min(a[1], b[1])).toBeLessThan(38.55);
+      expect(Math.max(a[1], b[1])).toBeGreaterThan(41.33);
+    });
+
+    it('keeps the wall round a notch too big to be a sliver', () => {
+      const notched: Pt[] = [[24.85, 38.45], [25.12, 38.55], [25.12, 38.73], [25, 39.45], [25, 40.2], [24, 40.2], [24, 41.2], [25.18, 41.33], [24.73, 41.43]];
+      const layer = ragged(notched);
+      expect(caveWalls(layer)).toHaveLength(2);
+      expect(onWall(layer, [24, 40.7])).toBe(true);
+      expect(mouthBridges(layer)).toHaveLength(2);
+    });
   });
 
   it('keeps its whole ring when it lies wholly inside the room', () => {

@@ -57,6 +57,26 @@ describe('a door in the opening where a cave runs out of a room', () => {
     expect(door.width).toBeLessThanOrEqual(2.1 + 1e-6);
   });
 
+  it('spans a ragged cave end as one opening, along the wall line', () => {
+    useStore.getState().resetToDefault();
+    useStore.setState((s) => {
+      s.grid.snapEnabled = false;
+    });
+    const id = layer().id;
+    const end: [number, number][] = [[24.85, 38.45], [25.12, 38.55], [25.12, 38.73], [25, 39.45], [25, 40.5], [24.84, 40.54], [25.18, 41.33], [24.73, 41.43]];
+    useStore.getState().addChild(id, floor('hall', [[25, 35], [39, 35], [39, 43], [25, 43]], { styleOverrides: { wallTextureSetId: 'GG_Fieldstone' } }));
+    useStore.getState().addChild(id, floor('cave', [...end, [18, 41.43], [18, 38.45]], { edgeMaterial: 'GG_Cave_Ink', styleOverrides: { wallTextureSetId: '' } }));
+    useStore.getState().updateLayer(id, { mergedFloor: computeMergedFloor(layer()) } as Partial<DungeonLayer>);
+    useStore.getState().updateToolSettings({ doorStyle: 'single', doorWidth: 1, doorAngle: 0 });
+    click(new DoorTool(new Container()), 25, 40);
+    const [door] = doors();
+    expect(door.position[0]).toBeCloseTo(25, 6);
+    expect(Math.abs(Math.cos(door.angle))).toBeLessThan(1e-6);
+    // From one end of the opening to the other: past the dent, not stopping at it.
+    expect(door.position[1] - door.width / 2).toBeLessThan(38.55);
+    expect(door.position[1] + door.width / 2).toBeGreaterThan(41.33);
+  });
+
   it('does so for a click near one end of the opening too, not along the tunnel', () => {
     click(new DoorTool(new Container()), 9.8, 3.4);
     const [door] = doors();

@@ -253,22 +253,37 @@ export function caveEdgeOpen(a: [number, number], b: [number, number], openings:
 /** A cave ring's seams: per edge (from vertex `e` to `e + 1`), the parameter spans of it that lie in another floor. */
 export type RingSeams = [number, number][][];
 
-const seamMemo = new Map<string, { children: unknown; out: (RingSeams[] | null)[] }>();
+interface SeamData {
+  children: unknown;
+  out: (RingSeams[] | null)[];
+  /** Per cave, the region its seam bridges are read against: its rings, and any sliver pockets at its seams wound like them. */
+  bridged: Polygon[][];
+}
+
+const seamMemo = new Map<string, SeamData>();
 
 /**
  * Where each cave of `caveEdges(layer)` meets another floor: per cave (index-aligned with
  * `caveEdges`), per ring, per edge, the stretches of the edge that lie inside or on the edge of
  * another visible walled floor of the layer, one not of the cave's own kit and width. A floor
- * that holds a ring wholly is no seam for it: a cave inside a room keeps its whole edge. Along a
- * seam the cave has no rock and no wall. Null for a cave with no seam. Boxes are compared first,
- * so a cave with no floor near it costs no Clipper call. Memoised on the layer's children.
+ * that holds a ring wholly is no seam for it: a cave inside a room keeps its whole edge. A sliver
+ * pocket left between the ring and such a floor (`isSliverRing`, as the merged floor drops it) is
+ * seam too, so its edge stands as no stub of wall. Along a seam the cave has no rock and no wall.
+ * Null for a cave with no seam. Boxes are compared first, so a cave with no floor near it costs no
+ * Clipper call. Memoised on the layer's children.
  */
 export function caveSeams(layer: { id: string; children: readonly AnyChild[] }): (RingSeams[] | null)[] {
+  return seamData(layer).out;
+}
+
+function seamData(layer: { id: string; children: readonly AnyChild[] }): SeamData {
   const hit = seamMemo.get(layer.id);
-  if (hit && hit.children === layer.children) return hit.out;
+  if (hit && hit.children === layer.children) return hit;
   const caves = caveEdges(layer);
   const floors = caves.length === 0 ? [] : layer.children.filter((c): c is ShapeChild => c.childType === 'shape' && c.visible !== false && !(c as ShapeChild).ground);
-  const out = caves.map((cave): RingSeams[] | null => {
+  const bridged: Polygon[][] = [];
+  const out = caves.map((cave, c): RingSeams[] | null => {
+    bridged[c] = cave.rings;
     const others = floors
       .filter((s) => s.edgeMaterial !== cave.material || wallWidthPin(s) !== cave.width)
       .map((s) => ({ rings: drawnShapeRings(s).filter((r) => r.length >= 3) }))
@@ -288,19 +303,38 @@ export function caveSeams(layer: { id: string; children: readonly AnyChild[] }):
         // A floor holding the whole ring is no seam: the ring keeps its edge.
         .filter((region) => patchArea(clipper2Engine.difference([ring], region)) >= 1e-6);
       if (regions.length === 0) return ring.map(() => []);
-      const inside = regions.flat();
-      const grown = clipper2Engine.inflate(inside, FLOOR_OPEN_REACH);
-      const reach = boxOf(grown);
-      return ring.map((a, e) => {
-        const spans = seamSpans(a, ring[(e + 1) % ring.length], inside, grown, reach);
-        if (spans.length > 0) any = true;
-        return spans;
-      });
+      const spansIn = (inside: Polygon[]): RingSeams => {
+        const grown = clipper2Engine.inflate(inside, FLOOR_OPEN_REACH);
+        const reach = boxOf(grown);
+        return ring.map((a, e) => seamSpans(a, ring[(e + 1) % ring.length], inside, grown, reach));
+      };
+      let spans = spansIn(regions.flat());
+      if (!spans.some((s) => s.length > 0)) return spans;
+      any = true;
+      // The sliver pockets between this ring and those floors are seam as well.
+      const pockets = sliverPockets(ring, regions.flat());
+      if (pockets.length === 0) return spans;
+      spans = spansIn([...regions.flat(), ...pockets]);
+      const sign = Math.sign(signedArea(cave.rings.reduce((m, r) => (Math.abs(signedArea(r)) > Math.abs(signedArea(m)) ? r : m))));
+      bridged[c] = [...bridged[c], ...pockets.map((p) => (Math.sign(signedArea(p)) === sign ? p : [...p].reverse()))];
+      return spans;
     });
     return any ? seams : null;
   });
-  seamMemo.set(layer.id, { children: layer.children, out });
-  return out;
+  const data = { children: layer.children, out, bridged };
+  seamMemo.set(layer.id, data);
+  return data;
+}
+
+/**
+ * The sliver pockets left between `ring` and the floor regions `inside` (positively wound, as
+ * Clipper hands them back): each hole of their union that is a sliver (`isSliverRing`), the
+ * union's merged floor drops it too. Wound positively, as the regions are.
+ */
+function sliverPockets(ring: Polygon, inside: Polygon[]): Polygon[] {
+  const own = signedArea(ring) >= 0 ? ring : [...ring].reverse();
+  const merged = clipper2Engine.union([own, ...inside], []);
+  return merged.filter((h) => signedArea(h) < 0 && isSliverRing(h)).map((h) => [...h].reverse());
 }
 
 /**
@@ -597,14 +631,16 @@ function seamBridges(layer: { id: string; children: readonly AnyChild[] }): [[nu
   const hit = seamBridgeMemo.get(layer.children);
   if (hit) return hit;
   const out: [[number, number], [number, number]][] = [];
-  const seams = caveSeams(layer);
+  const { out: seams, bridged } = seamData(layer);
   caveEdges(layer).forEach((cave, c) => {
     if (!seams[c]) return;
+    // Read against the cave and the sliver pockets at its seams: one bridge across a ragged end.
+    const region = bridged[c];
     const box = boxOf(cave.rings);
     for (const s of layer.children) {
       if (s.childType !== 'shape' || s.visible === false || s.ground || (s.edgeMaterial === cave.material && wallWidthPin(s) === cave.width)) continue;
       for (const ring of drawnShapeRings(s)) {
-        if (ring.length >= 3 && boxesMeet(boxOf([ring]), box)) bridgeRuns(ring, (a, b) => floorEdgeOpenSpans(a, b, cave.rings), out);
+        if (ring.length >= 3 && boxesMeet(boxOf([ring]), box)) bridgeRuns(ring, (a, b) => floorEdgeOpenSpans(a, b, region), out);
       }
     }
   });
