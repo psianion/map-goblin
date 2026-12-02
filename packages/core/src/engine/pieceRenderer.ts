@@ -133,15 +133,56 @@ export function pieceBorderRamp(shape: ShapeChild, fit?: FloorFit): Ramp | null 
   return innerBandRamp(pieceRings(shape), borderWidthOf(shape.edgePaintWidth), wobbleSeed(shape.id), fit);
 }
 
-/** A floor's painted border: its texture in a band just inside its own outline, ragged and soft on its inner side. Paint only. */
-export function drawPieceBorder(host: Container, layerId: string, shape: ShapeChild, fit?: FloorFit): void {
-  const tex = artOf(layerId, shape.edgePaint!);
+/**
+ * Where a walled floor's painted border may not go: every other walled floor of the layer near
+ * it, grown by the band's width, so no band lies along a seam with another floor (where no
+ * wall hides its outer edge) or over the blend there. Empty for a ground piece, or a floor with
+ * no walled floor near it: then no Clipper call is made.
+ */
+function borderSeams(layer: DungeonLayer, shape: ShapeChild, width: number): Polygon[] {
+  if (shape.ground) return [];
+  const box = boxOf(pieceOutline(shape), width);
+  const near = layer.children.filter(
+    (c): c is ShapeChild => c !== shape && c.childType === 'shape' && c.visible !== false && !c.ground && overlaps(box, boxOf(pieceOutline(c), 0)),
+  );
+  return near.length === 0 ? [] : clipper2Engine.inflate(near.flatMap((c) => pieceOutline(c)), width);
+}
+
+function boxOf(rings: Polygon[], grow: number): [number, number, number, number] {
+  const b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const r of rings) {
+    for (const [x, y] of r) {
+      if (x < b[0]) b[0] = x;
+      if (y < b[1]) b[1] = y;
+      if (x > b[2]) b[2] = x;
+      if (y > b[3]) b[3] = y;
+    }
+  }
+  return [b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow];
+}
+
+const overlaps = (a: [number, number, number, number], b: [number, number, number, number]): boolean =>
+  a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+
+/**
+ * A floor's painted border: its texture in a band just inside its own outline, ragged and soft
+ * on its inner side, laid with the floor's own look. Paint only. Not drawn along a seam with
+ * another walled floor of the layer.
+ */
+export function drawPieceBorder(host: Container, layer: DungeonLayer, shape: ShapeChild, fit?: FloorFit): void {
+  const tex = artOf(layer.id, shape.edgePaint!);
   if (!tex) return;
-  const ramp = pieceBorderRamp(shape, fit);
+  let ramp = pieceBorderRamp(shape, fit);
   if (!ramp) return;
+  const seams = ramp.clip ? borderSeams(layer, shape, borderWidthOf(shape.edgePaintWidth)) : [];
+  if (seams.length > 0) {
+    const clip = clipper2Engine.difference(ramp.clip!, seams);
+    if (clip.length === 0) return;
+    ramp = { ...ramp, clip };
+  }
   const band = new Container();
   band.label = `floor-border-${shape.id}`;
-  paintRamp(band, ramp, { texture: tex, look: { scale: 1 } });
+  paintRamp(band, ramp, { texture: tex, look: lookOf(shape) });
   host.addChild(band);
 }
 
@@ -210,7 +251,7 @@ export function drawPiece(host: Container, shape: ShapeChild, ctx: PieceCtx): vo
     drawWaterEdge(piece, outline, edge, shored);
     drawFalls(piece, layer, outline);
   }
-  if (shape.edgePaint && !(ctx.bordersOverExtras && !shape.ground)) drawPieceBorder(piece, layer.id, shape, shape.ground ? undefined : ctx.fit);
+  if (shape.edgePaint && !(ctx.bordersOverExtras && !shape.ground)) drawPieceBorder(piece, layer, shape, shape.ground ? undefined : ctx.fit);
   if (shape.ground && shape.edgeMaterial) {
     // The rock rim of a ground piece: the band walk a cave gets, with no wall behind it.
     for (const e of bandSetArt(shape.edgeMaterial).values()) artOf(layer.id, e.id);

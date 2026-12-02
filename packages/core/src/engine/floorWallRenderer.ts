@@ -959,7 +959,7 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
     drawWalledExtras(floor, walled, layer, polygons, bleed, covered, fit);
     // The walled floors' painted borders go over the room looks and the older paint, as they
     // always did. A ground piece drawn after this still covers them.
-    for (const sh of shapeChildren) if (sh.edgePaint) drawPieceBorder(floor, layer.id, sh, fit);
+    for (const sh of shapeChildren) if (sh.edgePaint) drawPieceBorder(floor, layer, sh, fit);
   };
 
   drawFaces(-1);
