@@ -29,7 +29,7 @@ import { clipper2Engine } from '../../geometry/Clipper2Engine';
 import { useStore } from '../../store/store';
 import { shoreWidthOf } from '../../shared/materialPatch';
 import { edgeRuns, groundHeightOf, hasPlateaus, layerPlateaus } from '../../shared/plateaus';
-import { caveEdges, caveOpeningGaps, type CaveEdge } from '../../shared/caveFloor';
+import { caveEdges, caveOpeningGaps, caveSeamGaps, caveSeams, type CaveEdge } from '../../shared/caveFloor';
 import { resolveDoors, resolveWalls, type ResolvedDoor } from '../../shared/wallResolve';
 import { stairOpenings } from '../../shared/stairOpenings';
 import type { DoorGap } from '../wallNodeRenderer';
@@ -281,7 +281,8 @@ const laidMemo = new WeakMap<object, { openings: DungeonLayer['caveOpenings']; f
  * and the line it is saved as (`drawLayerMaterials`), and the floor a measured kit's rock fits
  * (`rebuildDungeonLayer`). Each is laid along the union of the floors marked with its material,
  * stopped at the doors on it and wherever it was erased open, at the cave's own width, else the
- * layer's, as a banded floor ring's rock is. Memoised on what it is laid from.
+ * layer's, as a banded floor ring's rock is; and where the cave lies in another floor
+ * (`caveSeams`). Memoised on what it is laid from.
  */
 export function laidCaves(layer: DungeonLayer): LaidCave[] {
   const width = layerDrawStyle(layer).wallWidth;
@@ -291,8 +292,10 @@ export function laidCaves(layer: DungeonLayer): LaidCave[] {
   const walls = caves.length > 0 ? resolveWalls(layer) : [];
   // Stairs along a cave's wall open its rock as an Opening does.
   const doors = caves.length > 0 ? [...resolveDoors(layer, walls).filter((d) => d.door.visible && !d.detached), ...stairOpenings(layer, walls)] : [];
-  const value = caves.map((cave): LaidCave => {
-    const gaps = [...caveDoorGaps(cave, doors), ...caveOpeningGaps(cave, layer.caveOpenings)];
+  // Nor does it run where the cave lies in another floor: the two open to each other there.
+  const seams = caves.length > 0 ? caveSeams(layer) : [];
+  const value = caves.map((cave, c): LaidCave => {
+    const gaps = [...caveDoorGaps(cave, doors), ...caveOpeningGaps(cave, layer.caveOpenings), ...caveSeamGaps(cave, seams[c])];
     const size = bandSize(cave.material, cave.width ?? width);
     return { cave, rings: orientRings(cave.rings), gaps, size, placed: layOutlineBand(cave.rings, bandPiecesFor(cave.material), gaps, size) };
   });

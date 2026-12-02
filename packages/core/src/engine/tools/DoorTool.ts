@@ -5,7 +5,7 @@ import type { DoorChild, DungeonLayer, WallSegment } from '../../store/types';
 import type { DoorStyle } from '../../shared/types';
 import { nextAuthoredName } from '../../shared/authoredName';
 import { projectPointOntoLineSegment, snapToNearestWall, type WallSnapResult } from '../../shared/wallSnap';
-import { floorEdgeOpenSpans, mouthBridges } from '../../shared/caveFloor';
+import { floorEdgeOpenSpans, mouthBridges, MOUTH_REACH } from '../../shared/caveFloor';
 import { bandSize, isMeasuredBandSet } from '../../assets/packCatalog';
 import { bandPiecesFor, kitRockWidth, nearestMouthWidth, wallMouths, wallMouthWidths } from '../../assets/caveWallKit';
 import {
@@ -14,6 +14,7 @@ import {
   projectDoorOnto,
   resolveDoors,
   resolveWalls,
+  seamBridgeWall,
   type ResolvedWall,
 } from '../../shared/wallResolve';
 import { renderResolvedDoor } from '../doorRenderer';
@@ -76,13 +77,24 @@ const MIN_SPAN = 4;
  * one (one edge of a curved floor ring) falls through to the next step. With the Door
  * panel's Freestanding on, always free: the door stands wherever it is placed.
  */
-type Placement = { kind: 'along'; snap: WallSnapResult } | { kind: 'span'; span: DoorSpan } | { kind: 'free' };
+type Placement =
+  | { kind: 'along'; snap: WallSnapResult }
+  | { kind: 'span'; span: DoorSpan }
+  | { kind: 'bridge'; wall: ResolvedWall }
+  | { kind: 'free' };
 
 function placementAt(point: Point, walls: ResolvedWall[], layer: DungeonLayer): Placement {
   const settings = useStore.getState().tools.settings;
   if (settings.doorFreestanding) return { kind: 'free' };
   const at: [number, number] = [point.x, point.y];
   const style = settings.doorStyle ?? 'single';
+  // Over a cave's opening into another floor, the door stands on the line across it, from one
+  // wall end exactly to the other, as a door saved there resolves.
+  const bridge = seamBridgeWall(layer, at, '');
+  if (bridge) {
+    const width = polylineLength(bridge.points);
+    if (width >= minDoorWidth(style, settings.doorBare) - WIDTH_EPSILON && width <= Math.max(MIN_SPAN, settings.doorWidth || 1)) return { kind: 'bridge', wall: bridge };
+  }
   // Over an erased mouth, the door stands across it, edge to edge.
   const mouth = mouthSpanAt(at, layer, walls, minDoorWidth(style, settings.doorBare), Math.max(MIN_SPAN, settings.doorWidth || 1));
   if (mouth) return { kind: 'span', span: mouth };
@@ -99,9 +111,6 @@ function placementAt(point: Point, walls: ResolvedWall[], layer: DungeonLayer): 
   if (span) return { kind: 'span', span };
   return along(holds, ALONG_REACH) ?? along(holds.filter((w) => w.kind === 'standalone'), SNAP_THRESHOLD) ?? { kind: 'free' };
 }
-
-/** A pointer this near the line across an erased mouth is over it, cells. */
-const MOUTH_REACH = 0.75;
 
 /**
  * The door across the erased mouth nearest `at` (`mouthBridges`), when `at` lies within
@@ -764,6 +773,7 @@ export class DoorTool implements DrawingTool {
     const placement = placementAt(point, walls, layer);
     this.snapResult = placement.kind === 'along' ? placement.snap : null;
     if (placement.kind === 'along') return this.plan(layer, walls);
+    if (placement.kind === 'bridge') return this.bridgePlan(placement.wall);
     if (placement.kind === 'span') {
       // The door matches the walls it joins: the near wall's set and tint, as it draws, and meets their rock's face.
       const pins = wallSetOf(placement.span.wallA, layer);
@@ -820,6 +830,32 @@ export class DoorTool implements DrawingTool {
     draft.angle = placed.angle;
 
     return { door: draft, wall, valid: this.isPlaceable(draft, wall, wallLength, layer, walls) };
+  }
+
+  /**
+   * A door across a cave's opening into another floor: saved on the floor outline, with no wall
+   * of its own, as wide as the opening and centred on the line across it (`seamBridgeWall`),
+   * which it resolves onto. So it cuts nothing of the walls either side.
+   */
+  private bridgePlan(wall: ResolvedWall): DoorPlan {
+    const settings = useStore.getState().tools.settings;
+    const style = settings.doorStyle ?? 'single';
+    const [a, b] = [wall.points[0], wall.points[wall.points.length - 1]];
+    const door: DoorChild = {
+      id: '',
+      name: '',
+      childType: 'door',
+      visible: true,
+      wallId: doorWallId(wall),
+      position: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
+      angle: Math.atan2(b[1] - a[1], b[0] - a[0]),
+      width: polylineLength(wall.points),
+      style,
+      state: 'closed',
+      isSecret: settings.doorSecret ?? false,
+      ...newDoorLook(style),
+    };
+    return { door, wall, valid: true };
   }
 
   /**
