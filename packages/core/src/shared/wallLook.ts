@@ -500,6 +500,23 @@ function floorOfEdge<T extends OutlineFloor>(floors: readonly T[], m: readonly [
   );
 }
 
+/**
+ * The walled floor whose own outline holds point `m` of an outline edge, by the attribution
+ * `edgeStyles` draws with (the later floor where two do), and the index of its contour that
+ * holds it; null where no floor's outline does.
+ */
+export function floorOwningEdge(layer: DungeonLayer, m: readonly [number, number]): { shape: ShapeChild; contour: number } | null {
+  const shapes = walledShapes(layer);
+  for (let k = shapes.length - 1; k >= 0; k--) {
+    const shape = shapes[k];
+    for (let i = 0; i < shape.contours.length; i++) {
+      const ring = shapeRing(shape, i);
+      if (ring.length >= 2 && onRings(m, [ring])) return { shape, contour: i };
+    }
+  }
+  return null;
+}
+
 /** The wall keys a pick on a floor card writes, as a room's look names them. */
 export type FloorWallKey = 'wallTextureSetId' | 'wallWidth';
 

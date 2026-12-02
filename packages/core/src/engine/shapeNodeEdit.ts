@@ -1,15 +1,9 @@
 // Vertex editing for floor outlines.
 //
-// Handles are drawn on the MERGED outline, not on each source shape's own ring:
-// once a corridor rectangle unions into a hall, the outline the DM sees is the
-// only one worth grabbing, and the union's outer corners have no source vertex
-// behind them at all.
-//
-// The price is that editing such an outline has to collapse the shapes that
-// formed it into one polygon — there is no way to push a union-only corner back
-// into two overlapping rectangles. That collapse happens on the first *edit*,
-// never on merely entering the mode, and rides in the same undo entry as the
-// edit that caused it.
+// Handles are drawn on the selected floor's own ring, never on the merged
+// outline: each floor keeps its own walls, bands and textures, so an edit
+// writes that one floor's contours and leaves every neighbour it touches as it
+// was. The neighbour's nodes show when the neighbour is selected.
 
 import type { Point, Polygon } from '../types/geometry';
 import type { DungeonLayer, ShapeChild, AnyChild } from '../store/types';
@@ -18,21 +12,15 @@ import type { RingGeometry } from '../shared/types';
 import { useStore } from '../store/store';
 import { isLayerEffectivelyVisible } from '../store/selectors';
 import { undoManager } from '../store/undoManager';
-import {
-  AddChildCommand,
-  RemoveChildCommand,
-  UpdateChildCommand,
-  CompositeCommand,
-} from '../store/commands';
+import { UpdateChildCommand } from '../store/commands';
 import { SetRoomBoundaryCommand } from '../store/roomCommands';
-import { clipper2Engine } from '../geometry/Clipper2Engine';
 import { pointInPolygon } from './hitTest';
 import { notify } from '../shared/notify';
 import { pieceRings } from '../shared/pieces';
+import { floorOwningEdge } from '../shared/wallLook';
 import {
   edgeControls,
   edgeIsCurved,
-  flattenRing,
   projectToCubic,
   ringHasCurves,
   smoothTangentsAt,
@@ -41,16 +29,6 @@ import {
   type Vec2,
   type VertexTangents,
 } from '../shared/bezier';
-
-/** Signed area; positive and negative distinguish outer rings from holes. */
-function signedArea(poly: Polygon): number {
-  let a = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const j = (i + 1) % poly.length;
-    a += poly[i][0] * poly[j][1] - poly[j][0] * poly[i][1];
-  }
-  return a / 2;
-}
 
 function ringOf(shape: RingGeometry): Polygon {
   const t = shape.transform;
@@ -91,60 +69,13 @@ function ringTangentsOf(shape: RingGeometry): RingTangents | undefined {
   );
 }
 
-/** The shape's outer ring as downstream geometry sees it: baked, then flattened. */
-function flatRingOf(shape: RingGeometry): Polygon {
-  return flattenRing(ringOf(shape), ringTangentsOf(shape));
-}
-
-function centroid(poly: Polygon): [number, number] {
-  let x = 0;
-  let y = 0;
-  for (const [px, py] of poly) {
-    x += px;
-    y += py;
-  }
-  return [x / poly.length, y / poly.length];
-}
-
-interface Bounds {
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-}
-
-function ringBounds(poly: Polygon): Bounds {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const [x, y] of poly) {
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-  }
-  return { minX, minY, maxX, maxY };
-}
-
-function boundsOverlap(a: Bounds, b: Bounds): boolean {
-  return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
-}
-
 export interface OutlineTarget {
   layer: DungeonLayer;
   /** The outer ring being edited, in world units. */
   outline: Polygon;
-  /** Hole rings that sit inside it and must survive a collapse. */
+  /** The floor's own hole rings, written back unchanged beside an outer-ring edit. */
   holes: Polygon[];
-  /**
-   * Shapes that union into this outline. One means no collapse is needed.
-   *
-   * A function, not a field: working it out costs one Clipper2 boolean per
-   * shape on the layer, and the overlay resolves a target every frame purely to
-   * read `outline`. Eagerly computed, that was dozens of WASM ops at 60 Hz for
-   * a static overlay. Only the write paths call it.
-   */
+  /** The one floor this outline is; empty for a room's own outline. */
   contributors: () => ShapeChild[];
   /**
    * Index into `holes` when the ring being edited is one of them rather than
@@ -154,12 +85,11 @@ export interface OutlineTarget {
    */
   hole?: number;
   /**
-   * Curve basis. Present exactly when the outline is one shape's authored ring
-   * (sole contributor): `outline` is then the authored anchors — not the merged
-   * flattened polygon — and this list carries their tangents, empty for a ring
-   * with no curves yet. Absent means the outline came out of a union: edits on
-   * it collapse to a straight polygon first, and curves can be authored on the
-   * result.
+   * Curve basis. Present when the outline is the floor's authored ring:
+   * `outline` is then the authored anchors and this list carries their
+   * tangents, empty for a ring with no curves yet. Absent for a stone drag,
+   * which edits the flattened ring its stones stand on: curves on that floor
+   * are flattened by the edit.
    */
   tangents?: RingTangents;
   /**
@@ -223,104 +153,104 @@ export function resolveOutline(shapeId: string): OutlineTarget | null {
 
   const own = ringOf(shape);
   if (own.length < 3) return null;
-  // A ground piece is in no union: its outline is its own ring, its holes its own.
-  if (shape.ground) {
-    return {
-      layer,
-      outline: own,
-      tangents: ringTangentsOf(shape) ?? [],
-      holes: pieceRings(shape).slice(1),
-      contributors: () => [shape],
-    };
-  }
-
-  const rings = layer.mergedFloor ?? [];
-  const outers = rings.filter((r) => r.length >= 3 && signedArea(r) >= 0);
-
-  // The outer ring this shape sits in. Its own centroid can fall in a hole or,
-  // for an L-shape, outside the ring entirely, so fall back to any vertex.
-  const probe = centroid(own);
-  const outline =
-    outers.find((r) => pointInPolygon(probe, r)) ??
-    outers.find((r) => own.some((p) => pointInPolygon(p, r))) ??
-    null;
-  if (!outline) return null;
-  const target = targetFor(layer, outline);
-
-  // Sole contributor: hand back the authored ring so its anchors — and any
-  // curves on them — are what the editor shows and writes. The overlay resolves
-  // every frame, so soleness is cached on the children array's identity; immer
-  // replaces the array whenever any child changes.
-  if (isSoleContributor(layer, shape.id, target)) {
-    return { ...target, outline: ringOf(shape), tangents: ringTangentsOf(shape) ?? [] };
-  }
-  return target;
+  // Every floor is edited as itself, joined to others or not: its own ring, its
+  // own curves, its own holes.
+  return {
+    layer,
+    outline: own,
+    tangents: ringTangentsOf(shape) ?? [],
+    holes: pieceRings(shape).slice(1),
+    contributors: () => [shape],
+  };
 }
 
-const soleCache = new WeakMap<object, Map<string, boolean>>();
+/** How near a merged ring's corner a stone's centre counts as standing on it, world units. */
+const ON_CORNER = 0.01;
 
-function isSoleContributor(layer: DungeonLayer, shapeId: string, target: OutlineTarget): boolean {
-  let byShape = soleCache.get(layer.children);
-  if (!byShape) {
-    byShape = new Map();
-    soleCache.set(layer.children, byShape);
+/**
+ * The floor ring a stone at `p` on merged ring `poly` belongs to: the floor whose
+ * own outline holds that stretch (the later floor where two do). Null for a
+ * stone standing on a corner where two floors' outlines cross, which is
+ * neither floor's own.
+ */
+function stoneOwner(
+  layer: DungeonLayer,
+  poly: Polygon,
+  p: { x: number; y: number },
+): { shape: ShapeChild; contour: number } | null {
+  const n = poly.length;
+  let best = -1;
+  let bestD = Infinity;
+  let bestT = 0;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    const vx = b[0] - a[0];
+    const vy = b[1] - a[1];
+    const len2 = vx * vx + vy * vy;
+    if (len2 < 1e-12) continue;
+    const t = Math.max(0, Math.min(1, ((p.x - a[0]) * vx + (p.y - a[1]) * vy) / len2));
+    const d = Math.hypot(p.x - (a[0] + vx * t), p.y - (a[1] + vy * t));
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+      bestT = t;
+    }
   }
-  const hit = byShape.get(shapeId);
-  if (hit !== undefined) return hit;
-  const sole = target.contributors().length === 1;
-  byShape.set(shapeId, sole);
-  return sole;
+  if (best < 0) return null;
+  const mid = (i: number): [number, number] => {
+    const a = poly[((i % n) + n) % n];
+    const b = poly[(((i + 1) % n) + n) % n];
+    return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  };
+  const owner = floorOwningEdge(layer, mid(best));
+  const a = poly[best];
+  const b = poly[(best + 1) % n];
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  // On a corner, the stretch on either side must be the same floor's.
+  const corner = bestT * len <= ON_CORNER ? best - 1 : (1 - bestT) * len <= ON_CORNER ? best + 1 : null;
+  if (corner === null) return owner;
+  const other = floorOwningEdge(layer, mid(corner));
+  if (!owner || !other || owner.shape !== other.shape || owner.contour !== other.contour) return null;
+  return owner;
+}
+
+/** `shape`'s ring `contour` as a stone drag edits it: flattened, as its stones stand on it. */
+function flatFloorTarget(layer: DungeonLayer, shape: ShapeChild, contour: number): OutlineTarget | null {
+  const rings = pieceRings(shape);
+  if ((rings[0]?.length ?? 0) < 3 || !rings[contour]) return null;
+  return {
+    layer,
+    outline: rings[0],
+    holes: rings.slice(1),
+    contributors: () => [shape],
+    ...(contour > 0 ? { hole: contour - 1 } : {}),
+  };
 }
 
 /**
- * The same target, addressed by index into `mergedFloor` rather than by shape.
+ * The floor a stone drag on ring `ring` of `mergedFloor` edits.
  *
- * A wall derived from a floor ring is identified that way — `floor:<index>` —
- * and has no shape id of its own to resolve from, so dragging one of its stones
- * needs this door into the outline editor.
- *
- * Holes are not editable this way: a hole ring is the inside of an erase, and
- * `commitOutline` writes the outer ring plus its holes, so there is nothing
- * sensible to hand it.
+ * A wall derived from a floor ring is identified by ring index — `floor:<index>`
+ * — and has no shape id of its own to resolve from. The stones at `at` stand on
+ * that ring; the one floor whose own outline holds them is edited, on its own
+ * flattened ring or hole, and no other floor is touched. Null when the stones
+ * lie on more than one floor's stretch, or one stands on a crossing corner.
  */
-export function resolveRingOutline(layer: DungeonLayer, ring: number): OutlineTarget | null {
+export function resolveRingOutline(
+  layer: DungeonLayer,
+  ring: number,
+  at: readonly { x: number; y: number }[],
+): OutlineTarget | null {
   const poly = layer.mergedFloor?.[ring];
-  if (!poly || poly.length < 3) return null;
-  if (signedArea(poly) >= 0) return targetFor(layer, poly);
-
-  // A hole. Its edit is written against the outer ring it sits in, so find that
-  // first and then say which of its holes this is.
-  const probe = centroid(poly);
-  const outer = (layer.mergedFloor ?? []).find(
-    (r) => r !== poly && r.length >= 3 && signedArea(r) >= 0 && pointInPolygon(probe, r),
-  );
-  if (!outer) return null;
-  const target = targetFor(layer, outer);
-  const hole = target.holes.indexOf(poly);
-  return hole < 0 ? null : { ...target, hole };
-}
-
-function targetFor(layer: DungeonLayer, outline: Polygon): OutlineTarget {
-  const holes = (layer.mergedFloor ?? []).filter(
-    (r) => r.length >= 3 && signedArea(r) < 0 && pointInPolygon(centroid(r), outline),
-  );
-
-  const bounds = ringBounds(outline);
-  const contributors = () =>
-    layer.children.filter((c): c is ShapeChild => {
-      if (c.childType !== 'shape' || !c.visible || c.ground) return false;
-      // Curves contribute their flattened extent, so overlap is tested on the
-      // same ring the union saw — the authored anchors of a bowed edge can sit
-      // entirely inside a neighbour they do not actually touch.
-      const r = flatRingOf(c);
-      if (r.length < 3) return false;
-      // Disjoint boxes cannot overlap; skip the WASM round trip for them.
-      if (!boundsOverlap(bounds, ringBounds(r))) return false;
-      const hit = clipper2Engine.intersection([r], [outline]) as Polygon[];
-      return hit.length > 0 && hit.some((p) => p.length >= 3);
-    });
-
-  return { layer, outline, holes, contributors };
+  if (!poly || poly.length < 3 || at.length === 0) return null;
+  let owner: { shape: ShapeChild; contour: number } | null = null;
+  for (const p of at) {
+    const o = stoneOwner(layer, poly, p);
+    if (!o || (owner && (o.shape !== owner.shape || o.contour !== owner.contour))) return null;
+    owner = o;
+  }
+  return owner && flatFloorTarget(layer, owner.shape, owner.contour);
 }
 
 /** Grid snap, matching what the drawing tools apply. */
@@ -488,31 +418,9 @@ export function editedCurvedRing(
   }
 }
 
-function makePolygonShape(
-  name: string,
-  contours: Polygon[],
-  from: ShapeChild,
-  tangents?: RingTangents,
-): ShapeChild {
-  return {
-    ...from,
-    id: crypto.randomUUID(),
-    name,
-    childType: 'shape',
-    shapeType: 'polygon',
-    contours: contours.map((r) => r.map(([x, y]): [number, number] => [x, y])),
-    // Explicit even when absent: `from`'s own tangents describe `from`'s ring,
-    // not these contours, and the spread above would carry them across.
-    tangents: tangents && ringHasCurves(tangents) ? [tangents] : undefined,
-    // Baked into the rings above; leaving it would apply the offset twice.
-    transform: undefined,
-  };
-}
-
 /**
- * Write an edited outline back, collapsing contributors if there is more than
- * one. Returns the id of the shape that now owns the outline, so edit mode can
- * follow it across the collapse.
+ * Write an edited outline back onto its one floor (or room). Returns the id of
+ * what was written.
  */
 export function commitOutline(
   target: OutlineTarget,
@@ -526,58 +434,38 @@ export function commitOutline(
     return target.roomId;
   }
   const contours = contoursWith(target, next);
-  const contributors = target.contributors();
-  if (contributors.length === 0) return null;
+  const only = target.contributors()[0];
+  if (!only) return null;
 
   // Only an outer-ring edit on the authored basis carries curves forward; a
-  // stone drag or a union collapse rewrites the ring as flattened points, and
-  // stale tangents on those would bend the wrong edges entirely.
+  // stone drag rewrites the ring as flattened points, and stale tangents on
+  // those would bend the wrong edges entirely.
   const ringT =
     target.hole === undefined && nextTangents && ringHasCurves(nextTangents)
       ? nextTangents
       : undefined;
-  if (
-    target.tangents === undefined &&
-    contributors.some((c) => c.tangents?.some((rt) => ringHasCurves(rt)))
-  ) {
+  if (target.tangents === undefined && only.tangents?.some((rt) => ringHasCurves(rt))) {
     notify.info('Curved edges were flattened into straight segments');
   }
 
-  if (contributors.length === 1) {
-    const only = contributors[0];
-    undoManager.execute(
-      new UpdateChildCommand(
-        label,
-        layer.id,
-        only.id,
-        {
-          contours: only.contours,
-          tangents: only.tangents,
-          transform: only.transform,
-        } as Partial<AnyChild>,
-        {
-          contours,
-          tangents: ringT ? [ringT] : undefined,
-          transform: undefined,
-        } as Partial<AnyChild>,
-      ),
-    );
-    return only.id;
-  }
-
-  // Only a merged-floor outline ever has more than one contributor, and
-  // `targetFor` builds that list from shapes alone — a drawn room is always its
-  // own sole contributor and never reaches the collapse.
-  const shapes = contributors.filter((c): c is ShapeChild => c.childType === 'shape');
-  if (shapes.length !== contributors.length) return null;
-  const merged = makePolygonShape(shapes[0].name, contours, shapes[0], ringT);
   undoManager.execute(
-    new CompositeCommand(label, [
-      ...shapes.map((c) => new RemoveChildCommand(label, layer.id, c.id)),
-      new AddChildCommand(label, layer.id, merged),
-    ]),
+    new UpdateChildCommand(
+      label,
+      layer.id,
+      only.id,
+      {
+        contours: only.contours,
+        tangents: only.tangents,
+        transform: only.transform,
+      } as Partial<AnyChild>,
+      {
+        contours,
+        tangents: ringT ? [ringT] : undefined,
+        transform: undefined,
+      } as Partial<AnyChild>,
+    ),
   );
-  return merged.id;
+  return only.id;
 }
 
 /** Distance from a point to a closed ring's edge, in world units. */
@@ -645,26 +533,22 @@ export function exitShapeNodeEdit(): void {
 
 // ─── Dragging ───────────────────────────────────────────────────────────────
 //
-// A drag previews live — the floor and its walls follow the cursor — which for
-// a multi-shape outline means collapsing before the gesture is finished. The
-// session therefore keeps the layer's children as they were, rewinds to them on
-// release, and replays the whole thing through one command. Without the rewind
-// the collapse and every previewed frame would each land on the undo stack.
+// A drag previews live — the floor and its walls follow the cursor. The session
+// keeps the layer's children as they were, rewinds to them on release, and
+// replays the whole thing through one command. Without the rewind every
+// previewed frame would land on the undo stack.
 
 interface DragSession {
   layerId: string;
   beforeChildren: AnyChild[];
   /**
-   * The shape edit mode pointed at before any collapse. The rewind puts the
-   * original children back, at which point the collapsed shape's id refers to
-   * nothing — resolving against it silently dropped the whole edit.
-   *
-   * Null for a stone drag on a floor ring, which is addressed by `ringIndex`
-   * and never puts the layer into shape-node-edit mode at all.
+   * The shape edit mode points at. Null for a stone drag on a floor ring,
+   * which is addressed by `floorRing` and never puts the layer into
+   * shape-node-edit mode at all.
    */
   originalShapeId: string | null;
-  /** Ring the drag came in through, for a stone drag. */
-  ringIndex: number | null;
+  /** The floor and contour a stone drag edits. */
+  floorRing: { id: string; contour: number } | null;
   /** The edited ring at the moment the drag began; every frame re-derives it. */
   base: Polygon;
   /** `base`'s tangents, padded to its length. All null on a flattened basis. */
@@ -690,7 +574,6 @@ interface DragSession {
   mirrorLocked: boolean;
   /** Shape carrying the outline during the preview. */
   ownerId: string;
-  collapsed: boolean;
   latest: CurvedRing | null;
   /** Begun on a midpoint: `base` already holds the new node, which commits even unmoved. */
   inserted: boolean;
@@ -741,7 +624,7 @@ export function beginOutlineDrag(
 
   return startDrag(target, {
     shapeId,
-    ringIndex: null,
+    floorRing: null,
     base: target.outline,
     kind,
     index,
@@ -768,7 +651,7 @@ export function beginInsertDrag(index: number, x: number, y: number): boolean {
   if (
     !startDrag(target, {
       shapeId,
-      ringIndex: null,
+      floorRing: null,
       base: inserted.ring,
       baseTangents: inserted.tangents,
       kind: 'vertex',
@@ -800,12 +683,12 @@ export function beginGroupOutlineDrag(
   target: OutlineTarget,
   base: Polygon,
   indices: number[],
-  ringIndex: number,
 ): boolean {
-  if (indices.length === 0) return false;
+  const floor = target.contributors()[0];
+  if (indices.length === 0 || !floor) return false;
   return startDrag(target, {
     shapeId: null,
-    ringIndex,
+    floorRing: { id: floor.id, contour: target.hole === undefined ? 0 : target.hole + 1 },
     base,
     kind: 'group',
     index: indices[0],
@@ -820,7 +703,7 @@ function startDrag(
   target: OutlineTarget,
   session: Pick<
     DragSession,
-    'ringIndex' | 'kind' | 'index' | 'indices' | 'which' | 'mirror' | 'mirrorLocked'
+    'floorRing' | 'kind' | 'index' | 'indices' | 'which' | 'mirror' | 'mirrorLocked'
   > & {
     shapeId: string | null;
     base: Polygon;
@@ -833,7 +716,7 @@ function startDrag(
       layerId: target.layer.id,
       beforeChildren: [],
       originalShapeId: session.shapeId,
-      ringIndex: null,
+      floorRing: null,
       base: session.base.map(([x, y]): [number, number] => [x, y]),
       baseTangents: session.baseTangents ?? padTangents(undefined, session.base.length),
       authored: false,
@@ -845,7 +728,6 @@ function startDrag(
       mirror: session.mirror,
       mirrorLocked: session.mirrorLocked,
       ownerId: target.roomId,
-      collapsed: false,
       latest: null,
       inserted: false,
       room: { id: target.roomId, before: target.outline.map(([x, y]): [number, number] => [x, y]) },
@@ -853,32 +735,14 @@ function startDrag(
     return true;
   }
   const beforeChildren = structuredClone(target.layer.children) as AnyChild[];
-  const contributors = target.contributors();
-  let ownerId = contributors[0]?.id;
+  const ownerId = target.contributors()[0]?.id;
   if (!ownerId) return false;
-  let collapsed = false;
-
-  if (contributors.length > 1) {
-    // Collapse up front so the preview has one shape to write to. Undone on
-    // release, then replayed as part of the single command. Only merged-floor
-    // outlines get here, and those contribute shapes alone (see `targetFor`).
-    const first = contributors[0];
-    if (first.childType !== 'shape') return false;
-    const merged = makePolygonShape(first.name, [target.outline, ...target.holes], first);
-    const keep = target.layer.children.filter(
-      (c) => !contributors.some((s) => s.id === c.id),
-    );
-    setChildren(target.layer.id, [...keep, merged]);
-    ownerId = merged.id;
-    collapsed = true;
-    if (session.shapeId) useStore.getState().setShapeNodeEdit(merged.id);
-  }
 
   drag = {
     layerId: target.layer.id,
     beforeChildren,
     originalShapeId: session.shapeId,
-    ringIndex: session.ringIndex,
+    floorRing: session.floorRing,
     base: session.base.map(([x, y]): [number, number] => [x, y]),
     // A group drag's base has anchor vertices the authored ring never had, so
     // its tangent slots are all null by construction (resolveRingOutline never
@@ -893,7 +757,6 @@ function startDrag(
     mirror: session.mirror,
     mirrorLocked: session.mirrorLocked,
     ownerId,
-    collapsed,
     latest: null,
     inserted: false,
   };
@@ -1016,7 +879,7 @@ function preview(next: CurvedRing): void {
   }
   useStore.getState().updateChild(drag.layerId, drag.ownerId, {
     contours: contoursWith(drag.rings, next.ring),
-    // An unauthored basis (union collapse, stone drag) writes flattened
+    // An unauthored basis (a stone drag) writes flattened
     // points; the owner's old tangents describe a ring that no longer exists
     // and must not survive into the preview.
     tangents:
@@ -1035,8 +898,6 @@ export function endOutlineDrag(): void {
   const final = session.latest;
   if (session.room) setRoomBoundary(session.layerId, session.room.id, session.room.before);
   else setChildren(session.layerId, session.beforeChildren);
-  // Always back to the pre-collapse shape: the merged id is gone now.
-  if (session.originalShapeId) useStore.getState().setShapeNodeEdit(session.originalShapeId);
 
   const unmoved =
     !final || (samePolygon(final.ring, session.base) && sameTangents(final.tangents, session.baseTangents));
@@ -1057,8 +918,7 @@ export function endOutlineDrag(): void {
           : session.kind === 'bow'
             ? 'Bend edge'
             : 'Move vertex';
-  const ownerId = commitOutline(target, committed.ring, label, committed.tangents);
-  if (ownerId && session.originalShapeId) useStore.getState().setShapeNodeEdit(ownerId);
+  commitOutline(target, committed.ring, label, committed.tangents);
 }
 
 /** The target again, after the rewind put the original children back. */
@@ -1067,8 +927,10 @@ function reresolve(session: DragSession): OutlineTarget | null {
   const layer = useStore
     .getState()
     .layers.find((l): l is DungeonLayer => l.type === 'dungeon' && l.id === session.layerId);
-  if (!layer || session.ringIndex === null) return null;
-  return resolveRingOutline(layer, session.ringIndex);
+  const ring = session.floorRing;
+  const floor = ring && layer?.children.find((c): c is ShapeChild => c.id === ring.id && c.childType === 'shape');
+  if (!layer || !ring || !floor) return null;
+  return flatFloorTarget(layer, floor, ring.contour);
 }
 
 export function cancelOutlineDrag(): void {
@@ -1077,7 +939,6 @@ export function cancelOutlineDrag(): void {
   if (!session) return;
   if (session.room) setRoomBoundary(session.layerId, session.room.id, session.room.before);
   else setChildren(session.layerId, session.beforeChildren);
-  if (session.originalShapeId) useStore.getState().setShapeNodeEdit(session.originalShapeId);
 }
 
 function samePolygon(a: Polygon, b: Polygon): boolean {
@@ -1112,9 +973,5 @@ export function applyOutlineEdit(edit: OutlineEdit, label: string): void {
     if (edit.kind === 'delete') notify.warning('A room needs at least three corners');
     return;
   }
-  const ownerId = commitOutline(target, next.ring, label, next.tangents);
-  if (ownerId && ownerId !== shapeId) {
-    // The collapse replaced the shape; keep editing the outline, not a ghost.
-    useStore.getState().setShapeNodeEdit(ownerId);
-  }
+  commitOutline(target, next.ring, label, next.tangents);
 }
