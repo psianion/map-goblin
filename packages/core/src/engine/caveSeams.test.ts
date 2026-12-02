@@ -20,6 +20,13 @@ import { laidCaves } from './material/materialRenderer';
 import { bandWork } from './caveBandRenderer';
 import { computeMergedFloor } from './mergedFloor';
 import { polylineLength, resolveDoors, resolveWalls } from '../shared/wallResolve';
+import { extractWallSegments } from './lighting/raycaster';
+
+/** Whether segments pq and rs cross. */
+function segmentsCross(p: Pt, q: Pt, r: Pt, s: Pt): boolean {
+  const side = (a: Pt, b: Pt, c: Pt) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  return side(p, q, r) !== side(p, q, s) && side(r, s, p) !== side(r, s, q);
+}
 import { caveEdges, caveSeams, mouthBridges } from '../shared/caveFloor';
 import type { DungeonLayer } from '../store/types';
 import type { DoorGap } from './wallNodeRenderer';
@@ -160,8 +167,21 @@ describe('a brush cave crossing a stone room', () => {
       expect(resolved.detached).toBe(false);
       expect(Math.abs(resolved.position[0] - 25)).toBeLessThan(0.05);
       expect(Math.abs(Math.cos(resolved.angle))).toBeLessThan(1e-6);
-      // Its piece is no more than the door: nothing of it stands either side.
-      expect(polylineLength(resolved.wall!.points)).toBeCloseTo(2.25, 6);
+      // Its wall spans the whole opening, from where the room's wall ends to where the cave's does.
+      const ys = resolved.wall!.points.map((p) => p[1]).sort((m, n) => m - n);
+      for (const p of resolved.wall!.points) expect(p[0]).toBeCloseTo(25, 6);
+      expect(Math.abs(ys[0] - 38.5)).toBeLessThan(0.01);
+      expect(Math.abs(ys[1] - 41.37)).toBeLessThan(0.01);
+      expect(polylineLength(resolved.wall!.points)).toBeGreaterThan(2.25);
+      // Shut, nothing is seen past it beside its leaf; open, the leaf's own span is clear.
+      const across = (y: number, l: DungeonLayer) =>
+        extractWallSegments([l], 'sight').some((s) => segmentsCross([24.6, y], [25.4, y], [s.x1, s.y1], [s.x2, s.y2]));
+      expect(across(38.7, withDoor)).toBe(true);
+      expect(across(41.25, withDoor)).toBe(true);
+      expect(across(40, withDoor)).toBe(true);
+      const opened = layerOf([...layer.children, { ...door, state: 'open' }]);
+      expect(across(40, opened)).toBe(false);
+      expect(across(38.7, opened)).toBe(true);
       // A door away from any opening resolves as before, onto the nearest wall.
       const far = layerOf([...layer.children, { ...door, position: [32, 35.2], angle: 0 }]);
       expect(resolveDoors(far, resolveWalls(far))[0].wall?.kind).toBe('floor');

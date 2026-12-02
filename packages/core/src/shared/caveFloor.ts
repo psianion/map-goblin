@@ -624,18 +624,29 @@ export function mouthBridges(layer: { id: string; children: readonly AnyChild[];
   return out;
 }
 
-const seamBridgeMemo = new WeakMap<readonly AnyChild[], { lines: [[number, number], [number, number]][]; caves: CaveEdge[] }>();
+interface SeamBridges {
+  /** The bridges the Door tool hangs doors across, reaching FLOOR_OPEN_REACH past each wall end, and their caves. */
+  lines: [[number, number], [number, number]][];
+  caves: CaveEdge[];
+  /** The same bridges ending exactly where the walls either side end, and their caves. */
+  exact: [[number, number], [number, number]][];
+  exactCaves: CaveEdge[];
+}
+
+const seamBridgeMemo = new WeakMap<readonly AnyChild[], SeamBridges>();
 
 /** `mouthBridges` at a cave's seams: the stretches of each other walled floor's outline lying in a cave it crosses. Memoised on the layer's children. */
 function seamBridges(layer: { id: string; children: readonly AnyChild[] }): [[number, number], [number, number]][] {
   return seamBridgeData(layer).lines;
 }
 
-function seamBridgeData(layer: { id: string; children: readonly AnyChild[] }): { lines: [[number, number], [number, number]][]; caves: CaveEdge[] } {
+function seamBridgeData(layer: { id: string; children: readonly AnyChild[] }): SeamBridges {
   const hit = seamBridgeMemo.get(layer.children);
   if (hit) return hit;
   const out: [[number, number], [number, number]][] = [];
   const caves: CaveEdge[] = [];
+  const exact: [[number, number], [number, number]][] = [];
+  const exactCaves: CaveEdge[] = [];
   const { out: seams, bridged } = seamData(layer);
   caveEdges(layer).forEach((cave, c) => {
     if (!seams[c]) return;
@@ -645,12 +656,17 @@ function seamBridgeData(layer: { id: string; children: readonly AnyChild[] }): {
     for (const s of layer.children) {
       if (s.childType !== 'shape' || s.visible === false || s.ground || (s.edgeMaterial === cave.material && wallWidthPin(s) === cave.width)) continue;
       for (const ring of drawnShapeRings(s)) {
-        if (ring.length >= 3 && boxesMeet(boxOf([ring]), box)) bridgeRuns(ring, (a, b) => floorEdgeOpenSpans(a, b, region), out);
+        if (ring.length < 3 || !boxesMeet(boxOf([ring]), box)) continue;
+        bridgeRuns(ring, (a, b) => floorEdgeOpenSpans(a, b, region), out);
+        // The same, ending where the walls either side end: cut at the cave's own outline.
+        const grown = openReach(region);
+        bridgeRuns(ring, (a, b) => seamSpans(a, b, region, grown.rings, grown.box), exact);
       }
     }
     while (caves.length < out.length) caves.push(cave);
+    while (exactCaves.length < exact.length) exactCaves.push(cave);
   });
-  const data = { lines: out, caves };
+  const data = { lines: out, caves, exact, exactCaves };
   seamBridgeMemo.set(layer.children, data);
   return data;
 }
@@ -659,14 +675,14 @@ function seamBridgeData(layer: { id: string; children: readonly AnyChild[] }): {
 export const MOUTH_REACH = 0.75;
 
 /**
- * The seam bridge (`mouthBridges` at a cave's seams) nearest `p` within MOUTH_REACH of it, and the
- * cave it opens; null where there is none.
+ * The seam bridge (`mouthBridges` at a cave's seams) nearest `p` within MOUTH_REACH of it, from
+ * one wall end exactly to the other, and the cave it opens; null where there is none.
  */
 export function seamBridgeAt(
   layer: { id: string; children: readonly AnyChild[] },
   p: [number, number],
 ): { line: [[number, number], [number, number]]; cave: CaveEdge } | null {
-  const { lines, caves } = seamBridgeData(layer);
+  const { exact: lines, exactCaves: caves } = seamBridgeData(layer);
   let best: { line: [[number, number], [number, number]]; cave: CaveEdge; d: number } | null = null;
   for (let i = 0; i < lines.length; i++) {
     const d = nearSegment(p, lines[i][0], lines[i][1]);

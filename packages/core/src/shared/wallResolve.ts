@@ -182,24 +182,20 @@ export function resolveWalls(layer: DungeonLayer): ResolvedWall[] {
 /** The id of the piece a floor-anchored door across a seam's opening hangs on. */
 const bridgeWallId = (door: Pick<DoorChild, 'id'>): string => `bridge:${door.id}`;
 
-/** The piece of the seam bridge `door` lies on (`seamBridgeAt`), the door's width, centred where it projects; null off any. */
+/**
+ * The seam bridge `door` lies on (`seamBridgeAt`) as a wall: the whole opening, from one wall end
+ * to the other, so a shut door leaves nothing open beside it. Null off any.
+ */
 function bridgePiece(layer: DungeonLayer, door: DoorChild): ResolvedWall | null {
   const hit = seamBridgeAt(layer, door.position);
   if (!hit) return null;
   const [a, b] = hit.line;
-  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-  if (len < APERTURE_MIN_SPAN) return null;
-  const u: [number, number] = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
-  const half = door.width / 2;
-  const s = (door.position[0] - a[0]) * u[0] + (door.position[1] - a[1]) * u[1];
-  // Kept on the line where it fits; one wider than the opening sits centred on it.
-  const at = half * 2 >= len ? len / 2 : Math.min(len - half, Math.max(half, s));
-  const c: [number, number] = [a[0] + u[0] * at, a[1] + u[1] * at];
+  if (Math.hypot(b[0] - a[0], b[1] - a[1]) < APERTURE_MIN_SPAN) return null;
   return {
     id: bridgeWallId(door),
     points: [
-      [c[0] - u[0] * half, c[1] - u[1] * half],
-      [c[0] + u[0] * half, c[1] + u[1] * half],
+      [a[0], a[1]],
+      [b[0], b[1]],
     ],
     wallType: 'normal',
     direction: 'both',
