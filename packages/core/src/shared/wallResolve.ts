@@ -146,7 +146,11 @@ export function resolveWalls(layer: DungeonLayer): ResolvedWall[] {
     const seams = caves.length > 0 ? caveSeams(layer) : [];
     caves.forEach((cave, c) => {
       cave.rings.forEach((ring, i) => {
-        const runs = caveWallRuns(ring, layer.caveOpenings, seams[c]?.[i]);
+        const ringSeams = seams[c]?.[i];
+        let runs = caveWallRuns(ring, layer.caveOpenings, ringSeams);
+        // At a seam a run ends where the floor wall it meets ends, on the same point, so no
+        // hairline is left between the two.
+        if (ringSeams?.some((s) => s.length > 0)) runs = runs.map((run) => (sameEnds(run) ? run : endsOnFloor(run, rings)));
         runs.forEach((points, k) => {
           walls.push({
             id: runs.length === 1 ? caveWallId(cave, i) : `${caveWallId(cave, i)}:${k}`,
@@ -179,6 +183,36 @@ export function resolveWalls(layer: DungeonLayer): ResolvedWall[] {
   });
 }
 
+/** How near a wall's end at a seam must lie to a merged floor vertex to end on it, cells: the union rounds its rings. */
+const SEAM_END_SNAP = 0.02;
+
+const sameEnds = (run: readonly [number, number][]): boolean => {
+  const [a, b] = [run[0], run[run.length - 1]];
+  return a[0] === b[0] && a[1] === b[1];
+};
+
+/** `line` with each end moved onto the merged floor's vertex within SEAM_END_SNAP of it, where there is one. */
+function endsOnFloor(line: readonly [number, number][], rings: readonly [number, number][][]): [number, number][] {
+  const onFloor = (p: [number, number]): [number, number] => {
+    let best: [number, number] = p;
+    let near = SEAM_END_SNAP;
+    for (const ring of rings) {
+      for (const v of ring) {
+        const d = Math.hypot(v[0] - p[0], v[1] - p[1]);
+        if (d <= near) {
+          near = d;
+          best = v;
+        }
+      }
+    }
+    return [best[0], best[1]];
+  };
+  const out = line.map((p): [number, number] => [p[0], p[1]]);
+  out[0] = onFloor(out[0]);
+  out[out.length - 1] = onFloor(out[out.length - 1]);
+  return out;
+}
+
 /** The id of the piece a floor-anchored door across a seam's opening hangs on. */
 const bridgeWallId = (door: Pick<DoorChild, 'id'>): string => `bridge:${door.id}`;
 
@@ -193,10 +227,7 @@ function bridgePiece(layer: DungeonLayer, door: DoorChild): ResolvedWall | null 
   if (Math.hypot(b[0] - a[0], b[1] - a[1]) < APERTURE_MIN_SPAN) return null;
   return {
     id: bridgeWallId(door),
-    points: [
-      [a[0], a[1]],
-      [b[0], b[1]],
-    ],
+    points: endsOnFloor([a, b], layer.mergedFloor ?? []),
     wallType: 'normal',
     direction: 'both',
     color: '#000000',

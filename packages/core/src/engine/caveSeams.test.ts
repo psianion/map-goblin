@@ -200,6 +200,27 @@ describe('a brush cave crossing a stone room', () => {
       expect(pieceFillOutline(lone, alone)).toBe(pieceOutline(lone));
     });
 
+    it('ends the cave wall and a door’s wall on the very points the room’s wall ends, with no hairline between', () => {
+      const layer = ragged(END);
+      const walls = resolveWalls(layer);
+      const floorEnds = walls.filter((w) => w.kind === 'floor').flatMap((w) => [w.points[0], w.points[w.points.length - 1]]);
+      const meets = (p: Pt) => floorEnds.some((q) => q[0] === p[0] && q[1] === p[1]);
+      const [run] = caveWalls(layer);
+      expect(meets(run.points[0] as Pt)).toBe(true);
+      expect(meets(run.points[run.points.length - 1] as Pt)).toBe(true);
+      const door = { id: 'd1', name: 'Door 1', childType: 'door', visible: true, wallId: '', position: [25, 40], angle: Math.PI / 2, width: 2.25, style: 'single', state: 'closed', isSecret: false };
+      const shut = layerOf([...layer.children, door]);
+      const piece = resolveDoors(shut, resolveWalls(shut))[0].wall!;
+      expect(piece.points.every((p) => meets(p as Pt))).toBe(true);
+      const sees = (l: DungeonLayer, p: Pt, q: Pt) => !extractWallSegments([l], 'sight').some((s) => segmentsCross(p, q, [s.x1, s.y1], [s.x2, s.y2]));
+      // Aimed through (25, 38.503), just inside the opening's end, steeply: stopped, door or none.
+      expect(sees(layer, [25.1, 38.603], [24.9, 38.403])).toBe(false);
+      expect(sees(shut, [25.1, 38.603], [24.9, 38.403])).toBe(false);
+      expect(sees(shut, [26, 38.503], [24, 38.503])).toBe(false);
+      // With no door the opening itself is open between the wall ends.
+      expect(sees(layer, [26, 40], [24, 40])).toBe(true);
+    });
+
     it('keeps the wall round a notch too big to be a sliver', () => {
       const notched: Pt[] = [[24.85, 38.45], [25.12, 38.55], [25.12, 38.73], [25, 39.45], [25, 40.2], [24, 40.2], [24, 41.2], [25.18, 41.33], [24.73, 41.43]];
       const layer = ragged(notched);
