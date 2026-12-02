@@ -94,10 +94,23 @@ describe('a brush cave crossing a stone room', () => {
       expect(onWall(layer, p)).toBe(true);
       expect(inGap(laid.gaps, p)).toBe(false);
     }
-    // The wall is cut where the tunnel leaves the room, not at the next corner of its outline.
-    const ends = caveWalls(layer).flatMap((w) => [w.points[0], w.points[w.points.length - 1]]);
-    expect(ends.some((e) => Math.abs(e[0] - 10) <= 0.06 && Math.abs(e[1] - 3) < 1e-6)).toBe(true);
-    expect(ends.some((e) => Math.abs(e[0] - 10) <= 0.06 && Math.abs(e[1] - 5) < 1e-6)).toBe(true);
+    // The wall is cut exactly on the room's wall line, where the room's own wall ends: no hole between them.
+    const walls = caveWalls(layer);
+    expect(walls).toHaveLength(1);
+    const run = walls[0].points as Pt[];
+    expect(run[0][0]).toBeCloseTo(10, 6);
+    expect(run[run.length - 1][0]).toBeCloseTo(10, 6);
+    expect([run[0][1], run[run.length - 1][1]].sort()).toEqual([3, 5]);
+    // The rock is open all the way up to that line.
+    for (const p of [[9.99, 3], [9.99, 5]] as Pt[]) expect(inGap(laid.gaps, p)).toBe(true);
+  });
+
+  it('opens where its edge lies exactly along the room’s edge', () => {
+    const beside: Pt[] = [[10, 2], [14, 2], [14, 6], [10, 6]];
+    const layer = layerOf([stone('room', ROOM), brushed('annex', beside, MOSS)]);
+    expect(onWall(layer, [10, 4])).toBe(false);
+    expect(onWall(layer, [14, 4])).toBe(true);
+    expect(inGap(laidCaves(layer)[0].gaps, [10, 4])).toBe(true);
   });
 
   it('keeps its whole ring when it lies wholly inside the room', () => {

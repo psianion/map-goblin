@@ -21,6 +21,7 @@ import { floorPieces, isSliverRing } from './floorPieces';
 import { nextAuthoredName } from './authoredName';
 import { flattenRing } from './bezier';
 import { applyShapeTransform } from './plateaus';
+import { inRingsEvenOdd } from './pieces';
 
 /** How closely a smoothed ring keeps to the painted one before it is rounded, in cells (the patch's rule). */
 const SMOOTH_SIMPLIFY = 0.2;
@@ -288,8 +289,10 @@ export function caveSeams(layer: { id: string; children: readonly AnyChild[] }):
         .filter((region) => patchArea(clipper2Engine.difference([ring], region)) >= 1e-6);
       if (regions.length === 0) return ring.map(() => []);
       const inside = regions.flat();
+      const grown = clipper2Engine.inflate(inside, FLOOR_OPEN_REACH);
+      const reach = boxOf(grown);
       return ring.map((a, e) => {
-        const spans = floorEdgeOpenSpans(a, ring[(e + 1) % ring.length], inside);
+        const spans = seamSpans(a, ring[(e + 1) % ring.length], inside, grown, reach);
         if (spans.length > 0) any = true;
         return spans;
       });
@@ -297,6 +300,45 @@ export function caveSeams(layer: { id: string; children: readonly AnyChild[] }):
     return any ? seams : null;
   });
   seamMemo.set(layer.id, { children: layer.children, out });
+  return out;
+}
+
+/**
+ * The stretches of edge `a` → `b` in the floor regions `inside`, as parameter intervals: the
+ * edge cut where it crosses their own outline, so each stretch ends exactly on it, and a piece
+ * kept where its middle lies in `grown` (the regions grown by FLOOR_OPEN_REACH, bounded by
+ * `box`), so an edge lying along another floor's edge counts too. Pieces that run on into each
+ * other are one stretch.
+ */
+function seamSpans(a: [number, number], b: [number, number], inside: readonly Polygon[], grown: readonly Polygon[], box: [number, number, number, number]): [number, number][] {
+  if (Math.max(a[0], b[0]) < box[0] || Math.min(a[0], b[0]) > box[2] || Math.max(a[1], b[1]) < box[1] || Math.min(a[1], b[1]) > box[3]) return [];
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const cuts = [0, 1];
+  for (const ring of inside) {
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i];
+      const q = ring[(i + 1) % ring.length];
+      const ex = q[0] - p[0];
+      const ey = q[1] - p[1];
+      const den = dx * ey - dy * ex;
+      if (Math.abs(den) < 1e-12) continue;
+      const t = ((p[0] - a[0]) * ey - (p[1] - a[1]) * ex) / den;
+      const u = ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / den;
+      if (t > 0 && t < 1 && u >= 0 && u <= 1) cuts.push(t);
+    }
+  }
+  cuts.sort((m, n) => m - n);
+  const out: [number, number][] = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const [t0, t1] = [cuts[i], cuts[i + 1]];
+    if (t1 - t0 < 1e-9) continue;
+    const t = (t0 + t1) / 2;
+    if (!inRingsEvenOdd(a[0] + dx * t, a[1] + dy * t, grown)) continue;
+    const last = out[out.length - 1];
+    if (last && t0 - last[1] < 1e-9) last[1] = t1;
+    else out.push([t0, t1]);
+  }
   return out;
 }
 
