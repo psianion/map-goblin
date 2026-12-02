@@ -1,7 +1,7 @@
 import type { DungeonLayer } from '../store/types';
 import type { DoorChild, WallSegment } from './types';
 import { snapToNearestWall } from './wallSnap';
-import { caveEdges, caveWallId, caveWallRuns, floorEdgeOpenSpans, onCaveEdge } from './caveFloor';
+import { caveEdges, caveSeams, caveWallId, caveWallRuns, floorEdgeOpenSpans, onCaveEdge } from './caveFloor';
 import {
   authoredBoundaries,
   authoredRing,
@@ -141,10 +141,12 @@ export function resolveWalls(layer: DungeonLayer): ResolvedWall[] {
     // A painted cave owns its edge: one closed wall per ring of its outline, wherever it
     // runs, so a cave inside another floor still blocks and takes doors. Where the rock was
     // erased open (`caveOpenings`) the ring stands as the runs between the openings, and the
-    // open edges are no wall at all: the floor edge along them was passed over above.
-    for (const cave of caves) {
+    // open edges are no wall at all: the floor edge along them was passed over above. Nor is
+    // a stretch that lies in another floor (`caveSeams`): the two floors open to each other.
+    const seams = caves.length > 0 ? caveSeams(layer) : [];
+    caves.forEach((cave, c) => {
       cave.rings.forEach((ring, i) => {
-        const runs = caveWallRuns(ring, layer.caveOpenings);
+        const runs = caveWallRuns(ring, layer.caveOpenings, seams[c]?.[i]);
         runs.forEach((points, k) => {
           walls.push({
             id: runs.length === 1 ? caveWallId(cave, i) : `${caveWallId(cave, i)}:${k}`,
@@ -161,7 +163,7 @@ export function resolveWalls(layer: DungeonLayer): ResolvedWall[] {
           });
         });
       });
-    }
+    });
     return walls;
   });
 }

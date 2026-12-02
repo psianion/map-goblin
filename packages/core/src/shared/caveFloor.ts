@@ -4,7 +4,9 @@
 // material's fill. With Border on the shape carries the material as its edge marker
 // (`edgeMaterial`): the cave owns its edge, so its rock (materialRenderer.ts) and its wall
 // (`resolveWalls`, kind `cave`) follow its own outline even where it lies inside another
-// floor and no union ring runs; with Border off it is a plain floor pinned to no stone.
+// floor and no union ring runs, except along the stretches that lie in another floor which
+// does not hold it whole (`caveSeams`), where the two open to each other; with Border off it
+// is a plain floor pinned to no stone.
 // A 3.10 patch whose edge was a wall loads as the same floors (`wallPatchesToFloors`); the
 // shape and load functions need no Clipper, so they run at load as well as in the tool.
 
@@ -247,14 +249,107 @@ export function caveEdgeOpen(a: [number, number], b: [number, number], openings:
   return inside;
 }
 
+/** A cave ring's seams: per edge (from vertex `e` to `e + 1`), the parameter spans of it that lie in another floor. */
+export type RingSeams = [number, number][][];
+
+const seamMemo = new Map<string, { children: unknown; out: (RingSeams[] | null)[] }>();
+
+/**
+ * Where each cave of `caveEdges(layer)` meets another floor: per cave (index-aligned with
+ * `caveEdges`), per ring, per edge, the stretches of the edge that lie inside or on the edge of
+ * another visible walled floor of the layer, one not of the cave's own kit and width. A floor
+ * that holds a ring wholly is no seam for it: a cave inside a room keeps its whole edge. Along a
+ * seam the cave has no rock and no wall. Null for a cave with no seam. Boxes are compared first,
+ * so a cave with no floor near it costs no Clipper call. Memoised on the layer's children.
+ */
+export function caveSeams(layer: { id: string; children: readonly AnyChild[] }): (RingSeams[] | null)[] {
+  const hit = seamMemo.get(layer.id);
+  if (hit && hit.children === layer.children) return hit.out;
+  const caves = caveEdges(layer);
+  const floors = caves.length === 0 ? [] : layer.children.filter((c): c is ShapeChild => c.childType === 'shape' && c.visible !== false && !(c as ShapeChild).ground);
+  const out = caves.map((cave): RingSeams[] | null => {
+    const others = floors
+      .filter((s) => s.edgeMaterial !== cave.material || wallWidthPin(s) !== cave.width)
+      .map((s) => ({ rings: drawnShapeRings(s).filter((r) => r.length >= 3) }))
+      .filter((f) => f.rings.length > 0)
+      .map((f) => ({ ...f, box: boxOf(f.rings) }));
+    if (others.length === 0) return null;
+    let any = false;
+    const seams = cave.rings.map((ring): RingSeams => {
+      const box = boxOf([ring]);
+      const near = others.filter((f) => boxesMeet(f.box, box));
+      if (near.length === 0) return ring.map(() => []);
+      const regions = near
+        .map((f) => {
+          const [outer, ...holes] = f.rings;
+          return clipper2Engine.difference([outer], holes);
+        })
+        // A floor holding the whole ring is no seam: the ring keeps its edge.
+        .filter((region) => patchArea(clipper2Engine.difference([ring], region)) >= 1e-6);
+      if (regions.length === 0) return ring.map(() => []);
+      const inside = regions.flat();
+      return ring.map((a, e) => {
+        const spans = floorEdgeOpenSpans(a, ring[(e + 1) % ring.length], inside);
+        if (spans.length > 0) any = true;
+        return spans;
+      });
+    });
+    return any ? seams : null;
+  });
+  seamMemo.set(layer.id, { children: layer.children, out });
+  return out;
+}
+
+function boxOf(rings: readonly Polygon[]): [number, number, number, number] {
+  const b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const r of rings) {
+    for (const [x, y] of r) {
+      if (x < b[0]) b[0] = x;
+      if (y < b[1]) b[1] = y;
+      if (x > b[2]) b[2] = x;
+      if (y > b[3]) b[3] = y;
+    }
+  }
+  return b;
+}
+
+/** Whether two boxes meet, a seam's reach apart counting. */
+const boxesMeet = (a: [number, number, number, number], b: [number, number, number, number]): boolean =>
+  a[0] <= b[2] + FLOOR_OPEN_REACH && a[2] >= b[0] - FLOOR_OPEN_REACH && a[1] <= b[3] + FLOOR_OPEN_REACH && a[3] >= b[1] - FLOOR_OPEN_REACH;
+
+/**
+ * A cave's seams (`caveSeams`) as gaps in its rock, in the shape a door's gap takes and no
+ * longer than `OPEN_GAP` each, as `caveOpeningGaps` hands them: its rock stops at each.
+ */
+export function caveSeamGaps(cave: CaveEdge, seams: readonly RingSeams[] | null): { wallId: string; position: [number, number]; width: number; mouth: true }[] {
+  if (!seams) return [];
+  const gaps: { wallId: string; position: [number, number]; width: number; mouth: true }[] = [];
+  cave.rings.forEach((ring, r) => {
+    ring.forEach((a, e) => {
+      const b = ring[(e + 1) % ring.length];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      for (const [t0, t1] of seams[r]?.[e] ?? []) {
+        const n = Math.max(1, Math.ceil(((t1 - t0) * len) / OPEN_GAP));
+        for (let k = 0; k < n; k++) {
+          const t = t0 + ((t1 - t0) * (k + 0.5)) / n;
+          gaps.push({ wallId: caveWallId(cave, r), position: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], width: ((t1 - t0) * len) / n, mouth: true });
+        }
+      }
+    });
+  });
+  return gaps;
+}
+
 /**
  * The stretches of a cave ring that stand as wall: the ring closed (its first point
  * repeated) while no edge of it is open, else one open line per run of edges between
- * openings. None for a ring open all round.
+ * openings. None for a ring open all round. With `seams` (the ring's, from `caveSeams`) the
+ * stretches of its edges on another floor are open too, cut at their ends.
  */
-export function caveWallRuns(ring: Polygon, openings: readonly Polygon[] | undefined): Polygon[] {
+export function caveWallRuns(ring: Polygon, openings: readonly Polygon[] | undefined, seams?: RingSeams): Polygon[] {
   const n = ring.length;
   const open = ring.map((a, i) => caveEdgeOpen(a, ring[(i + 1) % n], openings));
+  if (seams?.some((s) => s.length > 0)) return seamedWallRuns(ring, open, seams);
   if (!open.includes(true)) return [[...ring, ring[0]]];
   const runs: Polygon[] = [];
   // Read from just past an opening, so no run is split across the ring's seam.
@@ -269,6 +364,43 @@ export function caveWallRuns(ring: Polygon, openings: readonly Polygon[] | undef
     }
     run ??= [ring[i]];
     run.push(ring[(i + 1) % n]);
+  }
+  if (run) runs.push(run);
+  return runs;
+}
+
+/** `caveWallRuns` with seams: each edge stands where it is neither open nor on a seam, cut exactly at a seam's ends. */
+function seamedWallRuns(ring: Polygon, open: boolean[], seams: RingSeams): Polygon[] {
+  const n = ring.length;
+  const at = (i: number, t: number): [number, number] => {
+    const [a, b] = [ring[i], ring[(i + 1) % n]];
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  };
+  // The standing pieces of every edge, in ring order.
+  const pieces: { i: number; t0: number; t1: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    if (open[i]) continue;
+    let from = 0;
+    for (const [s0, s1] of seams[i] ?? []) {
+      if (s0 - from > 1e-9) pieces.push({ i, t0: from, t1: s0 });
+      from = Math.max(from, s1);
+    }
+    if (1 - from > 1e-9) pieces.push({ i, t0: from, t1: 1 });
+  }
+  const m = pieces.length;
+  const follows = (p: { i: number; t1: number }, q: { i: number; t0: number }): boolean => p.t1 >= 1 - 1e-9 && q.t0 <= 1e-9 && q.i === (p.i + 1) % n;
+  // Read from a piece that starts a run, so no run is split across the ring's seam.
+  const start = pieces.findIndex((q, k) => !follows(pieces[(k - 1 + m) % m], q));
+  if (start < 0) return m === 0 ? [] : [[...ring, ring[0]]];
+  const runs: Polygon[] = [];
+  let run: Polygon | null = null;
+  for (let k = 0; k < m; k++) {
+    const q = pieces[(start + k) % m];
+    if (!run || !follows(pieces[(start + k - 1 + m) % m], q)) {
+      if (run) runs.push(run);
+      run = [at(q.i, q.t0)];
+    }
+    run.push(at(q.i, q.t1));
   }
   if (run) runs.push(run);
   return runs;

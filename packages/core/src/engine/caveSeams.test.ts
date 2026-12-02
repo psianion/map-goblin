@@ -1,0 +1,162 @@
+// A brush cave where it meets another floor: the stretch of its outline that lies in the other
+// floor has no rock and no wall, so the two open to each other; the rest of its edge keeps both.
+// A cave wholly inside a room keeps its whole edge. Worked out once per change to the floors:
+// a floor change away from the crossing lays no rock again, and a layer with no brush cave, or
+// a cave with no floor near it, makes no Clipper call for it.
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../assets/textureLoader', async (importOriginal) => {
+  const { Texture, TextureSource } = await import('pixi.js');
+  const loaded = new Texture({ source: new TextureSource({ width: 200, height: 200 }) });
+  const actual = await importOriginal<typeof import('../assets/textureLoader')>();
+  return { ...actual, resolveTexture: () => loaded, load: () => Promise.resolve(loaded) };
+});
+
+import type { MainModule } from 'clipper2-wasm/dist/clipper2z';
+import { clipper2Engine, setClipperModule } from '../geometry/Clipper2Engine';
+import { resetAssetPackManager, seedPack } from '../testing/seedCatalog';
+import type { BandMeasure, ManifestEntry } from './packManifest';
+import { laidCaves } from './material/materialRenderer';
+import { bandWork } from './caveBandRenderer';
+import { computeMergedFloor } from './mergedFloor';
+import { resolveWalls } from '../shared/wallResolve';
+import { caveEdges, caveSeams } from '../shared/caveFloor';
+import type { DungeonLayer } from '../store/types';
+import type { DoorGap } from './wallNodeRenderer';
+
+beforeAll(async () => {
+  const { readFileSync } = await import('node:fs' as string);
+  const { createRequire } = await import('node:module' as string);
+  const wasmBinary = readFileSync(createRequire(import.meta.url).resolve('clipper2-wasm/dist/es/clipper2z.wasm'));
+  const mod = await import('clipper2-wasm/dist/es/clipper2z.js' as string);
+  setClipperModule((await mod.default({ wasmBinary })) as MainModule);
+}, 30_000);
+
+type Pt = [number, number];
+const MOSS = 'Test_Moss_Kit';
+const SHALE = 'Test_Shale_Kit';
+
+/** Two measured rock kits, so their layings are kept and counted. */
+function seed(): void {
+  const entry = (set: string, material: string, band: BandMeasure): ManifestEntry => ({ type: 'object', material, gridSize: '2x2', pieceType: 'object', variant: 'A', set, tags: [], band });
+  for (const set of [MOSS, SHALE]) {
+    seedPack(`${set}-pack`, {
+      run_2x2_A: entry(set, 'run', { joints: [[-0.065, 0.983], [-0.065, -0.988]], turnDeg: 0, spine: [[-0.065, 0.983], [0.135, 0.3], [-0.265, -0.3], [-0.065, -0.988]] }),
+      turn_in_2x2_A: entry(set, 'turn_in', { joints: [[-0.506, 0.983], [0.983, -0.506]], turnDeg: 90 }),
+      turn_out_2x2_A: entry(set, 'turn_out', { joints: [[-0.025, 0.983], [-0.988, 0.02]], turnDeg: -90 }),
+    });
+  }
+}
+
+const floor = (id: string, contour: Pt[], extra: object) => ({ id, name: id, childType: 'shape', visible: true, shapeType: 'polygon', contours: [contour], textureScale: 1, textureOffsetX: 0, textureOffsetY: 0, textureFillRotation: 0, textureTint: '#ffffff', ...extra });
+const brushed = (id: string, contour: Pt[], kit: string) => floor(id, contour, { edgeMaterial: kit, styleOverrides: { wallTextureSetId: '' } });
+const stone = (id: string, contour: Pt[]) => floor(id, contour, { styleOverrides: { wallTextureSetId: 'GG_Fieldstone' } });
+
+let seq = 0;
+function layerOf(children: unknown[]): DungeonLayer {
+  const l = { id: `seams-${seq++}`, name: 'seams', type: 'dungeon', visible: true, children, standaloneWalls: [], style: { wallWidth: 0.5, floorColor: '#F1ECDF', wallColor: '#000000' }, mergedFloor: null } as unknown as DungeonLayer;
+  return { ...l, mergedFloor: computeMergedFloor(l) };
+}
+
+const ROOM: Pt[] = [[0, 0], [10, 0], [10, 8], [0, 8]];
+/** A tunnel running out of the room's east side. */
+const TUNNEL: Pt[] = [[8, 3], [16, 3], [16, 5], [8, 5]];
+
+function nearLine(p: Pt, pts: readonly Pt[]): boolean {
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [a, b] = [pts[i], pts[i + 1]];
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    if (Math.hypot(p[0] - (a[0] + dx * t), p[1] - (a[1] + dy * t)) < 1e-3) return true;
+  }
+  return false;
+}
+
+const caveWalls = (layer: DungeonLayer, material?: string) => resolveWalls(layer).filter((w) => w.kind === 'cave' && (!material || w.textureSetId === material));
+const onWall = (layer: DungeonLayer, p: Pt, material?: string) => caveWalls(layer, material).some((w) => nearLine(p, w.points as Pt[]));
+const inGap = (gaps: readonly DoorGap[], p: Pt) => gaps.some((g) => Math.hypot(p[0] - g.position[0], p[1] - g.position[1]) <= g.width / 2 + 1e-6);
+
+beforeEach(() => {
+  resetAssetPackManager();
+  seed();
+});
+
+describe('a brush cave crossing a stone room', () => {
+  it('has no rock and no cave wall on the stretch inside the room, and both on the rest', () => {
+    const layer = layerOf([stone('room', ROOM), brushed('tunnel', TUNNEL, MOSS)]);
+    expect(caveSeams(layer)[0]).not.toBeNull();
+    const [laid] = laidCaves(layer);
+    for (const p of [[8.5, 3], [8, 4], [9.5, 5]] as Pt[]) {
+      expect(onWall(layer, p)).toBe(false);
+      expect(inGap(laid.gaps, p)).toBe(true);
+    }
+    for (const p of [[13, 3], [16, 4], [12, 5]] as Pt[]) {
+      expect(onWall(layer, p)).toBe(true);
+      expect(inGap(laid.gaps, p)).toBe(false);
+    }
+    // The wall is cut where the tunnel leaves the room, not at the next corner of its outline.
+    const ends = caveWalls(layer).flatMap((w) => [w.points[0], w.points[w.points.length - 1]]);
+    expect(ends.some((e) => Math.abs(e[0] - 10) <= 0.06 && Math.abs(e[1] - 3) < 1e-6)).toBe(true);
+    expect(ends.some((e) => Math.abs(e[0] - 10) <= 0.06 && Math.abs(e[1] - 5) < 1e-6)).toBe(true);
+  });
+
+  it('keeps its whole ring when it lies wholly inside the room', () => {
+    const inner: Pt[] = [[3, 3], [6, 3], [6, 5], [3, 5]];
+    const layer = layerOf([stone('room', ROOM), brushed('pool', inner, MOSS)]);
+    expect(caveSeams(layer)).toEqual([null]);
+    const walls = caveWalls(layer);
+    expect(walls).toHaveLength(1);
+    expect(walls[0].points).toHaveLength(5);
+    expect(laidCaves(layer)[0].gaps).toEqual([]);
+  });
+
+  it('opens two caves of different kits to each other', () => {
+    const moss: Pt[] = [[0, 0], [6, 0], [6, 4], [0, 4]];
+    const shale: Pt[] = [[4, 1], [10, 1], [10, 3], [4, 3]];
+    const layer = layerOf([brushed('moss', moss, MOSS), brushed('shale', shale, SHALE)]);
+    expect(onWall(layer, [6, 2], MOSS)).toBe(false);
+    expect(onWall(layer, [4, 2], SHALE)).toBe(false);
+    // Their outer edges still stand.
+    expect(onWall(layer, [0, 2], MOSS)).toBe(true);
+    expect(onWall(layer, [10, 2], SHALE)).toBe(true);
+    const [mossLaid, shaleLaid] = laidCaves(layer);
+    expect(inGap(mossLaid.gaps, [6, 2])).toBe(true);
+    expect(inGap(shaleLaid.gaps, [4, 2])).toBe(true);
+  });
+});
+
+describe('what working out the seams costs', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('lays no rock again when the room changes away from the crossing, and only the tunnel’s when it changes at it', () => {
+    const far: Pt[] = [[30, 30], [34, 30], [34, 34], [30, 34]];
+    const before = layerOf([stone('room', ROOM), brushed('tunnel', TUNNEL, MOSS), brushed('far', far, SHALE)]);
+    const first = laidCaves(before);
+    expect(bandWork.layings).toBeGreaterThan(0);
+
+    // The room's west corner dragged out: the tunnel's seam is as it was.
+    let layings = bandWork.layings;
+    const west = layerOf([stone('room', [[-2, -1], [10, 0], [10, 8], [0, 8]]), brushed('tunnel', TUNNEL, MOSS), brushed('far', far, SHALE)]);
+    const second = laidCaves(west);
+    expect(bandWork.layings - layings).toBe(0);
+    expect(second[0].placed[0]).toBe(first[0].placed[0]);
+    expect(second[1].placed[0]).toBe(first[1].placed[0]);
+
+    // The room's east side dragged further out over the tunnel: the tunnel alone is laid again.
+    layings = bandWork.layings;
+    const east = layerOf([stone('room', [[0, 0], [12, 0], [12, 8], [0, 8]]), brushed('tunnel', TUNNEL, MOSS), brushed('far', far, SHALE)]);
+    const third = laidCaves(east);
+    expect(bandWork.layings - layings).toBe(1);
+    expect(third[1].placed[0]).toBe(first[1].placed[0]);
+  });
+
+  it('makes no Clipper call for a layer with no brush cave, nor for a cave with no floor near it', () => {
+    const rooms = layerOf([stone('a', ROOM), stone('b', [[8, 3], [16, 3], [16, 5], [8, 5]])]);
+    const lone = layerOf([brushed('lone', TUNNEL, MOSS), stone('far', [[40, 40], [44, 40], [44, 44], [40, 44]])]);
+    caveEdges(lone);
+    const calls = (['union', 'difference', 'intersection', 'inflate'] as const).map((m) => vi.spyOn(clipper2Engine, m));
+    expect(caveSeams(rooms)).toEqual([]);
+    expect(caveSeams(lone)).toEqual([null]);
+    for (const spy of calls) expect(spy).not.toHaveBeenCalled();
+  });
+});
