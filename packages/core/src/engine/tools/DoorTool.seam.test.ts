@@ -7,6 +7,8 @@ import { useStore } from '../../store/store';
 import { undoManager } from '../../store/undoManager';
 import { setClipperModule } from '../../geometry/Clipper2Engine';
 import { computeMergedFloor } from '../mergedFloor';
+import { doorGaps } from '../doorGaps';
+import { resolveDoors, resolveWalls } from '../../shared/wallResolve';
 import type { DoorChild, ShapeChild } from '../../shared/types';
 import type { DungeonLayer } from '../../store/types';
 
@@ -68,13 +70,30 @@ describe('a door in the opening where a cave runs out of a room', () => {
     useStore.getState().addChild(id, floor('cave', [...end, [18, 41.43], [18, 38.45]], { edgeMaterial: 'GG_Cave_Ink', styleOverrides: { wallTextureSetId: '' } }));
     useStore.getState().updateLayer(id, { mergedFloor: computeMergedFloor(layer()) } as Partial<DungeonLayer>);
     useStore.getState().updateToolSettings({ doorStyle: 'single', doorWidth: 1, doorAngle: 0 });
-    click(new DoorTool(new Container()), 25, 40);
+    const floorGaps = () => {
+      const walls = resolveWalls(layer());
+      return doorGaps(layer(), resolveDoors(layer(), walls), walls).filter((g) => g.wallId.startsWith('floor:'));
+    };
+    const wallsBefore = layer().standaloneWalls.length;
+    expect(floorGaps()).toEqual([]);
+    click(new DoorTool(new Container()), 25, 39.9);
     const [door] = doors();
-    expect(door.position[0]).toBeCloseTo(25, 6);
-    expect(Math.abs(Math.cos(door.angle))).toBeLessThan(1e-6);
-    // From one end of the opening to the other: past the dent, not stopping at it.
-    expect(door.position[1] - door.width / 2).toBeLessThan(38.55);
-    expect(door.position[1] + door.width / 2).toBeGreaterThan(41.33);
+    // Saved on the floor outline, across the opening; no wall piece of its own.
+    expect(door.wallId).toBe('');
+    expect(layer().standaloneWalls).toHaveLength(wallsBefore);
+    // The room's stone either side is cut nowhere.
+    expect(floorGaps()).toEqual([]);
+    // It reaches exactly from one wall end to the other: past the dent, not stopping at it, and no further.
+    const walls = resolveWalls(layer());
+    const floorEnds = walls.filter((w) => w.kind === 'floor').flatMap((w) => [w.points[0], w.points[w.points.length - 1]]);
+    const resolved = resolveDoors(layer(), walls)[0];
+    expect(resolved.detached).toBe(false);
+    const [ux, uy] = [Math.cos(resolved.angle), Math.sin(resolved.angle)];
+    const h = resolved.door.width / 2;
+    for (const end of [[resolved.position[0] - ux * h, resolved.position[1] - uy * h], [resolved.position[0] + ux * h, resolved.position[1] + uy * h]]) {
+      expect(floorEnds.some((q) => Math.hypot(q[0] - end[0], q[1] - end[1]) < 1e-9)).toBe(true);
+    }
+    expect(Math.abs(Math.cos(resolved.angle))).toBeLessThan(1e-6);
   });
 
   it('does so for a click near one end of the opening too, not along the tunnel', () => {

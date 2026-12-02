@@ -221,12 +221,21 @@ const bridgeWallId = (door: Pick<DoorChild, 'id'>): string => `bridge:${door.id}
  * to the other, so a shut door leaves nothing open beside it. Null off any.
  */
 function bridgePiece(layer: DungeonLayer, door: DoorChild): ResolvedWall | null {
-  const hit = seamBridgeAt(layer, door.position);
+  return seamBridgeWall(layer, door.position, bridgeWallId(door));
+}
+
+/**
+ * The seam bridge within reach of `at` (`seamBridgeAt`) as the wall a door across it hangs on,
+ * named `id`: from one wall end exactly to the other. Null where there is none. The Door tool
+ * places a door across it with this, as a saved door resolves onto it.
+ */
+export function seamBridgeWall(layer: DungeonLayer, at: [number, number], id: string): ResolvedWall | null {
+  const hit = seamBridgeAt(layer, at);
   if (!hit) return null;
   const [a, b] = hit.line;
   if (Math.hypot(b[0] - a[0], b[1] - a[1]) < APERTURE_MIN_SPAN) return null;
   return {
-    id: bridgeWallId(door),
+    id,
     points: endsOnFloor([a, b], layer.mergedFloor ?? []),
     wallType: 'normal',
     direction: 'both',
