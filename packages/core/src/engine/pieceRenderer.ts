@@ -92,8 +92,9 @@ export function pieceFillOutline(shape: ShapeChild, layer: Pick<DungeonLayer, 'i
   const outline = pieceOutline(shape);
   const pockets = shape.edgeMaterial && !shape.ground ? cavePockets(layer).get(shape.id) : undefined;
   if (!pockets) return outline;
+  // Each pocket lies outside the floor's own outline, against it: painted as one more ring, with no union.
   let hit = pocketFills.get(pockets);
-  if (!hit) pocketFills.set(pockets, (hit = clipper2Engine.union([...outline, ...pockets], [])));
+  if (!hit) pocketFills.set(pockets, (hit = [...outline, ...pockets]));
   return hit;
 }
 
@@ -150,18 +151,68 @@ export function pieceBorderRamp(shape: ShapeChild, fit?: FloorFit): Ramp | null 
 }
 
 /**
- * Where a walled floor's painted border may not go: every other walled floor of the layer near
- * it, grown by the band's width, so no band lies along a seam with another floor (where no
- * wall hides its outer edge) or over the blend there. Empty for a ground piece, or a floor with
- * no walled floor near it: then no Clipper call is made.
+ * The other walled floors of the layer near a walled floor, where its painted border may meet
+ * them: their outlines, cut to the floor's box grown by twice the band's width (anything further
+ * cannot reach the band once grown by its width). Empty for a ground piece, or a floor with no
+ * walled floor near it.
  */
-function borderSeams(layer: DungeonLayer, shape: ShapeChild, width: number): Polygon[] {
+function borderNeighbours(layer: DungeonLayer, shape: ShapeChild, width: number): Polygon[] {
   if (shape.ground) return [];
-  const box = boxOf(pieceOutline(shape), width);
-  const near = layer.children.filter(
-    (c): c is ShapeChild => c !== shape && c.childType === 'shape' && c.visible !== false && !c.ground && overlaps(box, boxOf(pieceOutline(c), 0)),
-  );
-  return near.length === 0 ? [] : clipper2Engine.inflate(near.flatMap((c) => pieceOutline(c)), width);
+  const box = boxOf(pieceOutline(shape), 2 * width);
+  const out: Polygon[] = [];
+  for (const c of layer.children) {
+    if (c === shape || c.childType !== 'shape' || c.visible === false || c.ground || !overlaps(box, boxOf(pieceOutline(c), 0))) continue;
+    for (const ring of pieceOutline(c)) {
+      const cut = clipToBox(ring, box);
+      if (cut.length >= 3) out.push(cut);
+    }
+  }
+  return out;
+}
+
+/** `ring` cut to the box `[x0, y0, x1, y1]` (Sutherland–Hodgman): what of its region lies in it, winding kept. */
+function clipToBox(ring: Polygon, [x0, y0, x1, y1]: [number, number, number, number]): Polygon {
+  let pts: Polygon = ring;
+  const sides: [(p: readonly [number, number]) => boolean, (p: readonly [number, number], q: readonly [number, number]) => [number, number]][] = [
+    [(p) => p[0] >= x0, (p, q) => [x0, p[1] + ((q[1] - p[1]) * (x0 - p[0])) / (q[0] - p[0])]],
+    [(p) => p[0] <= x1, (p, q) => [x1, p[1] + ((q[1] - p[1]) * (x1 - p[0])) / (q[0] - p[0])]],
+    [(p) => p[1] >= y0, (p, q) => [p[0] + ((q[0] - p[0]) * (y0 - p[1])) / (q[1] - p[1]), y0]],
+    [(p) => p[1] <= y1, (p, q) => [p[0] + ((q[0] - p[0]) * (y1 - p[1])) / (q[1] - p[1]), y1]],
+  ];
+  for (const [inside, cross] of sides) {
+    const next: Polygon = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const q = pts[(i + 1) % pts.length];
+      if (inside(p)) {
+        next.push(p);
+        if (!inside(q)) next.push(cross(p, q));
+      } else if (inside(q)) next.push(cross(p, q));
+    }
+    pts = next;
+    if (pts.length === 0) break;
+  }
+  return pts;
+}
+
+const borderCuts = new WeakMap<ShapeChild, { key: string; clip: Polygon[] }>();
+
+/**
+ * `ramp` (a walled floor's painted border) cut where the floor meets another walled floor
+ * (`borderNeighbours`, grown by the band's width), so no band lies along a seam (where no wall
+ * hides its outer edge) or over the blend there. Null where nothing of it is left. Kept per floor
+ * while what lies near it is the same, so a drag elsewhere on the layer cuts it again for nothing;
+ * a floor with nothing near it makes no Clipper call.
+ */
+function borderCut(layer: DungeonLayer, shape: ShapeChild, ramp: Ramp): Ramp | null {
+  if (!ramp.clip) return ramp;
+  const width = borderWidthOf(shape.edgePaintWidth);
+  const near = borderNeighbours(layer, shape, width);
+  if (near.length === 0) return ramp;
+  const key = JSON.stringify([ramp.clip, near, width]);
+  let hit = borderCuts.get(shape);
+  if (!hit || hit.key !== key) borderCuts.set(shape, (hit = { key, clip: clipper2Engine.difference(ramp.clip, clipper2Engine.inflate(near, width)) }));
+  return hit.clip.length === 0 ? null : { ...ramp, clip: hit.clip };
 }
 
 function boxOf(rings: Polygon[], grow: number): [number, number, number, number] {
@@ -188,14 +239,9 @@ const overlaps = (a: [number, number, number, number], b: [number, number, numbe
 export function drawPieceBorder(host: Container, layer: DungeonLayer, shape: ShapeChild, fit?: FloorFit): void {
   const tex = artOf(layer.id, shape.edgePaint!);
   if (!tex) return;
-  let ramp = pieceBorderRamp(shape, fit);
+  const whole = pieceBorderRamp(shape, fit);
+  const ramp = whole && borderCut(layer, shape, whole);
   if (!ramp) return;
-  const seams = ramp.clip ? borderSeams(layer, shape, borderWidthOf(shape.edgePaintWidth)) : [];
-  if (seams.length > 0) {
-    const clip = clipper2Engine.difference(ramp.clip!, seams);
-    if (clip.length === 0) return;
-    ramp = { ...ramp, clip };
-  }
   const band = new Container();
   band.label = `floor-border-${shape.id}`;
   paintRamp(band, ramp, { texture: tex, look: lookOf(shape) });

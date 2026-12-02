@@ -16,7 +16,7 @@ vi.mock('./softPiece', async (importOriginal) => ({
   paintRamp: (...args: unknown[]) => painted(...args),
 }));
 
-import { setClipperModule } from '../geometry/Clipper2Engine';
+import { clipper2Engine, setClipperModule } from '../geometry/Clipper2Engine';
 import type { DungeonLayer, ShapeChild } from '../store/types';
 import type { Polygon } from '../types/geometry';
 import { inRingsEvenOdd } from '../shared/pieces';
@@ -64,6 +64,19 @@ describe('a painted border at a seam', () => {
     for (const y of [3.5, 5, 6.5]) expect(inRingsEvenOdd(9.8, y, clip)).toBe(false);
     // Along the room's own walled edges.
     for (const p of [[0.2, 5], [5, 0.2], [9.8, 1], [9.8, 9]] as [number, number][]) expect(inRingsEvenOdd(p[0], p[1], clip)).toBe(true);
+  });
+
+  it('is not cut again when only a floor far from it changes, nor when the far end of the neighbour does', () => {
+    const tunnel = (x: number) => floor('cave', [[8, 3], [x, 3], [x, 7], [8, 7]], { edgeMaterial: 'GG_Cave_Ink', styleOverrides: { wallTextureSetId: '' } });
+    const far = (y: number) => floor('far', [[40, y], [50, y], [50, 50], [40, 50]]);
+    paintedBorder(layerOf([room, tunnel(16), far(40)]));
+    const calls = (['union', 'difference', 'intersection', 'inflate'] as const).map((m) => vi.spyOn(clipper2Engine, m));
+    for (const [x, y] of [[16, 41], [18, 42], [20, 40]]) {
+      painted.mockClear();
+      paintedBorder(layerOf([room, tunnel(x), far(y)]));
+    }
+    expect(calls.reduce((n, spy) => n + spy.mock.calls.length, 0)).toBe(0);
+    calls.forEach((spy) => spy.mockRestore());
   });
 
   it('runs all round a floor with no other floor near it', () => {

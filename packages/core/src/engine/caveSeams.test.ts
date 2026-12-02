@@ -31,7 +31,7 @@ function segmentsCross(p: Pt, q: Pt, r: Pt, s: Pt): boolean {
   const side = (a: Pt, b: Pt, c: Pt) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
   return side(p, q, r) !== side(p, q, s) && side(r, s, p) !== side(r, s, q);
 }
-import { caveEdges, caveSeams, mouthBridges } from '../shared/caveFloor';
+import { caveEdges, cavePockets, caveSeams, mouthBridges } from '../shared/caveFloor';
 import type { DungeonLayer } from '../store/types';
 import type { DoorGap } from './wallNodeRenderer';
 
@@ -297,6 +297,33 @@ describe('what working out the seams costs', () => {
     const third = laidCaves(east);
     expect(bandWork.layings - layings).toBe(1);
     expect(third[1].placed[0]).toBe(first[1].placed[0]);
+  });
+
+  it('works out a dragged cave’s seams, walls and the door across its opening with no Clipper call, and one union where its end leaves a sliver pocket', () => {
+    const door = { id: 'd1', name: 'Door 1', childType: 'door', visible: true, wallId: '', position: [10, 4], angle: Math.PI / 2, width: 2, style: 'single', state: 'closed', isSecret: false };
+    const hall = stone('room', ROOM);
+    const dragged = (dy: number) => layerOf([hall, brushed('tunnel', TUNNEL.map(([x, y], i): Pt => (i === 1 ? [x, y + dy] : [x, y])), MOSS), door]);
+    const calls = (['union', 'difference', 'intersection', 'inflate'] as const).map((m) => vi.spyOn(clipper2Engine, m));
+    const made = () => calls.reduce((n, spy) => n + spy.mock.calls.length, 0);
+    for (const dy of [0, 0.1, 0.2]) {
+      const layer = dragged(dy);
+      caveEdges(layer);
+      calls.forEach((spy) => spy.mockClear());
+      caveSeams(layer);
+      resolveDoors(layer, resolveWalls(layer));
+      cavePockets(layer);
+      expect(made()).toBe(0);
+    }
+    // A ragged end with a sliver pocket: one union finds it.
+    const HALL: Pt[] = [[25, 35], [39, 35], [39, 43], [25, 43]];
+    const END: Pt[] = [[24.85, 38.45], [25.12, 38.55], [25.12, 38.73], [25, 39.45], [25, 40.5], [24.84, 40.54], [25.18, 41.33], [24.73, 41.43]];
+    const ragged = layerOf([stone('hall', HALL), brushed('cave', [...END, [18, 41.43], [18, 38.45]], MOSS), { ...door, position: [25, 40] }]);
+    caveEdges(ragged);
+    calls.forEach((spy) => spy.mockClear());
+    caveSeams(ragged);
+    resolveDoors(ragged, resolveWalls(ragged));
+    cavePockets(ragged);
+    expect(calls.map((spy) => spy.mock.calls.length)).toEqual([1, 0, 0, 0]);
   });
 
   it('makes no Clipper call for a layer with no brush cave, nor for a cave with no floor near it', () => {
