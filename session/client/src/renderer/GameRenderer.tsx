@@ -130,7 +130,9 @@ export function GameRenderer({ manualFrames = false }: { manualFrames?: boolean 
       const assetBoot = startAssetBoot();
       try {
         // The back buffer is what lets the fog's greyscale darkvision tier ('saturation' blend) draw.
-        await Promise.all([pixiEngine.init(container, { useBackBuffer: true, autoStart: !manual.current }), initClipper()]);
+        // Frames only on change, with the map kept as a picture under the fog and tokens: a
+        // table at rest draws nothing, and a drifting fog redraws only the layers over the map.
+        await Promise.all([pixiEngine.init(container, { useBackBuffer: true, autoStart: !manual.current, frames: 'on-change' }), initClipper()]);
       } catch (err) {
         console.error('[GameRenderer] engine/Clipper2 init failed:', err);
         if (!destroyed) setInitFailed(true);

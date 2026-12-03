@@ -41,6 +41,8 @@ export class ToolManager {
   private tools = new Map<string, DrawingTool>();
   private activeTool: DrawingTool | null = null;
   private previewGraphics: Graphics;
+  /** Whether the preview holds a drawing that an empty preview has to clear. */
+  private previewDrawn = false;
   private eraseWash: Graphics;
   /** The pieces the wash is drawn on now. */
   private washed: ShapeChild[] = [];
@@ -251,8 +253,15 @@ export class ToolManager {
   }
 
   private renderPreview(preview: PreviewShape | null): void {
+    if (!preview || preview.points.length === 0) {
+      // Cleared once, not every frame: to Pixi a clear is a redraw, and the table draws a frame
+      // for every redraw it sees.
+      if (this.previewDrawn) this.previewGraphics.clear();
+      this.previewDrawn = false;
+      return;
+    }
     this.previewGraphics.clear();
-    if (!preview || preview.points.length === 0) return;
+    this.previewDrawn = true;
 
     if (this.overlay) {
       const g = this.previewGraphics;

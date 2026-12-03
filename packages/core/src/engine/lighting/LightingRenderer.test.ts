@@ -123,6 +123,7 @@ vi.mock('../../assets/textureLoader', () => ({
 }));
 
 import {
+  AMBIENT_STEP_MS,
   DARKNESS_ALPHA,
   LightingRenderer,
   animationFactor,
@@ -408,6 +409,17 @@ describe('nothing allocated per recomposite (agreed gap: a Graphics leak per fra
   });
 });
 
+/** Runs `fn` with the page clock `ms` ahead: a flicker or pulse redraws on its own slower clock. */
+function laterBy(ms: number, fn: () => void): void {
+  const now = performance.now() + ms;
+  vi.spyOn(performance, 'now').mockReturnValue(now);
+  try {
+    fn();
+  } finally {
+    vi.restoreAllMocks();
+  }
+}
+
 describe('glowing props', () => {
   it('draw their own sprite into the light buffer, white, at their strength', () => {
     const t = table([], [prop({ glow: { strength: 0.4 } })]);
@@ -423,7 +435,7 @@ describe('glowing props', () => {
     expect(steady.passes).toHaveLength(0);
     const pulsing = table([], [prop({ glow: { strength: 0.9, animation: { kind: 'pulse', speed: 1 } } })]);
     pulsing.passes.length = 0;
-    pulsing.frame();
+    laterBy(AMBIENT_STEP_MS, () => pulsing.frame());
     expect(pulsing.labels()).toEqual(['lightRoot', 'finalRoot']);
   });
 
@@ -464,7 +476,7 @@ describe('animation', () => {
   it('adds the time term only while something animates, and then redraws only the light buffer', () => {
     const t = table([light({ animation: { kind: 'flicker', speed: 1 } })]);
     t.passes.length = 0;
-    t.frame();
+    laterBy(AMBIENT_STEP_MS, () => t.frame());
     expect(t.labels()).toEqual(['lightRoot', 'finalRoot']);
     const still = table([light()]);
     still.passes.length = 0;
@@ -800,11 +812,13 @@ describe('work-count guards: idle, flicker and moving cones', () => {
   const spin = { kind: 'spin' as const, rpm: 6, clockwise: true };
   const sweep = { kind: 'sweep' as const, from: 0, to: 90, degPerSec: 45 };
 
-  /** Runs `FRAMES` frames with the wall clock stepping a frame (16 ms) at a time. */
+  /** Runs `FRAMES` frames with both clocks stepping a frame (16 ms) at a time. */
   function run(t: ReturnType<typeof table>): void {
     const start = Date.now();
+    const perfStart = performance.now();
     for (let i = 1; i <= FRAMES; i++) {
       vi.spyOn(Date, 'now').mockReturnValue(start + i * 16);
+      vi.spyOn(performance, 'now').mockReturnValue(perfStart + i * 16);
       t.frame();
     }
     vi.restoreAllMocks();
@@ -822,11 +836,14 @@ describe('work-count guards: idle, flicker and moving cones', () => {
     expect(t.lights.stats.sweeps).toBe(sweeps);
   });
 
-  it('negative control: a flickering light recomposites every frame (the counter can fail)', () => {
+  it('a flickering light recomposites on its own clock, ten times a second, never every frame (the counter can fail)', () => {
     const t = table([light({ animation: { kind: 'flicker', speed: 1 } })]);
     const recomposites = t.renderer.stats.recomposites;
     run(t);
-    expect(t.renderer.stats.recomposites - recomposites).toBe(FRAMES);
+    // 120 frames of 16 ms is 1.92 s: 19 or 20 steps of AMBIENT_STEP_MS, depending on where the clock started.
+    const steps = (FRAMES * 16) / AMBIENT_STEP_MS;
+    expect(t.renderer.stats.recomposites - recomposites).toBeGreaterThanOrEqual(Math.floor(steps));
+    expect(t.renderer.stats.recomposites - recomposites).toBeLessThanOrEqual(Math.ceil(steps));
   });
 
   it('a spinning cone recomposites every frame but is swept exactly once over 120 frames', () => {

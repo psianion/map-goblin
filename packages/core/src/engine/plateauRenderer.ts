@@ -110,6 +110,7 @@ import { ease } from './softMask';
 import { distanceToLines, fallOff, fieldOf, keptRamp, rampGrid, unit, type Ramp, type RampField } from './rampMask';
 import { kitOut, kitOverlap, placePiece, type WalkPlacement } from './caveWalk';
 import { bandPiecesFor, jointsOf, kitEntrances, kitFacesFloor, kitRockWidth, mirrorPiece, pieceSkew, placeOnChord, type CaveKitPiece } from '../assets/caveWallKit';
+import { bakeSoft } from './bakedBlur';
 
 type Vec = [number, number];
 
@@ -1802,13 +1803,23 @@ function drawShade(parent: Container, band: PlateauBand, runs: LaidRun[], faces:
     fillRings(mask, region, { color: 0xffffff });
     const clip = new Container();
     clip.label = 'plateau-shade';
-    clip.addChild(held, mask);
+    // Blurred once into a picture of its own (bakedBlur.ts): SHADE_FADE cells soft at any zoom.
+    const baked = bakeSoft(held, blur, (pxPerCell) => {
+      blur.strength = blurStrengthFor(SHADE_FADE, pxPerCell);
+    });
+    if (baked) {
+      held.destroy({ children: true });
+      clip.addChild(baked, mask);
+    } else {
+      clip.addChild(held, mask);
+      // No engine to bake with: the live blur, in screen pixels, kept at SHADE_FADE cells at
+      // whatever the zoom is.
+      clip.onRender = () => {
+        const m = held.worldTransform;
+        blur.strength = blurStrengthFor(SHADE_FADE, Math.hypot(m.a, m.b) || 1);
+      };
+    }
     clip.mask = mask;
-    // The blur is in screen pixels: kept at SHADE_FADE cells at whatever the zoom is.
-    clip.onRender = () => {
-      const m = held.worldTransform;
-      blur.strength = blurStrengthFor(SHADE_FADE, Math.hypot(m.a, m.b) || 1);
-    };
     parent.addChild(clip);
   }
 }

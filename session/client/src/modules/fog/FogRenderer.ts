@@ -84,6 +84,9 @@ export const washDarkness = (skyDarkness: number): number => 0.45 + 0.55 * Math.
 /** LightingRenderer's label for its full-screen multiply sprite (overlayLayer knows it too). */
 const LIGHTING_COMPOSITE = 'lightingComposite';
 
+/** How many times a second the drifting cloud is redrawn when nothing else on screen moves. */
+export const DRIFT_FPS = 30;
+
 export interface Bounds {
   minX: number;
   minY: number;
@@ -500,12 +503,15 @@ function mountPlayerFog(engine: RenderEngine, sceneGraph: SceneGraph): () => voi
     fog.setMist(MEMORY_MIST * (MEMORY_WASH_FLOOR + (1 - MEMORY_WASH_FLOOR) * scene.darkness));
     fog.setPools(scene.pools);
     fog.setOwn(scene.own.map(ownClearing));
+    // Palette, mist, pools: shader settings, which Pixi's change queues do not see.
+    engine.requestRender('live');
     fogProbe.rebuilds += 1;
     fogProbe.lastRebuildMs = performance.now() - startedAt;
   };
 
   // Per frame: mirror the camera (the layer lives in screen space, above the lighting composite)
   // and advance the cloud's clock. No geometry is touched.
+  let driftShownAt = 0;
   const tick = (): void => {
     layer.position.copyFrom(world.position);
     layer.scale.copyFrom(world.scale);
@@ -518,7 +524,16 @@ function mountPlayerFog(engine: RenderEngine, sceneGraph: SceneGraph): () => voi
     // The line keeps its pixel width: re-stroked when the zoom moves, not every frame.
     const worldPerPx = (br.x - tl.x) / Math.max(1, vp.width);
     if (outline.visible && Math.abs(worldPerPx - strokedPx) > strokedPx * 0.01) strokeOutline(worldPerPx);
-    if (!prefersReducedMotion()) fog.advance(ticker.deltaMS / 1000);
+    if (prefersReducedMotion()) return;
+    fog.advance(ticker.deltaMS / 1000);
+    // The clock is a shader setting Pixi's change queues do not see. The cloud drifts slowly, so
+    // it is shown DRIFT_FPS times a second, and each of those frames is only the screen layers
+    // over the kept map picture, never the map.
+    const now = performance.now();
+    if (now - driftShownAt >= 1000 / DRIFT_FPS) {
+      driftShownAt = now;
+      engine.requestRender('live');
+    }
   };
 
   const ticker = engine.ticker();

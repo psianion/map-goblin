@@ -1,6 +1,7 @@
-import { Application, Container, RenderTexture, type Renderer, type Ticker } from 'pixi.js';
-import type { RenderEngine, CameraState } from './RenderEngine';
+import { Application, Container, RenderTexture, Sprite, UPDATE_PRIORITY, type Renderer, type Ticker } from 'pixi.js';
+import type { RenderEngine, CameraState, EngineOptions } from './RenderEngine';
 import type { Point, Viewport } from '../types/geometry';
+import { classify, widen, worldKey, type FrameScope } from './frameScheduler';
 
 /** Screen px per grid cell the camera opens at. */
 export const INITIAL_ZOOM = 20;
@@ -17,8 +18,18 @@ export class PixiRenderEngine implements RenderEngine {
   private _viewport: Viewport = { width: 0, height: 0, dpr: 1 };
   private resizeCallbacks: Array<(width: number, height: number) => void> = [];
 
+  // ── Frames on change (`EngineOptions.frames`) ──
+  private onChange = false;
+  /** What has been asked for since the last frame, on top of what Pixi's queues say. */
+  private pending: FrameScope = 'all';
+  /** The map as last drawn, kept for frames where only the layers over it change. */
+  private keptMap: RenderTexture | null = null;
+  private keptSprite: Sprite | null = null;
+  private worldAt: string | null = null;
+  private drawn = 0;
+
   /** `autoStart: false` leaves the ticker stopped: frames are drawn only by explicit ticker calls. */
-  async init(container: HTMLDivElement, options: { useBackBuffer?: boolean; autoStart?: boolean } = {}): Promise<void> {
+  async init(container: HTMLDivElement, options: EngineOptions = {}): Promise<void> {
     const dpr = window.devicePixelRatio;
     this._viewport.dpr = dpr;
 
@@ -69,6 +80,7 @@ export class PixiRenderEngine implements RenderEngine {
     this.worldContainer.position.set(rect.width / 2, rect.height / 2);
 
     this.app.ticker.maxFPS = 60;
+    if (options.frames === 'on-change') this.drawOnChange(this.app);
 
     // Expose for E2E/automation (dev only): lets tests force a frame while the
     // tab is hidden, where rAF (and thus the ticker) is suspended.
@@ -77,8 +89,90 @@ export class PixiRenderEngine implements RenderEngine {
     }
   }
 
+  /**
+   * Draw a frame only when something on screen changed, and when only the layers over the map
+   * changed, draw them over a kept picture of the map (see frameScheduler.ts).
+   *
+   * The ticker still runs every listener every tick — they are what move things — but the draw
+   * Application put on it is swapped for `drawFrame`. The world and the screen layers become
+   * render groups, so each keeps its own change queue and the two can be told apart.
+   */
+  private drawOnChange(app: Application): void {
+    this.onChange = true;
+    app.stage.enableRenderGroup();
+    this.worldContainer.enableRenderGroup();
+    this.overlayContainer.enableRenderGroup();
+    const sprite = new Sprite();
+    sprite.label = 'keptMap';
+    sprite.renderable = false;
+    app.stage.addChildAt(sprite, 0);
+    this.keptSprite = sprite;
+    app.ticker.remove(app.render, app);
+    app.ticker.add(this.drawFrame, this, UPDATE_PRIORITY.LOW);
+  }
+
+  private drawFrame(): void {
+    const app = this.app;
+    const sprite = this.keptSprite;
+    if (!app || !sprite) return;
+    const scope = widen(
+      this.pending,
+      classify({ stage: app.stage, world: this.worldContainer, live: this.overlayContainer, own: new Set([sprite]), worldAt: this.worldAt }),
+    );
+    this.pending = 'none';
+    if (scope === 'none') return;
+    if (scope === 'all' || !this.keptMap) this.drawMap(sprite);
+    // The kept picture stands in for the world for this one draw; the world is shown again
+    // straight after, so anything else that renders it (the lighting's content pass, the
+    // players' view page, the export) finds it as it always was.
+    this.worldContainer.renderable = false;
+    sprite.renderable = true;
+    app.render();
+    this.worldContainer.renderable = true;
+    sprite.renderable = false;
+    this.worldAt = worldKey(this.worldContainer);
+    this.drawn++;
+  }
+
+  /** Draw the world into the kept picture, sized to the screen at the screen's resolution. */
+  private drawMap(sprite: Sprite): void {
+    const app = this.app;
+    if (!app) return;
+    const { width, height } = this._viewport;
+    const resolution = app.renderer.resolution;
+    const kept = this.keptMap;
+    if (!kept || kept.width !== width || kept.height !== height || kept.source.resolution !== resolution) {
+      kept?.destroy(true);
+      this.keptMap = RenderTexture.create({ width: Math.max(1, width), height: Math.max(1, height), resolution });
+      sprite.texture = this.keptMap;
+      sprite.width = Math.max(1, width);
+      sprite.height = Math.max(1, height);
+    }
+    app.renderer.render({
+      container: this.worldContainer,
+      target: this.keptMap!,
+      clear: true,
+      clearColor: app.renderer.background.colorRgba,
+    });
+  }
+
+  requestRender(scope: 'live' | 'all' = 'all'): void {
+    if (this.onChange) this.pending = widen(this.pending, scope);
+  }
+
+  /** Frames drawn since the last call: the diagnostics readout's "drawn" count. */
+  takeDrawnFrames(): number {
+    if (!this.onChange) return -1;
+    const n = this.drawn;
+    this.drawn = 0;
+    return n;
+  }
+
   destroy(): void {
     if (!this.app) return;
+    this.keptMap?.destroy(true);
+    this.keptMap = null;
+    this.keptSprite = null;
     try {
       const canvas = this.app.canvas;
       // The scene only: not the textures it drew, which are the packs' (cached and handed to the
@@ -122,6 +216,7 @@ export class PixiRenderEngine implements RenderEngine {
     this.app.renderer.resize(width, height);
     this._viewport.width = width;
     this._viewport.height = height;
+    this.requestRender('all');
     for (const cb of this.resizeCallbacks) cb(width, height);
   }
 
@@ -176,9 +271,12 @@ export class PixiRenderEngine implements RenderEngine {
     });
   }
 
-  renderToTexture(container: Container, texture: RenderTexture, clear = true): void {
+  renderToTexture(container: Container, texture: RenderTexture, clear = true, shows: 'live' | 'all' = 'all'): void {
     if (!this.app) throw new Error('Engine not initialized');
     this.app.renderer.render({ container, target: texture, clear });
+    // A picture drawn offscreen is invisible to Pixi's change queues, and drawing a piece of
+    // the scene this way empties that piece's queue: either way the screen is due a frame.
+    this.requestRender(shows);
   }
 
   addTickerCallback(fn: () => void): void {

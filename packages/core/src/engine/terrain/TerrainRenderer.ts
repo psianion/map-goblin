@@ -797,6 +797,8 @@ export class TerrainRenderer {
         const tile = this.shader.resources.terrainUniforms.uniforms[`uTile${slot}`] as Float32Array;
         tile[0] = unit.cellsWide;
         tile[1] = unit.cellsHigh;
+        // A shader setting: Pixi's change queues do not see it.
+        this.engine.requestRender();
       }
       previous?.destroy(true);
     }
@@ -1384,6 +1386,7 @@ export class TerrainRenderer {
   private setSmoothBlend(smooth: boolean): void {
     if (!this.shader) return;
     this.shader.resources.terrainUniforms.uniforms.uSmooth = smooth ? 1 : 0;
+    this.engine.requestRender();
     if (this.bakeRT) this.bakeBounds(useStore.getState().mapSettings.terrain?.bounds ?? null);
   }
 
