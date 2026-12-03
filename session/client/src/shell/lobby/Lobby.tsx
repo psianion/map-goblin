@@ -74,7 +74,8 @@ function Fresh({ k, className, children }: { k: string; className?: string; chil
 }
 
 /** A player's page on a table that has not started. */
-export function Lobby() {
+/** `fading`: the lobby fading out over the table, which already shows the toasts and the connection notice. */
+export function Lobby({ fading = false }: { fading?: boolean } = {}) {
   const dm = useDmName();
   const campaign = useSessionStore((s) => s.session?.campaignName);
   const scene = useSessionStore((s) => s.session?.scenes.find((sc) => sc.id === s.session?.activeSceneId) ?? null);
@@ -227,8 +228,8 @@ export function Lobby() {
           </footer>
         </main>
       </div>
-      <ConnectionNotice />
-      <TableToaster />
+      {!fading && <ConnectionNotice />}
+      {!fading && <TableToaster />}
     </div>
   );
 }

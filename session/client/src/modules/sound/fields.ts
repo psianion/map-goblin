@@ -15,10 +15,9 @@ interface LevelWalls {
   doors: DoorChild[];
 }
 
-/** Each level's walls and doors, and a key that changes only when one of them does. */
-function wallsByLevel(layers: readonly Layer[]): { byLevel: Map<string, LevelWalls>; key: string } {
+/** Each level's walls and doors. */
+function wallsByLevel(layers: readonly Layer[]): Map<string, LevelWalls> {
   const byLevel = new Map<string, LevelWalls>();
-  const key: string[] = [];
   for (const layer of layers) {
     if (layer.type !== 'dungeon') continue;
     const walls = resolveWalls(layer as DungeonLayer);
@@ -30,29 +29,39 @@ function wallsByLevel(layers: readonly Layer[]): { byLevel: Map<string, LevelWal
     at.walls.push(...walls);
     at.doors.push(...doors);
     byLevel.set(layer.levelId, at);
-    key.push(layer.levelId, ...walls.map((w) => `${w.id}/${w.points.length}`), ...doors.map((d) => `${d.id}:${d.state}`));
   }
-  return { byLevel, key: key.join('|') };
+  return byLevel;
 }
+
+/** What a level's sound-stopping segments are, as text: the same lines in the same places give the same key. */
+const segmentsKey = (segments: readonly OcclusionSegment[]): string =>
+  segments.map((s) => s.points.map(([x, y]) => `${x},${y}`).join(' ')).join('|');
 
 export class HearingMap {
   private layers: readonly Layer[] | null = null;
-  private key = '';
-  private segments = new Map<string, readonly OcclusionSegment[]>();
+  private segments = new Map<string, { key: string; segments: readonly OcclusionSegment[] }>();
   private fields = new Map<string, { key: string; segments: readonly OcclusionSegment[]; field: ReachField }>();
 
-  /** Read the map's layers; the segments are rebuilt only when a wall or a door changed. */
+  /**
+   * Read the map's layers. A level keeps its segments (and so every reach field worked out on
+   * them) while the lines that stop sound there are the same; a wall that moves, a door that
+   * opens or turns into an archway, gives the level new ones.
+   */
   setLayers(layers: readonly Layer[]): void {
     if (layers === this.layers) return;
     this.layers = layers;
-    const { byLevel, key } = wallsByLevel(layers);
-    if (key === this.key) return;
-    this.key = key;
-    this.segments = new Map([...byLevel].map(([level, w]) => [level, soundSegments(w.walls, w.doors)]));
+    const next = new Map<string, { key: string; segments: readonly OcclusionSegment[] }>();
+    for (const [level, w] of wallsByLevel(layers)) {
+      const segments = soundSegments(w.walls, w.doors);
+      const key = segmentsKey(segments);
+      const held = this.segments.get(level);
+      next.set(level, held && held.key === key ? held : { key, segments });
+    }
+    this.segments = next;
   }
 
   segmentsOf = (levelId: string | undefined): readonly OcclusionSegment[] =>
-    (levelId !== undefined ? this.segments.get(levelId) : undefined) ?? NONE;
+    (levelId !== undefined ? this.segments.get(levelId)?.segments : undefined) ?? NONE;
 
   /** A placed sound's reach field, kept under its id until the sound or its level's walls change. */
   fieldOf = (sound: { id: string; x: number; y: number; range: number }, levelId: string | undefined): ReachField => {

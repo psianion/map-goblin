@@ -6,7 +6,7 @@ import { create } from 'zustand';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import { useStore } from '@dnd/core/src/store/store';
 import type { PlacedSound } from '@dnd/mechanics/sound';
-import { useSessionStore } from '../../session/store';
+import { shownSceneId, useSessionStore } from '../../session/store';
 import { useActiveTool } from '../../session/tools';
 import { useTableShell } from '../../shell/tableShell';
 import { catalogueNow } from './catalogue';
@@ -21,13 +21,14 @@ export const usePendingSound = create<{ at: { x: number; y: number } | null }>()
 export const cellCentre = (v: number): number => Math.floor(v) + 0.5;
 
 export function placeSoundAt(x: number, y: number): void {
-  const { session } = useSessionStore.getState();
+  // On the scene whose map is under the click, not one still loading behind it.
+  const sceneId = shownSceneId();
   const { levels, ui } = useStore.getState();
   const soundId = catalogueNow()?.find((s) => s.kind === 'loop')?.id ?? 'fireplace';
   const at = { x: cellCentre(x), y: cellCentre(y) };
   usePendingSound.setState({ at });
   sendSound('place', {
-    ...(session?.activeSceneId ? { sceneId: session.activeSceneId } : {}),
+    ...(sceneId ? { sceneId } : {}),
     soundId,
     ...at,
     ...(levels.length > 1 && ui.activeLevelId ? { levelId: ui.activeLevelId } : {}),

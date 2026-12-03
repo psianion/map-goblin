@@ -1341,14 +1341,17 @@ async function putBackdrop(deps: HttpDeps, req: IncomingMessage, res: ServerResp
 }
 
 /**
- * GET /api/maps/:mapId/backdrop — any seat of the map's campaign. Unlike the thumbnail it is
- * safe for a player: the DM's browser shrank it to 64px and greyed it before sending it.
+ * GET /api/maps/:mapId/backdrop — the map's campaign. Unlike the thumbnail it is safe for a
+ * player: the DM's browser shrank it to 64px and greyed it before sending it. A player gets it
+ * only while the table shows that scene (`lobbyShown`); the DM always.
  */
 function getBackdrop(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, mapId: string): void {
   const identity = requireSession(deps, req, res)
   if (!identity) return
-  const backdrop =
-    deps.stores.thumbnails.campaignOf(mapId) === identity.campaign_id ? deps.stores.thumbnails.backdrop(mapId) : undefined
+  const seen =
+    deps.stores.thumbnails.campaignOf(mapId) === identity.campaign_id &&
+    (identity.role === 'dm' || lobbyShown(deps, identity.campaign_id) === mapId)
+  const backdrop = seen ? deps.stores.thumbnails.backdrop(mapId) : undefined
   if (!backdrop) return json(res, 404, { error: 'no backdrop' })
   res.writeHead(200, {
     'content-type': backdrop.mime,
@@ -1357,6 +1360,17 @@ function getBackdrop(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, 
     'cache-control': 'private, no-cache',
   })
   res.end(backdrop.bytes)
+}
+
+/**
+ * The map whose scene a player's table shows: the live scene once the table has started, and
+ * before that only while the DM shows the scene in the lobby (the same rule as `resolveCode`).
+ */
+function lobbyShown(deps: HttpDeps, campaignId: string): string | undefined {
+  const session = deps.stores.sessions.getActiveByCampaign(campaignId)
+  if (!session || (session.started !== 1 && session.lobby_shows_scene !== 1)) return undefined
+  const sceneId = session.active_scene_id ?? deps.stores.scenes.listByCampaign(campaignId)[0]?.id
+  return sceneId ? deps.stores.scenes.get(sceneId)?.map_id : undefined
 }
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])

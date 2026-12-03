@@ -18,7 +18,16 @@ import { getEngineSingleton } from './engineSingleton';
 export const BAKE_PX_PER_CELL = 32;
 
 /** Longest side of one baked picture, px: a large piece bakes coarser rather than past what a GPU holds. */
-export const MAX_BAKE_SIDE = 4096;
+export const MAX_BAKE_SIDE = 2048;
+
+/**
+ * All baked pictures together, px: about 64 MB. Past it a piece keeps its live blur — slower to
+ * draw, but a phone's GPU is never asked to hold more pictures than it has room for.
+ */
+export const BAKE_BUDGET_PX = 16 * 1024 * 1024;
+
+/** Pixels held by the baked pictures alive now. */
+let bakedPx = 0;
 
 /**
  * Draw `source` — whose `filters` hold `blur` — once into a picture, and return a sprite that
@@ -49,7 +58,9 @@ export function bakeSoft(source: Container, blur: BlurFilter, tune: (pxPerCell: 
   const y = local.y - pad;
   const width = Math.ceil((local.width + 2 * pad) * px);
   const height = Math.ceil((local.height + 2 * pad) * px);
+  if (bakedPx + width * height > BAKE_BUDGET_PX) return null;
   const texture = RenderTexture.create({ width, height, resolution: 1 });
+  bakedPx += width * height;
 
   // The blur draws plain into the picture; the sprite carries the blend onto the ground.
   const blend = blur.blendMode;
@@ -68,6 +79,9 @@ export function bakeSoft(source: Container, blur: BlurFilter, tune: (pxPerCell: 
   sprite.position.set(x, y);
   sprite.scale.set(1 / px);
   if (blend !== 'inherit') sprite.blendMode = blend;
-  sprite.on('destroyed', () => texture.destroy(true));
+  sprite.on('destroyed', () => {
+    bakedPx -= width * height;
+    texture.destroy(true);
+  });
   return sprite;
 }

@@ -28,6 +28,9 @@ const THEMES: { value: ThemeChoice; label: string }[] = [
 ];
 
 /** The View menu, top right: theme (light by default, dark one click away), UI scale, sound, grid, diagnostics. */
+/** The keys a slider moves on, which the menu would otherwise take for its own navigation. */
+const SLIDER_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
+
 export function ViewMenu() {
   // Subscribes, so the radio follows a change made anywhere.
   useTheme();
@@ -70,8 +73,8 @@ export function ViewMenu() {
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuLabel>Sound</DropdownMenuLabel>
-          {/* The menu's own arrow keys would take the sliders' presses. */}
-          <div className="px-2 pb-1.5" onKeyDown={(e) => e.stopPropagation()}>
+          {/* The menu's own arrow keys would take the sliders' presses; Escape and Tab still reach the menu. */}
+          <div className="px-2 pb-1.5" onKeyDown={(e) => SLIDER_KEYS.has(e.key) && e.stopPropagation()}>
             <SoundSettings />
           </div>
         </DropdownMenuGroup>

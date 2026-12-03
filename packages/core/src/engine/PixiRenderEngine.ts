@@ -25,6 +25,8 @@ export class PixiRenderEngine implements RenderEngine {
   /** The map as last drawn, kept for frames where only the layers over it change. */
   private keptMap: RenderTexture | null = null;
   private keptSprite: Sprite | null = null;
+  /** The map changed since the kept picture was drawn. */
+  private keptStale = true;
   private worldAt: string | null = null;
   private drawn = 0;
 
@@ -121,15 +123,24 @@ export class PixiRenderEngine implements RenderEngine {
     );
     this.pending = 'none';
     if (scope === 'none') return;
-    if (scope === 'all' || !this.keptMap) this.drawMap(sprite);
-    // The kept picture stands in for the world for this one draw; the world is shown again
-    // straight after, so anything else that renders it (the lighting's content pass, the
-    // players' view page, the export) finds it as it always was.
-    this.worldContainer.renderable = false;
-    sprite.renderable = true;
-    app.render();
-    this.worldContainer.renderable = true;
-    sprite.renderable = false;
+    if (scope === 'all') {
+      // The map changed (a pan, a zoom, an edit): drawn straight to the screen, as every frame
+      // used to be. The kept picture is redrawn only when a frame of the layers alone comes
+      // next, so a pan pays for no second full-screen pass.
+      app.render();
+      this.keptStale = true;
+    } else {
+      if (this.keptStale || !this.keptMap) this.drawMap(sprite);
+      this.keptStale = false;
+      // The kept picture stands in for the world for this one draw; the world is shown again
+      // straight after, so anything else that renders it (the lighting's content pass, the
+      // players' view page, the export) finds it as it always was.
+      this.worldContainer.renderable = false;
+      sprite.renderable = true;
+      app.render();
+      this.worldContainer.renderable = true;
+      sprite.renderable = false;
+    }
     this.worldAt = worldKey(this.worldContainer);
     this.drawn++;
   }

@@ -15,6 +15,13 @@ const COMMIT_MS = 250;
 /** Range in cells, with feet beside it. */
 const cellsAndFeet = (n: number): string => `${n} sq · ${n * 5} ft`;
 
+/** Send whatever the dials still hold for this sound, and hold nothing after. */
+function sendPending(to: { sceneId: string; id: string }, pending: { current: Patch }): void {
+  if (Object.keys(pending.current).length === 0) return;
+  sendSound('update', { ...to, patch: pending.current });
+  pending.current = {};
+}
+
 /**
  * Sends a patch once the dial settles; until the table echoes it back the card shows the draft,
  * so a slider never jumps back under the hand.
@@ -26,18 +33,26 @@ function useSoundEdit(sceneId: string, sound: PlacedSound): [PlacedSound, (patch
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pending = useRef<Patch>({});
   const latest = useRef(sound);
+  const target = useRef({ sceneId, id: sound.id });
   useLayoutEffect(() => {
     latest.current = sound;
+    target.current = { sceneId, id: sound.id };
   });
-  useEffect(() => () => clearTimeout(timer.current), []);
+  // A card closed while a dial is still settling sends what the dial says, never drops it.
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+      sendPending(target.current, pending);
+    },
+    [],
+  );
   const spent = draft.sentOn !== null && draft.sentOn !== sound;
   const edit = (patch: Patch, now = false): void => {
     setDraft((d) => ({ patch: { ...(d.sentOn !== null && d.sentOn !== latest.current ? {} : d.patch), ...patch }, sentOn: null }));
     pending.current = { ...pending.current, ...patch };
     clearTimeout(timer.current);
     const flush = (): void => {
-      sendSound('update', { sceneId, id: sound.id, patch: pending.current });
-      pending.current = {};
+      sendPending(target.current, pending);
       setDraft((d) => ({ ...d, sentOn: latest.current }));
     };
     if (now) flush();

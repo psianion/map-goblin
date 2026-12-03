@@ -69,9 +69,17 @@ export function reach(
   const y0 = Math.floor(source.y) - r;
   const dist = new Float64Array(size * size).fill(Infinity);
   const lines = linesNear(segments, x0, y0, x0 + size, y0 + size);
+  const near = linesByCell(lines, x0, y0, size);
 
-  const open = (ax: number, ay: number, bx: number, by: number): boolean =>
-    !crossesAny(lines, x0 + ax + 0.5, y0 + ay + 0.5, x0 + bx + 0.5, y0 + by + 0.5);
+  // A step between two neighbouring cell centres lies inside those two cells' squares, so only
+  // the lines that touch either square can cross it.
+  const open = (ax: number, ay: number, bx: number, by: number): boolean => {
+    const px = x0 + ax + 0.5;
+    const py = y0 + ay + 0.5;
+    const qx = x0 + bx + 0.5;
+    const qy = y0 + by + 0.5;
+    return !crossesSome(lines, near[ay * size + ax], px, py, qx, qy) && !crossesSome(lines, near[by * size + bx], px, py, qx, qy);
+  };
 
   const heap = new MinHeap();
   const start = r * size + r;
@@ -162,22 +170,52 @@ function linesNear(
   return Float64Array.from(out);
 }
 
+/** Whether the segment p→q properly crosses the line that starts at `lines[i]`. */
+function crosses(lines: Float64Array, i: number, px: number, py: number, qx: number, qy: number): boolean {
+  const ax = lines[i];
+  const ay = lines[i + 1];
+  const bx = lines[i + 2];
+  const by = lines[i + 3];
+  const d1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+  const d2 = (bx - ax) * (qy - ay) - (by - ay) * (qx - ax);
+  if ((d1 > 0 && d2 > 0) || (d1 < 0 && d2 < 0) || d1 === d2) return false;
+  const d3 = (qx - px) * (ay - py) - (qy - py) * (ax - px);
+  const d4 = (qx - px) * (by - py) - (qy - py) * (bx - px);
+  return !((d3 > 0 && d4 > 0) || (d3 < 0 && d4 < 0));
+}
+
 /** Whether the segment p→q properly crosses any of the lines. */
 function crossesAny(lines: Float64Array, px: number, py: number, qx: number, qy: number): boolean {
-  for (let i = 0; i < lines.length; i += 4) {
-    const ax = lines[i];
-    const ay = lines[i + 1];
-    const bx = lines[i + 2];
-    const by = lines[i + 3];
-    const d1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
-    const d2 = (bx - ax) * (qy - ay) - (by - ay) * (qx - ax);
-    if ((d1 > 0 && d2 > 0) || (d1 < 0 && d2 < 0) || d1 === d2) continue;
-    const d3 = (qx - px) * (ay - py) - (qy - py) * (ax - px);
-    const d4 = (qx - px) * (by - py) - (qy - py) * (bx - px);
-    if ((d3 > 0 && d4 > 0) || (d3 < 0 && d4 < 0)) continue;
-    return true;
-  }
+  for (let i = 0; i < lines.length; i += 4) if (crosses(lines, i, px, py, qx, qy)) return true;
   return false;
+}
+
+/** Whether the segment p→q properly crosses any of the lines at the given offsets. */
+function crossesSome(lines: Float64Array, at: readonly number[] | undefined, px: number, py: number, qx: number, qy: number): boolean {
+  if (!at) return false;
+  for (const i of at) if (crosses(lines, i, px, py, qx, qy)) return true;
+  return false;
+}
+
+/**
+ * For each cell of a `size`-square field at (x0, y0), the offsets in `lines` of the lines whose
+ * box touches that cell's square, edges included: a wall on a cell border is listed on both sides.
+ */
+function linesByCell(lines: Float64Array, x0: number, y0: number, size: number): (number[] | undefined)[] {
+  const near: (number[] | undefined)[] = new Array(size * size);
+  const clamp = (v: number): number => Math.min(size - 1, Math.max(0, v));
+  for (let i = 0; i < lines.length; i += 4) {
+    const minX = Math.min(lines[i], lines[i + 2]) - x0;
+    const maxX = Math.max(lines[i], lines[i + 2]) - x0;
+    const minY = Math.min(lines[i + 1], lines[i + 3]) - y0;
+    const maxY = Math.max(lines[i + 1], lines[i + 3]) - y0;
+    for (let cy = clamp(Math.ceil(minY) - 1); cy <= clamp(Math.floor(maxY)); cy++) {
+      for (let cx = clamp(Math.ceil(minX) - 1); cx <= clamp(Math.floor(maxX)); cx++) {
+        (near[cy * size + cx] ??= []).push(i);
+      }
+    }
+  }
+  return near;
 }
 
 /** A binary heap of cell indices keyed by path length. */

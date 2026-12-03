@@ -616,7 +616,7 @@ describe('scene thumbnails', () => {
     })
   })
 
-  it('takes a lobby backdrop from the DM, serves it to every seat of that campaign, and drops it on republish', async () => {
+  it('takes a lobby backdrop from the DM, serves it to the DM and, for the scene the table shows, its players, and drops it on republish', async () => {
     await withServer(async ({ base, adminPass }) => {
       const { campaignId, dmToken, playerToken } = await seatedTable(base, adminPass)
       const outsider = await seatedTable(base, adminPass)
@@ -645,6 +645,12 @@ describe('scene thumbnails', () => {
       expect((await api(base, 'GET', path, { token: outsider.playerToken })).status).toBe(404)
       expect((await api(base, 'GET', path, { token: outsider.dmToken })).status).toBe(404)
       expect((await api(base, 'GET', path)).status).toBe(401)
+      // Another map of the campaign is not the scene the table shows: the DM's to see, not a player's.
+      const other = await api(base, 'POST', `/api/campaigns/${campaignId}/maps`, { token: dmToken, raw: JSON.stringify(MAP) })
+      const otherPath = `/api/maps/${other.body.mapId as string}/backdrop`
+      expect((await api(base, 'PUT', otherPath, { token: dmToken, bytes: JPEG })).status).toBe(204)
+      expect((await api(base, 'GET', otherPath, { token: dmToken })).status).toBe(200)
+      expect((await api(base, 'GET', otherPath, { token: playerToken })).status).toBe(404)
       // The thumbnail it was made from stays the DM's.
       expect((await api(base, 'GET', `/api/maps/${mapId}/thumbnail`, { token: playerToken })).status).toBe(403)
 

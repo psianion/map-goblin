@@ -108,7 +108,7 @@ export default function GameTable() {
       {!lobby && <Table frozen={frozen} role={role} />}
       {(lobby || fading) && (
         <div ref={fade} inert={fading} className={fading ? 'pointer-events-none fixed inset-0 z-[60] overflow-hidden' : 'contents'}>
-          <Lobby />
+          <Lobby fading={fading} />
         </div>
       )}
     </>
