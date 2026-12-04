@@ -4,7 +4,7 @@
 
 import type { TokensState } from '@dnd/mechanics/tokens';
 import { useTokenInteraction } from '../../modules/tokens/drag';
-import { useModuleState } from '../../session/store';
+import { useSessionStore } from '../../session/store';
 import { useActiveTool } from '../../session/tools';
 
 /** The armed tool's chip text, or null when nothing is armed that the chip speaks for. */
@@ -22,9 +22,11 @@ export function armedLabel(
 /** The chip text, live. */
 export function useArmedLabel(): string | null {
   const placingDefId = useTokenInteraction((s) => s.placingDefId);
-  const tokens = useModuleState<TokensState>('tokens');
+  // The one name, not the module: a token moving on the map does not redraw the chip.
+  const placingName = useSessionStore((s) =>
+    placingDefId ? ((s.session?.modules.tokens as TokensState | undefined)?.library?.[placingDefId]?.name ?? 'a token') : null,
+  );
   const activeTool = useActiveTool((s) => s.activeTool);
   const toolDetail = useActiveTool((s) => s.toolDetail);
-  const placingName = placingDefId ? (tokens?.library?.[placingDefId]?.name ?? 'a token') : null;
   return armedLabel(placingName, activeTool, toolDetail);
 }

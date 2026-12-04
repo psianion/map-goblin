@@ -6,6 +6,7 @@ import type { MapDelta, ServerMessage } from '@dnd/core/src/shared/protocol'
 import type { Viewer } from '@dnd/mechanics/contract'
 import type { Vision } from '../fog/vision'
 import type { ModuleRegistry } from '../modules/registry'
+import { forwardChanges } from '../modules/journal'
 import type { ClientConnection } from './ClientConnection'
 
 type StateUpdate = Extract<ServerMessage, { type: 'state-update' }>
@@ -102,8 +103,62 @@ export class Broadcaster {
 
   sendTo(conn: ClientConnection, msg: ServerMessage): void {
     if (!reaches(msg, conn.identity)) return
-    conn.deliver(JSON.stringify(this.redact(msg, conn.identity)))
+    const out = this.redact(msg, conn.identity)
+    if (conn.patches && out.type === 'state-update') {
+      const frame = patchFrame(conn, out)
+      if (frame) conn.deliver(frame)
+      return
+    }
+    // A snapshot is every module whole: what a patching client holds from here on.
+    if (conn.patches && out.type === 'session-state') {
+      conn.sent.clear()
+      for (const [module, state] of Object.entries(out.state.modules)) {
+        conn.sent.set(module, { state, seq: 0, size: JSON.stringify(state ?? null).length })
+      }
+    }
+    conn.deliver(JSON.stringify(out))
   }
+}
+
+/**
+ * The frame a patching connection gets for a module update: what changed since the state it
+ * holds, numbered after the last frame for that module, or the update whole when it holds
+ * nothing yet, or when the patch would not be the smaller of the two. Null when nothing it can
+ * see changed and no map rides along: there is nothing to tell it.
+ *
+ * Both sides of the diff are this viewer's redacted states, so a patch carries only values
+ * the whole update would have carried to the same seat.
+ */
+function patchFrame(conn: ClientConnection, out: Extract<OutboundMessage, { type: 'state-update' }>): string | null {
+  const held = conn.sent.get(out.module)
+  const seq = (held?.seq ?? 0) + 1
+  const whole = (): string => {
+    const json = JSON.stringify({ ...out, seq })
+    conn.sent.set(out.module, { state: out.state, seq, size: json.length })
+    return json
+  }
+  if (!held) return whole()
+  const changes = forwardChanges(held.state, out.state)
+  // The update's own fields (the scene it names, the rooms it opens) ride on the patch; the state does not.
+  const rest: Record<string, unknown> = { ...out }
+  delete rest.state
+  if (changes.length === 0 && !('mapDelta' in out)) {
+    // The same as held for this seat, if not the same object: kept, so the next diff is short.
+    conn.sent.set(out.module, { ...held, state: out.state })
+    return null
+  }
+  const patch = JSON.stringify({ ...rest, type: 'state-patch', seq, changes })
+  // A patch well under the last whole frame is taken as smaller than this one without writing
+  // it out: that is the move, which is the frame this is for. Anything bigger is measured.
+  if (patch.length * 2 > held.size) {
+    const json = JSON.stringify({ ...out, seq })
+    if (json.length <= patch.length) {
+      conn.sent.set(out.module, { state: out.state, seq, size: json.length })
+      return json
+    }
+  }
+  conn.sent.set(out.module, { state: out.state, seq, size: held.size })
+  return patch
 }
 
 /**

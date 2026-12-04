@@ -354,11 +354,19 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         await new Promise<void>((done) => server.close(() => done()))
       }
       journal.flush()
+      // A drag's last held steps, before the database goes.
+      stores.moduleState.flush()
       db.close()
     },
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  void startServer()
+  void startServer().then((server) => {
+    // A stop (a deploy, Ctrl+C) shuts the table down in order: the sockets, the record, the
+    // module state a drag still held, then the database.
+    const stop = (): void => void server.close().finally(() => process.exit(0))
+    process.once('SIGTERM', stop)
+    process.once('SIGINT', stop)
+  })
 }

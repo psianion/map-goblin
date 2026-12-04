@@ -103,7 +103,8 @@ export class WebSocketClient {
       this.#epoch += 1;
       this.#attempt = 0;
       this.#setStatus('open');
-      this.send({ type: 'join', protocolVersion: PROTOCOL_VERSION });
+      // `patches`: a module's changes arrive as what changed, folded in by the session store.
+      this.send({ type: 'join', protocolVersion: PROTOCOL_VERSION, patches: true });
       this.#startPing();
     };
     ws.onmessage = (ev: MessageEvent) => this.#receive(ev.data);

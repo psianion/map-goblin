@@ -17,8 +17,12 @@ import type { ModuleStateStore } from '../db/stores'
 import type { SceneTagged } from '../ws/Broadcaster'
 import { History, MERGE_RULES, RECORDED_MODULES, applyChanges, diff, type Change, type StepName } from './history'
 
-/** What the caller supplies; the registry adds `state` and `setState` on top. */
-export type DispatchContext = Omit<ModuleContext<unknown>, 'state' | 'setState'>
+/**
+ * What the caller supplies; the registry adds `state` and `setState` on top. `streamed`: the
+ * command is one step of a move still in progress (a drag), whose write may wait a moment
+ * before it reaches the database.
+ */
+export type DispatchContext = Omit<ModuleContext<unknown>, 'state' | 'setState'> & { streamed?: true }
 
 /**
  * S3 D4c — writer module → the slices its write silently re-redacts. Fog going dark, or a
@@ -242,6 +246,11 @@ export class ModuleRegistry {
     this.histories.delete(sessionId)
   }
 
+  /** Every streamed write still held for the campaign, written now: the table is going quiet. */
+  flushSaves(campaignId: string): void {
+    this.store.flush(campaignId)
+  }
+
   /**
    * The one door into an action that is not in a module's `commands` map — skipping both
    * the role gate and the existence check `dispatch` makes against `commands`. Only this
@@ -329,6 +338,9 @@ export class ModuleRegistry {
     // so a frame is the only thing that can say which one a change was about, and the
     // geometry a reveal carries has to be keyed off the scene that was written (D5).
     const sceneId = sceneOf(payload, ctx.activeSceneId)
+    // A drag's moves arrive ten a second; only the one that ends it has to be on disk at once.
+    // Everything else, the moves cascades and rules make included, is written as it lands.
+    const streamed = ctx.streamed === true && action === 'move'
     const say = (msg: ServerMessage): void => {
       if (msg.type !== 'state-update' || !sceneId) return ctx.broadcast(msg)
       const tagged: SceneTagged = { ...msg, sceneId }
@@ -349,12 +361,16 @@ export class ModuleRegistry {
         }
         before ??= { value: read() }
         loaded = { value: next }
-        this.store.put(ctx.campaignId, found.name, next)
+        if (streamed) this.store.putSoon(ctx.campaignId, found.name, next)
+        else this.store.put(ctx.campaignId, found.name, next)
         say({ type: 'state-update', module: found.name, state: next })
         for (const name of RETRACTS[found.name] ?? []) this.resend(name, ctx.campaignId, say)
       },
     }
     const result = found.handler(action, payload, full) ?? null
+    // The move that ends a drag lands whatever its streamed steps left held, even when it
+    // writes nothing itself (dropped on the cell the last step reached).
+    if (action === 'move' && !streamed) this.store.flush(ctx.campaignId, found.name)
     if (result === null) {
       this.cascade(found.name, action, sceneId, ctx)
       // Swallowed for the same reason a bad cascade is: a server-side rule that throws is a

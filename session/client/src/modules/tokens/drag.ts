@@ -234,8 +234,8 @@ export function hitTest(tokens: readonly Token[], x: number, y: number): Token |
   return best;
 }
 
-const send = (action: string, payload: unknown, group?: string): void =>
-  useSessionStore.getState().sendCommand('tokens', action, payload, group);
+const send = (action: string, payload: unknown, group?: string, streamed?: boolean): void =>
+  useSessionStore.getState().sendCommand('tokens', action, payload, group, streamed);
 
 /** One id per drag, so the DM's undo takes the whole gesture back as one step. */
 let gestures = 0;
@@ -408,7 +408,8 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     drag.y = y;
     drag.moved = true;
     layer.placeAt(id, x, y);
-    throttle.run(() => send('move', { id, x, y }, group));
+    // Streamed: the server may hold these steps back from its database; the drop is not.
+    throttle.run(() => send('move', { id, x, y }, group, true));
   };
 
   /** A crossing refused the move: let go of the token and put it back where it was picked up. */

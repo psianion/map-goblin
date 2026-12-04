@@ -17,9 +17,21 @@ export interface Identity {
   service?: true
 }
 
+/** A module's state as this connection last got it, and the number of that frame. */
+export interface SentState {
+  state: unknown
+  seq: number
+  /** The length of the last whole frame for it, which a patch is measured against. */
+  size: number
+}
+
 export class ClientConnection {
   /** Reset by every pong; SessionManager's heartbeat drops the socket at the limit. */
   missedPongs = 0
+  /** The client joined with `patches`: module changes reach it as `state-patch` frames. */
+  patches = false
+  /** By module, what this connection holds now; the Broadcaster patches against it. */
+  readonly sent = new Map<string, SentState>()
 
   constructor(
     private readonly socket: WebSocket,
@@ -98,6 +110,8 @@ function asClientMessage(value: unknown): ClientMessage | null {
         (msg.group === undefined || typeof msg.group === 'string')
         ? (msg as unknown as ClientMessage)
         : null
+    case 'resync':
+      return typeof msg.module === 'string' ? (msg as unknown as ClientMessage) : null
     case 'ping':
       return typeof msg.t === 'number' ? (msg as unknown as ClientMessage) : null
     // The mark itself is rebuilt field by field in ws/marks.ts; this only checks the envelope.

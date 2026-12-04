@@ -137,21 +137,37 @@ export interface HistoryStep {
   action: string;
 }
 
+/**
+ * One changed leaf of a module's state, as `state-patch` carries it: the value now at `path`,
+ * or no `after` at all where the key went away. The session record's own change shape.
+ */
+export type StatePatchChange = { path: readonly string[]; after?: unknown } | { path: readonly string[]; drop: number; add: unknown[] };
+
 export type ClientMessage =
-  // Token already presented at WS upgrade.
-  | { type: 'join'; protocolVersion: number }
+  // Token already presented at WS upgrade. `patches`: this client takes `state-patch` frames in
+  // place of whole `state-update`s. Additive, so no version bump: a client that leaves it out
+  // (the bot, the scripts) keeps getting every update whole.
+  | { type: 'join'; protocolVersion: number; patches?: true }
   // v7 — `group`: steps with the same group from the same seat undo as one (a drag, a stroke).
-  | { type: 'command'; module: string; action: string; payload: unknown; seq: number; group?: string }
+  // `streamed`: one step of a move still in progress (a drag); the move that ends it is sent
+  // without it. The server may hold a streamed step back from its database for a moment.
+  | { type: 'command'; module: string; action: string; payload: unknown; seq: number; group?: string; streamed?: true }
   | { type: 'ping'; t: number }
   // v6 — relayed to the session, never persisted.
   | { type: 'mark'; mark: Mark }
   // v7 — DM only.
-  | { type: 'history'; op: 'undo' | 'redo' };
+  | { type: 'history'; op: 'undo' | 'redo' }
+  // A patching client that lost its place in a module's patches asks for it whole again.
+  | { type: 'resync'; module: string };
 
 export type ServerMessage =
   // Full snapshot (join/reconnect).
   | { type: 'session-state'; state: SessionState; you: PlayerInfo }
-  | { type: 'state-update'; module: string; state: unknown }
+  // `seq` only to a client that joined with `patches`: the count its patches follow on from.
+  | { type: 'state-update'; module: string; state: unknown; seq?: number }
+  // Only to a client that joined with `patches`: what changed in a module since the frame
+  // numbered `seq - 1`, redacted for that seat like a whole update.
+  | { type: 'state-patch'; module: string; seq: number; changes: StatePatchChange[] }
   // `mapId` lets a client key its map cache on (sceneId, mapId): a republish of the
   // active scene re-broadcasts the same sceneId with a new mapId. `hidden`: the scene is marked
   // hidden from players, and they see it now that it is live (the DM's table says so).

@@ -159,6 +159,7 @@ export class SessionManager {
     const session = this.sessions.get(sessionId)
     this.journal?.close(sessionId, session?.campaignId)
     if (!session) return
+    this.modules.flushSaves(session.campaignId)
     this.broadcaster.broadcast(sessionId, { type: 'session-ended' })
     this.sessions.delete(sessionId)
     for (const client of session.clients) client.close()
@@ -228,7 +229,11 @@ export class SessionManager {
       return
     }
 
-    if (msg.type === 'join') return this.join(conn, msg.protocolVersion)
+    if (msg.type === 'join') {
+      // Patches are the client's to ask for; anything that leaves the flag out gets every update whole.
+      conn.patches = msg.patches === true
+      return this.join(conn, msg.protocolVersion)
+    }
 
     // Nothing before the handshake: a socket that skipped `join` skipped the protocol
     // gate (D8) with it, and must not be able to broadcast into a session it never
@@ -285,6 +290,13 @@ export class SessionManager {
           activeSceneId: this.scenes(session).activeSceneId,
           players: [...session.players.values()],
         })
+      case 'resync': {
+        // The module whole again, redacted for this seat; its patches follow on from it.
+        const state = this.modules.readState(session.campaignId, msg.module)
+        if (state === undefined) return
+        conn.sent.delete(msg.module)
+        return this.broadcaster.sendTo(conn, { type: 'state-update', module: msg.module, state })
+      }
     }
   }
 
@@ -369,7 +381,11 @@ export class SessionManager {
     }
     // ponytail: in-memory only, so an empty session is dropped. A3 persists sessions
     // and identities to SQLite, at which point this becomes a state transition instead.
-    if (session.clients.size === 0) this.sessions.delete(session.id)
+    // The last seat gone: a drag it left held is written now rather than on its timer.
+    if (session.clients.size === 0) {
+      this.modules.flushSaves(session.campaignId)
+      this.sessions.delete(session.id)
+    }
   }
 
   /**

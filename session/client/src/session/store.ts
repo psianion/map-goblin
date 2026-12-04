@@ -14,6 +14,7 @@ import type {
 import { adoptOwnTemplate, receiveMark, useMarks } from '../shell/marks/marks';
 import type { SerializedMapData } from '@dnd/core/src/store/types';
 import { fogOn, toBytes, type FogState, type RegionMask } from '@dnd/mechanics/fog';
+import { applyForward, type JournalChange } from '@dnd/mechanics/record';
 import {
   mergeMapDelta,
   invalidateSceneDocs,
@@ -34,6 +35,46 @@ import type { ConnectionStatus } from './WebSocketClient';
 // per-module command map on top of this — not a different pattern.
 let seq = 0;
 let applyingRemote = false;
+
+/**
+ * The client joins with `patches`, so a module's changes arrive as `state-patch` frames: what
+ * changed since the frame before. Per module, the number of the last frame folded in, and the
+ * modules asked for whole again after a patch that did not follow on.
+ */
+const moduleSeqs = new Map<string, number>();
+const resyncing = new Set<string>();
+
+/**
+ * A module's state after one frame. A whole update replaces it; a patch is laid onto it,
+ * copying only the objects on the changed paths, so every token (and everything else) the
+ * patch did not touch stays the very object it was and nothing keyed on it re-renders. A patch
+ * that does not follow the last frame is not applied: the module is asked for whole, once.
+ */
+function moduleStateOf(
+  msg: Extract<ServerMessage, { type: 'state-update' | 'state-patch' }>,
+  held: unknown,
+  client: WebSocketClient | null,
+): unknown {
+  if (msg.type === 'state-update') {
+    // Numbered only for a patching client; a whole update without one (the replay) leaves no
+    // count to follow on from, so the next patch asks for the module whole.
+    if (msg.seq === undefined) moduleSeqs.delete(msg.module);
+    else moduleSeqs.set(msg.module, msg.seq);
+    resyncing.delete(msg.module);
+    return msg.state;
+  }
+  const last = moduleSeqs.get(msg.module);
+  if (last === undefined || msg.seq !== last + 1) {
+    moduleSeqs.delete(msg.module);
+    if (!resyncing.has(msg.module)) {
+      resyncing.add(msg.module);
+      client?.send({ type: 'resync', module: msg.module });
+    }
+    return held;
+  }
+  moduleSeqs.set(msg.module, msg.seq);
+  return applyForward(held, msg.changes as JournalChange[]);
+}
 
 /** True while a ServerMessage is being folded into the store. */
 export const isApplyingRemote = (): boolean => applyingRemote;
@@ -151,8 +192,11 @@ export interface SessionStore {
   ) => void;
   setInviteCode: (code: string | null) => void;
   applyServerMessage: (msg: ServerMessage) => void;
-  /** `group`: commands of one gesture (a drag, a stroke) that the DM's undo takes back as one. */
-  sendCommand: (module: string, action: string, payload: unknown, group?: string) => void;
+  /**
+   * `group`: commands of one gesture (a drag, a stroke) that the DM's undo takes back as one.
+   * `streamed`: a step of a move still in progress; the one that ends it leaves this off.
+   */
+  sendCommand: (module: string, action: string, payload: unknown, group?: string, streamed?: boolean) => void;
   /** v6 — a ping, ruler, template or drawing for every seat; relayed, never stored. */
   sendMark: (mark: Mark) => void;
   /** v7, DM — undo or redo the table's last step. */
@@ -313,13 +357,19 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
           // §2.5: the snapshot replaces client state wholesale. No deltas, ever.
           const live = msg.state.scenes.find((s) => s.id === msg.state.activeSceneId);
           if (live) announceRepublish(get().session, live.id, live.mapId);
+          // Every module whole: the server's patches for each follow on from frame 0.
+          moduleSeqs.clear();
+          resyncing.clear();
+          for (const module of Object.keys(msg.state.modules)) moduleSeqs.set(module, 0);
           set({ session: msg.state, you: msg.you });
           break;
         }
 
-        case 'state-update': {
+        case 'state-update':
+        case 'state-patch': {
           const session = get().session;
           if (!session) break; // update before the snapshot — the snapshot wins
+          const state = moduleStateOf(msg, session.modules[msg.module], get().client);
           // D5: a fog update that reveals rooms carries their geometry in the same message,
           // so there is no frame in which this client knows a room is revealed and has
           // nothing to draw for it. One `set`, because that atomicity *is* the guarantee.
@@ -343,7 +393,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
           set({
             session: {
               ...session,
-              modules: { ...session.modules, [msg.module]: msg.state },
+              modules: { ...session.modules, [msg.module]: state },
             },
             mapData,
           });
@@ -355,7 +405,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
           // file, untouched, whatever the fog does.
           if (msg.module === 'fog' && get().you?.role !== 'dm') {
             const { loadedScene, token } = get();
-            for (const sceneId of fogRecuts(session.modules.fog, msg.state)) {
+            for (const sceneId of fogRecuts(session.modules.fog, state)) {
               // Any cached copy of that scene was cut under the old fog, whether or not this
               // seat happens to be looking at it now.
               invalidateSceneDocs(sceneId);
@@ -505,10 +555,18 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
     }
   },
 
-  sendCommand: (module, action, payload, group) => {
+  sendCommand: (module, action, payload, group, streamed) => {
     if (applyingRemote) return; // inbound-driven change: never round-trips back
     seq += 1;
-    get().client?.send({ type: 'command', module, action, payload, seq, ...(group ? { group } : {}) });
+    get().client?.send({
+      type: 'command',
+      module,
+      action,
+      payload,
+      seq,
+      ...(group ? { group } : {}),
+      ...(streamed ? { streamed: true as const } : {}),
+    });
   },
 
   sendMark: (mark) => {
