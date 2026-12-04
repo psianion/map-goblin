@@ -6,7 +6,7 @@
 // texture is the GPU's business.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Container, Graphics, Mesh, Sprite, Ticker } from 'pixi.js';
+import { Container, Graphics, Mesh, Sprite, Ticker, updateRenderGroupTransforms } from 'pixi.js';
 import { PROTOCOL_VERSION, type PlayerInfo, type SessionState } from '@dnd/core/src/shared/protocol';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { SceneGraph } from '@dnd/core/src/engine/sceneGraph';
@@ -188,6 +188,8 @@ describe('the mounted fog layer', () => {
     const layerContainer = new Container();
     worldContainer.addChild(layerContainer);
     const overlayContainer = new Container();
+    // As the table's engine has it: the screen layers are their own render group.
+    overlayContainer.enableRenderGroup();
     lighting = new Container();
     lighting.label = 'lightingComposite';
     overlayContainer.addChild(lighting);
@@ -351,6 +353,39 @@ describe('the mounted fog layer', () => {
       await flush();
       expect(rebuilds()).toBe(before);
     });
+  });
+
+  // Pixi's transform pass hands every visible, renderable view of a group whose structure did not
+  // change this frame to its pipe's `updateRenderable`, whether or not the group's last build
+  // drew it. A sprite kept out of the build has no batch to update, and the throw escapes the
+  // ticker, which stops for good: a pan or a fast zoom blanked the DM's table. The two stencil
+  // sprites are kept out of the build, and nothing wears them on a DM's seat.
+  it('hands Pixi no sprite it never drew to update when the camera moves', () => {
+    for (const you of [dm, player]) {
+      seat(you, { on: true, cleared: { upper: cleared([[3, 3]]) } });
+      mount();
+      const group = sceneGraph.overlayContainer.renderGroup!;
+      group.instructionSet.renderPipes = {
+        // What Pixi's own sprite pipe does with a sprite no build ever batched.
+        sprite: {
+          updateRenderable: (s: Sprite) => {
+            if (!s.includeInBuild) throw new TypeError("Cannot read properties of null (reading 'updateElement')");
+          },
+        },
+        graphics: { updateRenderable: () => {} },
+        mesh: { updateRenderable: () => {} },
+      } as never;
+      // The frame that built the group settles every display status…
+      updateRenderGroupTransforms(group);
+      group.structureDidChange = false;
+      // …and the next one only moves the camera the fog mirrors.
+      fogLayer().scale.set(2.5);
+      fogLayer().position.set(30, -40);
+      expect(() => updateRenderGroupTransforms(group)).not.toThrow();
+      stop!();
+      stop = null;
+      clearEngineSingleton();
+    }
   });
 
   it('hands the composite back at full strength when the table goes away', () => {

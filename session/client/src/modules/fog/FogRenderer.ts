@@ -364,10 +364,17 @@ function mountPlayerFog(engine: RenderEngine, sceneGraph: SceneGraph): () => voi
   scrimSprite.visible = false;
   // The two stencils, both the mask. Pixi takes a Sprite as an alpha mask; kept out of the build
   // from the first frame, since a white fill drawn as content would be one frame of the whole map.
+  // And not renderable, the state Pixi itself puts a sprite in when something wears it: Pixi's
+  // transform pass hands every visible, renderable view of a group that did not rebuild this
+  // frame to its pipe, built or not, and a sprite no build drew has no batch to update. Left
+  // renderable, the first camera move with nothing else changing on screen threw inside the
+  // render, which stopped the ticker for good (the DM's seat, where nothing wears them).
   const sightSprite = new Sprite(tiers.mask);
   sightSprite.includeInBuild = false;
+  sightSprite.renderable = false;
   const shownSprite = new Sprite(tiers.mask);
   shownSprite.includeInBuild = false;
+  shownSprite.renderable = false;
   // …and their fail-dark twins for a seat with no composited mask: empty, so they hide everything.
   const sightMask = new Graphics();
   sightMask.includeInBuild = false;
