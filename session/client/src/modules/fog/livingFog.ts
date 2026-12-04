@@ -26,13 +26,24 @@
 // The flat scrim beneath it (FogRenderer) opens only that band round the cleared cells.
 //
 // ponytail: pixi through @dnd/core, the same reach-through TokenRenderer documents.
-import { BlurFilter, Container, Geometry, Graphics, Mesh, RenderTexture, Shader, Sprite, UniformGroup } from 'pixi.js';
+import {
+  BlurFilter,
+  BufferImageSource,
+  Container,
+  Geometry,
+  Graphics,
+  Mesh,
+  RenderTexture,
+  Shader,
+  Sprite,
+  UniformGroup,
+} from 'pixi.js';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { FogLook } from '@dnd/core/src/shared/fogLook';
 import { DEFAULT_FOG_LOOK } from '@dnd/core/src/shared/fogLook';
 import { isFrozen } from '@dnd/core/src/shared/freeze';
 import type { Bounds } from './FogRenderer';
-import { CLOUD_NOISE_GLSL, LAYER_TYPE_CODE, capLayers } from './cloudNoise';
+import { CLOUD_NOISE_TABLE_GLSL, LAYER_TYPE_CODE, NOISE_TABLE_SIZE, capLayers, noiseTableData } from './cloudNoise';
 import {
   EDGE_FEATHER_FROM,
   EDGE_WANDER,
@@ -184,7 +195,7 @@ export const CLOUD_WARP_FRAGMENT = /* glsl */ `
   uniform vec4 uPools[MAX_POOLS];
   uniform int uPoolCount;
 
-${CLOUD_NOISE_GLSL}
+${CLOUD_NOISE_TABLE_GLSL}
 
   void main() {
     // One wind multiplier drives every layer's drift and the shared warp field (D6) — wind
@@ -226,7 +237,7 @@ export const CLOUD_STRATA_FRAGMENT = /* glsl */ `
   uniform vec4 uLayerA[3];
   uniform vec4 uLayerB[3];
 
-${CLOUD_NOISE_GLSL}
+${CLOUD_NOISE_TABLE_GLSL}
 
   void main() {
     float t = uTime * uWind;
@@ -723,6 +734,16 @@ export function createLivingFog(engine: RenderEngine, initialLook: LivingFogLook
   // masks: the shaders' binds hold their sources.
   const cloudWarpRT = RenderTexture.create({ width: 1, height: 1, resolution: 1 });
   const cloudStrataRT = RenderTexture.create({ width: 1, height: 1, resolution: 1 });
+  // The noise the buffer's octaves are read off (`noiseTableData`): wrapping, so it tiles.
+  const noiseTable = new BufferImageSource({
+    resource: noiseTableData(),
+    width: NOISE_TABLE_SIZE,
+    height: NOISE_TABLE_SIZE,
+    format: 'rgba8unorm',
+    scaleMode: 'linear',
+    addressMode: 'repeat',
+    label: 'fog-noise-table',
+  });
 
   // One uniform group for the cloud pass and the buffer's two: each program reads the names it
   // declares, so a setting lands in every pass that uses it.
@@ -770,11 +791,11 @@ export function createLivingFog(engine: RenderEngine, initialLook: LivingFogLook
   });
   const cloudWarpShader = Shader.from({
     gl: { vertex: CLOUD_VERTEX, fragment: CLOUD_WARP_FRAGMENT },
-    resources: { fogUniforms },
+    resources: { uNoiseTable: noiseTable, fogUniforms },
   });
   const cloudStrataShader = Shader.from({
     gl: { vertex: CLOUD_VERTEX, fragment: CLOUD_STRATA_FRAGMENT },
-    resources: { uCloudWarp: cloudWarpRT.source, fogUniforms },
+    resources: { uCloudWarp: cloudWarpRT.source, uNoiseTable: noiseTable, fogUniforms },
   });
   const cloudWarpMesh = new Mesh({ geometry, shader: cloudWarpShader });
   const cloudStrataMesh = new Mesh({ geometry, shader: cloudStrataShader });
@@ -1027,6 +1048,7 @@ export function createLivingFog(engine: RenderEngine, initialLook: LivingFogLook
       cloudStrataShader.destroy();
       cloudWarpRT.destroy(true);
       cloudStrataRT.destroy(true);
+      noiseTable.destroy();
       maskScene.destroy({ children: true });
       softScene.destroy({ children: true });
       soften.destroy();
