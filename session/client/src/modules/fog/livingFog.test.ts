@@ -114,6 +114,83 @@ describe('the players’ edge in the shader (pass 2)', () => {
   });
 });
 
+// The cloud's noise runs at half the screen's resolution each way, into a buffer the cloud pass
+// stretches back; the mask that cuts the cloud is still read at every pixel.
+describe('the cloud buffer', () => {
+  const screen = { minX: 0, minY: 0, maxX: 40, maxY: 30 };
+  const engineAt = (vp: { width: number; height: number; dpr: number }) => {
+    let renders = 0;
+    const engine = {
+      viewport: () => vp,
+      renderToTexture: () => {
+        renders += 1;
+      },
+    } as unknown as RenderEngine;
+    return { engine, renders: () => renders };
+  };
+  const sizeOf = (rt: RenderTexture): number[] => [rt.source.pixelWidth, rt.source.pixelHeight];
+
+  it('is half the screen in device pixels, and follows a resize and a resolution change', () => {
+    const vp = { width: 800, height: 600, dpr: 2 };
+    const fog = createLivingFog(engineAt(vp).engine, { dense: 1, mist: 0.6, rim: 0.75, fade: 0.6, oneTier: true });
+    fog.drawCloud(screen, false);
+    expect(sizeOf(fog.cloudTextures.warp)).toEqual([800, 600]);
+    expect(sizeOf(fog.cloudTextures.strata)).toEqual([800, 600]);
+    // The table lowering its sharpness at run time (`setMaxResolution`).
+    vp.dpr = 1;
+    fog.drawCloud(screen, false);
+    expect(sizeOf(fog.cloudTextures.strata)).toEqual([400, 300]);
+    // A window resize, odd sizes rounding up.
+    vp.width = 1001;
+    vp.height = 517;
+    fog.drawCloud(screen, false);
+    expect(sizeOf(fog.cloudTextures.warp)).toEqual([501, 259]);
+    expect(sizeOf(fog.cloudTextures.strata)).toEqual([501, 259]);
+    fog.destroy();
+  });
+
+  it('keeps the textures the cloud pass is bound to when it resizes', () => {
+    const vp = { width: 800, height: 600, dpr: 2 };
+    const fog = createLivingFog(engineAt(vp).engine, { dense: 1, mist: 0.6, rim: 0.75, fade: 0.6, oneTier: true });
+    const bound = fog.mesh.shader!.resources;
+    fog.drawCloud(screen, false);
+    vp.width = 1200;
+    fog.drawCloud(screen, false);
+    expect(bound.uCloudWarp).toBe(fog.cloudTextures.warp.source);
+    expect(bound.uCloudStrata).toBe(fog.cloudTextures.strata.source);
+    fog.destroy();
+  });
+
+  it('is drawn only when the screen, a setting or the clock moved', () => {
+    const vp = { width: 800, height: 600, dpr: 1 };
+    const { engine, renders } = engineAt(vp);
+    const fog = createLivingFog(engine, { dense: 1, mist: 0.6, rim: 0.75, fade: 0.6, oneTier: true });
+    fog.drawCloud(screen, false);
+    const first = renders();
+    expect(first).toBe(2);
+    fog.drawCloud(screen, false);
+    expect(renders()).toBe(first);
+    fog.drawCloud({ ...screen, minX: 1 }, false);
+    expect(renders()).toBe(first + 2);
+    fog.setPools([{ x: 1, y: 1, inner: 1, outer: 2, warm: true }]);
+    fog.drawCloud({ ...screen, minX: 1 }, false);
+    expect(renders()).toBe(first + 4);
+    fog.drawCloud({ ...screen, minX: 1 }, true);
+    expect(renders()).toBe(first + 6);
+    fog.destroy();
+  });
+
+  it('reads the cloud and the mask in the cloud pass, the noise only in the buffer', () => {
+    const fog = createLivingFog(measuringEngine().engine, { dense: 1, mist: 0.6, rim: 0.75, fade: 0.6, oneTier: true });
+    const fragment = fog.mesh.shader!.glProgram!.fragment;
+    expect(fragment).not.toMatch(/\b(fbm|billow|vnoise|layerNoise)\s*\(/);
+    expect(fragment).toMatch(/texture\(uCloudWarp, cuv\)/);
+    expect(fragment).toMatch(/texture\(uCloudStrata, cuv\)/);
+    expect(fragment).toMatch(/texture\(uMaskSoft, uv\)/);
+    fog.destroy();
+  });
+});
+
 const SMALL = { minX: -0.8, minY: -0.8, maxX: 30.8, maxY: 29.8 };
 /** testing-cave, By hand with everything revealed: the frame grown by the pad and feather twice. */
 const BIG = { minX: -3.6, minY: -3.6, maxX: 33.6, maxY: 33.6 };

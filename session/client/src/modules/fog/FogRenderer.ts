@@ -532,10 +532,24 @@ function mountPlayerFog(engine: RenderEngine, sceneGraph: SceneGraph): () => voi
     fog.setMist(MEMORY_MIST * (MEMORY_WASH_FLOOR + (1 - MEMORY_WASH_FLOOR) * scene.darkness));
     fog.setPools(scene.pools);
     fog.setOwn(scene.own.map(ownClearing));
+    // The cloud buffer is drawn from the look, the palette and the pools: before the next frame.
+    if (fog.mesh.visible) fog.drawCloud(coverScreen(), false);
     // Palette, mist, pools: shader settings, which Pixi's change queues do not see.
     engine.requestRender('live');
     fogProbe.rebuilds += 1;
     fogProbe.lastRebuildMs = performance.now() - startedAt;
+  };
+
+  /**
+   * The cover quad tracks the viewport, so the fog lies over map and void alike. Answers the
+   * screen's own world rect, which the cloud buffer covers.
+   */
+  const coverScreen = (): Bounds => {
+    const vp = engine.viewport();
+    const tl = engine.screenToWorld(0, 0);
+    const br = engine.screenToWorld(vp.width, vp.height);
+    fog.cover({ minX: tl.x - 2, minY: tl.y - 2, maxX: br.x + 2, maxY: br.y + 2 });
+    return { minX: tl.x, minY: tl.y, maxX: br.x, maxY: br.y };
   };
 
   // Per frame: mirror the camera (the layer lives in screen space, above the lighting composite)
@@ -545,24 +559,24 @@ function mountPlayerFog(engine: RenderEngine, sceneGraph: SceneGraph): () => voi
     layer.position.copyFrom(world.position);
     layer.scale.copyFrom(world.scale);
     if (!layer.visible) return;
-    // The cover quad tracks the viewport, so the fog lies over map and void alike.
-    const vp = engine.viewport();
-    const tl = engine.screenToWorld(0, 0);
-    const br = engine.screenToWorld(vp.width, vp.height);
-    fog.cover({ minX: tl.x - 2, minY: tl.y - 2, maxX: br.x + 2, maxY: br.y + 2 });
+    const screen = coverScreen();
     // The line keeps its pixel width: re-stroked when the zoom moves, not every frame.
-    const worldPerPx = (br.x - tl.x) / Math.max(1, vp.width);
+    const worldPerPx = (screen.maxX - screen.minX) / Math.max(1, engine.viewport().width);
     if (outline.visible && Math.abs(worldPerPx - strokedPx) > strokedPx * 0.01) strokeOutline(worldPerPx);
-    if (prefersReducedMotion()) return;
-    fog.advance(ticker.deltaMS / 1000);
     // The clock is a shader setting Pixi's change queues do not see. The cloud drifts slowly, so
     // it is shown DRIFT_FPS times a second, and each of those frames is only the screen layers
-    // over the kept map picture, never the map.
-    const now = performance.now();
-    if (now - driftShownAt >= 1000 / DRIFT_FPS) {
-      driftShownAt = now;
-      engine.requestRender('live');
+    // over the kept map picture, never the map. Drawing the cloud buffer asks for that frame.
+    let due = false;
+    if (!prefersReducedMotion()) {
+      fog.advance(ticker.deltaMS / 1000);
+      const now = performance.now();
+      if (now - driftShownAt >= 1000 / DRIFT_FPS) {
+        driftShownAt = now;
+        due = true;
+      }
     }
+    // A pan, a zoom, a resize or a resolution change redraws it at once, whatever the clock says.
+    if (fog.mesh.visible) fog.drawCloud(screen, due);
   };
 
   const ticker = engine.ticker();

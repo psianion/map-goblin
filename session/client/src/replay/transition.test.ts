@@ -128,7 +128,7 @@ beforeEach(() => {
     {
       ticker: () => ticker,
       canvas: () => document.createElement('canvas'),
-      viewport: () => ({ width: 800, height: 600 }),
+      viewport: () => ({ width: 800, height: 600, dpr: 1 }),
       screenToWorld: (x: number, y: number) => ({ x: x / 20, y: y / 20 }),
       renderToTexture: () => {},
     } as unknown as RenderEngine,
