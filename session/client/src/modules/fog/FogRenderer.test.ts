@@ -326,6 +326,22 @@ describe('the mounted fog layer', () => {
       expect(rebuilds()).toBe(before + 1);
     });
 
+    it('holds a reveal until the engine has folded it in, then rebuilds at once', async () => {
+      seat(player, { on: true, cleared: { upper: cleared([[3, 3]]) } }, [own, other]);
+      mount();
+      await flush();
+      const before = rebuilds();
+      const grown = { ...(useSessionStore.getState().mapData as object) };
+      useSessionStore.setState({
+        mapData: grown,
+        session: { ...useSessionStore.getState().session!, modules: { ...useSessionStore.getState().session!.modules, fog: { byScene: { 'scene-1': { on: true, cleared: { upper: cleared([[3, 3], [4, 3]]) } } } } } },
+      });
+      await flush();
+      expect(rebuilds()).toBe(before);
+      useSessionStore.setState({ docShown: grown });
+      expect(rebuilds()).toBe(before + 1);
+    });
+
     it('does not rebuild when the map changes in a way the fog does not read', async () => {
       seat(player, { on: true, cleared: { upper: cleared([[3, 3]]) } }, [own, other]);
       mount();

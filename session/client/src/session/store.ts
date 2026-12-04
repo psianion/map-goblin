@@ -89,6 +89,12 @@ export interface SessionStore {
   presence: PresenceEvent[];
   mapData: unknown | null;
   /**
+   * The document the engine holds: GameRenderer sets it once the core store has taken `mapData`,
+   * by a load or by a reveal folded into the open map. A load also says so through core's
+   * `terrainSplats.rev`; a reveal touches nothing else that would.
+   */
+  docShown: unknown | null;
+  /**
    * Which scene (and which published map of it) `mapData` actually belongs to. The active
    * scene can run ahead of this — `scene-changed` flips `activeSceneId` immediately, the
    * document follows once `swapSceneMap` lands it — so anything folding geometry into
@@ -232,6 +238,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
   session: null,
   presence: [],
   mapData: null,
+  docShown: null,
   loadedScene: null,
   splatPngs: [null, null, null],
   paintedArea: null,

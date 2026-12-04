@@ -269,9 +269,10 @@ export function subscribeFogScene(onChange: (scene: FogScene) => void): () => vo
   let drawn = '';
   let queued = false;
   // The document the engine holds, and the load that put it there (`terrainSplats.rev` bumps on
-  // every `loadFromFile`). A new document reaches the session store a beat before GameRenderer
-  // loads it: until then the fog stays the one over the map on screen, and the load rebuilds at
-  // once, before the engine draws a frame of the new map (walk finding R2).
+  // every `loadFromFile`; a reveal folded in says so through `docShown`). A new document reaches
+  // the session store a beat before GameRenderer loads it: until then the fog stays the one over
+  // the map on screen, and the load rebuilds at once, before the engine draws a frame of the new
+  // map (walk finding R2).
   let shownDoc = useSessionStore.getState().mapData;
   let shownRev = useStore.getState().terrainSplats.rev;
 
@@ -320,15 +321,17 @@ export function subscribeFogScene(onChange: (scene: FogScene) => void): () => vo
   };
   const check = (): void => {
     const rev = useStore.getState().terrainSplats.rev;
-    if (rev !== shownRev) {
+    const { mapData, docShown } = useSessionStore.getState();
+    // A reveal folded into the open map bumps no rev: the engine says it holds the document.
+    if (rev !== shownRev || (docShown === mapData && shownDoc !== mapData)) {
       shownRev = rev;
-      shownDoc = useSessionStore.getState().mapData;
+      shownDoc = mapData;
       if (!changed()) return;
       queued = false;
       rebuild(true);
       return;
     }
-    if (useSessionStore.getState().mapData !== shownDoc) return;
+    if (mapData !== shownDoc) return;
     if (!changed() || queued) return;
     queued = true;
     requestAnimationFrame(flush);

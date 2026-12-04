@@ -35,6 +35,7 @@ import { useReplaying } from '../replay/replaying';
 import { Curtain } from './curtain/Curtain';
 import { curtainEngineHolds, curtainSeat, useCurtain } from './curtain/controller';
 import { capFor, mountPictureQuality, readPictureChoice } from './pictureQuality';
+import { takeMapDocument, type HeldDocument } from './takeMapDocument';
 
 const FIRST_SCENE_STEPS = ['Waiting for the DM', 'Loading map', 'Map textures'];
 
@@ -57,7 +58,7 @@ async function initClipper(): Promise<void> {
  * scene graph, same render loop, same store subscriptions — minus everything
  * that mutates: no `registerAllTools`, no snap middleware, no ToolManager input,
  * no drag-drop/paste import. Local pan/zoom only, and it never writes to the
- * core store except `loadFromFile`.
+ * core store except to hand it the map (`takeMapDocument`).
  *
  * D9: sizes to its parent element via ResizeObserver. No `100vw/100vh` anywhere.
  */
@@ -86,6 +87,8 @@ export function GameRenderer({ manualFrames = false }: { manualFrames?: boolean 
   // Read once, at boot: the engine is never restarted for it.
   const manual = useRef(manualFrames);
   const framedScene = useRef<string | null>(null);
+  /** The document the core store last took, so a reveal can be folded into it. */
+  const heldDoc = useRef<HeldDocument | null>(null);
   const [engine, setEngine] = useState<PixiRenderEngine | null>(null);
   const [initFailed, setInitFailed] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -274,19 +277,20 @@ export function GameRenderer({ manualFrames = false }: { manualFrames?: boolean 
     };
   }, [sceneId, mapId, token, loadedScene]);
 
-  // Deserialized document → core store → scene graph, via core's own loader.
-  // Guarded: `loadFromFile` runs the scene-graph subscribers synchronously, so a
+  // Deserialized document → core store → scene graph, via core's own loader, or for a reveal
+  // folded into the open map, only the layers it changed (`takeMapDocument`).
+  // Guarded: either path runs the scene-graph subscribers synchronously, so a
   // malformed document from the server would otherwise throw through React and
   // blank the page. The map is a trust boundary — degrade to a message instead.
   useEffect(() => {
     if (!engine || !mapData) return;
     try {
-      // splatPngs travels beside mapData (set in the same store pass by
+      // splatPngs and loadedScene travel beside mapData (set in the same store pass by
       // loadSceneMap) — read here, not subscribed, so the effect keys stay.
-      useStore
-        .getState()
-        .loadFromFile(mapData as SerializedMapData, useSessionStore.getState().splatPngs);
+      const { splatPngs, loadedScene: scene } = useSessionStore.getState();
+      heldDoc.current = takeMapDocument(heldDoc.current, mapData as SerializedMapData, scene, splatPngs);
     } catch (err) {
+      heldDoc.current = null;
       console.error('[GameRenderer] map document rejected by the engine:', err);
       // Terminal error path — one extra render, versus a blank page.
       // eslint-disable-next-line react-hooks/set-state-in-effect
