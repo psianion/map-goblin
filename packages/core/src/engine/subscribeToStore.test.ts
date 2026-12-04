@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 
 // Clipper2 is WASM that never loads in unit tests. Stubbed to a counting
 // concat so "did the union run?" is answerable — the whole point of #18.
@@ -66,12 +66,12 @@ vi.mock('../shared/notify', () => ({
   notify: { subtle: vi.fn(), info: vi.fn(), error: vi.fn(), success: vi.fn() },
 }));
 
-import { subscribeToStore, flushLayerDraws, plateauLookKey } from './subscribeToStore';
+import { subscribeToStore, flushLayerDraws, layerDrawEpoch, plateauLookKey } from './subscribeToStore';
 import { useStore } from '../store/store';
 import { LightManager, extractWallSegments } from './lighting';
 import { clipper2Engine } from '../geometry/Clipper2Engine';
 import { rebuildDungeonLayer, redrawDoors, redrawRoomFills } from './floorWallRenderer';
-import { getLayerEntry } from './sceneGraph';
+import { getLayerEntries, getLayerEntry } from './sceneGraph';
 import { scheduleRoomSync } from '../store/roomRefresh';
 import { preloadWallTextures } from './wallNodeRenderer';
 import { CloneLevelCommand } from '../store/layerCommands';
@@ -1188,5 +1188,60 @@ describe('subscribeToStore — the labels show row', () => {
     unsub = subscribeToStore(engine, sceneGraph, new LightManager());
     flushLayerDraws();
     expect(getLayerEntry(layerId)!.sublayers!.labels.visible).toBe(true);
+  });
+});
+
+describe('subscribeToStore — a moving light queues no layer draw', () => {
+  let unsub: () => void;
+
+  beforeEach(() => {
+    useStore.getState().resetToDefault();
+    flushLayerDraws();
+    vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+  });
+
+  afterEach(() => {
+    unsub?.();
+    flushLayerDraws();
+    vi.useRealTimers();
+  });
+
+  it('leaves the draw epoch alone for a light added, moved and removed, and moves it for a wall', () => {
+    const layerId = seed({ children: [shape('s1', 0, 0)] });
+    // The scene holds exactly the store's layers, as it does once booted: the shared stand-in
+    // entry under '*' would read as a layer to take down on every change.
+    const entries = vi.mocked(getLayerEntries).getMockImplementation()!;
+    vi.mocked(getLayerEntries).mockImplementation(
+      () => new Map(useStore.getState().layers.map((l) => [l.id, getLayerEntry(l.id)!])) as ReturnType<typeof getLayerEntries>,
+    );
+    onTestFinished(() => {
+      vi.mocked(getLayerEntries).mockImplementation(entries);
+    });
+    unsub = subscribeToStore(engine, sceneGraph, new LightManager());
+    flushLayerDraws();
+    vi.clearAllMocks();
+    const epoch = layerDrawEpoch();
+
+    const move = (fn: (children: DungeonLayer['children']) => DungeonLayer['children']) =>
+      useStore.setState((s) => {
+        const l = s.layers.find((la) => la.id === layerId);
+        if (l && l.type === 'dungeon') l.children = fn(l.children);
+      });
+    move((c) => [...c, light('torch', 10, 10)]);
+    vi.advanceTimersByTime(100);
+    move((c) => c.map((x) => (x.id === 'torch' ? light('torch', 20, 10) : x)));
+    vi.advanceTimersByTime(100);
+    move((c) => c.filter((x) => x.id !== 'torch'));
+    vi.advanceTimersByTime(100);
+
+    expect(rebuildDungeonLayer).not.toHaveBeenCalled();
+    expect(redrawDoors).not.toHaveBeenCalled();
+    expect(redrawRoomFills).not.toHaveBeenCalled();
+    expect(layerDrawEpoch()).toBe(epoch);
+
+    seed({ standaloneWalls: [wall('w1', 0, 0, 100, 0)] });
+    vi.advanceTimersByTime(100);
+    expect(layerDrawEpoch()).toBeGreaterThan(epoch);
   });
 });

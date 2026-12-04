@@ -122,6 +122,53 @@ export function levelLighting(
 }
 
 /**
+ * Whether `next` draws the same map as `prev`. A light is cast by the lighting pass, never drawn
+ * into the map, so a layer that differs only in its lights draws the same: a torch carried across
+ * the table, or one switched or faded, is no change to the map. Immer keeps every untouched
+ * object, so identity is the test: each layer the same object, or one whose own fields all are
+ * and whose children other than its lights are the same objects in the same order. A light
+ * glued to a prop is the one exception in part: whether it burns picks the prop's picture
+ * (`shownAssetId`), so its being on or off still counts.
+ */
+export function drawsSame(prev: readonly Layer[], next: readonly Layer[]): boolean {
+  if (prev === next) return true;
+  if (prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i++) {
+    const a = prev[i]!;
+    const b = next[i]!;
+    if (a === b) continue;
+    if (a.type !== 'dungeon' || b.type !== 'dungeon') return false;
+    const keys = Object.keys(b);
+    if (keys.length !== Object.keys(a).length) return false;
+    for (const key of keys) {
+      if (key === 'children') continue;
+      if ((a as unknown as Record<string, unknown>)[key] !== (b as unknown as Record<string, unknown>)[key]) return false;
+    }
+    if (!childrenDrawSame(a.children, b.children)) return false;
+  }
+  return true;
+}
+
+/** A light that draws nothing at all: one not glued to a prop. */
+const castOnly = (c: DungeonLayer['children'][number]): boolean => c.childType === 'light' && !c.attachedTo;
+
+function childrenDrawSame(a: DungeonLayer['children'], b: DungeonLayer['children']): boolean {
+  if (a === b) return true;
+  let i = 0;
+  let j = 0;
+  for (;;) {
+    while (i < a.length && castOnly(a[i]!)) i++;
+    while (j < b.length && castOnly(b[j]!)) j++;
+    if (i === a.length || j === b.length) return i === a.length && j === b.length;
+    const x = a[i++]!;
+    const y = b[j++]!;
+    if (x === y) continue;
+    if (x.childType !== 'light' || y.childType !== 'light') return false;
+    if (x.id !== y.id || x.attachedTo !== y.attachedTo || x.visible !== y.visible || x.embers !== y.embers) return false;
+  }
+}
+
+/**
  * The shown level's regions and glowing props, for the lighting pass (`levelLighting`).
  * Recomputed only when one of the inputs is a new object.
  */
@@ -196,8 +243,10 @@ export function setupRenderLoop(
   const mapFrame = (state: ReturnType<typeof useStore.getState>): WorldBounds => {
     const terrain = state.mapSettings.terrain?.bounds ?? null;
     const fixed = state.mapSettings.fixedSize ?? null;
-    if (state.layers !== frameLayersRef || terrain !== frameTerrainRef || fixed !== frameFixedRef) {
-      frameLayersRef = state.layers;
+    // A light moved is no change to the frame: it is measured from what is drawn.
+    const layersMoved = state.layers !== frameLayersRef && !(frameLayersRef && drawsSame(frameLayersRef, state.layers));
+    frameLayersRef = state.layers;
+    if (layersMoved || terrain !== frameTerrainRef || fixed !== frameFixedRef) {
       frameTerrainRef = terrain;
       frameFixedRef = fixed;
       frame = computeMapFrame(state.layers, terrain, fixed) ?? { minX: -5, minY: -5, maxX: 5, maxY: 5 };
@@ -293,6 +342,8 @@ export function setupRenderLoop(
   let cachedSoloRef: UISlice['solo'] | null = null;
   let cachedLevelRef: string | null = null;
   let cachedDungeonLayers: DungeonLayer[] = [];
+  /** `cachedDungeonLayers` as of the last change to what is drawn: a light moving keeps it. */
+  let drawnDungeonLayers: DungeonLayer[] = [];
 
   // Access the PixiJS Ticker through the app
   // The ticker callback runs before each render
@@ -464,21 +515,31 @@ export function setupRenderLoop(
     const storeState = useStore.getState();
     // Shown layers only: visible, narrowed by solo and by the shown level — another level's
     // walls, lights, props and shadows are not this level's.
+    // The lights always see the new layers; the content mask and the regions only when what is
+    // drawn changed (`drawsSame`), so a carried torch re-renders neither.
     if (
       storeState.layers !== cachedLayersRef ||
       storeState.ui.solo !== cachedSoloRef ||
       storeState.ui.activeLevelId !== cachedLevelRef
     ) {
+      const redrawn =
+        cachedLayersRef === null ||
+        storeState.ui.solo !== cachedSoloRef ||
+        storeState.ui.activeLevelId !== cachedLevelRef ||
+        !drawsSame(cachedLayersRef, storeState.layers);
       cachedLayersRef = storeState.layers;
       cachedSoloRef = storeState.ui.solo;
       cachedLevelRef = storeState.ui.activeLevelId;
-      contentRev++;
       cachedDungeonLayers = storeState.layers.filter(
         (l): l is DungeonLayer => l.type === 'dungeon' && isLayerShown(storeState, l),
       );
+      if (redrawn) {
+        contentRev++;
+        drawnDungeonLayers = cachedDungeonLayers;
+      }
     }
     lightManager.rebuildIfDirty(cachedDungeonLayers);
-    feedRegions(storeState, cachedDungeonLayers);
+    feedRegions(storeState, drawnDungeonLayers);
 
     // (6b) Directional shadows (P3a) — the sun's own pass, over the same wall set the sweep
     // above was just rebuilt from. Memoized on (wall epoch, sun step, orientation, sky): an
