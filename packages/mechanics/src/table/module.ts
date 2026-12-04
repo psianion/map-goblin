@@ -31,7 +31,7 @@ export const TABLE_INITIAL: TableState = {
   movementLocked: false,
   started: true,
   playersMakePcs: true,
-  lobbyShowsScene: false,
+  lobbyShowsScene: true,
   ready: {},
 }
 

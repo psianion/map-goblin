@@ -721,9 +721,13 @@ export class LightingRenderer {
     if (!this.liveComposite) return
 
     const glows = lightManager.getGlows()
-    const animated =
-      !isFrozen() &&
-      (visibleLights.some((l) => l.animation !== undefined || isMoving(l)) || glows.some((g) => g.animation !== undefined))
+    // A moving cone redraws every tick. A flicker or pulse on its own is a light standing still,
+    // so it redraws on its own slower clock (AMBIENT_STEP_MS): every redraw here puts a whole
+    // frame on the screen, and on a weak GPU sixty of those a second is the table's frame rate.
+    const moving = !isFrozen() && visibleLights.some(isMoving)
+    const ambient =
+      !isFrozen() && (visibleLights.some((l) => l.animation !== undefined) || glows.some((g) => g.animation !== undefined))
+    const clock = moving ? now : ambient ? Math.floor(now / AMBIENT_STEP_MS) * AMBIENT_STEP_MS : undefined
     const signature = lightingSignature(
       camX,
       camY,
@@ -735,7 +739,7 @@ export class LightingRenderer {
       (id) => lightManager.staleStamp(id),
       weightOf,
       lightManager.getGlowKey(),
-      animated ? now : undefined,
+      clock,
       this.content?.revision() ?? '',
     )
     if (signature === this.lastSignature) return
@@ -1086,7 +1090,7 @@ export class LightingRenderer {
       this.poseWorld(this.gradeSpill, zoom)
       this.spillBlur.strength = SPILL_BLUR_CELLS * zoom * S
       this.spillBlur.quality = blurPasses(this.spillBlur.strength)
-      this.engine.renderToTexture(this.gradeRoot, target.gradeRT, true)
+      this.engine.renderToTexture(this.gradeRoot, target.gradeRT, true, 'live')
       this.stats.gradePasses++
     }
 
@@ -1120,7 +1124,7 @@ export class LightingRenderer {
     // T9 — enough passes that the penumbra is a gradient: two left a wall's shadow edge in treads.
     this.penumbra.quality = blurPasses(this.penumbra.strength)
     this.lightLayer.filters = this.penumbra.strength >= 0.5 ? this.penumbraFilters : NO_FILTERS
-    this.engine.renderToTexture(this.lightRoot, target.lightRT, true)
+    this.engine.renderToTexture(this.lightRoot, target.lightRT, true, 'live')
     this.stats.lightPasses++
 
     // ── 3. Darkness mask ──
@@ -1149,7 +1153,7 @@ export class LightingRenderer {
         this.darkBlur.strength = this.penumbra.strength
         this.darkBlur.quality = this.penumbra.quality
         this.darkLayer.filters = this.darkBlur.strength >= 0.5 ? this.darkFilters : NO_FILTERS
-        this.engine.renderToTexture(this.darkRoot, target.darkRT, true)
+        this.engine.renderToTexture(this.darkRoot, target.darkRT, true, 'live')
         this.stats.darkPasses++
       }
     } else {
@@ -1174,7 +1178,7 @@ export class LightingRenderer {
         this.paperBg.clear()
         this.paperBg.rect(0, 0, fbw, fbh)
         this.paperBg.fill(0xffffff)
-        this.engine.renderToTexture(this.paperRoot, paperRT, true)
+        this.engine.renderToTexture(this.paperRoot, paperRT, true, 'live')
         this.stats.contentPasses++
       }
       this.paperSprite.texture = paperRT
@@ -1184,7 +1188,7 @@ export class LightingRenderer {
     this.gradeSprite.texture = target.gradeRT
     this.lightSprite.texture = target.lightRT
     this.darkSprite.texture = target.darkRT
-    this.engine.renderToTexture(this.finalRoot, target.fbo, true)
+    this.engine.renderToTexture(this.finalRoot, target.fbo, true, 'live')
     this.stats.finalPasses++
   }
 
@@ -1296,6 +1300,9 @@ function geometryKey(light: LightChild, lightManager: LightManager): string {
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v))
 
 const NO_FILTERS: BlurFilter[] = []
+
+/** How often a flicker or pulse on its own redraws the lighting: ten times a second. */
+export const AMBIENT_STEP_MS = 100
 
 const hexNum = (hex: string): number => {
   const [r, g, b] = rgb(hex)

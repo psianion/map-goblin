@@ -33,7 +33,7 @@ import { TARGET_ORDER, blurPasses, type CellTexture, type DrawOp, type DrawPlan,
 
 /** All this needs of the engine — `RenderEngine` satisfies it structurally. */
 export interface TierRenderer {
-  renderToTexture(container: Container, texture: RenderTexture, clear?: boolean): void;
+  renderToTexture(container: Container, texture: RenderTexture, clear?: boolean, shows?: 'live' | 'all'): void;
 }
 
 export interface TierCompositor {
@@ -246,9 +246,9 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
       if (!cover || cover.maxX <= cover.minX || cover.maxY <= cover.minY) {
         // Nothing composited and nothing stale left behind: an empty mask reads as hidden
         // everywhere, which is this seat's fog.
-        for (const name of TARGET_ORDER) engine.renderToTexture(sceneOf(name), rtOf(name), true);
+        for (const name of TARGET_ORDER) engine.renderToTexture(sceneOf(name), rtOf(name), true, 'live');
         softBeyond.clear();
-        engine.renderToTexture(softScene, maskSoft, true);
+        engine.renderToTexture(softScene, maskSoft, true, 'live');
         return null;
       }
 
@@ -273,7 +273,7 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
       // In target order, so a sprite never samples a target that has not been rendered yet.
       // Every target is rendered whether or not the plan gave it work: a target left holding
       // the previous rebuild is a stale reveal.
-      for (const name of TARGET_ORDER) engine.renderToTexture(sceneOf(name), rtOf(name), true);
+      for (const name of TARGET_ORDER) engine.renderToTexture(sceneOf(name), rtOf(name), true, 'live');
 
       softBeyond.clear();
       for (const r of beyond) {
@@ -282,7 +282,7 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
       }
       soften.strength = look.fade * look.scale;
       soften.quality = blurPasses(soften.strength);
-      engine.renderToTexture(softScene, maskSoft, true);
+      engine.renderToTexture(softScene, maskSoft, true, 'live');
       return cover;
     },
     destroy() {

@@ -327,6 +327,11 @@ export function doorWallLook(
     const edge = wall.edge !== undefined ? edgeStyles?.[wall.ring]?.[wall.edge] : undefined;
     return styleWallLook(edge ?? ringStyles?.[wall.ring] ?? style);
   }
+  // A door across a cave's opening into a walled floor: the look of the wall it stands in.
+  if (wall?.doorLook) {
+    const { ring, edge } = wall.doorLook;
+    return styleWallLook(edgeStyles?.[ring]?.[edge] ?? ringStyles?.[ring] ?? style);
+  }
   const look = styleWallLook(style);
   // A painted cave's wall: its rock's own width when its floors pin one.
   return { ...look, setId: wall?.textureSetId || look.setId, tint: wall?.textureTint ?? look.tint, width: wall?.bandWidth ?? look.width };
@@ -498,6 +503,23 @@ function floorOfEdge<T extends OutlineFloor>(floors: readonly T[], m: readonly [
   return floors.find(
     (f) => m[0] >= f.box[0] - ON_OUTLINE && m[0] <= f.box[2] + ON_OUTLINE && m[1] >= f.box[1] - ON_OUTLINE && m[1] <= f.box[3] + ON_OUTLINE && onRings(m, f.rings),
   );
+}
+
+/**
+ * The walled floor whose own outline holds point `m` of an outline edge, by the attribution
+ * `edgeStyles` draws with (the later floor where two do), and the index of its contour that
+ * holds it; null where no floor's outline does.
+ */
+export function floorOwningEdge(layer: DungeonLayer, m: readonly [number, number]): { shape: ShapeChild; contour: number } | null {
+  const shapes = walledShapes(layer);
+  for (let k = shapes.length - 1; k >= 0; k--) {
+    const shape = shapes[k];
+    for (let i = 0; i < shape.contours.length; i++) {
+      const ring = shapeRing(shape, i);
+      if (ring.length >= 2 && onRings(m, [ring])) return { shape, contour: i };
+    }
+  }
+  return null;
 }
 
 /** The wall keys a pick on a floor card writes, as a room's look names them. */

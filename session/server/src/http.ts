@@ -39,6 +39,7 @@ import { ensurePartyStart, fillTokenDefaults, reattachPc, storePartyStart } from
 import { PROTOCOL_VERSION, SERVICE_IDENTITY_NAME } from './config'
 import {
   MAX_ASSET_BYTES,
+  MAX_BACKDROP_BYTES,
   MAX_MAP_BYTES,
   MAX_MAP_JSON_BYTES,
   MAX_THUMBNAIL_BYTES,
@@ -198,6 +199,10 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
     return putThumbnail(deps, req, res, id)
   if (method === 'GET' && resource === 'maps' && id && sub === 'thumbnail' && !sub2)
     return getThumbnail(deps, req, res, id)
+  if (method === 'PUT' && resource === 'maps' && id && sub === 'backdrop' && !sub2)
+    return putBackdrop(deps, req, res, id)
+  if (method === 'GET' && resource === 'maps' && id && sub === 'backdrop' && !sub2)
+    return getBackdrop(deps, req, res, id)
   if (method === 'GET' && resource === 'assets' && id && !sub) return getAsset(deps, req, res, id)
   if (method === 'GET' && resource === 'resolve' && id) return resolveCode(deps, req, res, id)
   if (method === 'POST' && resource === 'waitlist' && !id) return joinWaitlist(deps, req, res)
@@ -1322,6 +1327,50 @@ function getThumbnail(deps: HttpDeps, req: IncomingMessage, res: ServerResponse,
     'cache-control': 'private, no-cache',
   })
   res.end(thumb.bytes)
+}
+
+/** PUT /api/maps/:mapId/backdrop — DM, raw png/jpeg/webp bytes, ≤ 20KB. Replaces any. */
+async function putBackdrop(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, mapId: string): Promise<void> {
+  if (!thumbnailDm(deps, req, res, mapId)) return
+  const body = await readBody(req, MAX_BACKDROP_BYTES)
+  if (!body.ok) return failBody(req, res, body)
+  const mime = sniffImage(body.bytes)
+  if (!mime) return json(res, 400, { error: 'expected a png, jpeg or webp image' })
+  deps.stores.thumbnails.putBackdrop(mapId, mime, body.bytes)
+  res.writeHead(204).end()
+}
+
+/**
+ * GET /api/maps/:mapId/backdrop — the map's campaign. Unlike the thumbnail it is safe for a
+ * player: the DM's browser shrank it to 64px and greyed it before sending it. A player gets it
+ * only while the table shows that scene (`lobbyShown`); the DM always.
+ */
+function getBackdrop(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, mapId: string): void {
+  const identity = requireSession(deps, req, res)
+  if (!identity) return
+  const seen =
+    deps.stores.thumbnails.campaignOf(mapId) === identity.campaign_id &&
+    (identity.role === 'dm' || lobbyShown(deps, identity.campaign_id) === mapId)
+  const backdrop = seen ? deps.stores.thumbnails.backdrop(mapId) : undefined
+  if (!backdrop) return json(res, 404, { error: 'no backdrop' })
+  res.writeHead(200, {
+    'content-type': backdrop.mime,
+    'content-length': backdrop.bytes.length,
+    // A PUT can replace it under the same URL, so revalidate.
+    'cache-control': 'private, no-cache',
+  })
+  res.end(backdrop.bytes)
+}
+
+/**
+ * The map whose scene a player's table shows: the live scene once the table has started, and
+ * before that only while the DM shows the scene in the lobby (the same rule as `resolveCode`).
+ */
+function lobbyShown(deps: HttpDeps, campaignId: string): string | undefined {
+  const session = deps.stores.sessions.getActiveByCampaign(campaignId)
+  if (!session || (session.started !== 1 && session.lobby_shows_scene !== 1)) return undefined
+  const sceneId = session.active_scene_id ?? deps.stores.scenes.listByCampaign(campaignId)[0]?.id
+  return sceneId ? deps.stores.scenes.get(sceneId)?.map_id : undefined
 }
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])

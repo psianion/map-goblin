@@ -1,17 +1,17 @@
 import type { ComponentType } from 'react';
 import type { LucideIcon } from '@dnd/ui/icons';
 
-export type DockTabId = 'fog' | 'map' | 'tokens' | 'encounter' | 'story' | 'world' | 'scenes' | 'dice';
+export type DockTabId = 'fog' | 'map' | 'tokens' | 'encounter' | 'story' | 'world' | 'scenes' | 'dice' | 'sound';
 
-/** The DM dock's tabs, in tab-row order; keys 1 to 8 follow it. */
-export const DOCK_TAB_ORDER: readonly DockTabId[] = ['fog', 'map', 'tokens', 'encounter', 'story', 'world', 'scenes', 'dice'];
+/** The DM dock's tabs, in tab-row order; keys 1 to 9 follow it. */
+export const DOCK_TAB_ORDER: readonly DockTabId[] = ['fog', 'map', 'tokens', 'encounter', 'story', 'world', 'scenes', 'dice', 'sound'];
 
 export interface DockTabDef {
   id: DockTabId;
   /** Tab label. */
   title: string;
   icon: LucideIcon;
-  key: '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8';
+  key: '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
   /**
    * F31: how tall the open body is. Short tabs (`sm`, h-36) leave more of the map in view;
    * Map, Tokens and Encounter keep `lg` (h-56). Absent is `lg`.

@@ -44,6 +44,7 @@ import type {
 } from '@/store/types';
 import { CONDITION_LABELS } from '@/editor/models/prepModel';
 import { AddButton, DraftArea, DraftInput, Note, RemoveButton, Tag } from './sheetFields';
+import { SoundFields } from './SoundFields';
 
 const ZONE_CONDITIONS: Record<ZoneShape['kind'], TriggerCondition['kind'][]> = {
   point: ['room-revealed'],
@@ -63,6 +64,7 @@ const ACTION_KINDS: { value: TriggerAction['kind']; label: string }[] = [
   { value: 'ability-check', label: 'Ability check' },
   { value: 'prompt', label: 'Prompt' },
   { value: 'encounter', label: 'Encounter' },
+  { value: 'sound', label: 'Play a sound' },
 ];
 
 const SIZES: { value: NonNullable<MonsterEntry['size']>; label: string }[] = [
@@ -103,6 +105,8 @@ function defaultAction(kind: TriggerAction['kind'], firstLightId: string): Trigg
         spawn: true,
         seedInitiative: true,
       };
+    case 'sound':
+      return { kind, soundId: 'click', volume: 0.8, range: 6, throughWalls: false };
   }
 }
 
@@ -655,6 +659,8 @@ function ActionEditor({
       )}
 
       {action.kind === 'encounter' && <EncounterFields action={action} set={set} />}
+
+      {action.kind === 'sound' && <SoundFields action={action} patch={(p) => patch<'sound'>(p)} />}
     </div>
   );
 }

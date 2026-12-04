@@ -337,8 +337,9 @@ export class SessionStore {
   constructor(db: Database) {
     this.#db = db
     this.#insert = db.prepare<[string, string, string, number]>(
-      // A new table opens in the lobby (migration 009); a row from before it keeps running.
-      'INSERT INTO sessions (id, campaign_id, invite_code, active, created_at, started, players_make_pcs, lobby_shows_scene) VALUES (?, ?, ?, 1, ?, 0, 1, 0)',
+      // A new table opens in the lobby (migration 009), showing the scene; a row from before it
+      // keeps running.
+      'INSERT INTO sessions (id, campaign_id, invite_code, active, created_at, started, players_make_pcs, lobby_shows_scene) VALUES (?, ?, ?, 1, ?, 0, 1, 1)',
     )
     this.#byId = db.prepare<[string], SessionRow>('SELECT * FROM sessions WHERE id = ?')
     this.#byCode = db.prepare<[string], SessionRow>(
@@ -372,7 +373,7 @@ export class SessionStore {
       movement_locked: 0,
       started: 0,
       players_make_pcs: 1,
-      lobby_shows_scene: 0,
+      lobby_shows_scene: 1,
     }
     this.#db.transaction(() => {
       this.#endCampaign.run(campaignId)
@@ -622,14 +623,26 @@ export interface ThumbnailRow {
   created_at: number
 }
 
-/** Migration 007 — one picture per map row, gone with the row (ON DELETE CASCADE). */
+/** A 64px grey picture for the players' lobby, nowhere near a readable map. */
+export const MAX_BACKDROP_BYTES = 20 * 1024
+
+/**
+ * Migration 007 — one picture per map row, gone with the row (ON DELETE CASCADE). Migration
+ * 013 — the lobby backdrop made from it, kept and removed the same way.
+ */
 export class ThumbnailStore {
   readonly #put
   readonly #get
   readonly #mapIds
   readonly #campaignOf
+  readonly #putBackdrop
+  readonly #getBackdrop
 
   constructor(db: Database) {
+    this.#putBackdrop = db.prepare<[string, string, Buffer, number]>(
+      'INSERT OR REPLACE INTO map_backdrops (map_id, mime, bytes, created_at) VALUES (?, ?, ?, ?)',
+    )
+    this.#getBackdrop = db.prepare<[string], ThumbnailRow>('SELECT * FROM map_backdrops WHERE map_id = ?')
     this.#campaignOf = db.prepare<[string], { campaign_id: string }>('SELECT campaign_id FROM maps WHERE id = ?')
     this.#put = db.prepare<[string, string, Buffer, number]>(
       'INSERT OR REPLACE INTO map_thumbnails (map_id, mime, bytes, created_at) VALUES (?, ?, ?, ?)',
@@ -651,6 +664,14 @@ export class ThumbnailStore {
 
   get(mapId: string): ThumbnailRow | undefined {
     return this.#get.get(mapId)
+  }
+
+  putBackdrop(mapId: string, mime: string, bytes: Buffer): void {
+    this.#putBackdrop.run(mapId, mime, bytes, Date.now())
+  }
+
+  backdrop(mapId: string): ThumbnailRow | undefined {
+    return this.#getBackdrop.get(mapId)
   }
 
   /** The map rows in a campaign that have a picture — the scene list's flag. */

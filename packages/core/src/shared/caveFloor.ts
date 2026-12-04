@@ -4,7 +4,9 @@
 // material's fill. With Border on the shape carries the material as its edge marker
 // (`edgeMaterial`): the cave owns its edge, so its rock (materialRenderer.ts) and its wall
 // (`resolveWalls`, kind `cave`) follow its own outline even where it lies inside another
-// floor and no union ring runs; with Border off it is a plain floor pinned to no stone.
+// floor and no union ring runs, except along the stretches that lie in another floor which
+// does not hold it whole (`caveSeams`), where the two open to each other; with Border off it
+// is a plain floor pinned to no stone.
 // A 3.10 patch whose edge was a wall loads as the same floors (`wallPatchesToFloors`); the
 // shape and load functions need no Clipper, so they run at load as well as in the tool.
 
@@ -19,6 +21,7 @@ import { floorPieces, isSliverRing } from './floorPieces';
 import { nextAuthoredName } from './authoredName';
 import { flattenRing } from './bezier';
 import { applyShapeTransform } from './plateaus';
+import { inRingsEvenOdd } from './pieces';
 
 /** How closely a smoothed ring keeps to the painted one before it is rounded, in cells (the patch's rule). */
 const SMOOTH_SIMPLIFY = 0.2;
@@ -247,14 +250,302 @@ export function caveEdgeOpen(a: [number, number], b: [number, number], openings:
   return inside;
 }
 
+/** A cave ring's seams: per edge (from vertex `e` to `e + 1`), the parameter spans of it that lie in another floor. */
+export type RingSeams = [number, number][][];
+
+interface SeamData {
+  children: unknown;
+  out: (RingSeams[] | null)[];
+  /** Per cave, the region its seam bridges are read against: its rings, and any sliver pockets at its seams wound like them. */
+  bridged: Polygon[][];
+  /** Per cave, the sliver pockets at its seams, wound positively. */
+  pockets: Polygon[][];
+}
+
+const seamMemo = new Map<string, SeamData>();
+
+/**
+ * Where each cave of `caveEdges(layer)` meets another floor: per cave (index-aligned with
+ * `caveEdges`), per ring, per edge, the stretches of the edge that lie inside or on the edge of
+ * another visible walled floor of the layer, one not of the cave's own kit and width. A floor
+ * that holds a ring wholly is no seam for it: a cave inside a room keeps its whole edge. A sliver
+ * pocket left between the ring and such a floor (`isSliverRing`, as the merged floor drops it) is
+ * seam too, so its edge stands as no stub of wall. Along a seam the cave has no rock and no wall.
+ * Null for a cave with no seam. Boxes are compared first, so a cave with no floor near it costs no
+ * Clipper call. Memoised on the layer's children.
+ */
+export function caveSeams(layer: { id: string; children: readonly AnyChild[] }): (RingSeams[] | null)[] {
+  return seamData(layer).out;
+}
+
+function seamData(layer: { id: string; children: readonly AnyChild[] }): SeamData {
+  const hit = seamMemo.get(layer.id);
+  if (hit && hit.children === layer.children) return hit;
+  const caves = caveEdges(layer);
+  const floors = caves.length === 0 ? [] : layer.children.filter((c): c is ShapeChild => c.childType === 'shape' && c.visible !== false && !(c as ShapeChild).ground);
+  const bridged: Polygon[][] = [];
+  const cavePocketList: Polygon[][] = [];
+  const out = caves.map((cave, c): RingSeams[] | null => {
+    bridged[c] = cave.rings;
+    cavePocketList[c] = [];
+    const others = floors
+      .filter((s) => s.edgeMaterial !== cave.material || wallWidthPin(s) !== cave.width)
+      .map(floorOutline)
+      .filter((f): f is FloorOutline => f !== null);
+    if (others.length === 0) return null;
+    let any = false;
+    const seams = cave.rings.map((ring): RingSeams => {
+      const box = boxOf([ring]);
+      const near = others.filter((f) => boxesMeet(f.box, box));
+      if (near.length === 0) return ring.map(() => []);
+      const spansIn = (regions: readonly SeamRegion[]): RingSeams => ring.map((a, e) => seamSpans(a, ring[(e + 1) % ring.length], regions));
+      let regions = near.map(floorRegion);
+      let spans = spansIn(regions);
+      // A floor holding the whole ring is no seam: the ring keeps its edge. Only a ring lying
+      // wholly in those floors can be held by one, so the others are measured no further.
+      if (spans.every((s) => s.length === 1 && s[0][0] <= 1e-9 && s[0][1] >= 1 - 1e-9)) {
+        regions = regions.filter((region) => patchArea(clipper2Engine.difference([ring], region.rings)) >= 1e-6);
+        if (regions.length === 0) return ring.map(() => []);
+        spans = spansIn(regions);
+      }
+      if (!spans.some((s) => s.length > 0)) return spans;
+      any = true;
+      // The sliver pockets between this ring and those floors are seam as well. A pocket lies
+      // between two stretches of seam, so a ring with one stretch has none.
+      if (seamRuns(spans) < 2) return spans;
+      const pockets = sliverPockets(ring, regions.flatMap((g) => g.rings));
+      if (pockets.length === 0) return spans;
+      spans = spansIn([...regions, ...pockets.map((p) => seamRegion([p]))]);
+      const sign = Math.sign(signedArea(cave.rings.reduce((m, r) => (Math.abs(signedArea(r)) > Math.abs(signedArea(m)) ? r : m))));
+      bridged[c] = [...bridged[c], ...pockets.map((p) => (Math.sign(signedArea(p)) === sign ? p : [...p].reverse()))];
+      cavePocketList[c].push(...pockets);
+      return spans;
+    });
+    return any ? seams : null;
+  });
+  const data = { children: layer.children, out, bridged, pockets: cavePocketList };
+  seamMemo.set(layer.id, data);
+  return data;
+}
+
+/** A walled floor's own outline as drawn, and its box. */
+interface FloorOutline {
+  shape: ShapeChild;
+  rings: Polygon[];
+  box: [number, number, number, number];
+}
+
+const outlineMemo = new WeakMap<ShapeChild, FloorOutline | null>();
+
+/** `shape`'s outline (`drawnShapeRings`) and box, or null with no ring. Kept per floor: a drag moves one floor, not its neighbours. */
+function floorOutline(shape: ShapeChild): FloorOutline | null {
+  if (outlineMemo.has(shape)) return outlineMemo.get(shape)!;
+  const rings = drawnShapeRings(shape).filter((r) => r.length >= 3);
+  const out = rings.length === 0 ? null : { shape, rings, box: boxOf(rings) };
+  outlineMemo.set(shape, out);
+  return out;
+}
+
+/** A region a seam is read against (`seamSpans`): its rings, read even-odd, and their box. */
+interface SeamRegion {
+  rings: Polygon[];
+  box: [number, number, number, number];
+}
+
+const seamRegion = (rings: Polygon[]): SeamRegion => ({ rings, box: boxOf(rings) });
+
+const regionMemo = new WeakMap<FloorOutline, SeamRegion>();
+
+/** A floor's region, wound positively, its own holes cut (with Clipper only where it has any). Kept per floor. */
+function floorRegion(f: FloorOutline): SeamRegion {
+  let hit = regionMemo.get(f);
+  if (!hit) {
+    const [outer, ...holes] = f.rings;
+    hit = seamRegion(holes.length > 0 ? clipper2Engine.difference([outer], holes) : [signedArea(outer) >= 0 ? outer : [...outer].reverse()]);
+    regionMemo.set(f, hit);
+  }
+  return hit;
+}
+
+/** How many separate stretches of seam a ring has, round its seam too. */
+function seamRuns(spans: RingSeams): number {
+  const n = spans.length;
+  const last = spans[n - 1];
+  let prevEndsAtOne = !!last?.length && last[last.length - 1][1] >= 1 - 1e-9;
+  let runs = 0;
+  for (let e = 0; e < n; e++) {
+    for (const [t0, t1] of spans[e]) {
+      if (!(t0 <= 1e-9 && prevEndsAtOne)) runs++;
+      prevEndsAtOne = t1 >= 1 - 1e-9;
+    }
+    if (spans[e].length === 0) prevEndsAtOne = false;
+  }
+  return runs;
+}
+
+const pocketOwnerMemo = new WeakMap<readonly AnyChild[], Map<string, Polygon[]>>();
+
+/**
+ * The sliver pockets at the layer's cave seams (`caveSeams`), by the id of the cave floor that
+ * paints each: the one of its cave's floors whose own outline runs along most of the pocket's
+ * edge. Painted as that floor, they close the junction with no chip of ground showing. Empty
+ * with none. Memoised on the layer's children.
+ */
+export function cavePockets(layer: { id: string; children: readonly AnyChild[] }): Map<string, Polygon[]> {
+  const hit = pocketOwnerMemo.get(layer.children);
+  if (hit) return hit;
+  const out = new Map<string, Polygon[]>();
+  const { pockets } = seamData(layer);
+  caveEdges(layer).forEach((cave, c) => {
+    if (!pockets[c]?.length) return;
+    const own = layer.children.filter(
+      (s): s is ShapeChild => s.childType === 'shape' && s.visible !== false && !s.ground && s.edgeMaterial === cave.material && wallWidthPin(s) === cave.width,
+    );
+    for (const pocket of pockets[c]) {
+      let best: { id: string; on: number } | null = null;
+      for (const s of own) {
+        const rings = drawnShapeRings(s);
+        const on = pocket.filter((p) => rings.some((r) => nearRing(p[0], p[1], r, ON_CAVE_EDGE))).length;
+        if (on > 0 && (!best || on >= best.on)) best = { id: s.id, on };
+      }
+      if (best) out.set(best.id, [...(out.get(best.id) ?? []), pocket]);
+    }
+  });
+  pocketOwnerMemo.set(layer.children, out);
+  return out;
+}
+
+/**
+ * The sliver pockets left between `ring` and the floor regions `inside` (positively wound, as
+ * Clipper hands them back): each hole of their union that is a sliver (`isSliverRing`), the
+ * union's merged floor drops it too. Wound positively, as the regions are.
+ */
+function sliverPockets(ring: Polygon, inside: Polygon[]): Polygon[] {
+  const own = signedArea(ring) >= 0 ? ring : [...ring].reverse();
+  const merged = clipper2Engine.union([own, ...inside], []);
+  return merged.filter((h) => signedArea(h) < 0 && isSliverRing(h)).map((h) => [...h].reverse());
+}
+
+/**
+ * The stretches of edge `a` → `b` in the floor regions `regions` (each a floor's rings, read
+ * even-odd), as parameter intervals: the edge cut where it crosses their own outlines, so each
+ * stretch ends exactly on one, and a piece kept where its middle lies in a region or within
+ * FLOOR_OPEN_REACH of its edge, so an edge lying along another floor's edge counts too. Only
+ * regions whose box comes near the edge are read. Pieces that run on into each other are one
+ * stretch. No Clipper call.
+ */
+function seamSpans(a: [number, number], b: [number, number], regions: readonly SeamRegion[]): [number, number][] {
+  const r = FLOOR_OPEN_REACH;
+  const [x0, x1] = a[0] < b[0] ? [a[0], b[0]] : [b[0], a[0]];
+  const [y0, y1] = a[1] < b[1] ? [a[1], b[1]] : [b[1], a[1]];
+  const near: SeamRegion[] = [];
+  for (const g of regions) if (g.box[0] <= x1 + r && g.box[2] >= x0 - r && g.box[1] <= y1 + r && g.box[3] >= y0 - r) near.push(g);
+  if (near.length === 0) return [];
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const cuts = [0, 1];
+  for (const g of near) {
+    for (const ring of g.rings) {
+      for (let i = 0; i < ring.length; i++) {
+        const p = ring[i];
+        const q = ring[(i + 1) % ring.length];
+        if ((p[0] < x0 && q[0] < x0) || (p[0] > x1 && q[0] > x1) || (p[1] < y0 && q[1] < y0) || (p[1] > y1 && q[1] > y1)) continue;
+        const ex = q[0] - p[0];
+        const ey = q[1] - p[1];
+        const den = dx * ey - dy * ex;
+        if (Math.abs(den) < 1e-12) continue;
+        const t = ((p[0] - a[0]) * ey - (p[1] - a[1]) * ex) / den;
+        const u = ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / den;
+        if (t > 0 && t < 1 && u >= 0 && u <= 1) cuts.push(t);
+      }
+    }
+  }
+  cuts.sort((m, n) => m - n);
+  const out: [number, number][] = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const [t0, t1] = [cuts[i], cuts[i + 1]];
+    if (t1 - t0 < 1e-9) continue;
+    const t = (t0 + t1) / 2;
+    const mx = a[0] + dx * t;
+    const my = a[1] + dy * t;
+    if (!near.some((g) => inRingsEvenOdd(mx, my, g.rings) || g.rings.some((ring) => nearRing(mx, my, ring, r)))) continue;
+    const last = out[out.length - 1];
+    if (last && t0 - last[1] < 1e-9) last[1] = t1;
+    else out.push([t0, t1]);
+  }
+  return out;
+}
+
+/** Whether (x, y) lies within `reach` of an edge of the closed ring `ring`. Plain numbers in, so it stays cheap whatever calls it. */
+function nearRing(x: number, y: number, ring: readonly (readonly [number, number])[], reach: number): boolean {
+  const n = ring.length;
+  for (let i = 0; i < n; i++) {
+    const ax = ring[i][0];
+    const ay = ring[i][1];
+    const bx = ring[(i + 1) % n][0];
+    const by = ring[(i + 1) % n][1];
+    if ((x < ax - reach && x < bx - reach) || (x > ax + reach && x > bx + reach) || (y < ay - reach && y < by - reach) || (y > ay + reach && y > by + reach)) continue;
+    const ex = bx - ax;
+    const ey = by - ay;
+    const len2 = ex * ex + ey * ey;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / len2)) : 0;
+    const qx = ax + ex * t - x;
+    const qy = ay + ey * t - y;
+    if (qx * qx + qy * qy <= reach * reach) return true;
+  }
+  return false;
+}
+
+function boxOf(rings: readonly Polygon[]): [number, number, number, number] {
+  const b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const r of rings) {
+    for (const [x, y] of r) {
+      if (x < b[0]) b[0] = x;
+      if (y < b[1]) b[1] = y;
+      if (x > b[2]) b[2] = x;
+      if (y > b[3]) b[3] = y;
+    }
+  }
+  return b;
+}
+
+/** Whether two boxes meet, a seam's reach apart counting. */
+const boxesMeet = (a: [number, number, number, number], b: [number, number, number, number]): boolean =>
+  a[0] <= b[2] + FLOOR_OPEN_REACH && a[2] >= b[0] - FLOOR_OPEN_REACH && a[1] <= b[3] + FLOOR_OPEN_REACH && a[3] >= b[1] - FLOOR_OPEN_REACH;
+
+/**
+ * A cave's seams (`caveSeams`) as gaps in its rock, in the shape a door's gap takes and no
+ * longer than `OPEN_GAP` each, as `caveOpeningGaps` hands them: its rock stops at each.
+ */
+export function caveSeamGaps(cave: CaveEdge, seams: readonly RingSeams[] | null): { wallId: string; position: [number, number]; width: number; mouth: true }[] {
+  if (!seams) return [];
+  const gaps: { wallId: string; position: [number, number]; width: number; mouth: true }[] = [];
+  cave.rings.forEach((ring, r) => {
+    ring.forEach((a, e) => {
+      const b = ring[(e + 1) % ring.length];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      for (const [t0, t1] of seams[r]?.[e] ?? []) {
+        const n = Math.max(1, Math.ceil(((t1 - t0) * len) / OPEN_GAP));
+        for (let k = 0; k < n; k++) {
+          const t = t0 + ((t1 - t0) * (k + 0.5)) / n;
+          gaps.push({ wallId: caveWallId(cave, r), position: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], width: ((t1 - t0) * len) / n, mouth: true });
+        }
+      }
+    });
+  });
+  return gaps;
+}
+
 /**
  * The stretches of a cave ring that stand as wall: the ring closed (its first point
  * repeated) while no edge of it is open, else one open line per run of edges between
- * openings. None for a ring open all round.
+ * openings. None for a ring open all round. With `seams` (the ring's, from `caveSeams`) the
+ * stretches of its edges on another floor are open too, cut at their ends.
  */
-export function caveWallRuns(ring: Polygon, openings: readonly Polygon[] | undefined): Polygon[] {
+export function caveWallRuns(ring: Polygon, openings: readonly Polygon[] | undefined, seams?: RingSeams): Polygon[] {
   const n = ring.length;
   const open = ring.map((a, i) => caveEdgeOpen(a, ring[(i + 1) % n], openings));
+  if (seams?.some((s) => s.length > 0)) return seamedWallRuns(ring, open, seams);
   if (!open.includes(true)) return [[...ring, ring[0]]];
   const runs: Polygon[] = [];
   // Read from just past an opening, so no run is split across the ring's seam.
@@ -269,6 +560,43 @@ export function caveWallRuns(ring: Polygon, openings: readonly Polygon[] | undef
     }
     run ??= [ring[i]];
     run.push(ring[(i + 1) % n]);
+  }
+  if (run) runs.push(run);
+  return runs;
+}
+
+/** `caveWallRuns` with seams: each edge stands where it is neither open nor on a seam, cut exactly at a seam's ends. */
+function seamedWallRuns(ring: Polygon, open: boolean[], seams: RingSeams): Polygon[] {
+  const n = ring.length;
+  const at = (i: number, t: number): [number, number] => {
+    const [a, b] = [ring[i], ring[(i + 1) % n]];
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  };
+  // The standing pieces of every edge, in ring order.
+  const pieces: { i: number; t0: number; t1: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    if (open[i]) continue;
+    let from = 0;
+    for (const [s0, s1] of seams[i] ?? []) {
+      if (s0 - from > 1e-9) pieces.push({ i, t0: from, t1: s0 });
+      from = Math.max(from, s1);
+    }
+    if (1 - from > 1e-9) pieces.push({ i, t0: from, t1: 1 });
+  }
+  const m = pieces.length;
+  const follows = (p: { i: number; t1: number }, q: { i: number; t0: number }): boolean => p.t1 >= 1 - 1e-9 && q.t0 <= 1e-9 && q.i === (p.i + 1) % n;
+  // Read from a piece that starts a run, so no run is split across the ring's seam.
+  const start = pieces.findIndex((q, k) => !follows(pieces[(k - 1 + m) % m], q));
+  if (start < 0) return m === 0 ? [] : [[...ring, ring[0]]];
+  const runs: Polygon[] = [];
+  let run: Polygon | null = null;
+  for (let k = 0; k < m; k++) {
+    const q = pieces[(start + k) % m];
+    if (!run || !follows(pieces[(start + k - 1 + m) % m], q)) {
+      if (run) runs.push(run);
+      run = [at(q.i, q.t0)];
+    }
+    run.push(at(q.i, q.t1));
   }
   if (run) runs.push(run);
   return runs;
@@ -402,46 +730,131 @@ export function ringOpeningGaps(
  * Each mouth erased into a layer's floor rings and painted caves, as the straight line across it
  * from where its rock stops on one side to where it starts again on the other: the open edges of
  * a ring (`floorEdgeOpenSpans`, or a painted cave's open edges) run together, their first and last
- * point. Where the Door tool hangs a door across a mouth. None with no openings.
+ * point. Where the Door tool hangs a door across a mouth. And where a cave crosses into another
+ * floor (`caveSeams`), the line across that opening: each stretch of the other floor's outline
+ * that lies in the cave, where its wall is cut. None with neither.
  */
 export function mouthBridges(layer: { id: string; children: readonly AnyChild[]; mergedFloor?: Polygon[] | null; caveOpenings?: Polygon[] }): [[number, number], [number, number]][] {
   const openings = layer.caveOpenings;
-  if (!openings || openings.length === 0) return [];
-  const out: [[number, number], [number, number]][] = [];
-  const along = (ring: Polygon, spans: (a: [number, number], b: [number, number]) => [number, number][]): void => {
-    const n = ring.length;
-    // Every open stretch, in ring order: [edge, t0, t1].
-    const open: [number, number, number][] = [];
-    for (let e = 0; e < n; e++) for (const [t0, t1] of spans(ring[e], ring[(e + 1) % n])) open.push([e, t0, t1]);
-    if (open.length === 0 || open.length === n * 1 && open.every(([, t0, t1]) => t0 < 1e-9 && t1 > 1 - 1e-9)) return;
-    // An open stretch reaches FLOOR_OPEN_REACH past the erased region: one ending that near a
-    // corner of the ring ends on the corner, where the rock stops.
-    const at = ([e, t]: [number, number]): [number, number] => {
-      const [a, b] = [ring[e], ring[(e + 1) % n]];
-      const p: [number, number] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-      for (const q of [a, b]) if (Math.hypot(p[0] - q[0], p[1] - q[1]) <= FLOOR_OPEN_REACH + 1e-6) return [q[0], q[1]];
-      return p;
-    };
-    // Join stretches that run on into each other, round the ring's seam too.
-    const runs: { from: [number, number]; to: [number, number] }[] = [];
-    for (const [e, t0, t1] of open) {
-      const last = runs[runs.length - 1];
-      if (last && t0 < 1e-9 && last.to[1] > 1 - 1e-9 && last.to[0] === (e - 1 + n) % n) last.to = [e, t1];
-      else runs.push({ from: [e, t0], to: [e, t1] });
-    }
-    if (runs.length > 1) {
-      const first = runs[0];
-      const last = runs[runs.length - 1];
-      if (first.from[1] < 1e-9 && first.from[0] === 0 && last.to[0] === n - 1 && last.to[1] > 1 - 1e-9) {
-        first.from = last.from;
-        runs.pop();
-      }
-    }
-    for (const r of runs) out.push([at(r.from), at(r.to)]);
-  };
-  for (const ring of layer.mergedFloor ?? []) along(ring, (a, b) => floorEdgeOpenSpans(a, b, openings));
-  for (const cave of caveEdges(layer)) for (const ring of cave.rings) along(ring, (a, b) => (caveEdgeOpen(a, b, openings) ? [[0, 1]] : []));
+  const seamed = seamBridges(layer);
+  if (!openings || openings.length === 0) return seamed;
+  const out: [[number, number], [number, number]][] = [...seamed];
+  for (const ring of layer.mergedFloor ?? []) bridgeRuns(ring, (a, b) => floorEdgeOpenSpans(a, b, openings), out);
+  for (const cave of caveEdges(layer)) for (const ring of cave.rings) bridgeRuns(ring, (a, b) => (caveEdgeOpen(a, b, openings) ? [[0, 1]] : []), out);
   return out;
+}
+
+/** Seam bridges, each with the cave it opens. */
+interface SeamBridges {
+  lines: [[number, number], [number, number]][];
+  caves: CaveEdge[];
+}
+
+const seamBridgeMemo = new WeakMap<readonly AnyChild[], SeamBridges>();
+const exactBridgeMemo = new WeakMap<readonly AnyChild[], SeamBridges>();
+
+/** `mouthBridges` at a cave's seams: the stretches of each other walled floor's outline lying in a cave it crosses. Memoised on the layer's children. */
+function seamBridges(layer: { id: string; children: readonly AnyChild[] }): [[number, number], [number, number]][] {
+  let hit = seamBridgeMemo.get(layer.children);
+  // The bridges the Door tool hangs doors across reach FLOOR_OPEN_REACH past each wall end.
+  if (!hit) seamBridgeMemo.set(layer.children, (hit = bridgesAcross(layer, (region) => (a, b) => floorEdgeOpenSpans(a, b, region))));
+  return hit.lines;
+}
+
+/** The seam bridges ending exactly where the walls either side end: cut at the cave's own outline. Memoised on the layer's children; no Clipper call. */
+function exactSeamBridges(layer: { id: string; children: readonly AnyChild[] }): SeamBridges {
+  let hit = exactBridgeMemo.get(layer.children);
+  if (!hit) {
+    exactBridgeMemo.set(
+      layer.children,
+      (hit = bridgesAcross(layer, (region) => {
+        const regions = [seamRegion(region)];
+        return (a, b) => seamSpans(a, b, regions);
+      })),
+    );
+  }
+  return hit;
+}
+
+/** Every seam bridge on the layer, as `spansIn` (given the cave's region) reads each other floor's edges. */
+function bridgesAcross(
+  layer: { id: string; children: readonly AnyChild[] },
+  spansIn: (region: Polygon[]) => (a: [number, number], b: [number, number]) => [number, number][],
+): SeamBridges {
+  const out: [[number, number], [number, number]][] = [];
+  const caves: CaveEdge[] = [];
+  const { out: seams, bridged } = seamData(layer);
+  caveEdges(layer).forEach((cave, c) => {
+    if (!seams[c]) return;
+    // Read against the cave and the sliver pockets at its seams: one bridge across a ragged end.
+    const spans = spansIn(bridged[c]);
+    const box = boxOf(cave.rings);
+    for (const s of layer.children) {
+      if (s.childType !== 'shape' || s.visible === false || s.ground || (s.edgeMaterial === cave.material && wallWidthPin(s) === cave.width)) continue;
+      const f = floorOutline(s);
+      if (!f || !boxesMeet(f.box, box)) continue;
+      for (const ring of f.rings) bridgeRuns(ring, spans, out);
+    }
+    while (caves.length < out.length) caves.push(cave);
+  });
+  return { lines: out, caves };
+}
+
+/** A pointer this near the line across a mouth is over it, cells: where the Door tool hangs a door across it. */
+export const MOUTH_REACH = 0.75;
+
+/**
+ * The seam bridge (`mouthBridges` at a cave's seams) nearest `p` within MOUTH_REACH of it, from
+ * one wall end exactly to the other, and the cave it opens; null where there is none.
+ */
+export function seamBridgeAt(
+  layer: { id: string; children: readonly AnyChild[] },
+  p: [number, number],
+): { line: [[number, number], [number, number]]; cave: CaveEdge } | null {
+  const { lines, caves } = exactSeamBridges(layer);
+  let best: { line: [[number, number], [number, number]]; cave: CaveEdge; d: number } | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const [[ax, ay], [bx, by]] = lines[i];
+    const [ex, ey] = [bx - ax, by - ay];
+    const len2 = ex * ex + ey * ey;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((p[0] - ax) * ex + (p[1] - ay) * ey) / len2)) : 0;
+    const d = Math.hypot(ax + ex * t - p[0], ay + ey * t - p[1]);
+    if (d <= MOUTH_REACH && (!best || d < best.d)) best = { line: lines[i], cave: caves[i], d };
+  }
+  return best && { line: best.line, cave: best.cave };
+}
+
+/** The open stretches of `ring` (`spans` per edge), run together, as lines from each run's first point to its last, onto `out`. */
+function bridgeRuns(ring: Polygon, spans: (a: [number, number], b: [number, number]) => [number, number][], out: [[number, number], [number, number]][]): void {
+  const n = ring.length;
+  // Every open stretch, in ring order: [edge, t0, t1].
+  const open: [number, number, number][] = [];
+  for (let e = 0; e < n; e++) for (const [t0, t1] of spans(ring[e], ring[(e + 1) % n])) open.push([e, t0, t1]);
+  if (open.length === 0 || open.length === n * 1 && open.every(([, t0, t1]) => t0 < 1e-9 && t1 > 1 - 1e-9)) return;
+  // An open stretch reaches FLOOR_OPEN_REACH past the erased region: one ending that near a
+  // corner of the ring ends on the corner, where the rock stops.
+  const at = ([e, t]: [number, number]): [number, number] => {
+    const [a, b] = [ring[e], ring[(e + 1) % n]];
+    const p: [number, number] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    for (const q of [a, b]) if (Math.hypot(p[0] - q[0], p[1] - q[1]) <= FLOOR_OPEN_REACH + 1e-6) return [q[0], q[1]];
+    return p;
+  };
+  // Join stretches that run on into each other, round the ring's seam too.
+  const runs: { from: [number, number]; to: [number, number] }[] = [];
+  for (const [e, t0, t1] of open) {
+    const last = runs[runs.length - 1];
+    if (last && t0 < 1e-9 && last.to[1] > 1 - 1e-9 && last.to[0] === (e - 1 + n) % n) last.to = [e, t1];
+    else runs.push({ from: [e, t0], to: [e, t1] });
+  }
+  if (runs.length > 1) {
+    const first = runs[0];
+    const last = runs[runs.length - 1];
+    if (first.from[1] < 1e-9 && first.from[0] === 0 && last.to[0] === n - 1 && last.to[1] > 1 - 1e-9) {
+      first.from = last.from;
+      runs.pop();
+    }
+  }
+  for (const r of runs) out.push([at(r.from), at(r.to)]);
 }
 
 /** Signed area of a ring, by the shoelace sum. */

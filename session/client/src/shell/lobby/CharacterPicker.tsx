@@ -18,7 +18,7 @@ function statusText(s: PcStatus): string {
 
 const TILE = 'flex min-h-[132px] flex-col items-center gap-1.5 rounded-float border px-2 pt-3 pb-2.5 text-center transition-[background-color,border-color,transform] duration-150';
 
-function MakeYourOwn({ onDone }: { onDone: () => void }) {
+export function MakeYourOwn({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState('');
   const create = () => {
     const trimmed = name.trim();

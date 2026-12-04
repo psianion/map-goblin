@@ -1,7 +1,7 @@
 import type { DungeonLayer } from '../store/types';
 import type { DoorChild, WallSegment } from './types';
 import { snapToNearestWall } from './wallSnap';
-import { caveEdges, caveWallId, caveWallRuns, floorEdgeOpenSpans, onCaveEdge } from './caveFloor';
+import { caveEdges, caveSeams, caveWallId, caveWallRuns, floorEdgeOpenSpans, onCaveEdge, seamBridgeAt } from './caveFloor';
 import {
   authoredBoundaries,
   authoredRing,
@@ -27,6 +27,8 @@ export interface ResolvedWall extends WallSegment {
   edge?: number;
   /** The rock width its cave's floors pin, cells. Cave kind only; absent = the layer's wall width. */
   bandWidth?: number;
+  /** The floor ring edge whose look a door on this wall takes. A seam bridge's only (`seamBridgeWall`). */
+  doorLook?: { ring: number; edge: number };
 }
 
 /**
@@ -141,10 +143,16 @@ export function resolveWalls(layer: DungeonLayer): ResolvedWall[] {
     // A painted cave owns its edge: one closed wall per ring of its outline, wherever it
     // runs, so a cave inside another floor still blocks and takes doors. Where the rock was
     // erased open (`caveOpenings`) the ring stands as the runs between the openings, and the
-    // open edges are no wall at all: the floor edge along them was passed over above.
-    for (const cave of caves) {
+    // open edges are no wall at all: the floor edge along them was passed over above. Nor is
+    // a stretch that lies in another floor (`caveSeams`): the two floors open to each other.
+    const seams = caves.length > 0 ? caveSeams(layer) : [];
+    caves.forEach((cave, c) => {
       cave.rings.forEach((ring, i) => {
-        const runs = caveWallRuns(ring, layer.caveOpenings);
+        const ringSeams = seams[c]?.[i];
+        let runs = caveWallRuns(ring, layer.caveOpenings, ringSeams);
+        // At a seam a run ends where the floor wall it meets ends, on the same point, so no
+        // hairline is left between the two.
+        if (ringSeams?.some((s) => s.length > 0)) runs = runs.map((run) => (sameEnds(run) ? run : endsOnFloor(run, rings)));
         runs.forEach((points, k) => {
           walls.push({
             id: runs.length === 1 ? caveWallId(cave, i) : `${caveWallId(cave, i)}:${k}`,
@@ -161,9 +169,85 @@ export function resolveWalls(layer: DungeonLayer): ResolvedWall[] {
           });
         });
       });
+    });
+    // A door saved on the floor outline (no wall of its own) across a cave's opening into another
+    // floor hangs on the line across it, a piece from one wall end to the other: it shuts the
+    // opening the rock left there. Its rock and walk follow the cave's; its door kit the wall it
+    // stands in (`seamBridgeWall`).
+    if (caves.length > 0) {
+      for (const door of layer.children) {
+        if (door.childType !== 'door' || door.wallId !== FLOOR_ANCHORED || door.placed) continue;
+        const piece = seamBridgeWall(layer, door.position, bridgeWallId(door), walls);
+        if (piece) walls.push(piece);
+      }
     }
     return walls;
   });
+}
+
+/** How near a wall's end at a seam must lie to a merged floor vertex to end on it, cells: the union rounds its rings. */
+const SEAM_END_SNAP = 0.02;
+
+const sameEnds = (run: readonly [number, number][]): boolean => {
+  const [a, b] = [run[0], run[run.length - 1]];
+  return a[0] === b[0] && a[1] === b[1];
+};
+
+/** `line` with each end moved onto the merged floor's vertex within SEAM_END_SNAP of it, where there is one. */
+function endsOnFloor(line: readonly [number, number][], rings: readonly [number, number][][]): [number, number][] {
+  const onFloor = (p: [number, number]): [number, number] => {
+    let best: [number, number] = p;
+    let near = SEAM_END_SNAP;
+    for (const ring of rings) {
+      for (const v of ring) {
+        const d = Math.hypot(v[0] - p[0], v[1] - p[1]);
+        if (d <= near) {
+          near = d;
+          best = v;
+        }
+      }
+    }
+    return [best[0], best[1]];
+  };
+  const out = line.map((p): [number, number] => [p[0], p[1]]);
+  out[0] = onFloor(out[0]);
+  out[out.length - 1] = onFloor(out[out.length - 1]);
+  return out;
+}
+
+/** The id of the piece a floor-anchored door across a seam's opening hangs on. */
+const bridgeWallId = (door: Pick<DoorChild, 'id'>): string => `bridge:${door.id}`;
+
+/**
+ * The seam bridge within reach of `at` (`seamBridgeAt`) as the wall a door across it hangs on,
+ * named `id`: the whole opening, from one wall end exactly to the other, so a shut door leaves
+ * nothing open beside it. A door on it takes the look of the floor wall it meets at an end
+ * (`doorLook`): the opening is a gap in that wall. Where it meets none (another cave's rock), it
+ * takes the cave's. Null where there is none. The Door tool places a door across it with this,
+ * as a saved door resolves onto it. `walls` are the layer's floor walls (`resolveWalls`).
+ */
+export function seamBridgeWall(layer: DungeonLayer, at: [number, number], id: string, walls: readonly ResolvedWall[] = resolveWalls(layer)): ResolvedWall | null {
+  const hit = seamBridgeAt(layer, at);
+  if (!hit) return null;
+  const [a, b] = hit.line;
+  if (Math.hypot(b[0] - a[0], b[1] - a[1]) < APERTURE_MIN_SPAN) return null;
+  const points = endsOnFloor([a, b], layer.mergedFloor ?? []);
+  const meets = walls.find(
+    (w) => w.kind === 'floor' && w.ring !== undefined && w.edge !== undefined && w.points.some((p) => points.some((q) => p[0] === q[0] && p[1] === q[1])),
+  );
+  return {
+    id,
+    points,
+    ...(meets ? { doorLook: { ring: meets.ring!, edge: meets.edge! } } : {}),
+    wallType: 'normal',
+    direction: 'both',
+    color: '#000000',
+    width: 1,
+    roughness: 0,
+    textureSetId: hit.cave.material,
+    kind: 'cave',
+    ...(hit.cave.width === undefined ? {} : { bandWidth: hit.cave.width }),
+  };
 }
 
 /**
@@ -504,7 +588,8 @@ function resolveDoor(
   // A hinted wall wins while it exists — that is what makes a door follow a node
   // edit for free. Floor doors and legacy `floor-*` ids never hit, so they
   // re-project onto whichever wall is nearest, hence self-heal across re-unions.
-  const wall = byId.get(door.wallId) ?? nearestWall(door, walls);
+  // A floor door across a seam's opening has its own piece of the line across it (`bridgePiece`).
+  const wall = byId.get(door.wallId) ?? (door.wallId === FLOOR_ANCHORED ? byId.get(bridgeWallId(door)) : undefined) ?? nearestWall(door, walls);
   const snap = wall ? snapToNearestWall(door.position, [wall], Infinity) : null;
   if (!wall || !snap) {
     return {

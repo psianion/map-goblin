@@ -14,7 +14,7 @@ import { PROTOCOL_VERSION } from './config'
 import type { ServerMessage } from '@dnd/core/src/shared/protocol'
 import type { TokensState } from '@dnd/mechanics/tokens'
 import { createAdminPass, signToken } from './auth'
-import { MAX_ASSET_BYTES, MAX_MAP_BYTES, MAX_THUMBNAIL_BYTES } from './db/stores'
+import { MAX_ASSET_BYTES, MAX_BACKDROP_BYTES, MAX_MAP_BYTES, MAX_THUMBNAIL_BYTES } from './db/stores'
 import { startServer, type RunningServer, type StartOptions } from './index'
 
 beforeAll(() => {
@@ -262,7 +262,14 @@ describe('the full join flow', () => {
 
       const resolved = await api(base, 'GET', `/api/resolve/${inviteCode}`)
       expect(resolved.status).toBe(200)
-      expect(resolved.body).toEqual({ campaignId, sessionId: started.body.sessionId, signIn: 'none', campaignName: 'Lost Mine' })
+      // A new table shows its scene in the lobby, so the name rides along before Start.
+      expect(resolved.body).toEqual({
+        campaignId,
+        sessionId: started.body.sessionId,
+        signIn: 'none',
+        campaignName: 'Lost Mine',
+        sceneName: 'Cragmaw Hideout',
+      })
 
       const joined = await api(base, 'POST', '/api/join', { body: { code: inviteCode, name: 'Bob' } })
       expect(joined.status).toBe(200)
@@ -606,6 +613,50 @@ describe('scene thumbnails', () => {
       expect((await api(base, 'GET', path, { token: dmToken })).status).toBe(404)
       const relisted = await api(base, 'GET', `/api/campaigns/${campaignId}/scenes`, { token: dmToken })
       expect((relisted.body.scenes as { thumbnail: boolean }[])[0]!.thumbnail).toBe(false)
+    })
+  })
+
+  it('takes a lobby backdrop from the DM, serves it to the DM and, for the scene the table shows, its players, and drops it on republish', async () => {
+    await withServer(async ({ base, adminPass }) => {
+      const { campaignId, dmToken, playerToken } = await seatedTable(base, adminPass)
+      const outsider = await seatedTable(base, adminPass)
+      const uploaded = await api(base, 'POST', `/api/campaigns/${campaignId}/maps`, { token: dmToken, raw: JSON.stringify(MAP) })
+      const mapId = uploaded.body.mapId as string
+      const path = `/api/maps/${mapId}/backdrop`
+
+      expect((await api(base, 'GET', path, { token: playerToken })).status).toBe(404)
+      expect((await api(base, 'PUT', path, { token: dmToken, raw: 'not an image' })).status).toBe(400)
+      expect((await api(base, 'PUT', path, { token: playerToken, bytes: JPEG })).status).toBe(403)
+      expect((await api(base, 'PUT', path, { token: outsider.dmToken, bytes: JPEG })).status).toBe(404)
+      const tooBig = Buffer.concat([JPEG, Buffer.alloc(MAX_BACKDROP_BYTES)])
+      // Refused with a 413, or by the hangup that follows it mid-write.
+      expect([413, 'refused']).toContain(await api(base, 'PUT', path, { token: dmToken, bytes: tooBig }).then((r) => r.status, () => 'refused'))
+      expect((await api(base, 'GET', path, { token: dmToken })).status).toBe(404)
+
+      expect((await api(base, 'PUT', path, { token: dmToken, bytes: JPEG })).status).toBe(204)
+      expect((await api(base, 'PUT', path, { token: dmToken, bytes: WEBP })).status).toBe(204)
+      for (const token of [dmToken, playerToken]) {
+        const down = await fetch(`${base}${path}`, { headers: { authorization: `Bearer ${token}` } })
+        expect(down.status).toBe(200)
+        expect(down.headers.get('content-type')).toBe('image/webp')
+        expect(down.headers.get('cache-control')).toBe('private, no-cache')
+        expect(Buffer.from(await down.arrayBuffer()).equals(WEBP)).toBe(true)
+      }
+      expect((await api(base, 'GET', path, { token: outsider.playerToken })).status).toBe(404)
+      expect((await api(base, 'GET', path, { token: outsider.dmToken })).status).toBe(404)
+      expect((await api(base, 'GET', path)).status).toBe(401)
+      // Another map of the campaign is not the scene the table shows: the DM's to see, not a player's.
+      const other = await api(base, 'POST', `/api/campaigns/${campaignId}/maps`, { token: dmToken, raw: JSON.stringify(MAP) })
+      const otherPath = `/api/maps/${other.body.mapId as string}/backdrop`
+      expect((await api(base, 'PUT', otherPath, { token: dmToken, bytes: JPEG })).status).toBe(204)
+      expect((await api(base, 'GET', otherPath, { token: dmToken })).status).toBe(200)
+      expect((await api(base, 'GET', otherPath, { token: playerToken })).status).toBe(404)
+      // The thumbnail it was made from stays the DM's.
+      expect((await api(base, 'GET', `/api/maps/${mapId}/thumbnail`, { token: playerToken })).status).toBe(403)
+
+      const sceneId = uploaded.body.sceneId as string
+      await api(base, 'PUT', `/api/scenes/${sceneId}/publish`, { token: dmToken, raw: JSON.stringify(MAP) })
+      expect((await api(base, 'GET', path, { token: dmToken })).status).toBe(404)
     })
   })
 })

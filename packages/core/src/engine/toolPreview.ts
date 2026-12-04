@@ -15,6 +15,8 @@ let previewGraphics: Graphics | null = null;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let currentSettings: PreviewSettings | null = null;
 let visible = false;
+/** Whether the preview holds a drawing that a hide has to clear. */
+let previewDrawn = false;
 
 const DEBOUNCE_MS = 500;
 const SCREEN_SIZE_PX = 200;
@@ -53,11 +55,15 @@ export function renderToolPreview(
   zoom: number,
 ): void {
   if (!previewGraphics || !visible || !currentSettings) {
-    previewGraphics?.clear();
+    // Cleared once, not every tick: to Pixi a clear is a redraw, and the table draws a frame for
+    // every redraw it sees.
+    if (previewDrawn) previewGraphics?.clear();
+    previewDrawn = false;
     return;
   }
 
   previewGraphics.clear();
+  previewDrawn = true;
   const s = currentSettings;
   const worldSize = SCREEN_SIZE_PX / zoom;
 

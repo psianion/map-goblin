@@ -42,6 +42,14 @@ export function isInLobby(s: SessionSlice): boolean {
 
 export const useInLobby = (): boolean => useSessionStore(isInLobby);
 
+/** The human DM the table waits for: never the bot's service seat, a connected seat first. */
+export function useDmName(): string | undefined {
+  return useSessionStore((s) => {
+    const dms = s.session?.players.filter((p) => p.role === 'dm' && !p.service) ?? [];
+    return (dms.find((p) => p.connected) ?? dms[0])?.name;
+  });
+}
+
 export function pcDefs(tokens: TokensState | undefined): TokenDef[] {
   return Object.values(tokens?.library ?? {}).filter((d) => d.kind === 'pc');
 }

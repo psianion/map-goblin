@@ -21,4 +21,13 @@ describe('ViewMenu', () => {
     fireEvent.click(await screen.findByTestId('theme-light'));
     expect(document.documentElement.classList.contains('dark')).toBe(false);
   });
+
+  it('holds the sound levels, so volume can change mid-game', async () => {
+    render(<ViewMenu />);
+    fireEvent.click(screen.getByTestId('view-menu'));
+    const sound = await screen.findByTestId('sound-settings');
+    expect(sound.textContent).toContain('Music');
+    expect(sound.textContent).toContain('10%');
+    expect(sound.textContent).toContain('75%');
+  });
 });

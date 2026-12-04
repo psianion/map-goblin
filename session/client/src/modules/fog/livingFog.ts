@@ -809,7 +809,7 @@ export function createLivingFog(engine: RenderEngine, initialLook: LivingFogLook
         // the soft render needs to run again.
         soften.strength = fadeCells * scale;
         soften.quality = blurPasses(soften.strength);
-        engine.renderToTexture(softScene, maskSoftRT, true);
+        engine.renderToTexture(softScene, maskSoftRT, true, 'live');
       }
     },
     setMist(mist) {

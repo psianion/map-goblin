@@ -24,6 +24,7 @@ import {
 } from '@dnd/core/src/shared/world'
 import { skyFrame, type SkyFrame } from '@dnd/core/src/shared/sky'
 import type { LightAnimation } from '@dnd/core/src/shared/types'
+import type { SoundCue } from '../sound/types'
 
 // Consumers of the module (server wiring, table client) get the shared prep vocabulary from
 // here rather than deep-importing @dnd/core themselves. `normalizePrep` rides along as a
@@ -54,6 +55,9 @@ export interface ResolvedTrigger {
   /** Set whenever the trigger carries an `encounter` action: the anchor zone's point (or an
    *  area zone's centre), where spawned tokens fan out from. */
   spawnAt?: { x: number; y: number }
+  /** Set whenever the trigger carries a `sound` action: the same anchor, plus its level.
+   *  Absent = a table-wide cue. */
+  soundAt?: { x: number; y: number; levelId?: string }
 }
 
 /** A v2 room note, resolved the way triggers are: `roomId` set only for a `showOnReveal`
@@ -116,6 +120,8 @@ export interface TriggerLogEntry {
   /** …plus entries addressed to them (their own roll outcomes). */
   forIdentityId?: string
   detail?: Record<string, unknown>
+  /** A `sound` action's one-shot, played once by each browser that sees the line. */
+  sound?: SoundCue
 }
 
 /**

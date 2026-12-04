@@ -15,7 +15,7 @@ import type { DungeonLayer, DungeonStyle, PieceFade, ShapeChild } from '../store
 import type { Polygon } from '../types/geometry';
 import { clipper2Engine } from '../geometry/Clipper2Engine';
 import { bandSetArt, bandSize } from '../assets/packCatalog';
-import { wallWidthPin } from '../shared/caveFloor';
+import { cavePockets, wallWidthPin } from '../shared/caveFloor';
 import { isWaterMaterial } from '../assets/materialKit';
 import { resolveTexture } from '../assets/textureLoader';
 import { pieceRings } from '../shared/pieces';
@@ -81,6 +81,23 @@ export function pieceOutline(shape: ShapeChild): Polygon[] {
   return out;
 }
 
+const pocketFills = new WeakMap<Polygon[], Polygon[]>();
+
+/**
+ * The region a piece's fill is painted over: its own (`pieceOutline`), and for a cave floor the
+ * sliver pockets at its seams that it paints (`cavePockets`), so the junction with the floor it
+ * runs into reads as floor. Its own outline wherever it has none. Kept per set of pockets.
+ */
+export function pieceFillOutline(shape: ShapeChild, layer: Pick<DungeonLayer, 'id' | 'children'>): Polygon[] {
+  const outline = pieceOutline(shape);
+  const pockets = shape.edgeMaterial && !shape.ground ? cavePockets(layer).get(shape.id) : undefined;
+  if (!pockets) return outline;
+  // Each pocket lies outside the floor's own outline, against it: painted as one more ring, with no union.
+  let hit = pocketFills.get(pockets);
+  if (!hit) pocketFills.set(pockets, (hit = [...outline, ...pockets]));
+  return hit;
+}
+
 const fadesOf = new WeakMap<ShapeChild, PieceFade[]>();
 
 /** A piece's fades where its outline is drawn: its transform applied. Kept per piece, as its outline is. */
@@ -133,15 +150,101 @@ export function pieceBorderRamp(shape: ShapeChild, fit?: FloorFit): Ramp | null 
   return innerBandRamp(pieceRings(shape), borderWidthOf(shape.edgePaintWidth), wobbleSeed(shape.id), fit);
 }
 
-/** A floor's painted border: its texture in a band just inside its own outline, ragged and soft on its inner side. Paint only. */
-export function drawPieceBorder(host: Container, layerId: string, shape: ShapeChild, fit?: FloorFit): void {
-  const tex = artOf(layerId, shape.edgePaint!);
+/**
+ * The other walled floors of the layer near a walled floor, where its painted border may meet
+ * them: their outlines, cut to the floor's box grown by twice the band's width (anything further
+ * cannot reach the band once grown by its width). Empty for a ground piece, or a floor with no
+ * walled floor near it.
+ */
+function borderNeighbours(layer: DungeonLayer, shape: ShapeChild, width: number): Polygon[] {
+  if (shape.ground) return [];
+  const box = boxOf(pieceOutline(shape), 2 * width);
+  const out: Polygon[] = [];
+  for (const c of layer.children) {
+    if (c === shape || c.childType !== 'shape' || c.visible === false || c.ground || !overlaps(box, boxOf(pieceOutline(c), 0))) continue;
+    for (const ring of pieceOutline(c)) {
+      const cut = clipToBox(ring, box);
+      if (cut.length >= 3) out.push(cut);
+    }
+  }
+  return out;
+}
+
+/** `ring` cut to the box `[x0, y0, x1, y1]` (Sutherland–Hodgman): what of its region lies in it, winding kept. */
+function clipToBox(ring: Polygon, [x0, y0, x1, y1]: [number, number, number, number]): Polygon {
+  let pts: Polygon = ring;
+  const sides: [(p: readonly [number, number]) => boolean, (p: readonly [number, number], q: readonly [number, number]) => [number, number]][] = [
+    [(p) => p[0] >= x0, (p, q) => [x0, p[1] + ((q[1] - p[1]) * (x0 - p[0])) / (q[0] - p[0])]],
+    [(p) => p[0] <= x1, (p, q) => [x1, p[1] + ((q[1] - p[1]) * (x1 - p[0])) / (q[0] - p[0])]],
+    [(p) => p[1] >= y0, (p, q) => [p[0] + ((q[0] - p[0]) * (y0 - p[1])) / (q[1] - p[1]), y0]],
+    [(p) => p[1] <= y1, (p, q) => [p[0] + ((q[0] - p[0]) * (y1 - p[1])) / (q[1] - p[1]), y1]],
+  ];
+  for (const [inside, cross] of sides) {
+    const next: Polygon = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const q = pts[(i + 1) % pts.length];
+      if (inside(p)) {
+        next.push(p);
+        if (!inside(q)) next.push(cross(p, q));
+      } else if (inside(q)) next.push(cross(p, q));
+    }
+    pts = next;
+    if (pts.length === 0) break;
+  }
+  return pts;
+}
+
+const borderCuts = new WeakMap<ShapeChild, { key: string; clip: Polygon[] }>();
+
+/**
+ * `ramp` (a walled floor's painted border) cut where the floor meets another walled floor
+ * (`borderNeighbours`, grown by the band's width), so no band lies along a seam (where no wall
+ * hides its outer edge) or over the blend there. Null where nothing of it is left. Kept per floor
+ * while what lies near it is the same, so a drag elsewhere on the layer cuts it again for nothing;
+ * a floor with nothing near it makes no Clipper call.
+ */
+function borderCut(layer: DungeonLayer, shape: ShapeChild, ramp: Ramp): Ramp | null {
+  if (!ramp.clip) return ramp;
+  const width = borderWidthOf(shape.edgePaintWidth);
+  const near = borderNeighbours(layer, shape, width);
+  if (near.length === 0) return ramp;
+  const key = JSON.stringify([ramp.clip, near, width]);
+  let hit = borderCuts.get(shape);
+  if (!hit || hit.key !== key) borderCuts.set(shape, (hit = { key, clip: clipper2Engine.difference(ramp.clip, clipper2Engine.inflate(near, width)) }));
+  return hit.clip.length === 0 ? null : { ...ramp, clip: hit.clip };
+}
+
+function boxOf(rings: Polygon[], grow: number): [number, number, number, number] {
+  const b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const r of rings) {
+    for (const [x, y] of r) {
+      if (x < b[0]) b[0] = x;
+      if (y < b[1]) b[1] = y;
+      if (x > b[2]) b[2] = x;
+      if (y > b[3]) b[3] = y;
+    }
+  }
+  return [b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow];
+}
+
+const overlaps = (a: [number, number, number, number], b: [number, number, number, number]): boolean =>
+  a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+
+/**
+ * A floor's painted border: its texture in a band just inside its own outline, ragged and soft
+ * on its inner side, laid with the floor's own look. Paint only. Not drawn along a seam with
+ * another walled floor of the layer.
+ */
+export function drawPieceBorder(host: Container, layer: DungeonLayer, shape: ShapeChild, fit?: FloorFit): void {
+  const tex = artOf(layer.id, shape.edgePaint!);
   if (!tex) return;
-  const ramp = pieceBorderRamp(shape, fit);
+  const whole = pieceBorderRamp(shape, fit);
+  const ramp = whole && borderCut(layer, shape, whole);
   if (!ramp) return;
   const band = new Container();
   band.label = `floor-border-${shape.id}`;
-  paintRamp(band, ramp, { texture: tex, look: { scale: 1 } });
+  paintRamp(band, ramp, { texture: tex, look: lookOf(shape) });
   host.addChild(band);
 }
 
@@ -182,10 +285,12 @@ export function drawPiece(host: Container, shape: ShapeChild, ctx: PieceCtx): vo
       if (fill.waitFor) armLateTextureRebuild(layer.id, fill.waitFor);
       if (paintSoftPiece(piece, key, outline, Texture.WHITE, { scale: 1, tint: fill.color, alpha: look.alpha }, 0, fades)) ctx.soft.add(shape.id);
     } else {
+      // A cave floor fills the sliver pockets at its seams too.
+      const filled = pieceFillOutline(shape, layer);
       // Grown by the bleed: a dropped ring would be a hole in the floor, so every ring Clipper hands back is drawn.
-      const grown = bleed > 0 ? clipper2Engine.inflate(outline, bleed) : outline;
+      const grown = bleed > 0 ? clipper2Engine.inflate(filled, bleed) : filled;
       // A walled floor meets the measured kit's rock round it; ground keeps its own edge.
-      const region = shape.ground ? (grown.length > 0 ? grown : outline) : fittedFloor(grown.length > 0 ? grown : outline, ctx.fit);
+      const region = shape.ground ? (grown.length > 0 ? grown : filled) : fittedFloor(grown.length > 0 ? grown : filled, ctx.fit);
       // …and fades out across a cave mouth.
       const faded = shape.ground ? null : mouthRamp(region, ctx.mouths ?? [], ctx.mouthSeed ?? 0);
       if (faded && fill.kind === 'texture') {
@@ -210,7 +315,7 @@ export function drawPiece(host: Container, shape: ShapeChild, ctx: PieceCtx): vo
     drawWaterEdge(piece, outline, edge, shored);
     drawFalls(piece, layer, outline);
   }
-  if (shape.edgePaint && !(ctx.bordersOverExtras && !shape.ground)) drawPieceBorder(piece, layer.id, shape, shape.ground ? undefined : ctx.fit);
+  if (shape.edgePaint && !(ctx.bordersOverExtras && !shape.ground)) drawPieceBorder(piece, layer, shape, shape.ground ? undefined : ctx.fit);
   if (shape.ground && shape.edgeMaterial) {
     // The rock rim of a ground piece: the band walk a cave gets, with no wall behind it.
     for (const e of bandSetArt(shape.edgeMaterial).values()) artOf(layer.id, e.id);

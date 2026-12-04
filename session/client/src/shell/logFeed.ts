@@ -105,9 +105,10 @@ export function useLogEntries(): Entry[] {
     }));
     // Room narration and trap/check outcomes read the same quiet register as a door or fog
     // line — what the table did, not a roll anyone made.
+    // A sound cue rides the log so every seat hears it, but has no words: it is not a line.
     const triggerEntries: Entry[] = (
       sceneId && triggers ? sceneTriggersOf(triggers, sceneId).log : []
-    ).map((e) => ({
+    ).filter((e) => e.text !== '').map((e) => ({
       key: e.id,
       at: e.at,
       who: '',

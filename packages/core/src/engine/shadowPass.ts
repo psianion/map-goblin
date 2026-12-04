@@ -48,6 +48,7 @@ import { tableRoomPlaces, tableRoomPlacesVersion, worldFrame, type WorldFrame } 
 import { levelPlace, roomPlace } from '../shared/regionGrade';
 import { layersOnLevel, levelIdOf } from '../shared/visionGate';
 import { pointInRing, roomFace } from '../shared/roomUtils';
+import { bakeSoft } from './bakedBlur';
 
 /** The look under whichever sun this surface is standing — the Table's, or the Editor's own. */
 function shadowLookNow(): ShadowLook | null {
@@ -64,6 +65,8 @@ interface LayerShadows {
   wallBlur: BlurFilter;
   /** …and its spread in cells, set at the last draw (`wallShadowSigma`). */
   wallSigma: number;
+  /** The wall shadows blurred once into a picture (bakedBlur.ts), shown in place of `graphics`; null with no engine. */
+  baked: Sprite | null;
   /** The cliffs' lee shadows: one part per band and side, each softened by `blur` (see drawCliffShadows). */
   cliff: Container;
   blur: BlurFilter;
@@ -175,6 +178,7 @@ function shadowsOf(layerId: string): LayerShadows | null {
     graphics,
     wallBlur,
     wallSigma: 0,
+    baked: null,
     cliff,
     blur,
     signature: '',
@@ -243,6 +247,7 @@ export function updateShadows(
   for (const [id, state] of byLayer) {
     if (live.has(id)) continue;
     if (!state.graphics.destroyed) state.graphics.destroy();
+    if (state.baked && !state.baked.destroyed) state.baked.destroy();
     if (!state.cliff.destroyed) state.cliff.destroy({ children: true });
     byLayer.delete(id);
     propInputs.delete(id);
@@ -296,6 +301,7 @@ export function updateShadows(
     if (cliffLook === undefined) cliffLook = shadowLook(cliffSun, frame.penumbraScale);
     drawWallShadows(state.graphics, layer, look, reach);
     state.wallSigma = look ? wallShadowSigma(look) : 0;
+    bakeWallShadows(state);
     drawCliffShadows(state.cliff, state.blur, layer, cliffLook, cliffStrength);
     shadeCliffs(layer.id, cliffLook);
     drawPropShadows(layer.id, look);
@@ -370,6 +376,7 @@ function drawCliffShadows(holder: Container, blur: BlurFilter, layer: DungeonLay
     g.label = 'cliffShadows';
     fillRings(g, fill, { color: 0x000000, alpha: CLIFF_SHADOW_ALPHA * strength });
     const soft = new Container();
+    soft.label = 'cliffShadowSoft';
     soft.filters = [blur];
     soft.addChild(g);
     const mask = new Graphics();
@@ -377,10 +384,43 @@ function drawCliffShadows(holder: Container, blur: BlurFilter, layer: DungeonLay
     fillRings(mask, near, { color: 0xffffff });
     const part = new Container();
     part.label = 'cliffShadowPart';
-    part.addChild(soft, mask);
+    // Blurred once into a picture of its own (bakedBlur.ts); with no engine, the live blur that
+    // `updateShadows` keeps at CLIFF_SHADOW_FADE cells for the zoom.
+    const baked = bakeSoft(soft, blur, (pxPerCell) => {
+      blur.strength = cliffBlurStrength(pxPerCell);
+      blur.quality = blurPasses(blur.strength);
+    });
+    if (baked) soft.destroy({ children: true });
+    part.addChild(baked ?? soft, mask);
     part.mask = mask;
     holder.addChild(part);
   }
+}
+
+/**
+ * The wall shadows blurred once into a picture (bakedBlur.ts) and shown in place of the drawn
+ * bands, which stay hidden as the source of the next bake. With no engine the bands keep their
+ * live blur, which `updateShadows` keeps at the shadow's spread for the zoom.
+ */
+function bakeWallShadows(state: LayerShadows): void {
+  if (state.baked) {
+    state.baked.destroy();
+    state.baked = null;
+  }
+  const { graphics, wallBlur } = state;
+  graphics.visible = true;
+  const baked = bakeSoft(graphics, wallBlur, (pxPerCell) => {
+    wallBlur.strength = blurStrengthForSigma(state.wallSigma * pxPerCell);
+    wallBlur.quality = blurPasses(wallBlur.strength);
+  });
+  const parent = graphics.parent;
+  if (!baked || !parent) {
+    baked?.destroy();
+    return;
+  }
+  graphics.visible = false;
+  parent.addChildAt(baked, parent.getChildIndex(graphics) + 1);
+  state.baked = baked;
 }
 
 function sameRelief(a: readonly unknown[] | null, b: readonly unknown[] | null): boolean {

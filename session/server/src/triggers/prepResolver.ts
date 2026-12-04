@@ -26,9 +26,11 @@ import type {
   StoredScenePrep,
   TriggerDef,
 } from '@dnd/core/src/shared/prep'
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the Lighting pass's level rules, pure
+import { levelIdOf } from '@dnd/core/src/shared/visionGate'
 import type { Stores } from '../db/stores'
 import { clearedRooms } from '../fog/redactMap'
-import { roomAnchor, roomRing, type SceneMap, type SceneMapOf } from '../fog/sceneMap'
+import { childrenOf, isDungeon, roomAnchor, roomRing, type SceneMap, type SceneMapOf } from '../fog/sceneMap'
 
 const NO_FOG: FogState = { byScene: {} }
 const NO_TOKENS: TokensState = { library: {}, byScene: {} }
@@ -157,7 +159,7 @@ function resolveTrigger(def: TriggerDef, map: SceneMap | null): ResolvedTrigger 
   if ('roomId' in when) {
     const room = map?.rooms.find((r) => r.id === when.roomId)
     if (!room) return { def, inert: 'room was deleted' }
-    return resolveActions(def, map!, { def, roomId: room.id }, roomAnchor(room))
+    return resolveActions(def, map!, { def, roomId: room.id }, roomAnchor(room), map!.roomLevels.get(room.id))
   }
   const zone = map?.zones.find((z) => z.id === when.zoneId)
   if (!zone) return { def, inert: 'zone was deleted' }
@@ -184,19 +186,21 @@ function resolveTrigger(def: TriggerDef, map: SceneMap | null): ResolvedTrigger 
 
   // Any-shape anchor: the point itself, a circle's centre, a rect's centre — where spawned
   // tokens fan out from (SPAWN_OFFSETS in the module).
-  return resolveActions(def, map!, resolved, zoneAnchor(zone.shape))
+  return resolveActions(def, map!, resolved, zoneAnchor(zone.shape), zoneLevel(map!, zone.id))
 }
 
 /** The action half of a trigger's resolution, shared by zone- and room-anchored triggers:
- *  light names, formula checks, and where an encounter spawns. */
+ *  light names, formula checks, where an encounter spawns and where a sound plays. */
 function resolveActions(
   def: TriggerDef,
   map: SceneMap,
   resolved: ResolvedTrigger,
   anchor: { x: number; y: number } | null,
+  levelId: string | undefined,
 ): ResolvedTrigger {
   const lightNames: Record<string, string> = {}
   let hasEncounter = false
+  let hasSound = false
   for (const action of def.actions) {
     if (action.kind === 'light') {
       if (!map.lightNames.has(action.lightId)) return { ...resolved, inert: 'light no longer exists' }
@@ -210,9 +214,14 @@ function resolveActions(
       const why = rosterProblem(action.monsters)
       if (why) return { ...resolved, inert: why }
     }
+    if (action.kind === 'sound') hasSound = true
   }
-  if (hasEncounter && anchor) return { ...resolved, lightNames, spawnAt: anchor }
-  return { ...resolved, lightNames }
+  return {
+    ...resolved,
+    lightNames,
+    ...(hasEncounter && anchor ? { spawnAt: anchor } : {}),
+    ...(hasSound && anchor ? { soundAt: { ...anchor, ...(levelId ? { levelId } : {}) } } : {}),
+  }
 }
 
 const ENCOUNTER_ROSTER_MAX = 20
@@ -255,6 +264,12 @@ function resolveRoomKey(key: RoomKey, map: SceneMap | null): ResolvedRoomKey {
 }
 
 type ZoneShape = SceneMap['zones'][number]['shape']
+
+/** The level of the layer a zone sits on. */
+function zoneLevel(map: SceneMap, zoneId: string): string | undefined {
+  const layer = map.data.layers.filter(isDungeon).find((l) => childrenOf(l).some((c) => c.id === zoneId))
+  return layer ? levelIdOf(map.data, layer) : undefined
+}
 
 function zoneAnchor(shape: ZoneShape): { x: number; y: number } {
   if (shape.kind === 'rect') return { x: shape.x + shape.width / 2, y: shape.y + shape.height / 2 }

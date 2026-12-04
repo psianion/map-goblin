@@ -1,7 +1,7 @@
-// The DM dock's eight tabs, one `registerDockTab` call each. A tab's owner replaces its stub
+// The DM dock's nine tabs, one `registerDockTab` call each. A tab's owner replaces its stub
 // by pointing that call at the real Body (and Strip, context, onMap); nothing else in the
 // shell changes. Imported once, from GameTable.
-import { BookOpen, Clapperboard, CloudFog, CloudSun, Dice5, Map as MapIcon, Swords, Users } from '@dnd/ui/icons';
+import { BookOpen, Clapperboard, CloudFog, CloudSun, Dice5, Map as MapIcon, Swords, Users, Volume2 } from '@dnd/ui/icons';
 import { registerDockTab } from './registry';
 import { TokensBody, TokensStrip } from '../../modules/tokens/TokensTab';
 import { tokensContext } from '../../modules/tokens/play';
@@ -14,6 +14,8 @@ import { MapBody, MapStrip } from '../../modules/map/MapTab';
 import { StoryBody, StoryStrip } from '../../modules/story/StoryTab';
 import { WorldBody } from '../../modules/world/WorldTab';
 import { ScenesBody, ScenesStrip } from '../../modules/scene/ScenesTab';
+import { SoundBody, SoundStrip } from '../../modules/sound/SoundTab';
+import { soundOnMap } from '../../modules/sound/soundOnMap';
 import { useSessionStore } from '../../session/store';
 import { mountFogOverlayWhenReady } from '../../modules/fog/FogOverlay';
 import { mountLightsEditor } from '../../modules/lights/LightEditor';
@@ -41,3 +43,4 @@ registerDockTab({ id: 'story', title: 'Story', icon: BookOpen, key: '5', height:
 registerDockTab({ id: 'world', title: 'Sky', icon: CloudSun, key: '6', height: 'sm', Body: WorldBody, context: onScene });
 registerDockTab({ id: 'scenes', title: 'Scenes', icon: Clapperboard, key: '7', height: 'sm', Body: ScenesBody, Strip: ScenesStrip });
 registerDockTab({ id: 'dice', title: 'Dice', icon: Dice5, key: '8', height: 'sm', Body: DiceBody, Strip: DiceStrip, context: diceContext });
+registerDockTab({ id: 'sound', title: 'Sound', icon: Volume2, key: '9', Body: SoundBody, Strip: SoundStrip, context: onScene, onMap: soundOnMap });

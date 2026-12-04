@@ -337,6 +337,30 @@ describe('prep v3 (§2.2)', () => {
     })
   })
 
+  it('places a sound action at the trigger spot, on the anchor level', async () => {
+    await withServer(async (fx) => {
+      const sound = { kind: 'sound' as const, soundId: 'click', volume: 0.8, range: 6, throughWalls: false }
+      const zone = { id: 'zone-trap', name: 'Trap', childType: 'zone', visible: true, shape: { kind: 'rect', x: 12, y: 2, width: 2, height: 2 } } as AnyChild
+      const map = anchoredMap(undefined, {
+        prep: {
+          version: 3,
+          triggers: [
+            { ...ROOM_TRIGGER, actions: [sound] },
+            { id: 'trg-zone', name: 'Trap', when: { kind: 'enter-region', zoneId: zone.id }, actions: [sound], once: true, enabled: true },
+          ],
+          notes: [],
+          rooms: [],
+        },
+      })
+      ;(map.layers[0] as DungeonLayer).children!.push(zone)
+      const { campaignId, sceneId } = await published(fx, map)
+      const resolved = createTriggerDeps(fx.server.stores, createVision(fx.server.stores).sceneMapOf).prepOf(campaignId, sceneId)!
+      expect(resolved.triggers[0]!.soundAt).toEqual({ x: 5, y: 5, levelId: 'level-1' })
+      expect(resolved.triggers[1]!.soundAt).toEqual({ x: 13, y: 3, levelId: 'level-1' })
+      expect(resolved.triggers[1]!.spawnAt).toBeUndefined()
+    })
+  })
+
   it('marks a key encounter that cannot spawn, and leaves the rest of the key working', async () => {
     await withServer(async (fx) => {
       const broken = { ...KEY, encounter: { name: 'Bad', monsters: [{ id: 'm', name: 'X', count: 1, hp: 'lots' }] } }

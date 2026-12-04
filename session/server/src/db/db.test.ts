@@ -48,6 +48,7 @@ describe('migrations', () => {
       'campaign_discord',
       'campaigns',
       'identities',
+      'map_backdrops',
       'map_thumbnails',
       'maps',
       'migrations',
@@ -284,8 +285,8 @@ describe('table lobby migration (009)', () => {
     const sessions = new SessionStore(raw)
     expect(sessions.get('live')).toMatchObject({ started: 1, players_make_pcs: 1, lobby_shows_scene: 0 })
     const fresh = sessions.createSession(campaign.id, 'NEWT')
-    expect(fresh).toMatchObject({ started: 0, players_make_pcs: 1, lobby_shows_scene: 0 })
-    expect(sessions.get(fresh.id)).toMatchObject({ started: 0, players_make_pcs: 1, lobby_shows_scene: 0 })
+    expect(fresh).toMatchObject({ started: 0, players_make_pcs: 1, lobby_shows_scene: 1 })
+    expect(sessions.get(fresh.id)).toMatchObject({ started: 0, players_make_pcs: 1, lobby_shows_scene: 1 })
     raw.close()
   })
 })

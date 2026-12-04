@@ -701,6 +701,32 @@ describe('manual fire', () => {
   })
 })
 
+describe('sound action', () => {
+  const action = { kind: 'sound' as const, soundId: 'click', volume: 0.6, range: 8, throughWalls: true }
+
+  it('writes one player-visible line carrying the cue at the trigger spot', () => {
+    const t = trigger({ id: 's', when: { kind: 'room-revealed', zoneId: 'z1' }, actions: [action] }, { soundAt: { x: 4.5, y: 6.5, levelId: 'l2' } })
+    const mod = triggersModule(makeDeps({ prepOf: () => ({ triggers: [t], notes: [] }) }))
+    const state = run(mod, empty, DM, 'fire', { triggerId: 's' }).next
+    const lines = sceneOf(state).log.filter((l) => l.kind === 'sound')
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatchObject({
+      triggerId: 's',
+      text: '',
+      toPlayers: true,
+      sound: { soundId: 'click', volume: 0.6, x: 4.5, y: 6.5, levelId: 'l2', range: 8, throughWalls: true },
+    })
+    expect(mod.redact!(state, P1).byScene[SCENE].log.find((l) => l.kind === 'sound')?.sound).toEqual(lines[0].sound)
+  })
+
+  it('with no spot the cue is heard by the whole table', () => {
+    const t = trigger({ id: 's', when: { kind: 'room-revealed', zoneId: 'z1' }, actions: [action] })
+    const mod = triggersModule(makeDeps({ prepOf: () => ({ triggers: [t], notes: [] }) }))
+    const state = run(mod, empty, DM, 'fire', { triggerId: 's' }).next
+    expect(sceneOf(state).log.find((l) => l.kind === 'sound')?.sound).toEqual({ soundId: 'click', volume: 0.6 })
+  })
+})
+
 describe('rearm', () => {
   it('refuses an unknown trigger id, and is a quiet no-op on one not fired', () => {
     const t = trigger({ id: 'x', when: { kind: 'room-revealed', zoneId: 'z1' }, actions: [] })

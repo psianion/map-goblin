@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { TABLE_INITIAL } from '@dnd/mechanics/table';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { useSessionStore } from '../../session/store';
@@ -34,6 +34,17 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+/** The lobby card, and which of its two views it shows. */
+const card = () => document.querySelector<HTMLElement>('main[data-view]')!;
+const view = () => card().getAttribute('data-view');
+
+/** The server handing this seat a character, as a claim or a make lands. */
+const claim = (pc: ReturnType<typeof def>) =>
+  act(() => {
+    const s = useSessionStore.getState().session!;
+    useSessionStore.setState({ session: { ...s, modules: { ...s.modules, tokens: tokensState([], [{ ...pc, ownerIdentityId: BRAM.identityId, ownerName: BRAM.name }]) } } });
+  });
+
 describe('the lobby', () => {
   it('is where a player waits while the table is not started; the DM never is', () => {
     seat({ table: lobbyTable }, BRAM);
@@ -49,23 +60,34 @@ describe('the lobby', () => {
     expect(isFrozen(useSessionStore.getState())).toBe(false);
   });
 
-  it('lists the prepared characters as free, taken or saved, and claims a free one', () => {
-    const spy = seat({ table: lobbyTable, tokens: tokensState([], [bram, yara, saved]) }, BRAM);
+  it('puts your seat first, then the others, then the characters nobody holds, and claims a free one', () => {
+    const spy = seat({ table: lobbyTable, tokens: tokensState([], [bram, yara, saved]) }, BRAM, [DM, YARA, BRAM]);
     render(<Lobby />);
+    const seats = screen.getAllByTestId('lobby-seat');
+    expect(seats.map((s) => s.textContent)).toEqual(['No character yetSam (you)Choosing', 'YAYaraOlaConnecting…']);
     const tiles = screen.getAllByTestId('lobby-pc');
-    expect(tiles.map((t) => [t.textContent, t.getAttribute('data-state')])).toEqual([
-      ['BRBramFree', 'free'],
-      ['KEKellSaved for Ola', 'saved'],
-      ['YAYaraTaken by Ola', 'taken'],
+    expect(tiles.map((t) => [t.textContent, t.getAttribute('data-state'), (t as HTMLButtonElement).disabled])).toEqual([
+      ['BRBramFreeClick to play', 'free', false],
+      ['KEKellSaved for Ola', 'saved', true],
     ]);
     fireEvent.click(tiles[0]);
     expect(sent(spy)).toContainEqual(['tokens', 'pc-claim', { defId: 'd-bram' }]);
+  });
+
+  it('claims nothing more once the seat holds a character', () => {
+    seat({ table: lobbyTable, tokens: tokensState([], [bram, { ...yara, ownerIdentityId: BRAM.identityId, ownerName: BRAM.name }]) }, BRAM);
+    render(<Lobby />);
+    const tile = screen.getByTestId('lobby-pc');
+    expect(tile.textContent).toBe('BRBramNobody yetFree');
+    expect((tile as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId('lobby-make-own')).toBeNull();
   });
 
   it('makes a character of the player’s own when the DM allows it, and not otherwise', () => {
     const spy = seat({ table: lobbyTable, tokens: tokensState([], [bram]) }, BRAM);
     render(<Lobby />);
     fireEvent.click(screen.getByTestId('lobby-make-own'));
+    expect(screen.queryByTestId('lobby-make-own')).toBeNull();
     fireEvent.change(screen.getByTestId('lobby-pc-name'), { target: { value: ' Wren ' } });
     fireEvent.click(screen.getByTestId('lobby-pc-create'));
     expect(sent(spy)).toContainEqual(['tokens', 'pc-create', { name: 'Wren' }]);
@@ -75,13 +97,111 @@ describe('the lobby', () => {
     expect(screen.queryByTestId('lobby-make-own')).toBeNull();
   });
 
-  it('with a character, shows its token editor and lets the player choose again', () => {
-    const spy = seat({ table: lobbyTable, tokens: tokensState([], [{ ...bram, ownerIdentityId: BRAM.identityId, ownerName: BRAM.name }]) }, BRAM);
+  it('turns the card into Your seat the moment a character is claimed, and Choose a different character turns it back', () => {
+    const spy = seat({ table: lobbyTable, tokens: tokensState([], [bram]) }, BRAM);
     render(<Lobby />);
-    expect(screen.getByTestId('lobby-mine').textContent).toBe('Bram');
+    expect(view()).toBe('party');
+    claim(bram);
+    expect(view()).toBe('seat');
+    expect(screen.getAllByTestId('lobby-mine').map((m) => m.textContent)).toEqual(['Bram']);
+    expect(card().textContent).toContain('Sam, playing Bram');
     expect(screen.getByTestId('token-art-editor')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Your seat' }));
+    // One card: no dialog, no second layer, and the party row is gone, not hidden.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByTestId('lobby-you')).toBeNull();
+    expect(screen.queryByTestId('lobby-seat')).toBeNull();
     fireEvent.click(screen.getByTestId('lobby-change'));
     expect(sent(spy)).toContainEqual(['tokens', 'pc-release', {}]);
+    expect(view()).toBe('party');
+    expect(document.activeElement).toBe(screen.getByTestId('lobby-you'));
+  });
+
+  it('keeps the party view for a seat that already holds a character; its own tile turns the card, Back and Escape turn it back', () => {
+    seat({ table: lobbyTable, tokens: tokensState([], [{ ...bram, ownerIdentityId: BRAM.identityId, ownerName: BRAM.name }]) }, BRAM);
+    render(<Lobby />);
+    expect(view()).toBe('party');
+    fireEvent.click(screen.getByTestId('lobby-you'));
+    expect(view()).toBe('seat');
+    for (const id of ['lobby-character', 'sound-settings', 'seat-theme-dark']) expect(within(card()).getByTestId(id)).toBeTruthy();
+    // The header stays; the footer's hint gives way to Back, and Leave table stays.
+    expect(screen.getByTestId('lobby-table')).toBeTruthy();
+    expect(screen.getByTestId('lobby-leave')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('lobby-seat-back'));
+    expect(view()).toBe('party');
+    expect(screen.queryByTestId('lobby-seat-back')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('lobby-you'));
+
+    fireEvent.click(screen.getByTestId('lobby-you'));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(view()).toBe('party');
+    expect(document.activeElement).toBe(screen.getByTestId('lobby-you'));
+    // Escape in the party view does nothing.
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(view()).toBe('party');
+  });
+
+  it('turns to Your seat with only sound and look while the seat has no character, and sets the theme', () => {
+    seat({ table: lobbyTable, tokens: tokensState([], [bram]) }, BRAM);
+    render(<Lobby />);
+    fireEvent.click(screen.getByTestId('lobby-you'));
+    expect(card().textContent).toContain('Sam, no character yet');
+    expect(screen.getByTestId('sound-settings')).toBeTruthy();
+    expect(screen.queryByTestId('lobby-character')).toBeNull();
+    expect(screen.queryByTestId('lobby-mine')).toBeNull();
+    fireEvent.click(screen.getByTestId('seat-theme-dark'));
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    fireEvent.click(screen.getByTestId('seat-theme-light'));
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    fireEvent.click(screen.getByTestId('lobby-seat-back'));
+    expect(view()).toBe('party');
+  });
+
+  it('shows your own download on your tile until the map is in, then Ready', async () => {
+    seat({ table: lobbyTable, tokens: tokensState([], [{ ...bram, ownerIdentityId: BRAM.identityId, ownerName: BRAM.name }]) }, BRAM);
+    render(<Lobby />);
+    const own = screen.getByTestId('lobby-loading');
+    expect(own.getAttribute('data-state')).toBe('loading');
+    expect(own.textContent).toBe('Getting the map');
+    await act(async () => {});
+    expect(screen.getByTestId('lobby-loading').textContent).toBe('Ready');
+  });
+
+  it('shows the live scene’s backdrop behind the lobby only while the DM lets it, and never asks for the thumbnail', async () => {
+    // A plain stand-in: a jsdom Blob inside a Node Response does not read back on every Node.
+    const fetchSpy = vi.fn(async () => ({ ok: true, blob: async () => new Blob(['x']) }));
+    vi.stubGlobal('fetch', fetchSpy);
+    URL.createObjectURL = vi.fn(() => 'blob:backdrop');
+    URL.revokeObjectURL = vi.fn();
+    try {
+      seat({ table: { ...lobbyTable, lobbyShowsScene: true }, tokens: tokensState([], [{ ...bram, ownerIdentityId: BRAM.identityId, ownerName: BRAM.name }]) }, BRAM);
+      render(<Lobby />);
+      await waitFor(() => expect(screen.getByTestId('lobby-backdrop').getAttribute('data-image')).toBe('true'));
+      expect(screen.getByTestId('lobby-backdrop').querySelector('img')?.getAttribute('src')).toBe('blob:backdrop');
+      expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/api/maps/m/backdrop'), { headers: { Authorization: 'Bearer test-token' } });
+      expect(fetchSpy.mock.calls.map((c: unknown[]) => String(c[0])).filter((u) => u.includes('/thumbnail'))).toEqual([]);
+      expect(screen.getByTestId('lobby-scene').textContent).toContain('Scene');
+      cleanup();
+
+      seat({ table: { ...lobbyTable, lobbyShowsScene: false } }, BRAM);
+      render(<Lobby />);
+      expect(screen.queryByTestId('lobby-backdrop')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the page plain when the scene has no backdrop', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })));
+    try {
+      seat({ table: { ...lobbyTable, lobbyShowsScene: true } }, BRAM);
+      render(<Lobby />);
+      await act(async () => {});
+      expect(screen.getByTestId('lobby-backdrop').getAttribute('data-image')).toBeNull();
+      expect(screen.getByTestId('lobby-backdrop').querySelector('img')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('marks each seat ready for the live scene only', () => {
@@ -89,7 +209,7 @@ describe('the lobby', () => {
     render(<Lobby />);
     const seats = screen.getAllByTestId('lobby-seat');
     expect(seats.map((s) => s.hasAttribute('data-ready'))).toEqual([true, false]);
-    expect(seats[1].textContent).toContain('Away');
+    expect(seats[1].textContent).toContain('Connecting…');
   });
 
   it('fetches the scene and its token pictures once per sceneId:mapId, then says it is ready', async () => {
@@ -116,6 +236,159 @@ describe('the lobby', () => {
     });
     expect(prefetch).toHaveBeenCalledTimes(2);
     expect(sent(spy)).toContainEqual(['table', 'ready', { key: `${SCENE}:m2` }]);
+  });
+});
+
+describe('the lobby card turning between its views', () => {
+  interface Call {
+    el: Element;
+    frames: Keyframe[];
+    anim: { finished: Promise<void>; cancel: () => void; commitStyles: () => void; finish: () => void };
+  }
+  let calls: Call[] = [];
+  let reduce = false;
+
+  /** A stand-in Web Animations API (jsdom has none): records each animation, finished by hand. */
+  beforeEach(() => {
+    calls = [];
+    reduce = false;
+    Element.prototype.animate = vi.fn(function (this: Element, frames: Keyframe[]) {
+      let finish!: () => void;
+      let fail!: (e: Error) => void;
+      const finished = new Promise<void>((res, rej) => {
+        finish = res;
+        fail = rej;
+      });
+      finished.catch(() => {});
+      const anim = { finished, cancel: vi.fn(() => fail(new Error('cancelled'))), commitStyles: vi.fn(), finish };
+      calls.push({ el: this, frames, anim });
+      return anim;
+    }) as unknown as Element['animate'];
+    window.matchMedia = vi.fn(() => ({ matches: reduce })) as unknown as typeof window.matchMedia;
+    // Every box 100 wide; a view's height follows how much it holds, so the two views differ.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const h = this.querySelectorAll('*').length;
+      return { x: 0, y: 0, left: 0, top: 0, width: 100, height: h, right: 100, bottom: h, toJSON: () => ({}) } as DOMRect;
+    });
+  });
+  afterEach(() => {
+    delete (Element.prototype as { animate?: unknown }).animate;
+    delete (window as { matchMedia?: unknown }).matchMedia;
+    vi.restoreAllMocks();
+  });
+
+  const finishAll = async () => {
+    await act(async () => {
+      for (const c of calls) c.anim.finish();
+    });
+  };
+  /** The copy of the leaving view, and the flying token: on screen only while the move runs. */
+  const extras = () => [...card().querySelectorAll<HTMLElement>('[inert]')];
+  const keys = () => new Set(calls.flatMap((c) => c.frames.flatMap((f) => Object.keys(f))));
+  /** Every test id on the page matches one element, except the ones that name a row of them. */
+  const idsUnique = () => {
+    const many = new Set(['lobby-seat', 'lobby-pc']);
+    const ids = [...document.querySelectorAll('[data-testid]')].map((el) => el.getAttribute('data-testid')!).filter((id) => !many.has(id));
+    expect(ids.length).toBe(new Set(ids).size);
+  };
+
+  it('flies your token, fades the views, eases the height, and leaves no copy and no duplicate id behind', async () => {
+    seat({ table: lobbyTable, tokens: tokensState([], [{ ...bram, ownerIdentityId: BRAM.identityId, ownerName: BRAM.name }]) }, BRAM);
+    render(<Lobby />);
+    await act(async () => {});
+    calls = [];
+    fireEvent.click(screen.getByTestId('lobby-you'));
+    expect(view()).toBe('seat');
+    // The leaving row is a lifeless copy: no ids, no test ids, inert, out of the accessibility tree.
+    const [leaving, ghost] = extras();
+    expect(leaving.getAttribute('aria-hidden')).toBe('true');
+    expect(leaving.querySelector('[data-testid], [id]')).toBeNull();
+    expect(ghost.querySelector('[data-testid], [id]')).toBeNull();
+    idsUnique();
+    expect(screen.getAllByTestId('lobby-mine')).toHaveLength(1);
+    // The token flies by transform alone, from its tile to the seat's token picture, which waits hidden.
+    const flight = calls.find((c) => c.el === ghost)!;
+    expect(Object.keys(flight.frames[0])).toEqual(['transform']);
+    expect(String(flight.frames[0].transform)).toMatch(/^translate\(.+\) scale\(.+\)$/);
+    expect(screen.getByTestId('token-art-view').style.visibility).toBe('hidden');
+    expect(calls.some((c) => 'height' in c.frames[0])).toBe(true);
+    expect(calls.filter((c) => c.el.hasAttribute('data-morph') && String(c.frames[0].transform).includes('translateY'))).not.toHaveLength(0);
+
+    await finishAll();
+    expect(extras()).toEqual([]);
+    expect(screen.getByTestId('token-art-view').style.visibility).toBe('');
+    idsUnique();
+  });
+
+  it('when Back lands mid-move, holds the move where it is and goes back from there, leaving nothing stuck', async () => {
+    seat({ table: lobbyTable, tokens: tokensState([], [{ ...bram, ownerIdentityId: BRAM.identityId, ownerName: BRAM.name }]) }, BRAM);
+    render(<Lobby />);
+    fireEvent.click(screen.getByTestId('lobby-you'));
+    const first = [...calls];
+    fireEvent.click(screen.getByTestId('lobby-seat-back'));
+    expect(view()).toBe('party');
+    // The first move is held where it is, then let go: the height and the flight alike.
+    const held = first.filter((c) => 'height' in c.frames[0] || String(c.frames[0].transform).startsWith('translate('));
+    expect(held).toHaveLength(2);
+    for (const c of held) {
+      expect(c.anim.commitStyles).toHaveBeenCalled();
+      expect(c.anim.cancel).toHaveBeenCalled();
+    }
+    // One copy of the seat view and one flying token, not the earlier ones as well.
+    expect(extras()).toHaveLength(2);
+    idsUnique();
+    expect(document.activeElement).toBe(screen.getByTestId('lobby-you'));
+    await finishAll();
+    expect(extras()).toEqual([]);
+    expect(card().querySelector('[style*="visibility"]')).toBeNull();
+  });
+
+  it('under reduced motion is a plain crossfade: no movement, no height', async () => {
+    reduce = true;
+    seat({ table: lobbyTable, tokens: tokensState([], [{ ...bram, ownerIdentityId: BRAM.identityId, ownerName: BRAM.name }]) }, BRAM);
+    render(<Lobby />);
+    await act(async () => {});
+    calls = [];
+    fireEvent.click(screen.getByTestId('lobby-you'));
+    expect(view()).toBe('seat');
+    expect([...keys()]).toEqual(['opacity']);
+    expect(extras()).toHaveLength(1);
+    idsUnique();
+    await finishAll();
+    expect(extras()).toEqual([]);
+  });
+
+  it('eases the height between the token editor and the saved summary', async () => {
+    seat({ table: lobbyTable, tokens: tokensState([], [{ ...bram, ownerIdentityId: BRAM.identityId, ownerName: BRAM.name }]) }, BRAM);
+    render(<Lobby />);
+    fireEvent.click(screen.getByTestId('lobby-you'));
+    await finishAll();
+    calls = [];
+    fireEvent.click(screen.getByTestId('token-art-save'));
+    await screen.findByTestId('lobby-returning');
+    const swap = screen.getByTestId('lobby-returning').parentElement!;
+    expect(calls.some((c) => c.el === swap && 'height' in c.frames[0])).toBe(true);
+  });
+
+  it('eases a joining seat in and keeps a leaving one only while it eases out, without its test id', async () => {
+    seat({ table: lobbyTable }, BRAM, [DM, BRAM]);
+    render(<Lobby />);
+    expect(screen.getAllByTestId('lobby-seat')).toHaveLength(1);
+    const players = (list: (typeof DM)[]) =>
+      act(() => {
+        const s = useSessionStore.getState().session!;
+        useSessionStore.setState({ session: { ...s, players: list } });
+      });
+    players([DM, BRAM, YARA]);
+    const joined = screen.getAllByTestId('lobby-seat')[1];
+    expect(calls.some((c) => c.el === joined && String(c.frames[0].transform).includes('scale'))).toBe(true);
+
+    players([DM, BRAM]);
+    expect(screen.getAllByTestId('lobby-seat')).toHaveLength(1);
+    const leaving = card().querySelector<HTMLElement>('li[inert]')!;
+    expect(leaving.textContent).toContain('Ola');
+    await finishAll();
+    expect(card().querySelector('li[inert]')).toBeNull();
   });
 });
 
@@ -259,6 +532,12 @@ describe('the D&D Beyond link in the lobby', () => {
   });
   const plain = def({ id: 'd-nettle', name: 'Nettle', kind: 'pc', ownerIdentityId: BRAM.identityId, ownerName: BRAM.name });
 
+  /** The lobby with "Your seat" open, where a seat that holds a character finds its token and sheet. */
+  const renderSeat = () => {
+    render(<Lobby />);
+    fireEvent.click(screen.getByTestId('lobby-you'));
+  };
+
   beforeEach(quiet);
   afterEach(quiet);
 
@@ -266,9 +545,11 @@ describe('the D&D Beyond link in the lobby', () => {
     const spy = seat({ table: lobbyTable, tokens: tokensState([], [bram, saved]) }, BRAM);
     render(<Lobby />);
     expect(screen.getByTestId('lobby-beyond20').textContent).toBe('Beyond20 not found');
+    expect(screen.queryByTestId('lobby-beyond20-setup')).toBeNull();
+    fireEvent.click(screen.getByTestId('lobby-beyond20-steps'));
     expect(screen.getByTestId('lobby-beyond20-setup').textContent).toContain('Install Beyond20');
     expect(screen.getByTestId('lobby-beyond20-setup').textContent).toContain('Allow it on this site');
-    expect(screen.getAllByTestId('lobby-pc').map((t) => t.textContent)).toEqual(['BRBramFree', 'KEKellSaved for Ola']);
+    expect(screen.getAllByTestId('lobby-pc').map((t) => t.textContent)).toEqual(['BRBramFreeClick to play', 'KEKellSaved for Ola']);
     expect(screen.getByTestId('lobby-make-own')).toBeTruthy();
     for (const id of ['lobby-sheet-card', 'lobby-sheet-waiting', 'lobby-link-offer', 'lobby-linked', 'lobby-returning']) {
       expect(screen.queryByTestId(id)).toBeNull();
@@ -281,6 +562,7 @@ describe('the D&D Beyond link in the lobby', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     seat({ table: lobbyTable, tokens: tokensState([], [bram]) }, BRAM);
     render(<Lobby />);
+    fireEvent.click(screen.getByTestId('lobby-beyond20-steps'));
     const setup = screen.getByTestId('lobby-beyond20-setup');
     expect(setup.textContent).toContain('Beyond20 Options');
     expect(setup.textContent).toContain('custom domains');
@@ -298,10 +580,10 @@ describe('the D&D Beyond link in the lobby', () => {
 
   it('with no signal, a seat that holds a character sees what it saw before, plus the quiet status line', () => {
     seat({ table: lobbyTable, tokens: tokensState([], [plain]) }, BRAM);
-    render(<Lobby />);
+    renderSeat();
     expect(screen.getByTestId('lobby-mine').textContent).toBe('Nettle');
     expect(screen.getByTestId('token-art-editor')).toBeTruthy();
-    expect(screen.getByTestId('lobby-change').textContent).toBe('Choose a different one');
+    expect(screen.getByTestId('lobby-change').textContent).toBe('Choose a different character');
     // Only the status and the way to its steps: the steps themselves stay folded away.
     expect(screen.getByTestId('lobby-beyond20').textContent).toBe('Beyond20 not found');
     expect(screen.queryByTestId('lobby-beyond20-setup')).toBeNull();
@@ -312,7 +594,7 @@ describe('the D&D Beyond link in the lobby', () => {
 
   it('keeps the Beyond20 line for a seat that holds a character: not found, with the setup steps one press away', () => {
     seat({ table: lobbyTable, tokens: tokensState([], [plain]) }, BRAM);
-    render(<Lobby />);
+    renderSeat();
     fireEvent.click(screen.getByTestId('lobby-beyond20-steps'));
     const steps = screen.getByTestId('lobby-beyond20-setup');
     expect(steps.textContent).toContain('Install Beyond20');
@@ -326,7 +608,7 @@ describe('the D&D Beyond link in the lobby', () => {
   it('keeps the Beyond20 line for a seat that holds a character: connected, no sheet heard yet', () => {
     seat({ table: lobbyTable, tokens: tokensState([], [plain]) }, BRAM);
     useDetectedSheet.setState({ connected: true });
-    render(<Lobby />);
+    renderSeat();
     expect(screen.getByTestId('lobby-beyond20').textContent).toBe('Beyond20 connected');
     expect(screen.getByTestId('lobby-beyond20-open').textContent).toBe('Open or refresh your sheet');
     expect(screen.queryByTestId('lobby-beyond20-steps')).toBeNull();
@@ -335,7 +617,7 @@ describe('the D&D Beyond link in the lobby', () => {
   it('keeps the Beyond20 line for a seat that holds a character: linked to the sheet that is open', () => {
     seat({ table: lobbyTable, tokens: tokensState([], [{ ...followsNettle, imageAssetId: 'art-1' }]) }, BRAM);
     hear();
-    render(<Lobby />);
+    renderSeat();
     const line = screen.getByTestId('lobby-beyond20-linked');
     expect(line.textContent).toBe("Linked to Nettle's D&D Beyond sheet");
     expect(line.querySelector('[role="img"]')!.getAttribute('aria-label')).toBe("Follows Nettle's D&D Beyond sheet");
@@ -345,20 +627,20 @@ describe('the D&D Beyond link in the lobby', () => {
   it('keeps the link and switch offers for a seat that holds a character, also once it has saved its token', async () => {
     seat({ table: lobbyTable, tokens: tokensState([], [plain]) }, BRAM);
     hear();
-    render(<Lobby />);
+    renderSeat();
     fireEvent.click(screen.getByTestId('token-art-save'));
     await screen.findByTestId('lobby-returning');
     expect(screen.getByTestId('lobby-link-offer')).toBeTruthy();
     cleanup();
     seat({ table: lobbyTable, tokens: tokensState([], [{ ...followsNettle, imageAssetId: 'art-1' }]) }, BRAM);
     hear(parseSheetCharacter({ ...SHEET_CHARACTER, id: '99', name: 'Moss' })!);
-    render(<Lobby />);
+    renderSeat();
     expect(screen.getByTestId('lobby-switch-offer')).toBeTruthy();
   });
 
   it('after Save, a player with a character of their own gets the same summary, without the sheet words', async () => {
     const spy = seat({ table: lobbyTable, tokens: tokensState([], [plain]) }, BRAM);
-    render(<Lobby />);
+    renderSeat();
     expect(screen.queryByTestId('lobby-returning')).toBeNull();
     fireEvent.click(screen.getByTestId('token-art-save'));
     const summary = await screen.findByTestId('lobby-returning');
@@ -375,7 +657,7 @@ describe('the D&D Beyond link in the lobby', () => {
 
   it('after Save, a linked player without a picture yet gets the summary with the sheet words', async () => {
     seat({ table: lobbyTable, tokens: tokensState([], [followsNettle]) }, BRAM);
-    render(<Lobby />);
+    renderSeat();
     expect(screen.queryByTestId('lobby-returning')).toBeNull();
     fireEvent.click(screen.getByTestId('token-art-save'));
     const summary = await screen.findByTestId('lobby-returning');
@@ -384,7 +666,7 @@ describe('the D&D Beyond link in the lobby', () => {
 
   it('shows the editor, not the summary, to a player who has just picked a character and not saved', () => {
     seat({ table: lobbyTable, tokens: tokensState([], [plain]) }, BRAM);
-    render(<Lobby />);
+    renderSeat();
     expect(screen.getByTestId('token-art-editor')).toBeTruthy();
     expect(screen.queryByTestId('lobby-returning')).toBeNull();
   });
@@ -487,7 +769,7 @@ describe('the D&D Beyond link in the lobby', () => {
   it('offers to link a character the seat already holds, rather than making a second one', () => {
     const spy = seat({ table: lobbyTable, tokens: tokensState([], [plain]) }, BRAM);
     hear();
-    render(<Lobby />);
+    renderSeat();
     expect(screen.queryByTestId('lobby-sheet-card')).toBeNull();
     const offer = screen.getByTestId('lobby-link-offer');
     expect(offer.textContent).toContain('Hit points, armour class, speed and conditions will follow the sheet.');
@@ -502,7 +784,7 @@ describe('the D&D Beyond link in the lobby', () => {
 
   it('says a linked character is linked, and Unlink lets it go', () => {
     const spy = seat({ table: lobbyTable, tokens: tokensState([], [followsNettle]) }, BRAM);
-    render(<Lobby />);
+    renderSeat();
     expect(screen.getByTestId('lobby-linked').textContent).toBe('Linked to D&D Beyond');
     expect(screen.getByTestId('lobby-character').textContent).toContain('Halfling Rogue 3');
     expect(screen.getByTestId('token-art-editor')).toBeTruthy();
@@ -513,7 +795,7 @@ describe('the D&D Beyond link in the lobby', () => {
   it('on a return visit with the same sheet open and a picture set, says who you are and stops', () => {
     seat({ table: lobbyTable, tokens: tokensState([], [{ ...followsNettle, imageAssetId: 'art-1' }]) }, BRAM);
     hear();
-    render(<Lobby />);
+    renderSeat();
     expect(screen.getByTestId('lobby-returning').textContent).toContain("You're Nettle");
     expect(screen.getByTestId('lobby-returning').textContent).toContain(`Your sheet is linked. Waiting for ${DM.name} to start.`);
     expect(screen.queryByTestId('token-art-editor')).toBeNull();
@@ -525,7 +807,7 @@ describe('the D&D Beyond link in the lobby', () => {
   it('offers, and never takes, a different sheet for a character that already follows one', () => {
     const spy = seat({ table: lobbyTable, tokens: tokensState([], [followsNettle]) }, BRAM);
     hear(parseSheetCharacter({ ...SHEET_CHARACTER, id: '99', name: 'Moss' })!);
-    render(<Lobby />);
+    renderSeat();
     expect(spy).not.toHaveBeenCalled();
     expect(screen.getByTestId('lobby-switch-offer').textContent).toContain('Moss is open');
     fireEvent.click(screen.getByTestId('lobby-switch-sheet'));
@@ -537,7 +819,7 @@ describe('the D&D Beyond link in the lobby', () => {
     render(<Lobby />);
     const seats = screen.getAllByTestId('lobby-seat');
     const yara = seats.find((s) => s.textContent?.includes('Ola'))!;
-    expect(yara.textContent).toContain('Nettle, Rogue 3');
+    expect(yara.textContent).toContain('NettleOla · Rogue 3');
     expect(yara.querySelector('[role="img"]')!.getAttribute('aria-label')).toBe("Follows Nettle's D&D Beyond sheet");
     const bram = seats.find((s) => s.textContent?.includes('Sam'))!;
     expect(bram.textContent).toContain('Bram');

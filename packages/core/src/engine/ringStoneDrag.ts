@@ -4,8 +4,8 @@
 // stored as one: a ring's stones stand on the floor outline, so moving them is
 // a move of the floor. The drag is planned once on press (`planRingDrag`) and
 // then driven through the outline editor, which already knows how to preview a
-// contour change live, collapse the shapes that formed it, and land the whole
-// gesture as a single undo entry.
+// contour change live and land the whole gesture as a single undo entry. Only
+// the floor whose own outline the stones stand on moves.
 //
 // Nothing is written to `floorWallEdits` here. Rotation, resize, piece choice
 // and removal still live there, keyed by `t`, and survive the relay this drag
@@ -42,9 +42,6 @@ export function isDraggingRingStone(): boolean {
  * the caller should treat the press as picking nothing.
  */
 export function beginRingStoneDrag(layer: DungeonLayer, ring: number, ts: number[]): boolean {
-  const target = resolveRingOutline(layer, ring);
-  if (!target) return false;
-
   // The ring's own look: a floor a preset pinned keeps its set and width.
   const { setId, width: wallWidth } = ringLook(layer, ring, layerLevelLook(layer));
   if (!setId) return false;
@@ -62,9 +59,12 @@ export function beginRingStoneDrag(layer: DungeonLayer, ring: number, ts: number
     });
   }
 
+  // The one floor whose own outline the stones stand on is the one that moves.
+  const target = resolveRingOutline(layer, ring, stones);
+  if (!target) return false;
   const plan = planRingDrag(editedRing(target), stones);
   if (!plan) return false;
-  if (!beginGroupOutlineDrag(target, plan.outline, plan.indices, ring)) return false;
+  if (!beginGroupOutlineDrag(target, plan.outline, plan.indices)) return false;
 
   dragging = true;
   dx = 0;

@@ -125,6 +125,7 @@ export function triggerInert(
     if (action.kind === 'trap' && action.damage && !isValidFormula(action.damage)) {
       return 'bad damage formula';
     }
+    if (action.kind === 'sound' && !action.soundId) return 'no sound picked';
     if (action.kind === 'encounter') {
       if (action.monsters.length === 0) return 'encounter has no monsters';
       if (action.monsters.some((m) => m.hp !== undefined && !isValidFormula(m.hp))) {
@@ -163,6 +164,8 @@ export function actionSummary(a: TriggerAction): string {
       return `${a.prompt === 'initiative' ? 'Initiative' : 'Attack'} prompt`;
     case 'encounter':
       return a.monsters.map((m) => `${m.count}× ${m.name}`).join(', ');
+    case 'sound':
+      return a.soundId ? `Sound · ${a.soundId.replace(/-/g, ' ')}` : 'Sound';
   }
 }
 

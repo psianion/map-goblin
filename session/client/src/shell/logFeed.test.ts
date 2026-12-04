@@ -81,6 +81,32 @@ describe('useLogEntries', () => {
     expect(result.current[1].sheet).toMatchObject({ kind: 'skill', subject: 'Stealth', character: 'Nettle', player: 'Aino', nat: 20, mode: 'public' });
   });
 
+  it('leaves a trap’s sound cue out: it is heard, not read', () => {
+    useSessionStore.setState({
+      session: session({
+        triggers: {
+          byScene: {
+            'sc-1': {
+              fired: {},
+              armed: {},
+              disabled: {},
+              lightOverrides: {},
+              lightEdits: {},
+              env: {},
+              prompts: [],
+              log: [
+                { id: 't1', at: 40, text: 'The floor cracks.' },
+                { id: 't2', at: 41, text: '', kind: 'sound', sound: { soundId: 'trap', volume: 1 } },
+              ],
+            },
+          },
+        },
+      }),
+    });
+    const { result } = renderHook(() => useLogEntries());
+    expect(result.current.map((e) => e.key)).toEqual(['t1']);
+  });
+
   it('reads empty before the join snapshot lands', () => {
     const { result } = renderHook(() => useLogEntries());
     expect(result.current).toEqual([]);
