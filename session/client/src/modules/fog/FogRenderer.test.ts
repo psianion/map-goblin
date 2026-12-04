@@ -200,6 +200,7 @@ describe('the mounted fog layer', () => {
         viewport: () => ({ width: 800, height: 600 }),
         screenToWorld: (x: number, y: number) => ({ x: x / 20, y: y / 20 }),
         renderToTexture: () => {},
+        requestRender: () => {},
       } as unknown as RenderEngine,
       sceneGraph,
     );
@@ -291,6 +292,49 @@ describe('the mounted fog layer', () => {
     expect(fogLayer().visible).toBe(false);
     expect(sightMaskOf(sceneGraph)).toBeNull();
     expect(shownMaskOf(sceneGraph)).toBeNull();
+  });
+
+  describe('rebuilds only when what this seat draws changes', () => {
+    const rebuilds = (): number => (window as Window & { __fogProbe?: { rebuilds: number } }).__fogProbe!.rebuilds;
+    const own = token();
+    const other = token({ id: 't2', name: 'Bram', ownerId: 'p2', x: 8.5 });
+    const place = (tokens: Token[]): void => {
+      const s = useSessionStore.getState().session!;
+      const byScene = { 'scene-1': Object.fromEntries(tokens.map((t) => [t.id, t])) };
+      useSessionStore.setState({ session: { ...s, modules: { ...s.modules, tokens: { byScene } } } });
+    };
+
+    it("does not rebuild when another seat's token moves", async () => {
+      seat(player, { on: true, cleared: { upper: cleared([[3, 3]]) } }, [own, other]);
+      mount();
+      await flush();
+      const before = rebuilds();
+      place([own, { ...other, x: 9.5 }]);
+      await flush();
+      place([own, { ...other, x: 10.5, y: 4.5 }]);
+      await flush();
+      expect(rebuilds()).toBe(before);
+    });
+
+    it("rebuilds exactly once when this seat's own token moves", async () => {
+      seat(player, { on: true, cleared: { upper: cleared([[3, 3]]) } }, [own, other]);
+      mount();
+      await flush();
+      const before = rebuilds();
+      place([{ ...own, x: 3.5 }, other]);
+      await flush();
+      expect(rebuilds()).toBe(before + 1);
+    });
+
+    it('does not rebuild when the map changes in a way the fog does not read', async () => {
+      seat(player, { on: true, cleared: { upper: cleared([[3, 3]]) } }, [own, other]);
+      mount();
+      await flush();
+      const before = rebuilds();
+      useStore.setState({ layers: [{ id: 'L', type: 'dungeon', visible: true, locked: false, rooms: [], children: [] }] as never });
+      await flush();
+      expect(rebuilds()).toBe(before);
+    });
   });
 
   it('hands the composite back at full strength when the table goes away', () => {

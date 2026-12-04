@@ -242,22 +242,31 @@ export function fogScene(): FogScene {
     cloudTint,
     timeBucket: timeBucket(sky.minutes),
     look: effectiveFogLook(mapSettings, fog),
-    pools: solid ? glowPools(pools, cleared, own) : pools,
+    // The DM's own view draws no cloud, so no glow either: left empty, a carried torch walking
+    // about the DM's map is not a change to anything this seat draws.
+    pools: solid ? glowPools(pools, cleared, own) : [],
   };
 }
 
 /**
- * Fires when anything the fog is built from changes, and once on subscribe. The session store
+ * Fires with the scene when what the fog draws changes, and once on subscribe. The session store
  * fires on every ping and the core store on every camera nudge; slice identity tells those apart,
  * because both stores replace slices wholesale.
+ *
+ * Slice identity only says something *may* have changed: another seat's token stepping replaces
+ * the whole tokens module, a carried torch rewrites `layers`. So once a frame the scene is worked
+ * out again and compared by value with the one last drawn, and only a real difference (this
+ * seat's own tokens, the record, the frame, the glow it may see, the look) rebuilds.
  *
  * Coalesced to the frame, with a timer floor under it (`REBUILD_FLOOR_MS`) since a hidden tab
  * never gets a frame. The first paint stays synchronous, and so does the one for each document
  * the engine loads: the mask has to exist before the map under it is drawn, or a player sees one
  * unmasked frame.
  */
-export function subscribeFogScene(onChange: () => void): () => void {
+export function subscribeFogScene(onChange: (scene: FogScene) => void): () => void {
   let last: unknown[] = [];
+  /** The scene the last rebuild drew, by value. */
+  let drawn = '';
   let queued = false;
   // The document the engine holds, and the load that put it there (`terrainSplats.rev` bumps on
   // every `loadFromFile`). A new document reaches the session store a beat before GameRenderer
@@ -289,19 +298,25 @@ export function subscribeFogScene(onChange: () => void): () => void {
   };
 
   // A rebuild that throws must not end the fog: it is logged, and the change detector forgets
-  // what it saw, so the next store write of any kind rebuilds again.
-  const rebuild = (): void => {
+  // what it saw, so the next store write of any kind rebuilds again. A loaded document always
+  // rebuilds, whatever the scene compares as: the engine under the fog is a new one.
+  const rebuild = (force: boolean): void => {
     try {
-      onChange();
+      const scene = fogScene();
+      const key = JSON.stringify(scene);
+      if (!force && key === drawn) return;
+      drawn = key;
+      onChange(scene);
     } catch (err) {
       console.error('[fog] rebuild failed', err);
       last = [];
+      drawn = '';
     }
   };
   const flush = (): void => {
     if (!queued) return;
     queued = false;
-    rebuild();
+    rebuild(false);
   };
   const check = (): void => {
     const rev = useStore.getState().terrainSplats.rev;
@@ -310,7 +325,7 @@ export function subscribeFogScene(onChange: () => void): () => void {
       shownDoc = useSessionStore.getState().mapData;
       if (!changed()) return;
       queued = false;
-      rebuild();
+      rebuild(true);
       return;
     }
     if (useSessionStore.getState().mapData !== shownDoc) return;
@@ -323,7 +338,7 @@ export function subscribeFogScene(onChange: () => void): () => void {
   const unsubSession = useSessionStore.subscribe(check);
   const unsubMap = useStore.subscribe(check);
   const unsubAsPlayers = useAsPlayers.subscribe(check);
-  if (changed()) rebuild();
+  if (changed()) rebuild(true);
   return () => {
     queued = false;
     unsubSession();
@@ -439,33 +454,47 @@ function mountPlayerFog(engine: RenderEngine, sceneGraph: SceneGraph): () => voi
   };
   (window as Window & { __fogProbe?: typeof fogProbe }).__fogProbe = fogProbe;
 
-  const rebuild = (): void => {
+  /**
+   * What the composited mask was last built from — the frame, the record, this seat's own tokens
+   * and the fade — and what that run answered. The mask is the costly part of a rebuild, and a
+   * glow or a palette moving leaves it as it was.
+   */
+  let maskKey = '';
+  let raster = false;
+  let planCover: Bounds | null = null;
+
+  const rebuild = (scene: FogScene): void => {
     const startedAt = performance.now();
-    const scene = fogScene();
     const showing = scene.bounds !== null;
     solid = scene.solid;
     layer.visible = showing;
     const lit = composite();
     if (lit) lit.alpha = GRADE_STRENGTH;
 
-    // The scrim opens as far into the fog as the cloud thins, the wander included.
-    const band = edgeBand(scene.look.fade) + EDGE_WANDER;
-    const plan = tierPlan({ frame: scene.bounds, cleared: scene.cleared, own: scene.own, band });
-    cleared = plan.cells;
-    fog.setMaskBounds(plan.cover);
-    // The frame the glow stays inside and the cover is cut at; set before `setLook`, whose soft
-    // re-render reads the cover past the frame as shown.
-    fog.setFrame(scene.bounds);
-    const fit = fog.maskFit();
-    const raster = showing && fit !== null;
-    // Run even when nothing can be composited, so no target keeps the previous rebuild's holes.
-    tiers.run(raster ? plan : { cover: null, ops: [], cells: plan.cells }, { scale: fit?.scale ?? 1, fade: edgeBlurCells(scene.look.fade) });
+    const nextMaskKey = JSON.stringify([scene.bounds, scene.cleared, scene.own, scene.look.fade]);
+    if (nextMaskKey !== maskKey) {
+      // The scrim opens as far into the fog as the cloud thins, the wander included.
+      const band = edgeBand(scene.look.fade) + EDGE_WANDER;
+      const plan = tierPlan({ frame: scene.bounds, cleared: scene.cleared, own: scene.own, band });
+      cleared = plan.cells;
+      planCover = plan.cover;
+      fog.setMaskBounds(plan.cover);
+      // The frame the glow stays inside and the cover is cut at; set before `setLook`, whose soft
+      // re-render reads the cover past the frame as shown.
+      fog.setFrame(scene.bounds);
+      const fit = fog.maskFit();
+      raster = showing && fit !== null;
+      // Run even when nothing can be composited, so no target keeps the previous rebuild's holes.
+      tiers.run(raster ? plan : { cover: null, ops: [], cells: plan.cells }, { scale: fit?.scale ?? 1, fade: edgeBlurCells(scene.look.fade) });
+      // Only once it is composited: a run that threw is run again by the next rebuild.
+      maskKey = nextMaskKey;
+    }
     scrim.clear();
-    if (showing && !raster && scene.solid && plan.cover) {
-      const { minX, minY, maxX, maxY } = plan.cover;
+    if (showing && !raster && scene.solid && planCover) {
+      const { minX, minY, maxX, maxY } = planCover;
       scrim.rect(minX, minY, maxX - minX, maxY - minY).fill({ color: 0x000000, alpha: 1 });
     }
-    const cover = raster ? plan.cover : null;
+    const cover = raster ? planCover : null;
     liveCover = cover;
     scrimSprite.visible = raster && scene.solid;
     fog.mesh.visible = showing && scene.solid;
