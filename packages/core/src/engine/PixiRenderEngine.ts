@@ -15,6 +15,17 @@ const KEPT_TEXEL_BUDGET = 8_000_000;
 const KEPT_STRETCH = 1.5;
 /** How long the camera must be still before a stretched or off-grid picture is drawn again, ms. */
 const KEPT_REST_MS = 120;
+/**
+ * The least share of a view the window must reach past each side to be worth keeping through a
+ * pan. Under it every pan would leave the window and pay for a bake and a copy, more than the
+ * straight draw it replaces, so camera frames on such a screen are drawn straight as before.
+ */
+const KEPT_MIN_MARGIN = 0.1;
+
+/** The share of a view the window reaches past the screen, both sides together, within the texel budget. */
+function keptReach(width: number, height: number, resolution: number): number {
+  return Math.min(1, Math.max(0, Math.sqrt(KEPT_TEXEL_BUDGET / Math.max(1, width * height * resolution * resolution)) - 1));
+}
 
 /** The world rect the kept picture covers, the zoom it was drawn at and the resolution it holds. */
 interface KeptWindow {
@@ -169,9 +180,19 @@ export class PixiRenderEngine implements RenderEngine {
     const w = this.window;
     if (!w || w.resolution !== resolution || !this.holds(w)) {
       this.window = this.windowFor(resolution);
-    } else if (this.onKept && now - this.cameraMovedAt >= KEPT_REST_MS && !this.exact(w)) {
+    } else if (this.windowed() && this.onKept && now - this.cameraMovedAt >= KEPT_REST_MS && !this.exact(w)) {
       this.window = this.windowFor(resolution);
     }
+  }
+
+  /**
+   * Whether this screen, at this resolution, leaves the window a margin worth keeping through a
+   * pan (KEPT_MIN_MARGIN). Read every time, so a resize or a lowered resolution (the table's
+   * Auto sharpness) brings the window back, or takes it away, on the next frame.
+   */
+  private windowed(): boolean {
+    const { width, height, dpr } = this._viewport;
+    return keptReach(width, height, dpr) / 2 >= KEPT_MIN_MARGIN;
   }
 
   /** Whether the kept picture over `w` can stand in for the world: the view inside it, the zoom within the stretch. */
@@ -207,7 +228,7 @@ export class PixiRenderEngine implements RenderEngine {
     const { width, height } = this._viewport;
     const zoom = this.worldContainer.scale.x;
     const { x, y } = this.worldContainer.position;
-    const reach = Math.min(1, Math.max(0, Math.sqrt(KEPT_TEXEL_BUDGET / Math.max(1, width * height * resolution * resolution)) - 1));
+    const reach = keptReach(width, height, resolution);
     // Device pixels from the screen's corner to the window's, and the window's size in them.
     const left = Math.floor((-reach * width * resolution) / 2);
     const top = Math.floor((-reach * height * resolution) / 2);
@@ -238,12 +259,14 @@ export class PixiRenderEngine implements RenderEngine {
     this.pending = 'none';
     // A window planned since the last bake: the camera left the old one, or came to rest on it
     // stretched or off the pixel grid.
+    const windowed = this.windowed();
     const replanned = this.window !== this.keptWindow;
-    if (scope === 'none' && !(replanned && this.onKept)) return;
-    if (scope === 'all' && !replanned) {
-      // The map itself changed (an edit, a door, a stroke): drawn straight to the screen, as
-      // every frame used to be. The kept picture is drawn again only when a frame that can use
-      // it comes next, so continuous changes to the map pay for no second pass.
+    if (scope === 'none' && !(windowed && replanned && this.onKept)) return;
+    if ((scope === 'all' && (!windowed || !replanned)) || (scope === 'camera' && !windowed)) {
+      // The map itself changed (an edit, a door, a stroke), or the camera moved on a screen too
+      // big for the window to reach past it: drawn straight to the screen, as every frame used
+      // to be. The kept picture is drawn again only when a frame that can use it comes next, so
+      // continuous changes to the map, and pans there, pay for no second pass.
       app.render();
       this.keptStale = true;
       this.onKept = false;
@@ -303,8 +326,9 @@ export class PixiRenderEngine implements RenderEngine {
   }
 
   mapView(): MapView {
-    const w = this.onChange ? this.window : null;
-    return w ? { minX: w.minX, minY: w.minY, maxX: w.maxX, maxY: w.maxY, zoom: w.zoom, held: true } : liveViewOf(this);
+    // Without a margin worth keeping, the map follows the view, as it did before the window.
+    const w = this.onChange && this.windowed() ? this.window : null;
+    return w ?{ minX: w.minX, minY: w.minY, maxX: w.maxX, maxY: w.maxY, zoom: w.zoom, held: true } : liveViewOf(this);
   }
 
   requestRender(scope: 'live' | 'all' = 'all'): void {

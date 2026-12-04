@@ -169,6 +169,8 @@ function tableEngine(width = 1000, height = 500, resolution = 1) {
   const stage = new Container();
   stage.addChild(world, f.overlayContainer);
   let worldRenders = 0;
+  let bakes = 0;
+  let straight = 0;
   const listeners: { fn: () => void; ctx: unknown; priority: number }[] = [];
   const app = {
     stage,
@@ -179,6 +181,7 @@ function tableEngine(width = 1000, height = 500, resolution = 1) {
       render: (o: { container: Container }) => {
         if (o.container !== world) return;
         worldRenders++;
+        bakes++;
         drawnUnder(world);
       },
     },
@@ -187,11 +190,15 @@ function tableEngine(width = 1000, height = 500, resolution = 1) {
       remove: () => {},
     },
     render: () => {
-      if (world.renderable) worldRenders++;
+      if (world.renderable) {
+        worldRenders++;
+        straight++;
+      }
       drawnUnder(stage);
     },
   };
   f.app = app;
+  (engine as unknown as { screenDpr: number }).screenDpr = resolution;
   f._viewport = { width, height, dpr: resolution };
   world.scale.set(20);
   world.position.set(width / 2, height / 2);
@@ -232,7 +239,7 @@ function tableEngine(width = 1000, height = 500, resolution = 1) {
   const kept = () => stage.children.find((c) => c.label === 'keptMap') as Sprite;
   tick();
   tick(200);
-  return { engine, world, tick, zoomBy, kept, renders: () => worldRenders };
+  return { engine, world, tick, zoomBy, kept, renders: () => worldRenders, bakes: () => bakes, straight: () => straight };
 }
 
 describe('PixiRenderEngine frames on change: the kept picture survives a pan and a zoom', () => {
@@ -331,5 +338,34 @@ describe('PixiRenderEngine frames on change: the kept picture survives a pan and
     world.scale.set(20);
     world.position.set(400, 300);
     expect(engine.mapView()).toEqual({ minX: -20, minY: -15, maxX: 20, maxY: 15, zoom: 20, held: false });
+  });
+});
+
+describe('PixiRenderEngine frames on change: never dearer than the straight draw', () => {
+  it('draws pans straight on a screen too big for a margin, and keeps the window once the resolution drops', () => {
+    // 1920×1080 at 2× is 8.3 million device pixels: the budget leaves the window no margin.
+    const t = tableEngine(1920, 1080, 2);
+    expect(t.engine.mapView().held).toBe(false);
+    const renders = t.renders();
+    const bakes = t.bakes();
+    const straight = t.straight();
+    for (let i = 0; i < 12; i++) {
+      t.world.position.x -= 5;
+      t.tick();
+    }
+    expect(t.renders() - renders).toBe(12);
+    expect(t.straight() - straight).toBe(12);
+    expect(t.bakes() - bakes).toBe(0);
+
+    // The table's Auto sharpness lowers it to 1×: half a view of margin again.
+    t.engine.setMaxResolution(1);
+    t.tick();
+    expect(t.engine.mapView().held).toBe(true);
+    const settled = t.renders();
+    for (let i = 0; i < 12; i++) {
+      t.world.position.x -= 5;
+      t.tick();
+    }
+    expect(t.renders() - settled).toBe(0);
   });
 });
