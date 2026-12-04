@@ -252,16 +252,15 @@ function table(initialLights: LightChild[] = [light()], glows: AssetChild[] = []
   };
   const viewport = { width: 1280, height: 720, dpr: 1 };
   const passes: { label: string; target: FakeTexture; root: Node }[] = [];
+  let made = 0;
   const engine = {
     overlay: () => overlay,
     viewport: () => viewport,
     worldToScreen: (wx: number, wy: number) => ({ x: wx, y: wy }),
-    createRenderTexture: (width: number, height: number, resolution?: number): FakeTexture => ({
-      width,
-      height,
-      resolution,
-      destroy: () => {},
-    }),
+    createRenderTexture: (width: number, height: number, resolution?: number): FakeTexture => {
+      made++;
+      return { width, height, resolution, destroy: () => {} };
+    },
     renderToTexture: (c: unknown, texture: FakeTexture) => {
       const root = c as Node;
       passes.push({ label: root.label || root.children?.[0]?.label || '', target: texture, root });
@@ -293,7 +292,7 @@ function table(initialLights: LightChild[] = [light()], glows: AssetChild[] = []
   const lastRoot = (label: string): Node => passes.filter((p) => p.label === label).at(-1)!.root;
   const sprite = (): { visible: boolean } =>
     overlay.children.find((c) => c.label === 'lightingComposite') as unknown as { visible: boolean };
-  return { renderer, lights, overlay, viewport, passes, labels, frame, sprite, find, lastRoot };
+  return { renderer, lights, overlay, viewport, passes, labels, frame, sprite, find, lastRoot, made: () => made };
 }
 
 const iconCount = (overlay: { children: Node[] }): number =>
@@ -574,6 +573,20 @@ describe('the guard in place', () => {
     t.viewport.height = 900;
     t.frame();
     expect(t.passes.at(-1)!.target).toMatchObject({ width: 800, height: 450 });
+  });
+
+  it('remakes the four buffers once when only the screen density changes, then nothing while it holds', () => {
+    const t = table();
+    const before = t.made();
+    const settled = t.passes.length;
+    t.viewport.dpr = 2;
+    t.frame();
+    expect(t.made() - before).toBe(4);
+    expect(t.passes.length).toBeGreaterThan(settled);
+    const redrawn = t.passes.length;
+    t.frame();
+    expect(t.made() - before).toBe(4);
+    expect(t.passes.length).toBe(redrawn);
   });
 
   it('recomposites when a door swing invalidates the light polygons', () => {

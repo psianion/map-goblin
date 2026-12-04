@@ -8,9 +8,12 @@ export interface CameraState {
 }
 
 export interface EngineOptions {
-  /** Draw through a back buffer so advanced blend modes (the table's greyscale darkvision) work on WebGL. */
-  useBackBuffer?: boolean;
   autoStart?: boolean;
+  /**
+   * Highest resolution the canvas draws at, whatever the screen's DPR. Left out, the canvas
+   * follows the screen. See `setMaxResolution`.
+   */
+  maxResolution?: number;
   /**
    * 'continuous' (the default) draws every tick. 'on-change' draws only when something on
    * screen changed, and keeps the map as a picture for frames where only the screen layers
@@ -30,6 +33,11 @@ export interface RenderEngine {
   stopRenderLoop(): void;
   resize(width: number, height: number): void;
   setResolution(dpr: number): void;
+  /**
+   * Change the highest resolution the canvas draws at, and redraw at it. The canvas draws at
+   * the lower of this and the screen's DPR; `viewport().dpr` is that lower value.
+   */
+  setMaxResolution(cap: number): void;
   viewport(): Viewport;
   setCamera(state: CameraState): void;
   screenToWorld(sx: number, sy: number): Point;
@@ -51,8 +59,11 @@ export interface RenderEngine {
    * Only does anything with `frames: 'on-change'`.
    */
   requestRender(scope?: 'live' | 'all'): void;
-  /** Frames actually drawn since the last call; -1 when every tick draws (`frames: 'continuous'`). */
-  takeDrawnFrames(): number;
+  /**
+   * Frames actually drawn since the engine started, never reset: readers take differences.
+   * -1 when every tick draws (`frames: 'continuous'`).
+   */
+  drawnFrames(): number;
   addTickerCallback(fn: () => void): void;
   ticker(): Ticker;
   renderer(): Renderer;

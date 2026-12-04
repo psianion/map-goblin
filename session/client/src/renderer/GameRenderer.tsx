@@ -34,6 +34,7 @@ import { markFirstSceneDone, startAssetBoot, useTableAssets } from './assetLoadi
 import { useReplaying } from '../replay/replaying';
 import { Curtain } from './curtain/Curtain';
 import { curtainEngineHolds, curtainSeat, useCurtain } from './curtain/controller';
+import { capFor, mountPictureQuality, readPictureChoice } from './pictureQuality';
 
 const FIRST_SCENE_STEPS = ['Waiting for the DM', 'Loading map', 'Map textures'];
 
@@ -129,10 +130,17 @@ export function GameRenderer({ manualFrames = false }: { manualFrames?: boolean 
       // geometry and lighting still render, textures fall back to empty.
       const assetBoot = startAssetBoot();
       try {
-        // The back buffer is what lets the fog's greyscale darkvision tier ('saturation' blend) draw.
         // Frames only on change, with the map kept as a picture under the fog and tokens: a
         // table at rest draws nothing, and a drifting fog redraws only the layers over the map.
-        await Promise.all([pixiEngine.init(container, { useBackBuffer: true, autoStart: !manual.current, frames: 'on-change' }), initClipper()]);
+        // Sharpness starts at the saved View → Picture choice's cap (pictureQuality.ts).
+        await Promise.all([
+          pixiEngine.init(container, {
+            autoStart: !manual.current,
+            frames: 'on-change',
+            maxResolution: capFor(readPictureChoice()),
+          }),
+          initClipper(),
+        ]);
       } catch (err) {
         console.error('[GameRenderer] engine/Clipper2 init failed:', err);
         if (!destroyed) setInitFailed(true);
@@ -168,8 +176,11 @@ export function GameRenderer({ manualFrames = false }: { manualFrames?: boolean 
 
       const unregFogResize = pixiEngine.onResize((w, h) => sceneGraph.fogTransition.resize(w, h));
       const cleanupDpr = listenDprChanges(pixiEngine);
+      // The players' view page draws by hand, so its tick count says nothing: no Auto rule there.
+      const unmountPicture = mountPictureQuality(pixiEngine, { watch: !manual.current });
 
       teardown = () => {
+        unmountPicture();
         sceneGraph.toolManager.destroy();
         sceneGraph.lightingRenderer.destroy();
         sceneGraph.fogTransition.destroy();

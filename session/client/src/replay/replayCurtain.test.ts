@@ -33,6 +33,13 @@ vi.mock('@dnd/core/src/engine/PixiRenderEngine', () => ({
     viewport() {
       return { width: 800, height: 600 };
     }
+    setMaxResolution() {}
+    drawnFrames() {
+      return -1;
+    }
+    ticker() {
+      return { add() {}, remove() {} };
+    }
   },
 }));
 vi.mock('clipper2-wasm/dist/es/clipper2z.js', () => ({ default: async () => ({}) }));
