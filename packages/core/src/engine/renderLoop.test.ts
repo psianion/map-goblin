@@ -61,6 +61,8 @@ function loop() {
   const engine = {
     stage: () => world,
     viewport: () => ({ width: 800, height: 600, dpr: 1 }),
+    screenToWorld: (x: number, y: number) => ({ x, y }),
+    worldToScreen: (x: number, y: number) => ({ x, y }),
     addTickerCallback: (fn: () => void) => {
       tick = fn;
     },

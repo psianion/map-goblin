@@ -10,7 +10,7 @@ import {
   Sprite,
   Texture,
 } from 'pixi.js';
-import type { RenderEngine } from '../RenderEngine';
+import { mapViewOf, type RenderEngine } from '../RenderEngine';
 import { useStore } from '../../store/store';
 import { DEFAULT_TERRAIN_PALETTE } from '../../store/slices/mapSettings';
 import * as textureLoader from '../../assets/textureLoader';
@@ -600,15 +600,17 @@ export class TerrainRenderer {
     // DPR-aware: worldToScreen deltas are CSS px, but the bake density that
     // matters is device texels — a 2x-DPR screen needs the window at 2x the
     // CSS-px zoom would suggest, or it stays soft on retina/high-DPI displays.
-    const zoomPx = (engine.worldToScreen(1, 0).x - engine.worldToScreen(0, 0).x) * engine.viewport().dpr;
+    // The rect and zoom the map is drawn for: the view, or at the table the window the kept
+    // picture covers (`mapView`), which the crisp window then covers whole.
+    const view = mapViewOf(engine);
+    const zoomPx = view.zoom * engine.viewport().dpr;
     if (!this.bakeRT || zoomPx <= BAKE_TEXELS_PER_CELL) {
       this.clearWindow();
       return;
     }
 
-    const vp = engine.viewport();
-    const tl = engine.screenToWorld(0, 0);
-    const br = engine.screenToWorld(vp.width, vp.height);
+    const tl = { x: view.minX, y: view.minY };
+    const br = { x: view.maxX, y: view.maxY };
     const now = performance.now();
 
     if (
@@ -623,7 +625,8 @@ export class TerrainRenderer {
       this.lastViewMaxX = br.x;
       this.lastViewMaxY = br.y;
       this.lastZoomPx = zoomPx;
-      this.lastDisturbanceTime = now;
+      // A kept window moves only when its picture is drawn again: re-baked with it, at once.
+      if (!view.held) this.lastDisturbanceTime = now;
       // Moving again — the base bake carries the picture until it rests.
       this.setWindowVisible(false);
     }

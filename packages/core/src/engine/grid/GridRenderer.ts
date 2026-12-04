@@ -1,5 +1,5 @@
 import { Container, Graphics } from 'pixi.js';
-import type { RenderEngine } from '../RenderEngine';
+import { mapViewOf, type RenderEngine } from '../RenderEngine';
 import { useStore } from '../../store/store';
 
 /**
@@ -78,16 +78,14 @@ export class GridRenderer {
     this.container.visible = grid.visible;
     if (!grid.visible) return;
 
-    // Compute world-space visible bounds from screen corners (unpadded — the
-    // actual on-screen range this frame).
-    const vp = engine.viewport();
-    const tl = engine.screenToWorld(0, 0);
-    const br = engine.screenToWorld(vp.width, vp.height);
+    // The world-space range the map is drawn for (unpadded): the on-screen range this frame,
+    // or at the table the window the kept picture covers (`mapView`).
+    const view = mapViewOf(engine);
 
-    const minX = Math.floor(tl.x);
-    const maxX = Math.ceil(br.x);
-    const minY = Math.floor(tl.y);
-    const maxY = Math.ceil(br.y);
+    const minX = Math.floor(view.minX);
+    const maxX = Math.ceil(view.maxX);
+    const minY = Math.floor(view.minY);
+    const maxY = Math.ceil(view.maxY);
 
     const now = performance.now();
     if (
@@ -116,7 +114,8 @@ export class GridRenderer {
     // Camera has been still for SETTLE_MS since the range last changed —
     // worldContainer scaling has kept dots visually fine in the meantime, but
     // radius (screen-constant) and coverage are only exactly right once we redraw.
-    const settled = now - this.lastMoveTime >= SETTLE_MS;
+    // A kept window moves only when its picture is drawn again: redrawn with it, at once.
+    const settled = view.held || now - this.lastMoveTime >= SETTLE_MS;
 
     if (!this._dirty && !outsideDrawn && !(this.rangeChangedSinceDraw && settled)) {
       return;
@@ -134,7 +133,7 @@ export class GridRenderer {
     this.drawnMaxY = maxY + pad;
     this.hasDrawn = true;
 
-    const zoomPx = engine.worldToScreen(1, 0).x - engine.worldToScreen(0, 0).x;
+    const zoomPx = view.zoom;
     // Dot radius: ~1.5 screen pixels in world units
     const dotR = Math.max(0.02, 1.5 / Math.max(1, zoomPx));
 

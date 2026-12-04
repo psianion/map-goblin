@@ -1,5 +1,5 @@
 import { Graphics, type Container } from 'pixi.js';
-import type { RenderEngine } from './RenderEngine';
+import { mapViewOf, type RenderEngine } from './RenderEngine';
 import type { SceneGraph } from './sceneGraph';
 import { getLayerEntries } from './sceneGraph';
 import { layerDrawEpoch } from './subscribeToStore';
@@ -326,12 +326,11 @@ export function setupRenderLoop(
     };
   });
 
-  // Background camera-change guard — skip redraw when camera+viewport+color unchanged
-  let lastBgCamX = NaN;
-  let lastBgCamY = NaN;
-  let lastBgZoom = NaN;
-  let lastBgW = NaN;
-  let lastBgH = NaN;
+  // Background guard — skip redraw while the rect the map is drawn for is unchanged
+  let lastBgMinX = NaN;
+  let lastBgMinY = NaN;
+  let lastBgMaxX = NaN;
+  let lastBgMaxY = NaN;
 
   // Cached dungeon layer filter — avoids re-allocating array every frame.
   // Keyed on both the layers array and solo: solo toggling never touches
@@ -363,12 +362,10 @@ export function setupRenderLoop(
     // (1) Camera sync — camera state lives on worldContainer directly,
     // mutated by useCanvasInput. Nothing to sync here.
 
-    // (2) Update background — skip redraw when the camera is unchanged; the colour is a tint
+    // (2) Update background — skip redraw when the rect the map is drawn for is unchanged (the
+    // view, or the window the table keeps the map over: `mapView`); the colour is a tint
     {
-      const vp = engine.viewport();
-      const zoom = stage.scale.x;
-      const camX = stage.position.x;
-      const camY = stage.position.y;
+      const view = mapViewOf(engine);
       const currentState = useStore.getState();
       const bgLayer = currentState.layers.find((l) => l.type === 'background');
       const desk = getEditorDesk();
@@ -384,16 +381,15 @@ export function setupRenderLoop(
       bgFill.tint = liveBgTint;
 
       if (
-        camX !== lastBgCamX ||
-        camY !== lastBgCamY ||
-        zoom !== lastBgZoom ||
-        vp.width !== lastBgW ||
-        vp.height !== lastBgH
+        view.minX !== lastBgMinX ||
+        view.minY !== lastBgMinY ||
+        view.maxX !== lastBgMaxX ||
+        view.maxY !== lastBgMaxY
       ) {
-        const worldLeft = -camX / zoom;
-        const worldTop = -camY / zoom;
-        const worldWidth = vp.width / zoom;
-        const worldHeight = vp.height / zoom;
+        const worldLeft = view.minX;
+        const worldTop = view.minY;
+        const worldWidth = view.maxX - view.minX;
+        const worldHeight = view.maxY - view.minY;
 
         // Over-size by 2x to handle panning without immediate redraws
         const pad = Math.max(worldWidth, worldHeight);
@@ -407,11 +403,10 @@ export function setupRenderLoop(
         // White, tinted above, so a colour change needs no redraw.
         bgFill.fill(0xffffff);
 
-        lastBgCamX = camX;
-        lastBgCamY = camY;
-        lastBgZoom = zoom;
-        lastBgW = vp.width;
-        lastBgH = vp.height;
+        lastBgMinX = view.minX;
+        lastBgMinY = view.minY;
+        lastBgMaxX = view.maxX;
+        lastBgMaxY = view.maxY;
       }
 
       // (2a) On a desk: the canvas clears to the desk colour, the sheet is held to the map's
