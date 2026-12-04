@@ -96,6 +96,18 @@ vi.mock('pixi.js', () => {
     destroy(): void {}
   }
   class MockRenderTexture {}
+  class MockMatrix {
+    a = 1;
+    b = 0;
+    c = 0;
+    d = 1;
+    tx = 0;
+    ty = 0;
+    set(a: number, b: number, c: number, d: number, tx: number, ty: number): this {
+      Object.assign(this, { a, b, c, d, tx, ty });
+      return this;
+    }
+  }
   class MockFilter {
     strength: number;
     blendMode = 'normal';
@@ -112,6 +124,7 @@ vi.mock('pixi.js', () => {
     Graphics: MockGraphics,
     Sprite: MockSprite,
     FillGradient: MockFillGradient,
+    Matrix: MockMatrix,
     RenderTexture: MockRenderTexture,
     // The icon glyphs rasterize through `lucideIcons`, which falls back to `Texture.WHITE`
     // wherever there is no 2D context — jsdom, i.e. here.
@@ -124,6 +137,7 @@ vi.mock('../../assets/textureLoader', () => ({
 
 import {
   AMBIENT_STEP_MS,
+  HOT_MS,
   DARKNESS_ALPHA,
   LightingRenderer,
   animationFactor,
@@ -234,6 +248,14 @@ describe('lightingSignature', () => {
 // ── The renderer on a fake engine ───────────────────────────────────────────
 
 type FakeTexture = { width: number; height: number; resolution?: number; destroy: () => void };
+
+/**
+ * The map every fake table stands on: 40 by 30 cells. With the two-cell margin that is 44 by 34,
+ * so the static buffers take 2048 / 44 texels a cell and come out 2048 by 1583.
+ */
+const MAP_FRAME = { minX: 0, minY: 0, maxX: 40, maxY: 30 };
+const MAP_TPU = 2048 / 44;
+const MAP_BUFFER = { width: 2048, height: Math.round(34 * MAP_TPU), resolution: 1 };
 type Node = { label?: string; children?: Node[]; visible?: boolean; fills?: unknown[]; clears?: number; alpha?: number; texture?: unknown };
 
 /** A renderer on a fake engine that records every pass as (root label, target). */
@@ -251,7 +273,7 @@ function table(initialLights: LightChild[] = [light()], glows: AssetChild[] = []
     },
   };
   const viewport = { width: 1280, height: 720, dpr: 1 };
-  const passes: { label: string; target: FakeTexture; root: Node }[] = [];
+  const passes: { label: string; target: FakeTexture; root: Node; transform?: { a: number; tx: number; ty: number } }[] = [];
   let made = 0;
   const engine = {
     overlay: () => overlay,
@@ -261,9 +283,14 @@ function table(initialLights: LightChild[] = [light()], glows: AssetChild[] = []
       made++;
       return { width, height, resolution, destroy: () => {} };
     },
-    renderToTexture: (c: unknown, texture: FakeTexture) => {
+    renderToTexture: (c: unknown, texture: FakeTexture, _clear?: boolean, _shows?: string, transform?: { a: number; tx: number; ty: number }) => {
       const root = c as Node;
-      passes.push({ label: root.label || root.children?.[0]?.label || '', target: texture, root });
+      passes.push({
+        label: root.label || root.children?.[0]?.label || '',
+        target: texture,
+        root,
+        ...(transform ? { transform: { a: transform.a, tx: transform.tx, ty: transform.ty } } : {}),
+      });
     },
   } as unknown as RenderEngine;
 
@@ -277,6 +304,8 @@ function table(initialLights: LightChild[] = [light()], glows: AssetChild[] = []
 
   const renderer = new LightingRenderer(engine, viewport.width, viewport.height);
   renderer.setSky(NIGHT);
+  // The map's frame, as the render loop hands it over: the static buffers lie over it.
+  renderer.setFrame(MAP_FRAME);
   const frame = (ambient = '#ffffff'): void => renderer.updateAndRender(lights, 100, 200, 1.5, ambient);
   frame();
   frame();
@@ -302,7 +331,7 @@ describe('the four draws', () => {
   it('grade, light, final in that order — and the darkness mask only when a darkness source burns', () => {
     const t = table();
     t.passes.length = 0;
-    t.lights.invalidateAll();
+    t.renderer.invalidate();
     t.frame('#202030');
     expect(t.labels()).toEqual(['gradeRoot', 'lightRoot', 'finalRoot']);
 
@@ -323,7 +352,9 @@ describe('the four draws', () => {
   it('composes grade + light, then lays the darkness over both in black', () => {
     const t = table([light({ id: 'void', darkness: true })]);
     const final = t.lastRoot('finalRoot');
-    const [grade, lit, dark] = final.children as (Node & { blendMode?: string; tint?: number })[];
+    const [bg, grade, lit, , dark] = final.children as (Node & { blendMode?: string; tint?: number })[];
+    // The level's grade under it all, for the view round the map's frame.
+    expect(bg).toMatchObject({ label: 'finalBg', visible: true });
     expect(grade!.label).toBe('gradeSprite');
     expect(lit).toMatchObject({ label: 'lightSprite', blendMode: 'add' });
     expect(dark).toMatchObject({ label: 'darkSprite', tint: 0x000000, alpha: DARKNESS_ALPHA, visible: true });
@@ -453,8 +484,9 @@ describe('glowing props', () => {
     expect(first.lamp.x).toBeLessThan(0);
     expect(first.lamp.y).toBeGreaterThan(0);
 
-    // A pan redraws the light buffer.
+    // A change of sky redraws the light buffer (a pan no longer does: it lies over the map).
     t.passes.length = 0;
+    t.renderer.setSky(NOON);
     t.renderer.updateAndRender(t.lights, 101, 200, 1.5, '#ffffff');
     expect(t.labels()).toContain('lightRoot');
     expect(scales()).toEqual(first);
@@ -575,17 +607,18 @@ describe('the guard in place', () => {
     expect(t.passes.at(-1)!.target).toMatchObject({ width: 800, height: 450 });
   });
 
-  it('remakes the four buffers once when only the screen density changes, then nothing while it holds', () => {
+  it('remakes only the screen-sized buffer once when the screen density changes, then nothing while it holds', () => {
     const t = table();
     const before = t.made();
     const settled = t.passes.length;
     t.viewport.dpr = 2;
     t.frame();
-    expect(t.made() - before).toBe(4);
-    expect(t.passes.length).toBeGreaterThan(settled);
+    // The static buffers lie over the map at resolution 1: the density does not touch them.
+    expect(t.made() - before).toBe(1);
+    expect(t.labels().slice(settled)).toEqual(['finalRoot']);
     const redrawn = t.passes.length;
     t.frame();
-    expect(t.made() - before).toBe(4);
+    expect(t.made() - before).toBe(1);
     expect(t.passes.length).toBe(redrawn);
   });
 
@@ -741,7 +774,11 @@ describe('content only: the bare sheet is never lit', () => {
     expect([w.fill.alpha, w.grid.alpha, w.preview.alpha, w.handles.alpha]).toEqual([1, 1, 0.5, 0]);
   });
 
-  it('renders the content, inverts its coverage onto white, and screens that over the final', () => {
+  /** A sprite of the last final pass, by label. */
+  const finalChild = (t: ReturnType<typeof table>, label: string): Node & { blendMode?: string } =>
+    t.lastRoot('finalRoot').children!.find((c) => c.label === label)!;
+
+  it('renders the content over the map, inverts its coverage onto white, and screens that over the final', () => {
     const t = table();
     const w = world();
     t.renderer.setContent(w.content);
@@ -749,19 +786,21 @@ describe('content only: the bare sheet is never lit', () => {
     t.frame();
     expect(t.labels()).toEqual(['gradeRoot', 'lightRoot', 'worldContainer', 'paperRoot', 'finalRoot']);
     const [, , content, paper] = t.passes;
-    // Full logical size through the world's own camera, at half resolution; the paper at the buffers' size.
-    expect(content!.target).toMatchObject({ width: 1280, height: 720, resolution: 0.5 });
-    expect(paper!.target).toMatchObject({ width: 640, height: 360 });
+    // The world posed over the map's frame (two cells of margin) at the static density, not through the camera.
+    expect(content!.target).toMatchObject(MAP_BUFFER);
+    expect(content!.transform).toEqual({ a: MAP_TPU, tx: 2 * MAP_TPU, ty: 2 * MAP_TPU });
+    expect(paper!.target).toMatchObject(MAP_BUFFER);
     const coverage = t.find(paper!.root, 'contentSprite') as Node & { tint: number };
     expect(coverage).toMatchObject({ tint: 0x000000, texture: content!.target });
     expect(t.find(paper!.root, 'paperBg')!.fills).toEqual([0xffffff]);
-    const last = t.lastRoot('finalRoot').children!.at(-1) as Node & { blendMode: string };
-    expect(last).toMatchObject({ label: 'paperSprite', blendMode: 'screen', visible: true, texture: paper!.target });
+    expect(finalChild(t, 'paperSprite')).toMatchObject({ blendMode: 'screen', visible: true, texture: paper!.target });
+    // No content is drawn round the frame: white there, screened like the paper, so the bare sheet stays untinted.
+    expect(finalChild(t, 'paperOutside')).toMatchObject({ blendMode: 'screen', visible: true });
     // The world is back as it was once the pass is done.
     expect([w.fill.alpha, w.grid.alpha, w.preview.alpha]).toEqual([1, 1, 1]);
   });
 
-  it('re-reads the content on an edit or a zoom, and not on a change of sky', () => {
+  it('re-reads the content on an edit, and not on a change of sky, a pan or a zoom', () => {
     const t = table();
     const w = world();
     t.renderer.setContent(w.content);
@@ -772,17 +811,18 @@ describe('content only: the bare sheet is never lit', () => {
 
     w.bump();
     t.frame();
-    expect(t.labels()).toEqual(['lightRoot', 'worldContainer', 'paperRoot', 'finalRoot']);
+    expect(t.labels()).toEqual(['worldContainer', 'paperRoot', 'finalRoot']);
 
     t.passes.length = 0;
     t.renderer.setSky(NOON);
     t.frame();
     expect(t.labels()).toEqual(['gradeRoot', 'lightRoot', 'finalRoot']);
-    expect(t.lastRoot('finalRoot').children!.at(-1)).toMatchObject({ label: 'paperSprite', visible: true });
+    expect(finalChild(t, 'paperSprite')).toMatchObject({ visible: true });
 
     t.passes.length = 0;
     t.renderer.updateAndRender(t.lights, 100, 200, 1.6, '#ffffff');
-    expect(t.labels()).toContain('worldContainer');
+    t.renderer.updateAndRender(t.lights, 140, 230, 1.6, '#ffffff');
+    expect(t.labels()).toEqual(['finalRoot', 'finalRoot']);
   });
 
   it('lights the whole view, as before, until a host says what the content is — and again once it lifts it', () => {
@@ -791,7 +831,10 @@ describe('content only: the bare sheet is never lit', () => {
     t.renderer.invalidate();
     t.frame();
     expect(t.labels()).toEqual(['gradeRoot', 'lightRoot', 'finalRoot']);
-    expect(t.lastRoot('finalRoot').children!.at(-1)).toMatchObject({ label: 'paperSprite', visible: false });
+    expect(finalChild(t, 'paperSprite')).toMatchObject({ visible: false });
+    // Round the frame the level's grade, as before: nothing screens it white.
+    expect(finalChild(t, 'paperOutside')).toMatchObject({ visible: false });
+    expect(finalChild(t, 'finalBg')).toMatchObject({ visible: true });
 
     t.renderer.setContent(world().content);
     t.frame();
@@ -799,7 +842,8 @@ describe('content only: the bare sheet is never lit', () => {
     t.passes.length = 0;
     t.frame();
     expect(t.labels()).not.toContain('paperRoot');
-    expect(t.lastRoot('finalRoot').children!.at(-1)).toMatchObject({ label: 'paperSprite', visible: false });
+    expect(finalChild(t, 'paperSprite')).toMatchObject({ visible: false });
+    expect(finalChild(t, 'paperOutside')).toMatchObject({ visible: false });
   });
 
   it('masks the export by its own content pass, at the file size, and leaves the live buffers alone', () => {
@@ -807,13 +851,22 @@ describe('content only: the bare sheet is never lit', () => {
     const w = world();
     t.renderer.setContent(w.content);
     t.frame();
-    const live = t.lastRoot('finalRoot').children!.at(-1)!.texture;
+    const live = finalChild(t, 'paperSprite').texture;
     t.passes.length = 0;
     t.renderer.renderInto({ width: 4096, height: 3072, destroy: () => {} } as never, 128, 4096, 3072, NOON);
     const content = t.passes.find((p) => p.label === 'worldContainer')!;
+    // Through the export's own transform, as before: no pose handed in.
     expect(content.target).toMatchObject({ width: 4096, height: 3072, resolution: 0.5 });
+    expect(content.transform).toBeUndefined();
     expect(t.passes.find((p) => p.label === 'paperRoot')!.target).toMatchObject({ width: 2048, height: 1536, resolution: 1 });
-    expect(t.lastRoot('finalRoot').children!.at(-1)!.texture).toBe(live);
+    // The export's final: every buffer at the origin, unscaled, and nothing round it.
+    const final = t.lastRoot('finalRoot');
+    for (const label of ['gradeSprite', 'lightSprite', 'paperSprite']) {
+      const s = final.children!.find((c) => c.label === label) as Node & { position: { x: number; y: number }; scale: { x: number } };
+      expect([s.position.x, s.position.y, s.scale.x]).toEqual([0, 0, 1]);
+    }
+    expect(final.children!.filter((c) => c.visible).map((c) => c.label)).toEqual(['gradeSprite', 'lightSprite', 'paperSprite']);
+    expect(finalChild(t, 'paperSprite').texture).toBe(live);
   });
 });
 
@@ -956,5 +1009,161 @@ describe('embers', () => {
     const first = m.getLights()[0];
     m.syncFromStore([stored]);
     expect(m.getLights()[0]).toBe(first);
+  });
+});
+
+// ── Static lighting in map space: work-count guards ─────────────────────────
+
+describe('work-count guards: static lighting lives in map space', () => {
+  const totals = (t: ReturnType<typeof table>) => {
+    const { gradePasses, lightPasses, darkPasses, contentPasses, hotPasses, finalPasses } = t.renderer.stats;
+    return { gradePasses, lightPasses, darkPasses, contentPasses, hotPasses, finalPasses };
+  };
+
+  /** A table with a torch, a darkness source and the content mask on, all settled. */
+  function lit() {
+    const t = table([light(), light({ id: 'void', darkness: true, position: { x: 30, y: 20 } })]);
+    const w = { root: new Container(), content: [] as Container[], exclude: [] as Container[], revision: () => '1' };
+    w.root.label = 'worldContainer';
+    t.renderer.setContent(w as LightingContent);
+    t.frame();
+    return t;
+  }
+
+  it('a pan and a zoom with nothing else changed run the final pass alone', () => {
+    const t = lit();
+    const before = totals(t);
+    for (let i = 1; i <= 30; i++) t.renderer.updateAndRender(t.lights, 100 + i * 3, 200 - i, 1.5, '#ffffff');
+    for (let i = 1; i <= 30; i++) t.renderer.updateAndRender(t.lights, 190, 170, 1.5 * 1.1 ** i, '#ffffff');
+    const after = totals(t);
+    expect(after.gradePasses - before.gradePasses).toBe(0);
+    expect(after.lightPasses - before.lightPasses).toBe(0);
+    expect(after.darkPasses - before.darkPasses).toBe(0);
+    expect(after.contentPasses - before.contentPasses).toBe(0);
+    expect(after.hotPasses - before.hotPasses).toBe(0);
+    expect(after.finalPasses - before.finalPasses).toBe(60);
+  });
+
+  it('negative control: a change of the map frame redraws the static buffers (the counters can fail)', () => {
+    const t = lit();
+    const before = totals(t);
+    t.renderer.setFrame({ minX: 0, minY: 0, maxX: 60, maxY: 30 });
+    t.frame();
+    const after = totals(t);
+    expect(after.gradePasses - before.gradePasses).toBe(1);
+    expect(after.lightPasses - before.lightPasses).toBe(1);
+    expect(after.darkPasses - before.darkPasses).toBe(1);
+    expect(after.contentPasses - before.contentPasses).toBe(1);
+  });
+
+  it('poses the static buffers under the camera: where the map lies on screen, at half scale', () => {
+    const t = lit();
+    t.renderer.updateAndRender(t.lights, 10, 20, 4, '#ffffff');
+    const grade = t.lastRoot('finalRoot').children!.find((c) => c.label === 'gradeSprite') as Node & {
+      position: { x: number; y: number };
+      scale: { x: number };
+    };
+    // World (-2, -2), the buffer's corner, lands at ((-2 - 10) × 4, (-2 - 20) × 4) on screen; half that in the buffer.
+    expect(grade.scale.x).toBeCloseTo((4 * 0.5) / MAP_TPU, 9);
+    expect(grade.position.x).toBeCloseTo(-12 * 4 * 0.5, 9);
+    expect(grade.position.y).toBeCloseTo(-22 * 4 * 0.5, 9);
+  });
+
+  it('a flicker tick redraws only the hot buffer and the final, at the screen’s half size', () => {
+    const t = table([light(), light({ id: 'candle', animation: { kind: 'flicker', speed: 1 }, position: { x: 5, y: 5 } })]);
+    const before = totals(t);
+    t.passes.length = 0;
+    laterBy(AMBIENT_STEP_MS, () => t.frame());
+    const after = totals(t);
+    expect(t.labels()).toEqual(['lightRoot', 'finalRoot']);
+    expect(t.passes[0]!.target).toMatchObject({ width: 640, height: 360 });
+    expect(after.hotPasses - before.hotPasses).toBe(1);
+    expect(after.lightPasses - before.lightPasses).toBe(0);
+    expect(after.gradePasses - before.gradePasses).toBe(0);
+    // The static buffer holds the still torch; the hot one the candle alone.
+    const layer = t.find(t.passes[0]!.root, 'lightLayer')!;
+    expect((layer.children ?? []).filter((c) => c.visible).map((c) => c.label)).toEqual(['light-candle']);
+    expect(t.lastRoot('finalRoot').children!.find((c) => c.label === 'hotSprite')).toMatchObject({ visible: true });
+  });
+
+  it('a dragged light is drawn hot while it moves, baked once when it rests, and then costs nothing', () => {
+    const t = table();
+    const start = performance.now();
+    const at = (ms: number, fn: () => void): void => {
+      vi.spyOn(performance, 'now').mockReturnValue(start + ms);
+      try {
+        fn();
+      } finally {
+        vi.restoreAllMocks();
+      }
+    };
+    const before = totals(t);
+    for (let i = 1; i <= 20; i++) {
+      at(i * 16, () => {
+        t.lights.syncFromStore([light({ position: { x: 12 + i * 0.25, y: 20 } })]);
+        t.lights.rebuildIfDirty([]);
+        t.frame();
+      });
+    }
+    const dragged = totals(t);
+    // The first moved frame redraws the static buffer once without it; every frame after draws it hot.
+    expect(dragged.lightPasses - before.lightPasses).toBe(1);
+    expect(dragged.hotPasses - before.hotPasses).toBe(20);
+    // Still within HOT_MS of its last move: nothing to do.
+    at(20 * 16 + HOT_MS / 2, () => t.frame());
+    expect(totals(t).lightPasses).toBe(dragged.lightPasses);
+    // Rested: baked into the static buffer once, the hot buffer dropped.
+    at(20 * 16 + HOT_MS + 1, () => t.frame());
+    const baked = totals(t);
+    expect(baked.lightPasses - dragged.lightPasses).toBe(1);
+    expect(baked.hotPasses).toBe(dragged.hotPasses);
+    expect(t.lastRoot('finalRoot').children!.find((c) => c.label === 'hotSprite')).toMatchObject({ visible: false });
+    const passes = t.passes.length;
+    for (let i = 1; i <= 30; i++) at(20 * 16 + HOT_MS + 1 + i * 16, () => t.frame());
+    expect(t.passes.length).toBe(passes);
+  });
+
+  it('a spinning darkness source is drawn hot; the still one stays baked', () => {
+    const spin = { kind: 'spin' as const, rpm: 6, clockwise: true };
+    const t = table([
+      light({ id: 'still', darkness: true }),
+      light({ id: 'wheel', darkness: true, cone: { angle: 60, direction: 0 }, motion: spin, position: { x: 30, y: 10 } }),
+    ]);
+    const before = totals(t);
+    const start = Date.now();
+    for (let i = 1; i <= 10; i++) {
+      vi.spyOn(Date, 'now').mockReturnValue(start + i * 16);
+      t.frame();
+    }
+    vi.restoreAllMocks();
+    const after = totals(t);
+    expect(after.darkPasses - before.darkPasses).toBe(0);
+    expect(after.hotPasses - before.hotPasses).toBe(10);
+    const final = t.lastRoot('finalRoot');
+    expect(final.children!.find((c) => c.label === 'darkSprite')).toMatchObject({ visible: true });
+    expect(final.children!.find((c) => c.label === 'hotDarkSprite')).toMatchObject({ visible: true });
+  });
+
+  it('never draws the hot buffer denser than the static ones, zoomed far in', () => {
+    const t = table([light({ animation: { kind: 'pulse', speed: 1 } })]);
+    laterBy(AMBIENT_STEP_MS, () => t.renderer.updateAndRender(t.lights, 0, 0, 400, '#ffffff'));
+    const layer = t.find(t.lastRoot('lightRoot'), 'lightLayer') as Node & { scale: { x: number } };
+    // 400 px a cell would be 200 texels at half scale; the static buffers hold MAP_TPU.
+    expect(layer.scale.x).toBeCloseTo(MAP_TPU, 9);
+    const hot = t.lastRoot('finalRoot').children!.find((c) => c.label === 'hotSprite') as Node & { scale: { x: number } };
+    expect(hot.scale.x).toBeCloseTo(200 / MAP_TPU, 9);
+  });
+
+  it('keeps the blur in map units, so it no longer grows with zoom', () => {
+    const t = lit();
+    t.renderer.setFrame({ minX: 0, minY: 0, maxX: 20, maxY: 10 });
+    t.frame();
+    const strength = (t.find(t.lastRoot('lightRoot'), 'lightLayer') as Node & { filters: { strength: number }[] }).filters[0]!
+      .strength;
+    // A quarter cell at 48 texels a cell (24 cells with the margin fit under 2048 at 48).
+    expect(strength).toBeCloseTo(0.25 * 48 * NIGHT.penumbraScale, 9);
+    const passes = t.renderer.stats.lightPasses;
+    t.renderer.updateAndRender(t.lights, 0, 0, 200, '#ffffff');
+    expect(t.renderer.stats.lightPasses).toBe(passes);
   });
 });

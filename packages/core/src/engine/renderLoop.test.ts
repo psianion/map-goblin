@@ -78,6 +78,7 @@ function loop() {
     lightingRenderer: {
       setContent,
       setSky: vi.fn(),
+      setFrame: vi.fn(),
       setLiveComposite: vi.fn(),
       setClip: vi.fn(),
       invalidate: vi.fn(),

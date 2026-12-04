@@ -1,4 +1,4 @@
-import type { Container, Renderer, RenderTexture, Ticker } from 'pixi.js';
+import type { Container, Matrix, Renderer, RenderTexture, Ticker } from 'pixi.js';
 import type { Point, Viewport } from '../types/geometry';
 
 export interface CameraState {
@@ -50,9 +50,11 @@ export interface RenderEngine {
   createRenderTexture(width: number, height: number, resolution?: number): RenderTexture;
   /**
    * `shows` is what the picture is part of on screen: 'all' (the default) when it is, or may be,
-   * under the map; 'live' when it is only drawn by the screen layers over the map.
+   * under the map; 'live' when it is only drawn by the screen layers over the map. `transform`,
+   * when given, poses `container` for this one render in place of its own transform (the
+   * lighting's content pass draws the world over the whole map, not through the camera).
    */
-  renderToTexture(container: Container, texture: RenderTexture, clear?: boolean, shows?: 'live' | 'all'): void;
+  renderToTexture(container: Container, texture: RenderTexture, clear?: boolean, shows?: 'live' | 'all', transform?: Matrix): void;
   /**
    * Ask for a frame for a change Pixi cannot see (a shader setting, a clock). 'live' when the
    * change is in the screen layers over the map, 'all' (the default) when it may touch the map.

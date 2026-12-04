@@ -555,6 +555,8 @@ export function setupRenderLoop(
     // through here — the Table by installing its campaign sky (`setTableWorld`), the Editor by
     // installing nothing and falling through to the scrub head. One writer.
     sceneGraph.lightingRenderer.setSky(frame, { allLit: tableAllLit() });
+    // The static lighting buffers lie over the map's frame, so a pan or a zoom redraws none of them.
+    sceneGraph.lightingRenderer.setFrame(mapFrame(storeState));
 
     // A map load must force one recomposite even when the loaded ambient and
     // light list coincide with the pre-load defaults the first frames were

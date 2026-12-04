@@ -1,4 +1,4 @@
-import { Application, Container, RenderTexture, Sprite, UPDATE_PRIORITY, type Renderer, type Ticker } from 'pixi.js';
+import { Application, Container, RenderTexture, Sprite, UPDATE_PRIORITY, type Matrix, type Renderer, type Ticker } from 'pixi.js';
 import type { RenderEngine, CameraState, EngineOptions } from './RenderEngine';
 import type { Point, Viewport } from '../types/geometry';
 import { classify, widen, worldKey, type FrameScope } from './frameScheduler';
@@ -294,9 +294,9 @@ export class PixiRenderEngine implements RenderEngine {
     });
   }
 
-  renderToTexture(container: Container, texture: RenderTexture, clear = true, shows: 'live' | 'all' = 'all'): void {
+  renderToTexture(container: Container, texture: RenderTexture, clear = true, shows: 'live' | 'all' = 'all', transform?: Matrix): void {
     if (!this.app) throw new Error('Engine not initialized');
-    this.app.renderer.render({ container, target: texture, clear });
+    this.app.renderer.render(transform ? { container, target: texture, clear, transform } : { container, target: texture, clear });
     // A picture drawn offscreen is invisible to Pixi's change queues, and drawing a piece of
     // the scene this way empties that piece's queue: either way the screen is due a frame.
     this.requestRender(shows);
