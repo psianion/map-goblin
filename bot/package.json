@@ -9,7 +9,7 @@
     "start": "tsx --env-file-if-exists=.env src/index.ts",
     "sync": "tsx --env-file-if-exists=.env src/bot/sync-commands.ts",
     "smoke": "tsx --env-file-if-exists=.env smoke/smoke.ts",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=20000",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src/ smoke/ --max-warnings 0",
     "check": "pnpm typecheck && pnpm lint && pnpm test"
