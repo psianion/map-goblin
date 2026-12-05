@@ -606,7 +606,20 @@ function resolveDoor(
   const half = length > 0 ? Math.min(0.5, door.width / 2 / length) : 0;
   const t = Math.min(1 - half, Math.max(half, snap.t));
   const at = pointAt(wall.points, t);
-  return { door, wall, t, position: at.position, angle: at.angle, detached: false };
+  return { door: onOwnPiece(door, wall), wall, t, position: at.position, angle: at.angle, detached: false };
+}
+
+/**
+ * `door` as resolved onto `wall`: a door flagged free-standing on its own piece (a two-point
+ * drawn wall) is never wider than the piece, whatever width it stores, so its art, its cut and
+ * its blocking line stay on the piece. Any other door as it is: a door saved before the flag on
+ * a short doorway piece between two walls on its line opens into them (`doorOpeningCuts`).
+ */
+function onOwnPiece(door: DoorChild, wall: ResolvedWall): DoorChild {
+  if (door.freestanding !== true || wall.kind !== 'standalone' || wall.id !== door.wallId || wall.points.length !== 2) return door;
+  const [a, b] = wall.points;
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  return door.width > length ? { ...door, width: length } : door;
 }
 
 /** How near a placed door's pose must lie to a wall to be standing on it, cells. */
@@ -627,7 +640,7 @@ function placedDoor(door: DoorChild, walls: ResolvedWall[], byId: Map<string, Re
   };
   const hinted = placed.wallId ? byId.get(placed.wallId) : undefined;
   const hit = along(hinted) ? hinted : walls.find((w) => along(w));
-  if (hit) return { ...pose, wall: hit, t: along(hit)!.t, detached: false };
+  if (hit) return { ...pose, door: onOwnPiece(door, hit), wall: hit, t: along(hit)!.t, detached: false };
   const [hx, hy] = [(Math.cos(door.angle) * door.width) / 2, (Math.sin(door.angle) * door.width) / 2];
   const own: ResolvedWall = {
     id: placed.wallId || `placed:${door.id}`,

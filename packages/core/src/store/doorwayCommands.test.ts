@@ -71,3 +71,52 @@ describe('doorway edits', () => {
     expect(undoManager.canUndo()).toBe(false);
   });
 });
+
+describe('a width edit on a door that stands on its own piece', () => {
+  const seed = (walls: WallSegment[], over: Partial<DoorChild>) => {
+    useStore.getState().resetToDefault();
+    undoManager.clear();
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.type === 'dungeon') as DungeonLayer;
+      l.standaloneWalls = walls;
+      l.children = [{ ...structuredClone(door), wallId: 'piece', freestanding: true, ...over }];
+    });
+  };
+  const near = (pts: [number, number][], want: [number, number][]) =>
+    pts.forEach((p, i) => {
+      expect(p[0]).toBeCloseTo(want[i][0], 9);
+      expect(p[1]).toBeCloseTo(want[i][1], 9);
+    });
+
+  it('resizes the piece about the door’s centre, in the same undo step', () => {
+    seed([wall('piece', [8, 0], [9, 0])], { position: [8.5, 0], width: 1 });
+    undoManager.execute(doorwayEditCommand('Door width', live(), 'd1', {}, {}, { width: 2 })!);
+    expect(doorNow().width).toBe(2);
+    near([doorNow().position], [[8.5, 0]]);
+    near(pointsOf('piece'), [[7.5, 0], [9.5, 0]]);
+    undoManager.undo();
+    expect(undoManager.canUndo()).toBe(false);
+    expect(doorNow().width).toBe(1);
+    expect(pointsOf('piece')).toEqual([[8, 0], [9, 0]]);
+  });
+
+  it('narrows a door stored wider than its piece about where it is drawn', () => {
+    // Double 2 to 6: width 2 on a 0.9 piece, drawn centred on it.
+    seed([wall('piece', [8, 0], [8.9, 0])], { position: [8.45, 0], width: 2 });
+    undoManager.execute(doorwayEditCommand('Door width', live(), 'd1', {}, {}, { width: 0.5 })!);
+    expect(doorNow().width).toBe(0.5);
+    near(pointsOf('piece'), [[8.2, 0], [8.7, 0]]);
+  });
+
+  it('a door across a passage is never wider than the passage, wall line to wall line', () => {
+    const corridor = [wall('n', [0, 6], [20, 6]), wall('s', [0, 8], [20, 8])];
+    seed([...corridor, wall('piece', [10, 6.52], [10, 7.47])], { position: [10, 6.995], angle: Math.PI / 2, width: 0.95 });
+    undoManager.execute(doorwayEditCommand('Door width', live(), 'd1', {}, {}, { width: 5 })!);
+    expect(doorNow().width).toBeCloseTo(2, 9);
+    near([doorNow().position], [[10, 7]]);
+    near(pointsOf('piece'), [[10, 6], [10, 8]]);
+    expect(pointsOf('n')).toEqual([[0, 6], [20, 6]]);
+    undoManager.undo();
+    expect(pointsOf('piece')).toEqual([[10, 6.52], [10, 7.47]]);
+  });
+});

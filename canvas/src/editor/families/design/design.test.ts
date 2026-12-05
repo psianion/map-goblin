@@ -989,6 +989,34 @@ describe('the door card', () => {
     expect(undoManager.size()).toBe(0);
   });
 
+  it('a door across a passage says so where the Freestanding switch would be', () => {
+    const stands = field('door', 'card.door.stands');
+    const free = field('door', 'card.door.freestanding');
+    expect(stands.visibleWhen!(d1())).toBe(false);
+    expect(free.visibleWhen!(d1())).toBe(true);
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
+      l.standaloneWalls.push(
+        { ...structuredClone(wall), id: 'n', points: [[0, 6], [20, 6]] },
+        { ...structuredClone(wall), id: 's', points: [[0, 8], [20, 8]] },
+        { ...structuredClone(wall), id: 'p', points: [[10, 6.52], [10, 7.47]] },
+      );
+      const d = l.children.find((c) => c.id === 'd1') as DoorChild;
+      Object.assign(d, { wallId: 'p', position: [10, 7], angle: Math.PI / 2, width: 2, style: 'double', freestanding: true });
+    });
+    expect(stands.visibleWhen!(d1())).toBe(true);
+    expect(stands.control).toBe('readout');
+    expect(read('door', 'card.door.stands', d1())).toBe('Across a passage');
+    expect(free.visibleWhen!(d1())).toBe(false);
+    // One wall gone: free-standing again, and the switch is back.
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
+      l.standaloneWalls = l.standaloneWalls.filter((w) => w.id !== 's');
+    });
+    expect(stands.visibleWhen!(d1())).toBe(false);
+    expect(free.visibleWhen!(d1())).toBe(true);
+  });
+
   it('keeps the old name for an empty one', () => {
     write('door', 'card.door.name', ['d1'], '   ');
     expect(d1().name).toBe('Door 1');

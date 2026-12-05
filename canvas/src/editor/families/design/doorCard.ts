@@ -1,4 +1,4 @@
-// The door card: Name, Style, State, Freestanding, Opens to, Secret, Width, Angle, then the kit fields
+// The door card: Name, Style, State, Freestanding (or Stands, for a door across a passage), Opens to, Secret, Width, Angle, then the kit fields
 // (Material, Hinge, Swing, Hinges, Jamb). Material and the hanging rows list only the door kits
 // an installed pack ships the art for; with none installed they are not shown at all. Jamb shows
 // for any door a cave's jamb rock closes.
@@ -9,7 +9,7 @@ import { AddWallCommand, CompositeCommand, RemoveWallCommand, UpdateChildCommand
 import type { AnyChild, Command, DoorChild } from '@/store/types';
 import { resolveDoors, resolveWalls } from '@dnd/core/src/shared/wallResolve';
 import { isOwnPiece, turnOwnPiece } from '@dnd/core/src/shared/doorwaySeal';
-import { anchorFor, doorPlacement, freePiece, isFreestanding } from '@dnd/core/src/shared/freestandingDoor';
+import { anchorFor, doorPlacement, doorStanding, freePiece, isFreestanding } from '@dnd/core/src/shared/freestandingDoor';
 import { blockedLayerReason } from '@dnd/core/src/engine/tools/layerGuard';
 import { notify } from '@dnd/ui/toast';
 import { doorwayEditCommand } from '@dnd/core/src/store/doorwayCommands';
@@ -115,6 +115,8 @@ const freestanding = defineCardField<'door', boolean>({
   default: false,
   home: 'card',
   control: 'switch',
+  // A door across a passage says so instead (`stands`).
+  visibleWhen: (o) => !acrossPassage(o),
   read: (o) => {
     const layer = selectLayerForChild(state(), o.id);
     return !!layer && isFreestanding(layer, o);
@@ -150,6 +152,25 @@ const freestanding = defineCardField<'door', boolean>({
     if (refused && cmds.length === 0) notify.warning('No wall within one cell to hang the door on');
     runEdit(on ? 'Stand door free' : 'Anchor door', cmds);
   },
+});
+
+/** Whether the door stands across a passage: on its own piece, both ends joined (`doorStanding`). */
+function acrossPassage(o: DoorChild): boolean {
+  const layer = selectLayerForChild(state(), o.id);
+  return !!layer && doorStanding(layer, o) === 'passage';
+}
+
+/** A door across a passage, read-only: it and its piece close the passage, so there is no wall to anchor it to. */
+const stands = defineCardField<'door', string>({
+  id: 'card.door.stands',
+  label: 'Stands',
+  schema: z.string(),
+  default: '',
+  home: 'card',
+  control: 'readout',
+  visibleWhen: acrossPassage,
+  read: () => 'Across a passage',
+  write: () => {},
 });
 
 const opensTo = defineCardField<'door', number>({
@@ -343,5 +364,5 @@ export const doorCard = defineCard<'door'>({
   title: (o) => o.name || doorStyleLabel(o.style),
   // A door rides its wall: it is not flipped, turned or copied on its own (cardActions).
   verbs: SELECTION_VERBS,
-  fields: [name, style, doorState, freestanding, opensTo, secret, width, angle, material, hinge, swing, hinges, mouth, jamb],
+  fields: [name, style, doorState, freestanding, stands, opensTo, secret, width, angle, material, hinge, swing, hinges, mouth, jamb],
 });

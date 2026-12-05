@@ -7,13 +7,15 @@ import { CompositeCommand, UpdateChildCommand, UpdateWallCommand } from './comma
 import type { Command, DungeonLayer } from './types';
 import type { AnyChild, DoorChild } from '../shared/types';
 import { sealDoorway, type DoorwaySeal } from '../shared/doorwaySeal';
+import { resizeOwnPiece } from '../shared/freestandingDoor';
 
 /**
  * One undo step for a door edit on `layer` (the layer as it stood before the edit):
  * `before`/`after` are the door fields the caller changes (style, say), and `next` the
  * width and/or centre it ends at. When the door sits in a doorway, the door's width and
- * centre and the walls bounding it ride along; otherwise it is the door's fields alone,
- * with `next.width` among them.
+ * centre and the walls bounding it ride along. A door on its own piece takes `next.width`
+ * with its piece (`resizeOwnPiece`). Otherwise it is the door's fields alone, with
+ * `next.width` among them.
  */
 export function doorwayEditCommand(
   label: string,
@@ -25,7 +27,7 @@ export function doorwayEditCommand(
 ): Command | null {
   const door = layer.children.find((c): c is DoorChild => c.id === doorId && c.childType === 'door');
   if (!door) return null;
-  const seal = sealDoorway(layer, doorId, next);
+  const seal = sealDoorway(layer, doorId, next) ?? (next.width !== undefined ? resizeOwnPiece(layer, doorId, next.width) : null);
   const doorBefore: Partial<DoorChild> = { ...before };
   const doorAfter: Partial<DoorChild> = { ...after };
   if (seal) {

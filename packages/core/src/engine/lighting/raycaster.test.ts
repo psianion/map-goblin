@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { extractMoveSegments, extractWallSegments } from './raycaster'
+import { extractMoveSegments, extractWallSegments, layerBlockingLines } from './raycaster'
+import { resolveDoors, resolveWalls } from '../../shared/wallResolve'
 import type { DungeonLayer } from '../../store/types'
 
 describe('extractWallSegments', () => {
@@ -251,6 +252,50 @@ describe('a door on its own piece across a corridor', () => {
     const layer = corridor({ style: 'archway' })
     expect(across(extractMoveSegments([layer]))).toEqual([])
     expect(across(extractWallSegments([layer], 'sight'))).toHaveLength(2)
+  })
+
+  it('a door stored wider than its piece is as wide as its piece', () => {
+    // Double 2 to 6 on "Rooms repro": width 2 on a piece of about 0.9, in a corridor's mouth.
+    const mouth = ({
+      id: 'mouth',
+      type: 'dungeon' as const,
+      children: [
+        { id: 'd1', childType: 'door', visible: true, wallId: 'piece', position: [10.16, 7.05] as [number, number], angle: Math.PI / 2, width: 2, style: 'double', state: 'closed', isSecret: false, freestanding: true, name: 'Double 2' },
+      ],
+      standaloneWalls: [
+        // The room's wall the corridor leaves from, on x = 10, and the corridor's two walls.
+        { id: 'up', points: [[10, 0], [10, 6]] as [number, number][], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 },
+        { id: 'down', points: [[10, 8], [10, 14]] as [number, number][], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 },
+        { id: 'n', points: [[10, 6], [20, 6]] as [number, number][], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 },
+        { id: 's', points: [[10, 8], [20, 8]] as [number, number][], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 },
+        { id: 'piece', points: [[10.16, 6.6], [10.16, 7.5]] as [number, number][], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 },
+      ],
+      mergedFloor: null,
+    }) as unknown as DungeonLayer
+    const at = (x: number, segs: { x1: number; y1: number; x2: number; y2: number }[]) =>
+      across(segs.map((s) => ({ ...s, x1: s.x1 - x + 10, x2: s.x2 - x + 10 })))
+
+    expect(resolveDoors(mouth, resolveWalls(mouth))[0].door.width).toBeCloseTo(0.9, 9)
+
+    // The door's own line is the piece, 0.9; its joins carry the shut door on to both walls.
+    const doorLines = layerBlockingLines(mouth).filter((s) => s.sourceId === 'd1')
+    const own = at(10.16, doorLines.map((s) => ({ x1: s.points[0][0], y1: s.points[0][1], x2: s.points[1][0], y2: s.points[1][1] })))
+    expect(own).toHaveLength(1)
+    expect(own[0][0]).toBeCloseTo(6.6, 9)
+    expect(own[0][1]).toBeCloseTo(7.5, 9)
+    const shut = at(10.16, extractMoveSegments([mouth]).filter((s) => s.doorId === 'd1'))
+    expect(shut).toHaveLength(1)
+    expect(shut[0][0]).toBeCloseTo(6, 9)
+    expect(shut[0][1]).toBeCloseTo(8, 9)
+
+    // The room's wall beside the mouth is not cut by it, shut or open.
+    for (const state of ['closed', 'open']) {
+      const layer = { ...mouth, id: `mouth-${state}`, children: [{ ...mouth.children[0], state }] } as DungeonLayer
+      const room = extractMoveSegments([layer]).filter((s) => Math.abs(s.x1 - 10) < 1e-9 && Math.abs(s.x2 - 10) < 1e-9)
+      expect(room.every((s) => s.doorId === undefined)).toBe(true)
+      expect(across(room)).toEqual([[0, 6], [8, 14]])
+      expect(across(extractWallSegments([layer], 'sight'))).toEqual([[0, 6], [8, 14]])
+    }
   })
 
   it('a door not shown leaves plain wall across the whole doorway', () => {

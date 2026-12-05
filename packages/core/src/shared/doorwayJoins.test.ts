@@ -96,8 +96,8 @@ describe('doorwayJoins', () => {
         return w.points;
       },
     }));
-    // A door on a long wall, and one on a floor edge.
-    const l = layer([north, south], [door({ wallId: 'n', position: [10, 6], angle: 0 }), door({ id: 'd2', wallId: '' })]);
+    // A door hung on a long wall (not flagged free-standing), and one on a floor edge.
+    const l = layer([north, south], [door({ wallId: 'n', position: [10, 6], angle: 0, freestanding: undefined }), door({ id: 'd2', wallId: '' })]);
     expect(doorwayJoins(l, counted)).toEqual([]);
     expect(tested).toBe(0);
   });

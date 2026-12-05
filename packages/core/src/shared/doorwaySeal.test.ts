@@ -157,6 +157,24 @@ describe('isOwnPiece', () => {
     expect(isOwnPiece(layer([wall('gap', [8, 0], [10, 0])], door({ wallId: '' })), 'd1')).toBeNull();
     expect(isOwnPiece(layer([wall('gap', [8, 0], [10, 0])]), 'nope')).toBeNull();
   });
+
+  it('a door flagged free-standing owns its two-point piece whatever the two lengths are', () => {
+    // Wider than its piece (a style change wrote 2 onto 0.9), and narrower by more than the slack.
+    expect(isOwnPiece(layer([wall('gap', [8, 0], [8.9, 0])], door({ freestanding: true })), 'd1')?.id).toBe('gap');
+    expect(isOwnPiece(layer([wall('gap', [8, 0], [12, 0])], door({ width: 1, freestanding: true })), 'd1')?.id).toBe('gap');
+    expect(isOwnPiece(layer([{ ...wall('gap', [8, 0], [9, 0]), points: [[8, 0], [9, 0], [9, 1]] }], door({ freestanding: true })), 'd1')).toBeNull();
+  });
+
+  it('a door saved before the flag owns its piece by length alone', () => {
+    expect(isOwnPiece(layer([wall('gap', [8, 0], [10, 0])], door({ width: 1 })), 'd1')?.id).toBe('gap');
+    expect(isOwnPiece(layer([wall('gap', [8, 0], [12, 0])], door({ width: 1 })), 'd1')).toBeNull();
+  });
+
+  it('a lone piece has no doorway to seal: a width edit falls to the piece itself', () => {
+    const lone = layer([wall('gap', [8, 0], [8.9, 0])], door({ freestanding: true }));
+    expect(findDoorway(lone, 'd1')).toBeNull();
+    expect(sealDoorway(lone, 'd1', { width: 1.5 })).toBeNull();
+  });
 });
 
 describe('turnOwnPiece', () => {

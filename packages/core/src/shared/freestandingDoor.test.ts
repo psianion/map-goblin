@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { anchorFor, freePiece, isFreestanding } from './freestandingDoor';
+import { anchorFor, doorStanding, freePiece, isFreestanding } from './freestandingDoor';
 import { doorAngleValue, DOOR_ANGLE_STEP } from '../engine/tools/DoorTool';
 import { createDungeonLayer } from '../store/factories';
 import type { DoorChild, DungeonLayer, WallSegment } from '../store/types';
@@ -72,5 +72,32 @@ describe('freestanding doors', () => {
     const d = door({ freestanding: true });
     expect(anchorFor(layerWith([piece, wall('far', [[5, 12], [15, 12]])], d), d)).toBeNull();
     expect(anchorFor(layerWith([piece, wall('stub', [[10, 10.5], [10.4, 10.5]])], d), d)).toBeNull();
+  });
+});
+
+describe('doorStanding', () => {
+  // A corridor two cells wide, walls on y = 6 and y = 8; the door's piece across it stops short of both.
+  const north = wall('n', [[0, 6], [20, 6]]);
+  const south = wall('s', [[0, 8], [20, 8]]);
+  const piece = wall('p', [[10, 6.52], [10, 7.47]]);
+  const across = door({ position: [10, 7], angle: Math.PI / 2, width: 2, style: 'double', freestanding: true });
+
+  it('a door hung on a wall stands on the wall', () => {
+    const d = door({ wallId: 'n', position: [10, 6] });
+    expect(doorStanding(layerWith([north, south], d), d)).toBe('wall');
+  });
+
+  it('a door on its own piece with both ends joined stands across a passage', () => {
+    expect(doorStanding(layerWith([north, south, piece], across), across)).toBe('passage');
+  });
+
+  it('a door on its own piece with one end or none joined stands free', () => {
+    expect(doorStanding(layerWith([north, piece], across), across)).toBe('free');
+    expect(doorStanding(layerWith([piece], across), across)).toBe('free');
+  });
+
+  it('reads the joins the table reads: a door not shown is joined all the same', () => {
+    const hidden = { ...across, visible: false };
+    expect(doorStanding(layerWith([north, south, piece], hidden), hidden)).toBe('passage');
   });
 });

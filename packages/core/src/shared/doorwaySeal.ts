@@ -126,15 +126,17 @@ export function findDoorway(layer: DungeonLayer, doorId: string, width?: number)
 }
 
 /**
- * The door's host when it is the door's own piece: a drawn, straight (two-point) wall no
- * longer than the door plus `DOORWAY_SLACK`, as a free-standing door is placed on. Such a
- * door turns by turning its piece, and goes with it when deleted. Null otherwise (a long
- * wall, a floor or room edge, no door).
+ * The door's host when it is the door's own piece, as a free-standing door is placed on: a
+ * drawn, straight (two-point) wall the door is flagged `freestanding` on, whatever the two
+ * lengths are; for a door saved before the flag, one no longer than the door plus
+ * `DOORWAY_SLACK`. Such a door turns by turning its piece, and goes with it when deleted. Null
+ * otherwise (a long wall a door without the flag sits in, a floor or room edge, no door).
  */
 export function isOwnPiece(layer: DungeonLayer, doorId: string): WallSegment | null {
   const door = layer.children.find((c): c is DoorChild => c.id === doorId && c.childType === 'door');
   const host = door && (layer.standaloneWalls ?? []).find((w) => w.id === door.wallId);
   if (!door || !host || host.points.length !== 2) return null;
+  if (door.freestanding === true) return host;
   const [a, b] = host.points;
   return Math.hypot(b[0] - a[0], b[1] - a[1]) <= door.width + DOORWAY_SLACK + 1e-6 ? host : null;
 }
