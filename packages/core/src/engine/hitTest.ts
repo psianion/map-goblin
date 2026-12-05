@@ -2,6 +2,7 @@ import type { AnyChild, CliffEntrance, LightChild, DungeonLayer, PlateauChild, S
 import type { DoorChild, RingGeometry, Room, ShapeChild, WallSegment } from '../shared/types';
 import { isOwnPiece } from '../shared/doorwaySeal';
 import { pieceMeets } from '../shared/doorwayJoins';
+import { isOpening } from '../shared/doorSpan';
 import { blockingLinesOf } from './lighting/raycaster';
 import { caveEdges, drawnShapeRings, wallWidthPin } from '../shared/caveFloor';
 import { layerDrawStyle } from './levelLook';
@@ -225,7 +226,7 @@ function* childHits(
         const pos = doorPositions.get(child.id) ?? child.position;
         const dist = Math.hypot(pos[0] - point[0], pos[1] - point[1]);
         if (dist <= Math.max(child.width / 2, DOOR_MIN_HIT_RADIUS)) yield child;
-        else if (layer && child.bare && child.style === 'archway' && onOpeningSpan(layer, child, point)) yield child;
+        else if (layer && isOpening(child) && onOpeningSpan(layer, child, point)) yield child;
         break;
       }
     }

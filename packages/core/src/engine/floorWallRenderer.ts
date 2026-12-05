@@ -21,6 +21,7 @@ import { computeMergedFloor } from './mergedFloor';
 import { layerSlopes, plateauAlongWalls, plateauDrawOrder, plateauTopFills, plateauTopTiles, renderPlateaus, slopeFaceTiles, type TopFill } from './plateauRenderer';
 import { hasPlateaus } from '../shared/plateaus';
 import { DEFAULT_TEXTURE_SCALE } from '../shared/types';
+import { isOpening } from '../shared/doorSpan';
 import { FACE_TILE_CELLS, faceDirectionOf, wobbleSeed } from '../shared/plateauShade';
 import { getTerrainRenderer } from './terrain/TerrainRenderer';
 import { deskSubdividesGrid, getEditorDesk } from './editorDesk';
@@ -549,7 +550,7 @@ export function redrawGrid(layer: DungeonLayer, entry: LayerEntry): void {
   const fitted = floorFits.get(layer.id);
   const fit = fitted && fitted.floor === layer.mergedFloor ? fitted.fit : undefined;
   // They fade out across a cave's mouth as its floor does, by the same ramp.
-  const opening = layer.children.some((c) => (c.childType === 'door' && c.bare) || (c.childType === 'plateau' && ((c.stairs?.length ?? 0) > 0 || (c.entrances?.length ?? 0) > 0)));
+  const opening = layer.children.some((c) => (c.childType === 'door' && isOpening(c)) || (c.childType === 'plateau' && ((c.stairs?.length ?? 0) > 0 || (c.entrances?.length ?? 0) > 0)));
   const walls = opening ? resolveWalls(layer) : [];
   const mouths = layerMouths(layer, polygons, opening ? [...resolveDoors(layer, walls).filter((d) => d.door.visible), ...stairOpenings(layer, walls)] : []);
   const groups: [string, Polygon[], Ramp | null][] = [...byColor].map(([color, rings]): [string, Polygon[], Ramp | null] => {

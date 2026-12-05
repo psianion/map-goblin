@@ -2,7 +2,7 @@
 // pointer's far side, so a door in a corridor or a cave entrance spans it rather than running
 // along one side. Pure: the Door tool asks it where such a door would stand and how wide.
 
-import type { DoorStyle } from './types';
+import type { DoorChild, DoorStyle } from './types';
 import type { ResolvedWall } from './wallResolve';
 import { projectPointOntoLineSegment } from './wallSnap';
 
@@ -20,7 +20,15 @@ const WIDE_STYLES = new Set<DoorStyle>(['double', 'portcullis', 'archway']);
  * has no jambs to fit, so it may be one cell.
  */
 export function minDoorWidth(style: DoorStyle, bare = false): number {
-  return WIDE_STYLES.has(style) && !(bare && style === 'archway') ? 2 : 1;
+  return WIDE_STYLES.has(style) && !isOpening({ style, bare }) ? 2 : 1;
+}
+
+/**
+ * Whether a door is an Opening: an archway flagged `bare`, a gap with nothing drawn in it. The
+ * flag on any other style is left over from an old style change and counts for nothing.
+ */
+export function isOpening(door: Pick<DoorChild, 'style' | 'bare'>): boolean {
+  return door.bare === true && door.style === 'archway';
 }
 
 export interface DoorSpan {

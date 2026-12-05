@@ -20,7 +20,7 @@ import {
 import { renderResolvedDoor } from '../doorRenderer';
 import { isKitStyle } from '../../assets/doorKits';
 import { freePiece } from '../../shared/freestandingDoor';
-import { minDoorWidth, spanBetweenWalls, type DoorSpan } from '../../shared/doorSpan';
+import { isOpening, minDoorWidth, spanBetweenWalls, type DoorSpan } from '../../shared/doorSpan';
 import { edgeStyles, ringStyles, wallWidthOf } from '../../shared/wallLook';
 import { layerDrawStyle, layerLevelLook } from '../levelLook';
 import { bindDoorToRooms } from '../../shared/roomBinding';
@@ -807,7 +807,7 @@ export class DoorTool implements DrawingTool {
       ...plan.door,
       id: crypto.randomUUID(),
       // L6: auto-named by style — "Portcullis 1", "Archway 2".
-      name: nextAuthoredName(layer.children, plan.door.bare ? 'Opening' : doorStyleLabel(plan.door.style)),
+      name: nextAuthoredName(layer.children, isOpening(plan.door) ? 'Opening' : doorStyleLabel(plan.door.style)),
     };
     const piece = plan.piece ? { ...plan.piece, id: crypto.randomUUID() } : null;
     if (piece) door.wallId = piece.id;
@@ -1069,7 +1069,7 @@ export class DoorTool implements DrawingTool {
     renderResolvedDoor(
       art,
       // A plain opening draws nothing once placed; its ghost is the arch, so the click has a preview.
-      { door: door.bare ? { ...door, bare: false } : door, wall: plan.wall, t: 0.5, position: door.position, angle: door.angle, detached: false },
+      { door: isOpening(door) ? { ...door, bare: false } : door, wall: plan.wall, t: 0.5, position: door.position, angle: door.angle, detached: false },
       layerDrawStyle(layer),
       ringStyles(layer, level),
       edgeStyles(layer, level),

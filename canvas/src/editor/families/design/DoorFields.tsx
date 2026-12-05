@@ -5,6 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '@/store/store';
 import { selectLayerForChild } from '@/store/selectors';
 import { isOwnPiece } from '@dnd/core/src/shared/doorwaySeal';
+import { passageWidth } from '@dnd/core/src/shared/freestandingDoor';
 import { DOOR_ANGLE_STEP } from '@dnd/core/src/engine/tools/DoorTool';
 import { DockColumn, InputRow, SettingRow, SliderRow, Stepper } from '@dnd/ui';
 import type { SettingProps } from '@/editor/registry/types';
@@ -47,7 +48,11 @@ export function WidthField({ def, value, onChange }: SettingProps<number>) {
       if (!w) return { min: 1, max: 1 };
       // A door on its own piece may be narrower than its style's least (a piece cut to a
       // passage's rock): the slider reaches down to the width it has, so it can show and keep it.
-      return host && isOwnPiece(host.layer, host.door.id) ? { min: Math.min(w.min, value), max: w.max } : { min: w.min, max: w.max };
+      // Across a passage it reaches up to the passage, wall line to wall line (`resizeOwnPiece`).
+      if (!host || !isOwnPiece(host.layer, host.door.id)) return { min: w.min, max: w.max };
+      const min = Math.min(w.min, value);
+      const passage = passageWidth(host.layer, host.door);
+      return { min, max: passage === null ? w.max : Math.max(min, passage) };
     }),
   );
   return (

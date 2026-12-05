@@ -666,8 +666,18 @@ export function createSelectionRemovalCommand(
     }
   }
   const kept = childIds.filter((c) => !withWall.has(c.id));
+  // A piece shared by doors that all go here goes too, once: each door alone keeps it for the others.
+  const going = new Set(kept.map((c) => c.id));
+  const sharedPieces = new Map<string, string>();
+  for (const { layerId, id } of kept) {
+    const layer = layers.find((l) => l.id === layerId)!;
+    const piece = isOwnPiece(layer, id);
+    const on = piece ? layer.children.filter((c) => c.childType === 'door' && (c as import('../shared/types').DoorChild).wallId === piece.id) : [];
+    if (piece && on.length > 1 && on.every((c) => going.has(c.id))) sharedPieces.set(piece.id, layerId);
+  }
   const commands: Command[] = [
     ...kept.map((c) => createChildRemovalCommand(c.layerId, c.id, label)),
+    ...[...sharedPieces].map(([wallId, layerId]) => new RemoveWallCommand(layerId, wallId)),
     ...walls.map((w) => createWallRemovalCommand(w.layerId, w.wallId)),
     ...rooms.map((r) => new RemoveRoomCommand(r.layerId, r.roomId)),
   ];

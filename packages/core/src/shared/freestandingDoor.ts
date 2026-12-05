@@ -46,6 +46,16 @@ export function doorStanding(layer: DungeonLayer, door: DoorChild): DoorStanding
 }
 
 /**
+ * The passage a door across one stands in, wall line to wall line along its piece: the most it
+ * may be (`resizeOwnPiece`). Null for any door not across a passage.
+ */
+export function passageWidth(layer: DungeonLayer, door: DoorChild): number | null {
+  const own = ownPieceMeets(layer, door);
+  const [lo, hi] = own?.ends ?? [null, null];
+  return lo && hi ? Math.hypot(hi[0] - lo[0], hi[1] - lo[1]) : null;
+}
+
+/**
  * A door on its own piece made `width` wide together with its piece: the piece resized about
  * the door's centre (where the resolver puts it), the door's width and centre with it. A door
  * across a passage is never wider than the passage, wall line to wall line, and stays inside

@@ -5,7 +5,8 @@ import { selectChildById, selectLayerForChild } from '@/store/selectors';
 import type { Command, DoorChild, DoorStyle, DungeonLayer, MapBuilderStore } from '@/store/types';
 import { doorStyleLabel, nextAuthoredName } from '@dnd/core/src/engine/tools/DoorTool';
 import { doorOpeningLimit, doorOpeningLimitOn, resolveDoors, resolveWalls } from '@dnd/core/src/shared/wallResolve';
-import { doorwayRoom, isOwnPiece } from '@dnd/core/src/shared/doorwaySeal';
+import { doorwayRoom, findDoorway, isOwnPiece } from '@dnd/core/src/shared/doorwaySeal';
+import { isOpening } from '@dnd/core/src/shared/doorSpan';
 import { doorwayEditCommand } from '@dnd/core/src/store/doorwayCommands';
 import { doorWallLook } from '@dnd/core/src/engine/doorRenderer';
 import { doorKitIds, doorKitKey, doorKitById, doorKitOf, isKitStyle, type DoorKit, type DoorKitId } from '@dnd/core/src/assets/doorKits';
@@ -26,7 +27,7 @@ export const state = () => useStore.getState() as MapBuilderStore;
 export type DoorStyleChoice = DoorStyle | 'opening' | 'stairs';
 
 export const doorStyleChoice = (style: DoorStyle, bare: boolean | undefined, stairs = false): DoorStyleChoice =>
-  stairs ? 'stairs' : bare && style === 'archway' ? 'opening' : style;
+  stairs ? 'stairs' : isOpening({ style, bare }) ? 'opening' : style;
 
 /** The style a choice is stored as; Stairs is no door's. */
 export const choiceStyle = (choice: DoorStyleChoice): DoorStyle => (choice === 'opening' || choice === 'stairs' ? 'archway' : choice);
@@ -39,7 +40,7 @@ export const doorStyleChoiceLabel = (choice: DoorStyleChoice): string =>
  * `choice` as one undo step, null when it is that style already. Style, `bare` (an Opening's,
  * cleared by any other choice) and width go together: the width follows the style
  * (`doorStyleChange`) and the walls around a doorway follow the width, but a door on its own
- * piece keeps its width and its piece its length. A name that is still the old style's
+ * piece in no doorway keeps its width and its piece its length. A name that is still the old style's
  * automatic one ("Double 1") becomes the new style's next; a typed name is left alone.
  */
 export function doorStyleCommand(layer: DungeonLayer, doorId: string, choice: DoorStyleChoice): Command | null {
@@ -49,7 +50,8 @@ export function doorStyleCommand(layer: DungeonLayer, doorId: string, choice: Do
   const next = choiceStyle(choice);
   const bare = choice === 'opening' ? true : undefined;
   const named = new RegExp(`^${doorStyleChoiceLabel(was)} \\d+$`).test(door.name);
-  const own = isOwnPiece(layer, doorId) !== null;
+  // In a doorway the width follows the style and the walls follow the width (`sealDoorway`).
+  const own = !findDoorway(layer, doorId) && isOwnPiece(layer, doorId) !== null;
   const room = doorwayRoom(layer, doorId) ?? doorOpeningLimitOn(layer, doorId);
   const width = own ? undefined : (doorStyleChange(door, next, room, bare).after as Partial<DoorChild>).width;
   return doorwayEditCommand(

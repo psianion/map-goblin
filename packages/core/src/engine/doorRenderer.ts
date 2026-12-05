@@ -1,5 +1,6 @@
 import { Container, Graphics, Rectangle, Sprite, Texture } from 'pixi.js';
 import type { DoorChild } from '../shared/types';
+import { isOpening } from '../shared/doorSpan';
 import type { ResolvedDoor } from '../shared/wallResolve';
 import type { DungeonStyle } from '../store/types';
 import { resolveTexture } from '../assets/textureLoader';
@@ -77,7 +78,7 @@ export function renderResolvedDoor(
   // A plain opening is the gap it cuts and nothing else (the editor's door marks show it): in
   // cave rock the rock's own ends close it, as at a carved mouth. Only an archway is an Opening:
   // any other door saved with the flag draws as its style.
-  if (door.bare && door.style === 'archway' && !resolved.detached) return;
+  if (isOpening(door) && !resolved.detached) return;
 
   // Fresh Graphics per door to avoid PixiJS v8 path accumulation
   const g = new Graphics();

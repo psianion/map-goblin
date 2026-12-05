@@ -1051,6 +1051,37 @@ describe('the door card', () => {
     }
   });
 
+  it('a style change on a door in a doorway still takes the doorway with its width', () => {
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
+      l.standaloneWalls = [
+        { ...structuredClone(wall), id: 'left', points: [[0, 0], [8, 0]] },
+        { ...structuredClone(wall), id: 'gap', points: [[8, 0], [9, 0]] },
+        { ...structuredClone(wall), id: 'right', points: [[9, 0], [16, 0]] },
+      ];
+      Object.assign(l.children.find((c) => c.id === 'd1') as DoorChild, { wallId: 'gap', position: [8.5, 0], width: 1 });
+    });
+    write('door', 'card.door.style', ['d1'], 'double');
+    expect(d1().width).toBe(2);
+    expect(wallOf('left').points).toEqual([[0, 0], [7.5, 0]]);
+    expect(wallOf('right').points).toEqual([[9.5, 0], [16, 0]]);
+  });
+
+  it('lets the Width slider of a door across a passage reach the passage, wall line to wall line', () => {
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
+      l.standaloneWalls.push(
+        { ...structuredClone(wall), id: 'n', points: [[0, 6], [20, 6]] },
+        { ...structuredClone(wall), id: 's', points: [[0, 8], [20, 8]] },
+      );
+    });
+    onOwnPiece();
+    const view = render(createElement(WidthField, { def: field('door', 'card.door.width') as never, value: read('door', 'card.door.width', d1()) as number, onChange: () => {} }));
+    const input = view.container.querySelector('input[type="range"]') as HTMLInputElement;
+    expect(Number(input.max)).toBeCloseTo(2, 9);
+    view.unmount();
+  });
+
   it('lets the Width slider start at the width a door on its own piece has, under its style’s least', () => {
     onOwnPiece({ style: 'double' });
     const view = render(createElement(WidthField, { def: field('door', 'card.door.width') as never, value: read('door', 'card.door.width', d1()) as number, onChange: () => {} }));

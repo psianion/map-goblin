@@ -9,6 +9,7 @@ import { AddWallCommand, CompositeCommand, RemoveWallCommand, UpdateChildCommand
 import type { AnyChild, Command, DoorChild } from '@/store/types';
 import { resolveDoors, resolveWalls } from '@dnd/core/src/shared/wallResolve';
 import { isOwnPiece, turnOwnPiece } from '@dnd/core/src/shared/doorwaySeal';
+import { isOpening } from '@dnd/core/src/shared/doorSpan';
 import { anchorFor, doorPlacement, doorStanding, freePiece, isFreestanding } from '@dnd/core/src/shared/freestandingDoor';
 import { blockedLayerReason } from '@dnd/core/src/engine/tools/layerGuard';
 import { notify } from '@dnd/ui/toast';
@@ -325,7 +326,7 @@ const mouth = defineCardField<'door', string>({
   control: 'custom',
   section: 'Kit',
   render: EntranceKitField,
-  visibleWhen: (o) => o.bare === true && pickedMouthDoor(state())?.door.id === o.id,
+  visibleWhen: (o) => isOpening(o) && pickedMouthDoor(state())?.door.id === o.id,
   read: () => entranceKitValue(state()),
   write: (_store, _ids, value) => pickEntranceKit(value),
 });
