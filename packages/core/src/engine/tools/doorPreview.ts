@@ -3,10 +3,9 @@
 // says. A door on its own piece closes the passage it stands across by the same rule the table
 // reads (`pieceJoins`), so the preview shows that rule before the click.
 //
-// Pure: takes the plan the tool would place and the walls it already resolved for it.
+// Pure: takes the plan the tool would place and the layer's blocking lines.
 
 import type { DoorChild, WallSegment } from '../../shared/types';
-import type { ResolvedWall } from '../../shared/wallResolve';
 import { pieceJoins } from '../../shared/doorwayJoins';
 
 type Pt = [number, number];
@@ -49,11 +48,12 @@ export interface PreviewPlan {
 
 /**
  * The marks for `plan`. Along a wall or across a cave's seam: the door's span on its wall, the
- * wall a cell past each end, both ends joined. On its own piece: the piece plus its joins to
- * `walls` (`pieceJoins`), joined where a wall is hit, open where none is in reach; a passage when
+ * wall a cell past each end, both ends joined. On its own piece: the piece plus its joins
+ * (`pieceJoins`) to `lines`, the layer's blocking lines as the table reads them
+ * (`layerBlockingLines`), joined where a line is hit, open where none is in reach; a passage when
  * both ends join, else free-standing.
  */
-export function previewMarks(plan: PreviewPlan, walls: readonly ResolvedWall[]): PreviewMarks {
+export function previewMarks(plan: PreviewPlan, lines: readonly { points: Pt[]; sourceId: string }[]): PreviewMarks {
   if (plan.placement === 'along' || plan.placement === 'bridge' || !plan.piece) {
     const { position: c, angle, width } = plan.door;
     const h: Pt = [(Math.cos(angle) * width) / 2, (Math.sin(angle) * width) / 2];
@@ -69,8 +69,7 @@ export function previewMarks(plan: PreviewPlan, walls: readonly ResolvedWall[]):
     return { kind: 'wall', refused: plan.refused, line: [a, b], past, ends: [{ at: a, joined: true }, { at: b, joined: true }] };
   }
   const [a, b] = plan.piece.points as Pt[];
-  const segs = walls.map((w) => ({ points: w.points as Pt[], sourceId: w.id }));
-  const joins = pieceJoins(a, b, segs, []) ?? [null, null];
+  const joins = pieceJoins(a, b, lines, []) ?? [null, null];
   const ends: [PreviewEnd, PreviewEnd] = [
     { at: joins[0]?.[1] ?? a, joined: joins[0] !== null },
     { at: joins[1]?.[1] ?? b, joined: joins[1] !== null },

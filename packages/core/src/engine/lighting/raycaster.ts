@@ -202,6 +202,18 @@ function splitWalls(layer: DungeonLayer, walls: ResolvedWall[], doors: ResolvedD
   return withRockLines(walls, apertures, lines, carrier, new Set(openings.map((o) => o.id)))
 }
 
+/**
+ * `layer`'s blocking lines as `layerOcclusion` reads them before any doorway join is added: its
+ * walls split at its shown doors, its rock lines standing in for the walls they carry. What a
+ * door on its own piece is joined to (`doorwayJoins`), here or for a door not placed yet.
+ */
+export function layerBlockingLines(layer: DungeonLayer): OcclusionSegment[] {
+  const walls = resolveWalls(layer)
+  const jointIds = new Set(connectorChildren(layer.children ?? []).map((c) => c.id))
+  const doors = resolveDoors(layer, walls).filter((d) => d.door.visible && !jointIds.has(d.door.id))
+  return splitWalls(layer, walls, doors)
+}
+
 /** One end of a door's piece joined to a wall: the stretch, and the id of the segment it meets. */
 export interface LayerJoinEnd {
   stretch: [[number, number], [number, number]]
@@ -215,10 +227,7 @@ export interface LayerJoinEnd {
  * the table's redaction, which must send a player the joins their copy cannot work out itself.
  */
 export function layerJoins(layer: DungeonLayer): { door: DoorChild; piece: WallSegment; ends: [LayerJoinEnd | null, LayerJoinEnd | null] }[] {
-  const walls = resolveWalls(layer)
-  const jointIds = new Set(connectorChildren(layer.children ?? []).map((c) => c.id))
-  const doors = resolveDoors(layer, walls).filter((d) => d.door.visible && !jointIds.has(d.door.id))
-  const segs = splitWalls(layer, walls, doors)
+  const segs = layerBlockingLines(layer)
   return doorwayJoins(layer, segs).map(({ door, piece, ends }) => {
     const hitOf = (end: [[number, number], [number, number]] | null): LayerJoinEnd | null =>
       end && { stretch: end, hit: segs.find((s) => s.sourceId !== piece.id && s.sourceId !== door.id && passesThrough(s.points, end[1]))?.sourceId ?? '' }

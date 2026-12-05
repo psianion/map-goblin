@@ -44,6 +44,8 @@ import { entrancePick, entranceSelectionId, stairsPick, stairsSelectionId } from
 import { stairKitFor } from '../../assets/stairKits';
 import { drawStairs, entranceVariants, entranceWidths, withMouth } from '../plateauRenderer';
 import { previewMarks, previewSentence, type DoorRefusal, type PreviewMarks } from './doorPreview';
+import { layerBlockingLines } from '../lighting/raycaster';
+import type { OcclusionSegment } from '../../shared/occlusion';
 
 
 /**
@@ -264,6 +266,18 @@ function drawMarks(marks: PreviewMarks, zoom: number): Graphics {
     }
   }
   return g;
+}
+
+/**
+ * A layer's blocking lines as the table joins a door's piece to them (`layerBlockingLines`), built
+ * once per change to the layer: an edit makes a new layer object, so a pointer move never builds them.
+ */
+const blockingLines = new WeakMap<DungeonLayer, OcclusionSegment[]>();
+
+function blockingLinesOf(layer: DungeonLayer): OcclusionSegment[] {
+  let lines = blockingLines.get(layer);
+  if (!lines) blockingLines.set(layer, (lines = layerBlockingLines(layer)));
+  return lines;
 }
 
 /** The status bar's sentence for the door a click would place, while the pointer is over it. */
@@ -1030,7 +1044,8 @@ export class DoorTool implements DrawingTool {
     }
 
     const { door } = plan;
-    const marks = previewMarks(plan, walls);
+    // Only a door on its own piece is joined to anything: one along a wall needs no lines.
+    const marks = previewMarks(plan, plan.piece ? blockingLinesOf(layer) : []);
     // The preview sits in the camera's world container: its scale is the zoom.
     const zoom = this.ghost.parent?.parent?.scale.x || 1;
     const key = [

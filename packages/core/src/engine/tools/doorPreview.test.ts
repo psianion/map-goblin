@@ -1,18 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { previewMarks, previewSentence, type PreviewMarks, type PreviewPlan } from './doorPreview';
-import type { ResolvedWall } from '../../shared/wallResolve';
+import { layerBlockingLines, layerJoins } from '../lighting/raycaster';
+import type { DoorChild, WallSegment } from '../../shared/types';
+import type { DungeonLayer, RockLine } from '../../store/types';
 
 type Pt = [number, number];
 
-const wall = (id: string, a: Pt, b: Pt): ResolvedWall => ({
-  id,
-  points: [a, b],
-  wallType: 'normal',
-  direction: 'both',
-  color: '#000',
-  roughness: 0,
-  kind: 'standalone',
-});
+/** A straight wall as a blocking line, named after it. */
+interface Line {
+  points: Pt[];
+  sourceId: string;
+}
+
+const wall = (id: string, a: Pt, b: Pt): Line => ({ points: [a, b], sourceId: id });
 
 /** A door on its own piece from `a` to `b`, placed `placement`. */
 const onPiece = (placement: 'span' | 'free', a: Pt, b: Pt): PreviewPlan => ({
@@ -49,7 +49,7 @@ describe('previewMarks', () => {
   });
 
   it('the wall past a door stops where the wall does, and follows its bend', () => {
-    const w: ResolvedWall = { ...wall('w', [0, 5], [2, 5]), points: [[0, 5], [2, 5], [2, 9]] };
+    const w: Line = { ...wall('w', [0, 5], [2, 5]), points: [[0, 5], [2, 5], [2, 9]] };
     const m = previewMarks({ placement: 'along', door: { position: [1, 5], angle: 0, width: 1.5 }, wall: w, refused: null }, [w]);
     near(m.past[0][0], [0, 5]);
     near(m.past[0][m.past[0].length - 1], [0.25, 5]);
@@ -108,6 +108,51 @@ describe('previewMarks', () => {
     expect(previewSentence(wide)).toBe('Too wide for this wall');
     const overlap = previewMarks({ ...plan, refused: 'overlap' }, [w]);
     expect(previewSentence(overlap)).toBe('Overlaps another door');
+  });
+
+  it('joins the rock line that carries a wall, where the table joins the placed door', () => {
+    // A 10 by 8 room whose rock lies 0.3 in from its drawn top edge.
+    const room: Pt[] = [[0, 0], [10, 0], [10, 8], [0, 8]];
+    const rock: RockLine = { edge: room, closed: true, runs: [[[0, 0.3], [10, 0.3], [10, 8], [0, 8], [0, 0.3]]] };
+    const layer = {
+      id: 'rock-room',
+      type: 'dungeon',
+      children: [],
+      standaloneWalls: [],
+      mergedFloor: [room],
+      style: {},
+      rockLines: [rock],
+    } as unknown as DungeonLayer;
+    // A free door below the top edge: 0.8 from the drawn edge, 0.5 from the rock.
+    const a: Pt = [5, 0.8];
+    const b: Pt = [5, 1.6];
+    const m = previewMarks(onPiece('free', a, b), layerBlockingLines(layer));
+    expect(m.ends.map((e) => e.joined)).toEqual([true, false]);
+    near(m.ends[0].at, [5, 0.3]);
+    expect(previewSentence(m)).toBe('Free-standing door, joined to one wall');
+
+    // The same piece and door placed on a copy of the layer: the table's join is the preview's.
+    const piece: WallSegment = { id: 'piece', points: [a, b], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 };
+    const door: DoorChild = {
+      id: 'door',
+      name: 'Door',
+      childType: 'door',
+      visible: true,
+      wallId: 'piece',
+      position: [5, 1.2],
+      angle: Math.PI / 2,
+      width: 0.8,
+      style: 'single',
+      state: 'closed',
+      isSecret: false,
+      freestanding: true,
+    };
+    const [j] = layerJoins({ ...layer, standaloneWalls: [piece], children: [door] } as DungeonLayer);
+    expect(j.door.id).toBe('door');
+    expect(j.ends[1]).toBeNull();
+    const hit = j.ends[0]!.stretch[1];
+    expect(Math.abs(hit[0] - m.ends[0].at[0])).toBeLessThan(1e-6);
+    expect(Math.abs(hit[1] - m.ends[0].at[1])).toBeLessThan(1e-6);
   });
 });
 
