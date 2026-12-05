@@ -301,7 +301,7 @@ function resolve(doc: Doc, live: Record<string, Environment>): Resolved {
       })
     }
     for (const wall of walls) {
-      if (wall.kind === 'standalone') out.standalone.set(wall.id, standaloneWallLook(wall, style))
+      if (wall.kind === 'standalone' && wall.visible !== false) out.standalone.set(wall.id, standaloneWallLook(wall, style))
       if (wall.kind === 'cave') out.caves.push({ points: wall.points, key: caveKey(wall) })
     }
     ;(layer.mergedFloor ?? []).forEach((ring, i) => {

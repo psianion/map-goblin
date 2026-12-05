@@ -1,5 +1,5 @@
 import type { DungeonLayer, RockLine } from '../../store/types'
-import type { DoorChild, WallDirection } from '../../shared/types'
+import type { DoorChild, WallDirection, WallSegment } from '../../shared/types'
 import { buildOcclusionSegments, getDoorOcclusion, WALL_TYPE_OCCLUSION, type OcclusionSegment } from '../../shared/occlusion'
 import { doorwayJoins } from '../../shared/doorwayJoins'
 import { connectorChildren } from '../../shared/authoredRooms'
@@ -187,14 +187,56 @@ export function extractMoveSegments(dungeonLayers: DungeonLayer[]): MoveSegment[
  * door on its own piece is joined to the walls it stands between (`withDoorwayJoins`).
  */
 function layerOcclusion(layer: DungeonLayer, walls: ResolvedWall[], doors: ResolvedDoor[]): OcclusionSegment[] {
+  return withDoorwayJoins(layer, doors, splitWalls(layer, walls, doors))
+}
+
+/** `layerOcclusion` before any doorway join: the walls split, the rock lines standing in. */
+function splitWalls(layer: DungeonLayer, walls: ResolvedWall[], doors: ResolvedDoor[]): OcclusionSegment[] {
   const openings = openingApertures(layer, walls)
   // Stairs along a cave wall open its rock as an Opening does.
   const apertures = [...toOcclusionDoors([...doors, ...stairOpenings(layer, walls)], walls), ...connectorApertures(layer, walls), ...openings]
   // A plateau cliff's own line never carries a wall: only the walls' lines are read here.
   const lines = wallLines(layer.rockLines)
   const carrier = lines?.length ? carriersOf(layer, lines, walls) : null
-  if (!lines || !carrier || carrier.size === 0) return withDoorwayJoins(layer, doors, buildOcclusionSegments(walls, apertures))
-  return withDoorwayJoins(layer, doors, withRockLines(walls, apertures, lines, carrier, new Set(openings.map((o) => o.id))))
+  if (!lines || !carrier || carrier.size === 0) return buildOcclusionSegments(walls, apertures)
+  return withRockLines(walls, apertures, lines, carrier, new Set(openings.map((o) => o.id)))
+}
+
+/** One end of a door's piece joined to a wall: the stretch, and the id of the segment it meets. */
+export interface LayerJoinEnd {
+  stretch: [[number, number], [number, number]]
+  /** The `sourceId` of the blocking line the stretch ends on: a wall's id, or a door's. */
+  hit: string
+}
+
+/**
+ * The doorway joins `layerOcclusion` adds on `layer`, read the same way (its shown doors, its rock
+ * lines standing in for the walls they carry), each end with the id of the line it meets. For
+ * the table's redaction, which must send a player the joins their copy cannot work out itself.
+ */
+export function layerJoins(layer: DungeonLayer): { door: DoorChild; piece: WallSegment; ends: [LayerJoinEnd | null, LayerJoinEnd | null] }[] {
+  const walls = resolveWalls(layer)
+  const jointIds = new Set(connectorChildren(layer.children ?? []).map((c) => c.id))
+  const doors = resolveDoors(layer, walls).filter((d) => d.door.visible && !jointIds.has(d.door.id))
+  const segs = splitWalls(layer, walls, doors)
+  return doorwayJoins(layer, segs).map(({ door, piece, ends }) => {
+    const hitOf = (end: [[number, number], [number, number]] | null): LayerJoinEnd | null =>
+      end && { stretch: end, hit: segs.find((s) => s.sourceId !== piece.id && s.sourceId !== door.id && passesThrough(s.points, end[1]))?.sourceId ?? '' }
+    return { door, piece, ends: [hitOf(ends[0]), hitOf(ends[1])] }
+  })
+}
+
+/** Whether the polyline `pts` passes within 1e-6 of `p`. */
+function passesThrough(pts: [number, number][], p: [number, number]): boolean {
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [a, b] = [pts[i], pts[i + 1]]
+    const dx = b[0] - a[0]
+    const dy = b[1] - a[1]
+    const len2 = dx * dx + dy * dy
+    const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2))
+    if (Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]) < 1e-6) return true
+  }
+  return false
 }
 
 /**
