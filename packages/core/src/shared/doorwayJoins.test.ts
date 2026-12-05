@@ -132,3 +132,12 @@ describe('pieceMeets', () => {
     expect(pieceMeets([10, 6], [10, 8], segs([north, south]), ['n', 's'])).toEqual([null, null]);
   });
 });
+
+describe('a flagged door on a long wall', () => {
+  it('is an ordinary door there: no joins', () => {
+    const long = wall('long', [0, 7], [10, 7]);
+    const d = door({ wallId: 'long', position: [3, 7], angle: 0, width: 1 });
+    const l = layer([north, wall('s', [0, 8], [20, 8]), long], [d]);
+    expect(doorwayJoins(l, segs(l.standaloneWalls))).toEqual([]);
+  });
+});

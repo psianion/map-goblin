@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useStore } from './store';
 import { undoManager } from './undoManager';
-import { doorwayEditCommand, revertDoorwayLive, writeDoorwayLive } from './doorwayCommands';
+import { doorwayEditCommand, ownPieceMoveCommand, revertDoorwayLive, writeDoorwayLive } from './doorwayCommands';
 import { doorStanding } from '../shared/freestandingDoor';
 import { isOwnPiece } from '../shared/doorwaySeal';
 import { createChildRemovalCommand } from './commands';
@@ -142,5 +142,17 @@ describe('a width edit on a door that stands on its own piece', () => {
     expect(doorNow().width).toBeCloseTo(2, 9);
     near(pointsOf('piece'), [[10, 6], [10, 8]]);
     expect(doorStanding(live(), doorNow())).toBe('passage');
+  });
+});
+
+describe('a flagged door on a long wall', () => {
+  it('moves alone: there is no piece to move with it', () => {
+    useStore.getState().resetToDefault();
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.type === 'dungeon') as DungeonLayer;
+      l.standaloneWalls = [wall('long', [0, 0], [10, 0])];
+      l.children = [{ ...structuredClone(door), wallId: 'long', position: [3, 0], width: 1, freestanding: true }];
+    });
+    expect(ownPieceMoveCommand('Move door', live(), 'd1', [1, 1])).toBeNull();
   });
 });

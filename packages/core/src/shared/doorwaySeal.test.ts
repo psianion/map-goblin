@@ -165,6 +165,14 @@ describe('isOwnPiece', () => {
     expect(isOwnPiece(layer([{ ...wall('gap', [8, 0], [9, 0]), points: [[8, 0], [9, 0], [9, 1]] }], door({ freestanding: true })), 'd1')).toBeNull();
   });
 
+  it('a flagged door on a wall longer than any piece the Door tool places, and than the door plus the slack, is an ordinary door on it', () => {
+    // As an old drag left it: hopped onto a long wall, still flagged.
+    expect(isOwnPiece(layer([wall('gap', [0, 0], [10, 0])], door({ position: [3, 0], width: 1, freestanding: true })), 'd1')).toBeNull();
+    expect(isOwnPiece(layer([wall('gap', [8, 0], [11, 0])], door({ width: 1, freestanding: true })), 'd1')?.id).toBe('gap');
+    // As long as the door, whatever the length: an imported door stood free, a piece widened step by step.
+    expect(isOwnPiece(layer([wall('gap', [0, 0], [8, 0])], door({ position: [4, 0], width: 8, freestanding: true })), 'd1')?.id).toBe('gap');
+  });
+
   it('a door saved before the flag owns its piece by length alone', () => {
     expect(isOwnPiece(layer([wall('gap', [8, 0], [10, 0])], door({ width: 1 })), 'd1')?.id).toBe('gap');
     expect(isOwnPiece(layer([wall('gap', [8, 0], [12, 0])], door({ width: 1 })), 'd1')).toBeNull();

@@ -126,19 +126,30 @@ export function findDoorway(layer: DungeonLayer, doorId: string, width?: number)
 }
 
 /**
+ * The longest piece the Door tool places, cells: its widest span across a gap (`MIN_SPAN`, 4,
+ * the Width setting's most too) carried 1 cell past each end to the rock's face
+ * (`ROCK_FACE_REACH`, `toRockFaces`), both in DoorTool.ts. A literal: that file draws with Pixi
+ * and reads this one, so this one may not read it.
+ */
+const LONGEST_PLACED_PIECE = 6;
+
+/**
  * The door's host when it is the door's own piece, as a free-standing door is placed on: a
- * drawn, straight (two-point) wall the door is flagged `freestanding` on, whatever the two
- * lengths are; for a door saved before the flag, one no longer than the door plus
- * `DOORWAY_SLACK`. Such a door turns by turning its piece, and goes with it when deleted. Null
- * otherwise (a long wall a door without the flag sits in, a floor or room edge, no door).
+ * drawn, straight (two-point) wall no longer than the door plus `DOORWAY_SLACK` (a piece made
+ * from the door's own width, or a door saved before the flag), or one a door flagged
+ * `freestanding` stands on that is no longer than `LONGEST_PLACED_PIECE`. A flagged door on a
+ * longer wall was hopped there by an old drag: the flag is stale, and it is a door on that
+ * wall. Such a door turns by turning its piece, and goes with it when deleted. Null otherwise
+ * (a long wall a door sits in, a floor or room edge, no door).
  */
 export function isOwnPiece(layer: DungeonLayer, doorId: string): WallSegment | null {
   const door = layer.children.find((c): c is DoorChild => c.id === doorId && c.childType === 'door');
   const host = door && (layer.standaloneWalls ?? []).find((w) => w.id === door.wallId);
   if (!door || !host || host.points.length !== 2) return null;
-  if (door.freestanding === true) return host;
   const [a, b] = host.points;
-  return Math.hypot(b[0] - a[0], b[1] - a[1]) <= door.width + DOORWAY_SLACK + 1e-6 ? host : null;
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (length <= door.width + DOORWAY_SLACK + 1e-6) return host;
+  return door.freestanding === true && length <= LONGEST_PLACED_PIECE + 1e-6 ? host : null;
 }
 
 /**

@@ -1232,3 +1232,18 @@ describe('createSelectionRemovalCommand — doors sharing a piece', () => {
     expect(layer().children.filter((c) => c.childType === 'door')).toHaveLength(2);
   });
 });
+
+describe('createChildRemovalCommand — a flagged door on a long wall', () => {
+  it('leaves the wall: it is not the door’s own piece', () => {
+    useStore.getState().resetToDefault();
+    const layer = () => useStore.getState().layers.find((l): l is DungeonLayer => l.type === 'dungeon')!;
+    useStore.getState().addWall(layer().id, { id: 'long', points: [[0, 10], [10, 10]], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 });
+    useStore.getState().addChild(layer().id, {
+      id: 'd', name: 'd', childType: 'door', visible: true, wallId: 'long', position: [3, 10], angle: 0, width: 1,
+      style: 'single', state: 'closed', isSecret: false, freestanding: true,
+    } as DoorChild);
+    undoManager.execute(createChildRemovalCommand(layer().id, 'd'));
+    expect(layer().children.some((c) => c.id === 'd')).toBe(false);
+    expect(layer().standaloneWalls.map((w) => w.id)).toEqual(['long']);
+  });
+});
