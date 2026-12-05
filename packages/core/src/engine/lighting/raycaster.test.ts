@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { extractWallSegments } from './raycaster'
+import { extractMoveSegments, extractWallSegments } from './raycaster'
 import type { DungeonLayer } from '../../store/types'
 
 describe('extractWallSegments', () => {
@@ -193,5 +193,72 @@ describe('extractWallSegments', () => {
       expect(blocked(segs, [50, -20], [50, 30])).toBe(true)
       expect(blocked(segs, [30, -20], [30, 30])).toBe(true)
     })
+  })
+})
+
+describe('a door on its own piece across a corridor', () => {
+  // A corridor two cells wide, walls on y = 6 and y = 8; the door's piece stops short of both.
+  const corridor = (door: Record<string, unknown>) =>
+    ({
+      id: 'corridor',
+      type: 'dungeon' as const,
+      children: [
+        { id: 'd1', childType: 'door', visible: true, wallId: 'piece', position: [10, 7] as [number, number], angle: Math.PI / 2, width: 0.95, style: 'double', state: 'closed', isSecret: false, freestanding: true, name: 'Door 1', ...door },
+      ],
+      standaloneWalls: [
+        { id: 'n', points: [[0, 6], [20, 6]] as [number, number][], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 },
+        { id: 's', points: [[0, 8], [20, 8]] as [number, number][], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 },
+        { id: 'piece', points: [[10, 6.52], [10, 7.47]] as [number, number][], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 },
+      ],
+      mergedFloor: null,
+    }) as unknown as DungeonLayer
+
+  /** The stretch of x = 10 the segments cover, as [from, to] runs in y, merged. */
+  const across = (segs: { x1: number; y1: number; x2: number; y2: number }[]) => {
+    const runs = segs
+      .filter((s) => Math.abs(s.x1 - 10) < 1e-9 && Math.abs(s.x2 - 10) < 1e-9)
+      .map((s) => [Math.min(s.y1, s.y2), Math.max(s.y1, s.y2)])
+      .sort((a, b) => a[0] - b[0])
+    const out: number[][] = []
+    for (const r of runs) {
+      const last = out[out.length - 1]
+      if (last && r[0] <= last[1] + 1e-9) last[1] = Math.max(last[1], r[1])
+      else out.push([...r])
+    }
+    return out
+  }
+
+  it('shut: the door blocks walking from wall line to wall line', () => {
+    const move = extractMoveSegments([corridor({})]).filter((s) => s.doorId === 'd1')
+    const runs = across(move)
+    expect(runs).toHaveLength(1)
+    expect(runs[0][0]).toBeCloseTo(6, 9)
+    expect(runs[0][1]).toBeCloseTo(8, 9)
+  })
+
+  it('open: nothing at the door blocks walking, and its two joins still block sight', () => {
+    const layer = corridor({ state: 'open' })
+    expect(across(extractMoveSegments([layer]))).toEqual([])
+    const sight = across(extractWallSegments([layer], 'sight'))
+    expect(sight).toHaveLength(2)
+    expect(sight[0][0]).toBeCloseTo(6, 9)
+    expect(sight[0][1]).toBeCloseTo(6.52, 9)
+    expect(sight[1][0]).toBeCloseTo(7.47, 9)
+    expect(sight[1][1]).toBeCloseTo(8, 9)
+  })
+
+  it('an archway is walked through as an open door is', () => {
+    const layer = corridor({ style: 'archway' })
+    expect(across(extractMoveSegments([layer]))).toEqual([])
+    expect(across(extractWallSegments([layer], 'sight'))).toHaveLength(2)
+  })
+
+  it('a door not shown leaves plain wall across the whole doorway', () => {
+    const move = extractMoveSegments([corridor({ visible: false })]).filter((s) => Math.abs(s.x1 - 10) < 1e-9 && Math.abs(s.x2 - 10) < 1e-9)
+    expect(move.every((s) => s.doorId === undefined)).toBe(true)
+    const runs = across(move)
+    expect(runs).toHaveLength(1)
+    expect(runs[0][0]).toBeCloseTo(6, 9)
+    expect(runs[0][1]).toBeCloseTo(8, 9)
   })
 })

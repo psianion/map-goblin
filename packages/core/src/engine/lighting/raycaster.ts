@@ -1,6 +1,7 @@
 import type { DungeonLayer, RockLine } from '../../store/types'
 import type { DoorChild, WallDirection } from '../../shared/types'
-import { buildOcclusionSegments, WALL_TYPE_OCCLUSION, type OcclusionSegment } from '../../shared/occlusion'
+import { buildOcclusionSegments, getDoorOcclusion, WALL_TYPE_OCCLUSION, type OcclusionSegment } from '../../shared/occlusion'
+import { doorwayJoins } from '../../shared/doorwayJoins'
 import { connectorChildren } from '../../shared/authoredRooms'
 import { propSegments, roundPropSegments } from '../../shared/propOcclusion'
 import { cliffOccluders } from '../../shared/plateaus'
@@ -182,7 +183,8 @@ export function extractMoveSegments(dungeonLayers: DungeonLayer[]): MoveSegment[
 /**
  * A layer's walls split at its doors, its connectors' doorways and its erased openings, with its
  * rock lines (`DungeonLayer.rockLines`) standing in for the drawn walls they carry. A layer with
- * no rock line, or none that carries a wall, is split exactly as it always was.
+ * no rock line, or none that carries a wall, is split exactly as it always was. Either way, a
+ * door on its own piece is joined to the walls it stands between (`withDoorwayJoins`).
  */
 function layerOcclusion(layer: DungeonLayer, walls: ResolvedWall[], doors: ResolvedDoor[]): OcclusionSegment[] {
   const openings = openingApertures(layer, walls)
@@ -191,8 +193,29 @@ function layerOcclusion(layer: DungeonLayer, walls: ResolvedWall[], doors: Resol
   // A plateau cliff's own line never carries a wall: only the walls' lines are read here.
   const lines = wallLines(layer.rockLines)
   const carrier = lines?.length ? carriersOf(layer, lines, walls) : null
-  if (!lines || !carrier || carrier.size === 0) return buildOcclusionSegments(walls, apertures)
-  return withRockLines(walls, apertures, lines, carrier, new Set(openings.map((o) => o.id)))
+  if (!lines || !carrier || carrier.size === 0) return withDoorwayJoins(layer, doors, buildOcclusionSegments(walls, apertures))
+  return withDoorwayJoins(layer, doors, withRockLines(walls, apertures, lines, carrier, new Set(openings.map((o) => o.id))))
+}
+
+/**
+ * `segs` with the joins of each door on its own piece (`doorwayJoins`, tested against `segs`, so
+ * a rock line carrying a wall is what an end meets): the stretch from each end of the piece to
+ * the wall within a cell. A shown door's joins are the door for walking (shut blocks the whole
+ * doorway, open passes it) and solid like its piece for sight, light and sound. A door not shown
+ * (`doors` is the shown list) leaves its joins plain wall, like its piece.
+ */
+function withDoorwayJoins(layer: DungeonLayer, doors: ResolvedDoor[], segs: OcclusionSegment[]): OcclusionSegment[] {
+  const joins = doorwayJoins(layer, segs)
+  if (joins.length === 0) return segs
+  const shown = new Set(doors.map((d) => d.door.id))
+  for (const { door, piece, ends } of joins) {
+    const wall = WALL_TYPE_OCCLUSION[piece.wallType]
+    const props: Omit<OcclusionSegment, 'points'> = shown.has(door.id)
+      ? { ...wall, blocksMovement: getDoorOcclusion(door).blocksMovement, direction: 'both', sourceType: 'door', sourceId: door.id }
+      : { ...wall, direction: piece.direction, sourceType: 'wall', sourceId: piece.id }
+    for (const end of ends) if (end) segs.push({ points: end, ...props })
+  }
+  return segs
 }
 
 const carrierMemo = new WeakMap<RockLine[], { walls: ResolvedWall[]; carrier: Map<string, number> }>()

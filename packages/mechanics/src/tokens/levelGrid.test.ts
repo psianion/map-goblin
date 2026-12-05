@@ -15,7 +15,7 @@ import type { DungeonLayer, SerializedMapData } from '@dnd/core/src/store/types'
 import { CROSSING_BLOCKED, sceneCrossings } from '../crossings/module'
 import { seedDoor } from '../doors/types'
 import { MOVE_BLOCKED, OUTSIDE_MAP, SOLID_GROUND } from './types'
-import { STANDABLE, walkRefusal } from './walk'
+import { STANDABLE, cellAt, firstDoorOn, floodPath, walkAreas, walkRefusal } from './walk'
 import { levelWalkGrid, mapHasHiddenGround } from './levelGrid'
 
 beforeAll(async () => {
@@ -224,6 +224,44 @@ describe('the level reader, on the table’s walk cases', () => {
       ;(layer.children.find((c) => c.id === 'door-hall') as DoorChild).isSecret = true
     })
     expect(secret({ x: 13.5, y: 5.5 }, { x: 11.5, y: 5.5 })).toMatch(new RegExp(`^${MOVE_BLOCKED}:`))
+  })
+})
+
+describe('a door on its own piece across a corridor (Double 5 on Rooms repro)', () => {
+  // A closed corridor x 5 to 17 between the walls y = 6 and y = 8; the piece stops 0.53 and 0.52
+  // short of them, so both rows' centres (6.5 and 7.5) pass beside it unless its ends are joined.
+  const corridor = (state: 'open' | 'closed') => {
+    const wall = (id: string, a: [number, number], b: [number, number]) => ({ id, points: [a, b], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 })
+    const door = {
+      id: 'double-5', name: 'Double 5', childType: 'door', visible: true, wallId: 'piece', position: [11.16, 7], angle: Math.PI / 2,
+      width: 2, style: 'double', state, isSecret: false, freestanding: true,
+    }
+    return levelWalkGrid({
+      frame: { minX: 0, minY: 0, maxX: 20, maxY: 14 },
+      settings: { name: 'Corridor' } as SerializedMapData['mapSettings'],
+      level: null,
+      layers: [{
+        id: 'l', type: 'dungeon', levelId: '', children: [door], rooms: [], mergedFloor: null,
+        standaloneWalls: [wall('n', [5, 6], [17, 6]), wall('s', [5, 8], [17, 8]), wall('w', [5, 6], [5, 8]), wall('e', [17, 6], [17, 8]), wall('piece', [11.16, 6.53], [11.16, 7.48])],
+      } as unknown as DungeonLayer],
+      hiddenGround: false,
+      crossings: sceneCrossings(undefined, null),
+    })
+  }
+
+  it('shut: the two ends of the corridor are apart, and the way between names the door', () => {
+    const grid = corridor('closed')
+    const areas = walkAreas(grid)
+    for (const y of [6.5, 7.5]) expect(areas[cellAt(grid, 10.5, y)]).not.toBe(areas[cellAt(grid, 11.5, y)])
+    const path = floodPath(grid, cellAt(grid, 10.5, 6.5), cellAt(grid, 11.5, 7.5), () => true, { doors: true })
+    expect(path).not.toBeNull()
+    expect(firstDoorOn(grid, path!, () => true)).toBe('double-5')
+  })
+
+  it('open: the corridor is one area', () => {
+    const grid = corridor('open')
+    const areas = walkAreas(grid)
+    expect(new Set([10.5, 11.5].flatMap((x) => [6.5, 7.5].map((y) => areas[cellAt(grid, x, y)]))).size).toBe(1)
   })
 })
 

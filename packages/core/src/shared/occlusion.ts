@@ -38,7 +38,7 @@ const DOOR_CLOSED: OcclusionProps = {
   blocksVision: true, blocksLight: true, blocksMovement: true, blocksSound: true,
 };
 
-function getDoorOcclusion(door: DoorChild): OcclusionProps {
+export function getDoorOcclusion(door: DoorChild): OcclusionProps {
   if (door.style === 'archway') return DOOR_OPEN;
   return door.state === 'open' ? DOOR_OPEN : DOOR_CLOSED;
 }
