@@ -96,6 +96,11 @@ describe('doorStanding', () => {
     expect(doorStanding(layerWith([piece], across), across)).toBe('free');
   });
 
+  it('a door whose piece reaches from wall line to wall line still stands across the passage', () => {
+    const full = wall('p', [[10, 6], [10, 8]]);
+    expect(doorStanding(layerWith([north, south, full], across), across)).toBe('passage');
+  });
+
   it('reads the joins the table reads: a door not shown is joined all the same', () => {
     const hidden = { ...across, visible: false };
     expect(doorStanding(layerWith([north, south, piece], hidden), hidden)).toBe('passage');

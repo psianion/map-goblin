@@ -73,6 +73,31 @@ export function pieceJoins(
   return [reach(a, [-dir[0], -dir[1]], wallSegments, skip), reach(b, dir, wallSegments, skip)];
 }
 
+/** A line crossing a piece's line this near an end, either side of it, touches that end, cells. */
+const TOUCHING = 1e-3;
+
+/**
+ * Where each end of a piece from `a` to `b` meets a blocking line: a line that touches the end
+ * (within TOUCHING either side of it, along the piece) or the nearest one within JOIN_REACH beyond
+ * it, as `pieceJoins` reaches it. By `a` and `b`: the point on the line, or null where none is met.
+ * Unlike `pieceJoins`, an end already on a wall meets it. Null for a piece of no length.
+ */
+export function pieceMeets(
+  a: Pt,
+  b: Pt,
+  wallSegments: readonly { points: Pt[]; sourceId: string }[],
+  skip: readonly string[],
+): [Pt | null, Pt | null] | null {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (len === 0) return null;
+  const dir: Pt = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+  const meet = (end: Pt, d: Pt): Pt | null => {
+    const t = nearest(end, d, wallSegments, skip, -TOUCHING);
+    return t === null ? null : [end[0] + d[0] * t, end[1] + d[1] * t];
+  };
+  return [meet(a, [-dir[0], -dir[1]]), meet(b, dir)];
+}
+
 /**
  * The stretch from `end` along unit `dir` to the nearest segment it crosses within JOIN_REACH, or
  * null. Segments named by `skip` (the piece's own) are passed over.
@@ -83,11 +108,29 @@ function reach(
   segments: readonly { points: Pt[]; sourceId: string }[],
   skip: readonly string[],
 ): [Pt, Pt] | null {
+  const t = nearest(end, dir, segments, skip, TOUCH);
+  return t === null ? null : [end, [end[0] + dir[0] * t, end[1] + dir[1] * t]];
+}
+
+/**
+ * How far from `end` along unit `dir` the nearest crossing of `segments` lies, past `from` and
+ * within JOIN_REACH, or null. Segments named by `skip` are passed over.
+ */
+function nearest(
+  end: Pt,
+  dir: Pt,
+  segments: readonly { points: Pt[]; sourceId: string }[],
+  skip: readonly string[],
+  from: number,
+): number | null {
   // The box the stretch lies in: a run wholly to one side of it is not crossed.
+  const back = Math.min(from, 0);
+  const sx = end[0] + dir[0] * back;
+  const sy = end[1] + dir[1] * back;
   const fx = end[0] + dir[0] * JOIN_REACH;
   const fy = end[1] + dir[1] * JOIN_REACH;
-  const [minX, maxX] = end[0] < fx ? [end[0], fx] : [fx, end[0]];
-  const [minY, maxY] = end[1] < fy ? [end[1], fy] : [fy, end[1]];
+  const [minX, maxX] = sx < fx ? [sx, fx] : [fx, sx];
+  const [minY, maxY] = sy < fy ? [sy, fy] : [fy, sy];
   let best = Infinity;
   for (const seg of segments) {
     if (seg.sourceId === skip[0] || seg.sourceId === skip[1]) continue;
@@ -106,9 +149,9 @@ function reach(
       const qy = p[1] - end[1];
       const t = (qx * ry - qy * rx) / denom;
       const s = (qx * dir[1] - qy * dir[0]) / denom;
-      if (s < 0 || s > 1 || t <= TOUCH || t > JOIN_REACH) continue;
+      if (s < 0 || s > 1 || t <= from || t > JOIN_REACH) continue;
       if (t < best) best = t;
     }
   }
-  return best === Infinity ? null : [end, [end[0] + dir[0] * best, end[1] + dir[1] * best]];
+  return best === Infinity ? null : best;
 }

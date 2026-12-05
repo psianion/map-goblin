@@ -6,7 +6,7 @@
 // Pure: takes the plan the tool would place and the layer's blocking lines.
 
 import type { DoorChild, WallSegment } from '../../shared/types';
-import { pieceJoins } from '../../shared/doorwayJoins';
+import { pieceJoins, pieceMeets } from '../../shared/doorwayJoins';
 
 type Pt = [number, number];
 
@@ -70,9 +70,11 @@ export function previewMarks(plan: PreviewPlan, lines: readonly { points: Pt[]; 
   }
   const [a, b] = plan.piece.points as Pt[];
   const joins = pieceJoins(a, b, lines, []) ?? [null, null];
+  // An end already on a wall has no stretch to it, and is joined there, at the end itself.
+  const meets = pieceMeets(a, b, lines, []) ?? [null, null];
   const ends: [PreviewEnd, PreviewEnd] = [
-    { at: joins[0]?.[1] ?? a, joined: joins[0] !== null },
-    { at: joins[1]?.[1] ?? b, joined: joins[1] !== null },
+    { at: joins[0]?.[1] ?? a, joined: meets[0] !== null },
+    { at: joins[1]?.[1] ?? b, joined: meets[1] !== null },
   ];
   const kind: PreviewKind = ends[0].joined && ends[1].joined ? 'passage' : 'free';
   return { kind, refused: plan.refused, line: [ends[0].at, ends[1].at], past: [], ends };

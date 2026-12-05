@@ -7,8 +7,8 @@ import type { DoorChild, DungeonLayer, WallSegment } from '../store/types';
 import { doorWallId, polylineLength, projectDoorOnto, resolveDoors, resolveWalls } from './wallResolve';
 import { snapToNearestWall } from './wallSnap';
 import { isOwnPiece, type DoorwaySeal } from './doorwaySeal';
-import { pieceJoins, type DoorwayJoin } from './doorwayJoins';
-import { layerBlockingLines } from '../engine/lighting/raycaster';
+import { pieceMeets } from './doorwayJoins';
+import { blockingLinesOf } from '../engine/lighting/raycaster';
 
 type Pt = [number, number];
 
@@ -24,20 +24,23 @@ export function isFreestanding(layer: DungeonLayer, door: DoorChild): boolean {
 export type DoorStanding = 'wall' | 'passage' | 'free';
 
 /**
- * The joins of `door`'s own piece as the table reads them: `pieceJoins` against the layer's
- * blocking lines (`layerBlockingLines`), the piece and the door passed over. Null when the
- * door is not on its own piece.
+ * Where each end of `door`'s own piece meets a wall (`pieceMeets`) on the layer's blocking lines
+ * (`blockingLinesOf`), the piece and the door passed over. Null when the door is not on its own
+ * piece.
  */
-function ownPieceJoins(layer: DungeonLayer, door: DoorChild): { piece: WallSegment; ends: DoorwayJoin['ends'] } | null {
+function ownPieceMeets(layer: DungeonLayer, door: DoorChild): { piece: WallSegment; ends: [Pt | null, Pt | null] } | null {
   const piece = isOwnPiece(layer, door.id);
   if (!piece) return null;
   const [a, b] = piece.points as Pt[];
-  return { piece, ends: pieceJoins(a, b, layerBlockingLines(layer), [piece.id, door.id]) ?? [null, null] };
+  return { piece, ends: pieceMeets(a, b, blockingLinesOf(layer), [piece.id, door.id]) ?? [null, null] };
 }
 
-/** Where `door` stands: `passage` when it is on its own piece and both ends join a wall, as the table and the Door tool's preview read it. */
+/**
+ * Where `door` stands: `passage` when it is on its own piece and both ends meet a wall, joined
+ * within a cell or already on it, as the table and the Door tool's preview read it.
+ */
 export function doorStanding(layer: DungeonLayer, door: DoorChild): DoorStanding {
-  const own = ownPieceJoins(layer, door);
+  const own = ownPieceMeets(layer, door);
   if (!own) return door.freestanding === true ? 'free' : 'wall';
   return own.ends[0] && own.ends[1] ? 'passage' : 'free';
 }
@@ -50,7 +53,7 @@ export function doorStanding(layer: DungeonLayer, door: DoorChild): DoorStanding
  */
 export function resizeOwnPiece(layer: DungeonLayer, doorId: string, width: number): DoorwaySeal | null {
   const door = layer.children.find((c): c is DoorChild => c.id === doorId && c.childType === 'door');
-  const own = door && ownPieceJoins(layer, door);
+  const own = door && ownPieceMeets(layer, door);
   if (!door || !own) return null;
   const [a, b] = own.piece.points as Pt[];
   const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -63,7 +66,7 @@ export function resizeOwnPiece(layer: DungeonLayer, doorId: string, width: numbe
   let w = width;
   const [lo, hi] = own.ends;
   if (lo && hi) {
-    const [from, to] = [along(lo[1]), along(hi[1])];
+    const [from, to] = [along(lo), along(hi)];
     w = Math.min(w, to - from);
     centre = Math.min(to - w / 2, Math.max(from + w / 2, centre));
   }

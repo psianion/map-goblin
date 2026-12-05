@@ -99,6 +99,21 @@ describe('previewMarks', () => {
     expect(previewMarks(onPiece('free', [10, 6.5], [10, 7.5]), [north, south]).kind).toBe('passage');
   });
 
+  it('an end already on a wall is joined, at the end itself', () => {
+    // From wall line to wall line, as a span between floor edges is placed; and a hair past each.
+    for (const [a, b] of [[[10, 6], [10, 8]], [[10, 5.9995], [10, 8.0005]]] as [Pt, Pt][]) {
+      const m = previewMarks(onPiece('span', a, b), [north, south]);
+      expect(m.kind).toBe('passage');
+      expect(m.ends.map((e) => e.joined)).toEqual([true, true]);
+      near(m.line[0], a);
+      near(m.line[1], b);
+    }
+    // One end on a wall, the other with none in reach.
+    const one = previewMarks(onPiece('free', [10, 6], [10, 5]), [north]);
+    expect(one.ends.map((e) => e.joined)).toEqual([true, false]);
+    expect(one.kind).toBe('free');
+  });
+
   it('a refused door keeps its marks and says why', () => {
     const w = wall('w', [0, 5], [1, 5]);
     const plan: PreviewPlan = { placement: 'along', door: { position: [0.5, 5], angle: 0, width: 2 }, wall: w, refused: 'tooWide' };

@@ -214,6 +214,19 @@ export function layerBlockingLines(layer: DungeonLayer): OcclusionSegment[] {
   return splitWalls(layer, walls, doors)
 }
 
+const blockingLines = new WeakMap<DungeonLayer, OcclusionSegment[]>()
+
+/**
+ * `layerBlockingLines`, built once per layer object: an edit makes a new layer object, so a
+ * pointer move or a card's redraw never builds them again. For the Door tool's preview and the
+ * door card's reads; the sight, light and walking sweeps do not read it. Not to be changed.
+ */
+export function blockingLinesOf(layer: DungeonLayer): OcclusionSegment[] {
+  let lines = blockingLines.get(layer)
+  if (!lines) blockingLines.set(layer, (lines = layerBlockingLines(layer)))
+  return lines
+}
+
 /** One end of a door's piece joined to a wall: the stretch, and the id of the segment it meets. */
 export interface LayerJoinEnd {
   stretch: [[number, number], [number, number]]

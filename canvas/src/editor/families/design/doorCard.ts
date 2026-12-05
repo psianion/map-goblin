@@ -210,7 +210,13 @@ const width = defineCardField<'door', number>({
   home: 'card',
   control: 'custom',
   render: WidthField,
-  read: (o) => o.width,
+  // The width the door has where it stands: a door on its own piece no wider than the piece,
+  // whatever it stores (resolveDoors).
+  read: (o) => {
+    const layer = selectLayerForChild(state(), o.id);
+    const r = layer ? resolveDoors(layer, resolveWalls(layer)).find((x) => x.door.id === o.id) : undefined;
+    return r?.door.width ?? o.width;
+  },
   // Each tick is computed from the layer as it stands, and the drag folds into one step. An Opening
   // in rock with mouth pieces takes the width of the rock's nearest.
   write: (_store, ids, w) => {

@@ -1017,6 +1017,19 @@ describe('the door card', () => {
     expect(free.visibleWhen!(d1())).toBe(true);
   });
 
+  it('shows the width a door on its own piece has, not the wider one it stores', () => {
+    expect(read('door', 'card.door.width', d1())).toBe(1);
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
+      l.standaloneWalls.push({ ...structuredClone(wall), id: 'p', points: [[10, 6.55], [10, 7.45]] });
+      const d = l.children.find((c) => c.id === 'd1') as DoorChild;
+      Object.assign(d, { wallId: 'p', position: [10, 7], angle: Math.PI / 2, width: 2, style: 'double', freestanding: true });
+    });
+    expect(read('door', 'card.door.width', d1())).toBeCloseTo(0.9, 9);
+    expect(d1().width).toBe(2);
+    expect(undoManager.size()).toBe(0);
+  });
+
   it('keeps the old name for an empty one', () => {
     write('door', 'card.door.name', ['d1'], '   ');
     expect(d1().name).toBe('Door 1');

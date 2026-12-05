@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { doorwayJoins, JOIN_REACH } from './doorwayJoins';
+import { doorwayJoins, JOIN_REACH, pieceJoins, pieceMeets } from './doorwayJoins';
 import type { DoorChild, WallSegment } from './types';
 import type { DungeonLayer } from '../store/types';
 
@@ -100,5 +100,35 @@ describe('doorwayJoins', () => {
     const l = layer([north, south], [door({ wallId: 'n', position: [10, 6], angle: 0, freestanding: undefined }), door({ id: 'd2', wallId: '' })]);
     expect(doorwayJoins(l, counted)).toEqual([]);
     expect(tested).toBe(0);
+  });
+});
+
+describe('pieceMeets', () => {
+  const near = (got: Pt | null, want: Pt) => {
+    expect(got).not.toBeNull();
+    expect(got![0]).toBeCloseTo(want[0], 6);
+    expect(got![1]).toBeCloseTo(want[1], 6);
+  };
+
+  it('meets the wall a join reaches, where the join ends', () => {
+    const [a, b] = pieceMeets([10, 6.52], [10, 7.47], segs([north, south]), [])!;
+    near(a, [10, 6]);
+    near(b, [10, 8]);
+  });
+
+  it('meets a wall an end already touches, within a thousandth either side, where pieceJoins joins nothing', () => {
+    for (const [a, b] of [[[10, 6], [10, 8]], [[10, 6.0009], [10, 7.9991]], [[10, 5.9991], [10, 8.0009]]] as [Pt, Pt][]) {
+      const meets = pieceMeets(a, b, segs([north, south]), [])!;
+      near(meets[0], [10, 6]);
+      near(meets[1], [10, 8]);
+    }
+    expect(pieceJoins([10, 6], [10, 8], segs([north, south]), [])).toEqual([null, null]);
+    // A wall more than a thousandth behind an end is not met.
+    expect(pieceMeets([10, 5.99], [10, 8.01], segs([north, south]), [])).toEqual([null, null]);
+  });
+
+  it('meets nothing past the reach, and passes over the lines it is told to', () => {
+    expect(pieceMeets([10, 7.5], [10, 8.5], segs([wall('far', [0, 10], [20, 10])]), [])![1]).toBeNull();
+    expect(pieceMeets([10, 6], [10, 8], segs([north, south]), ['n', 's'])).toEqual([null, null]);
   });
 });

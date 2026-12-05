@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { useStore } from './store';
 import { undoManager } from './undoManager';
 import { doorwayEditCommand, revertDoorwayLive, writeDoorwayLive } from './doorwayCommands';
+import { doorStanding } from '../shared/freestandingDoor';
 import type { DoorChild, WallSegment } from '../shared/types';
 import type { DungeonLayer } from './types';
 
@@ -118,5 +119,17 @@ describe('a width edit on a door that stands on its own piece', () => {
     expect(pointsOf('n')).toEqual([[0, 6], [20, 6]]);
     undoManager.undo();
     expect(pointsOf('piece')).toEqual([[10, 6.52], [10, 7.47]]);
+  });
+
+  it('a door widened to its passage stays across it, and widening it again changes nothing', () => {
+    const corridor = [wall('n', [0, 6], [20, 6]), wall('s', [0, 8], [20, 8])];
+    seed([...corridor, wall('piece', [10, 6.52], [10, 7.47])], { position: [10, 6.995], angle: Math.PI / 2, width: 0.95 });
+    undoManager.execute(doorwayEditCommand('Door width', live(), 'd1', {}, {}, { width: 5 })!);
+    expect(doorStanding(live(), doorNow())).toBe('passage');
+    const again = doorwayEditCommand('Door width', live(), 'd1', {}, {}, { width: 5 });
+    if (again) undoManager.execute(again);
+    expect(doorNow().width).toBeCloseTo(2, 9);
+    near(pointsOf('piece'), [[10, 6], [10, 8]]);
+    expect(doorStanding(live(), doorNow())).toBe('passage');
   });
 });
