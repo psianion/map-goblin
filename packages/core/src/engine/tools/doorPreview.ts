@@ -32,6 +32,8 @@ export interface PreviewMarks {
   line: [Pt, Pt];
   /** For a door on a wall, the wall for a cell past each end, drawn fainter. */
   past: Pt[][];
+  /** For a door on its own piece, each stretch from an end of the piece to the wall it joins. */
+  joins: [Pt, Pt][];
   ends: [PreviewEnd, PreviewEnd];
 }
 
@@ -66,7 +68,7 @@ export function previewMarks(plan: PreviewPlan, lines: readonly { points: Pt[]; 
       slice(pts, Math.max(0, s - width / 2 - WALL_PAST), Math.max(0, s - width / 2)),
       slice(pts, Math.min(total, s + width / 2), Math.min(total, s + width / 2 + WALL_PAST)),
     ].filter((p): p is Pt[] => p !== null);
-    return { kind: 'wall', refused: plan.refused, line: [a, b], past, ends: [{ at: a, joined: true }, { at: b, joined: true }] };
+    return { kind: 'wall', refused: plan.refused, line: [a, b], past, joins: [], ends: [{ at: a, joined: true }, { at: b, joined: true }] };
   }
   const [a, b] = plan.piece.points as Pt[];
   const joins = pieceJoins(a, b, lines, []) ?? [null, null];
@@ -77,7 +79,8 @@ export function previewMarks(plan: PreviewPlan, lines: readonly { points: Pt[]; 
     { at: joins[1]?.[1] ?? b, joined: meets[1] !== null },
   ];
   const kind: PreviewKind = ends[0].joined && ends[1].joined ? 'passage' : 'free';
-  return { kind, refused: plan.refused, line: [ends[0].at, ends[1].at], past: [], ends };
+  const stretches = joins.filter((j): j is [Pt, Pt] => j !== null);
+  return { kind, refused: plan.refused, line: [ends[0].at, ends[1].at], past: [], joins: stretches, ends };
 }
 
 /** The status bar's sentence for the marks. */

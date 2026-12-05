@@ -20,7 +20,9 @@ vi.mock('pixi.js', () => {
     // The blob ghost paints its state as a colour rather than a container tint,
     // so the rows that read it need the paints kept.
     fills: { color?: number }[] = [];
-    moveTo() { return this; }
+    // How many lines were started: the preview's marks are counted by it.
+    runs = 0;
+    moveTo() { this.runs++; return this; }
     lineTo() { return this; }
     arc() { return this; }
     circle() { return this; }
@@ -661,14 +663,30 @@ describe('DoorTool', () => {
 
   // ── Placement ghost ──────────────────────────────────────────────────────
 
-  it('ghosts the door a click would place over its marks, the art at 0.85, untinted', () => {
+  it('ghosts the door a click would place between its marks, the art at 0.85, untinted', () => {
     tool.onPointerMove({ x: 5, y: 5.1 });
-    expect(ghost.children).toHaveLength(2);
+    // The line under the art, the art, then the end dots over it.
+    expect(ghost.children).toHaveLength(3);
     expect(ghost.alpha).toBe(1);
     expect((ghost.children[1] as { alpha: number }).alpha).toBe(0.85);
+    expect((ghost.children[2] as unknown as { fills: { color?: number }[] }).fills).toEqual([{ color: 0xffffff }, { color: 0xffffff }]);
     expect(ghost.tint).toBe(0xffffff);
     // Nothing was committed by hovering.
     expect(doors()).toHaveLength(0);
+  });
+
+  it('draws a passage door’s joins and joined ends over its art, so no leaf or jamb hides them', () => {
+    useStore.getState().addWall(layer().id, { ...structuredClone(WALL), id: 'w2', points: [[0, 7.5], [10, 7.5]] });
+    tool.onPointerMove({ x: 5, y: 6.25 });
+    expect(ghost.children).toHaveLength(3);
+    const [under, art, over] = ghost.children as unknown as { alpha: number; runs: number; fills: { color?: number }[] }[];
+    expect(art.alpha).toBe(0.85);
+    // Under the art: the line alone, casing and core.
+    expect(under.runs).toBe(2);
+    expect(under.fills).toEqual([]);
+    // Over it: both joins, casing and core each, and a white dot at each end.
+    expect(over.runs).toBe(4);
+    expect(over.fills).toEqual([{ color: 0xffffff }, { color: 0xffffff }]);
   });
 
   it('says on the status bar what kind of door the click would place, and nothing once the ghost goes', () => {

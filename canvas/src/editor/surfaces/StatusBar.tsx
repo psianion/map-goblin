@@ -12,8 +12,9 @@ import { previewLabel, usePreview } from '@/editor/viewPrefs';
 import type { HintLine } from '@/editor/registry';
 import { useShell } from '@/editor/shell/shellStore';
 import { selectChildById } from '@/store/selectors';
-import type { AnyChild } from '@/store/types';
+import type { AnyChild, DungeonLayer, Layer } from '@/store/types';
 import { unionChildBounds } from '@dnd/core/src/engine/hitTest';
+import { isOwnPiece } from '@dnd/core/src/shared/doorwaySeal';
 import { labelMiss, subscribeLabelMiss } from '@dnd/core/src/engine/tools/TextTool';
 import { doorHoverLine, subscribeDoorHoverLine } from '@dnd/core/src/engine/tools/DoorTool';
 import { GridPopover } from './GridPopover';
@@ -23,6 +24,21 @@ import { useActiveTool } from './hooks';
 const SNAP_FRACTION: Record<number, string> = { 1: '1', 2: '½', 3: '⅓', 4: '¼', 6: '⅙', 8: '⅛' };
 
 const chipButton = 'h-7 rounded-none px-0 font-mono text-[11px] font-normal text-text-3 hover:bg-transparent hover:text-text';
+
+/**
+ * `child` as it draws: a door on its own piece no wider than the piece, whatever width it
+ * stores (the resolve's cap), so the selection is measured as it is seen.
+ */
+function asDrawn(layers: readonly Layer[], child: AnyChild): AnyChild {
+  // Only a door flagged free-standing is capped: one saved before the flag opens into the walls beside it.
+  if (child.childType !== 'door' || child.freestanding !== true) return child;
+  const layer = layers.find((l): l is DungeonLayer => l.type === 'dungeon' && l.children.some((c) => c.id === child.id));
+  const piece = layer ? isOwnPiece(layer, child.id) : null;
+  if (!piece) return child;
+  const [a, b] = piece.points;
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  return child.width > length ? { ...child, width: length } : child;
+}
 
 function Hint({ line }: { line: HintLine }) {
   return (
@@ -88,9 +104,12 @@ export function StatusBar() {
   const doorLine = useSyncExternalStore(subscribeDoorHoverLine, doorHoverLine, () => null);
   const flyout = useShell((s) => s.flyout !== null);
   const { zoom, ruler } = useLiveView();
-  // What is picked, measured: the box round every picked child.
+  // What is picked, measured: the box round every picked child, as it draws.
   const selection = useStore((s) => {
-    const kids = s.selection.selectedIds.map((id) => selectChildById(s, id)).filter((c): c is AnyChild => c !== undefined);
+    const kids = s.selection.selectedIds
+      .map((id) => selectChildById(s, id))
+      .filter((c): c is AnyChild => c !== undefined)
+      .map((c) => asDrawn(s.layers, c));
     const b = kids.length ? unionChildBounds(kids) : null;
     return b ? `${b.width.toFixed(1)} × ${b.height.toFixed(1)} sq selected` : '';
   });

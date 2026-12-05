@@ -232,8 +232,9 @@ const INVALID_TINT = 0xcc3344;
 /**
  * The placement preview's marks (`previewMarks`), in screen pixels at every zoom: the line a
  * 4 px ink casing under a 2 px white core, a joined end a white dot with an ink ring, an open end
- * a hollow ink ring with a white inner line. The wall past a door on a wall is fainter, and the
- * door's art goes over the marks at DOOR_ART_ALPHA.
+ * a hollow ink ring with a white inner line. The wall past a door on a wall is fainter. The line
+ * under the door's span lies under its art (at DOOR_ART_ALPHA); the joins and the end marks go
+ * over the art, so a leaf or a kit's jambs never hide them.
  */
 const MARK_INK = 0x2b2420;
 const MARK_CASING_PX = 4;
@@ -242,19 +243,29 @@ const MARK_END_PX = 4;
 const MARK_PAST_ALPHA = 0.45;
 const DOOR_ART_ALPHA = 0.85;
 
-/** The marks drawn at `zoom` (screen pixels per cell). */
-function drawMarks(marks: PreviewMarks, zoom: number): Graphics {
+/** `pts` in `g` as a mark's line: the ink casing, then the white core, `px` world units a pixel. */
+function markRun(g: Graphics, pts: [number, number][], px: number, alpha: number): void {
+  for (const [color, width] of [[MARK_INK, MARK_CASING_PX], [0xffffff, MARK_CORE_PX]] as const) {
+    g.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
+    g.stroke({ color, width: width * px, alpha, cap: 'round', join: 'round' });
+  }
+}
+
+/** The marks under the door's art at `zoom` (screen pixels per cell): the wall past it, and the line. */
+function drawLineMarks(marks: PreviewMarks, zoom: number): Graphics {
   const px = 1 / zoom;
   const g = new Graphics();
-  const run = (pts: [number, number][], alpha: number) => {
-    for (const [color, width] of [[MARK_INK, MARK_CASING_PX], [0xffffff, MARK_CORE_PX]] as const) {
-      g.moveTo(pts[0][0], pts[0][1]);
-      for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
-      g.stroke({ color, width: width * px, alpha, cap: 'round', join: 'round' });
-    }
-  };
-  for (const past of marks.past) run(past, MARK_PAST_ALPHA);
-  run(marks.line, 1);
+  for (const past of marks.past) markRun(g, past, px, MARK_PAST_ALPHA);
+  markRun(g, marks.line, px, 1);
+  return g;
+}
+
+/** The marks over the door's art at `zoom`: each join, from an end of the piece to its wall, and each end. */
+function drawEndMarks(marks: PreviewMarks, zoom: number): Graphics {
+  const px = 1 / zoom;
+  const g = new Graphics();
+  for (const join of marks.joins) markRun(g, join, px, 1);
   const r = MARK_END_PX * px;
   for (const { at, joined } of marks.ends) {
     if (joined) {
@@ -1060,10 +1071,11 @@ export class DoorTool implements DrawingTool {
     this.ghostKey = key;
     this.ghost.alpha = 1;
     this.ghost.tint = plan.valid ? 0xffffff : INVALID_TINT;
-    this.ghost.addChild(drawMarks(marks, zoom));
+    this.ghost.addChild(drawLineMarks(marks, zoom));
     const art = new Container();
     art.alpha = DOOR_ART_ALPHA;
     this.ghost.addChild(art);
+    this.ghost.addChild(drawEndMarks(marks, zoom));
     setHoverLine(previewSentence(marks));
     const level = layerLevelLook(layer);
     renderResolvedDoor(

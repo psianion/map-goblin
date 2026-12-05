@@ -73,6 +73,12 @@ describe('previewMarks', () => {
     near(m.line[1], [10, 8]);
     expect(m.ends.map((e) => e.joined)).toEqual([true, true]);
     expect(m.past).toHaveLength(0);
+    // The joins, each from an end of the piece to its wall.
+    expect(m.joins).toHaveLength(2);
+    near(m.joins[0][0], [10, 6.52]);
+    near(m.joins[0][1], [10, 6]);
+    near(m.joins[1][0], [10, 7.47]);
+    near(m.joins[1][1], [10, 8]);
     expect(previewSentence(m)).toBe('Door across this passage, joined to both walls');
   });
 
@@ -91,6 +97,9 @@ describe('previewMarks', () => {
     near(m.line[0], [10, 4.5]);
     near(m.line[1], [10, 6]);
     expect(m.ends.map((e) => e.joined)).toEqual([false, true]);
+    expect(m.joins).toHaveLength(1);
+    near(m.joins[0][0], [10, 5.5]);
+    near(m.joins[0][1], [10, 6]);
     expect(previewSentence(m)).toBe('Free-standing door, joined to one wall');
   });
 
@@ -177,6 +186,7 @@ describe('previewSentence', () => {
     refused,
     line: [[0, 0], [1, 0]],
     past: [],
+    joins: [],
     ends: [{ at: [0, 0], joined: joined[0] }, { at: [1, 0], joined: joined[1] }],
   });
 

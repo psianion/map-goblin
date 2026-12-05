@@ -15,6 +15,7 @@ import { design, DESIGN_CARDS } from './index';
 import { doorKitSwatches, installedDoorKits, kitTileLabels, pickDoorKit } from './doorModel';
 import { WidthField } from './DoorFields';
 import { directionAt, directionWords, snapDirection } from './plateauModel';
+import { selectHint } from '@/editor/families/select/hint';
 
 vi.mock('@dnd/core/src/assets/packCatalog', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@dnd/core/src/assets/packCatalog')>();
@@ -1011,6 +1012,11 @@ describe('the door card', () => {
     expect(stands.control).toBe('readout');
     expect(read('door', 'card.door.stands', d1())).toBe('Across a passage');
     expect(free.visibleWhen!(d1())).toBe(false);
+    // The status bar says the same as the card.
+    useStore.getState().setSelectedIds(['d1']);
+    const hint = () => selectHint(useStore.getState() as never).segments.map((x) => x.text).join(' ');
+    expect(hint()).toContain('across a passage ·');
+    expect(hint()).not.toContain('freestanding');
     // One wall gone: free-standing again, and the switch is back.
     useStore.setState((s) => {
       const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
@@ -1018,6 +1024,7 @@ describe('the door card', () => {
     });
     expect(stands.visibleWhen!(d1())).toBe(false);
     expect(free.visibleWhen!(d1())).toBe(true);
+    expect(hint()).toContain('freestanding ·');
   });
 
   it('shows the width a door on its own piece has, not the wider one it stores', () => {
