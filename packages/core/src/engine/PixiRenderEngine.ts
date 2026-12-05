@@ -16,6 +16,9 @@ export class PixiRenderEngine implements RenderEngine {
   private worldContainer = new Container();
   private overlayContainer = new Container();
   private _viewport: Viewport = { width: 0, height: 0, dpr: 1 };
+  /** The screen's own DPR; the canvas draws at the lower of it and `maxResolution`. */
+  private screenDpr = 1;
+  private maxResolution = Infinity;
   private resizeCallbacks: Array<(width: number, height: number) => void> = [];
 
   // ── Frames on change (`EngineOptions.frames`) ──
@@ -32,14 +35,13 @@ export class PixiRenderEngine implements RenderEngine {
 
   /** `autoStart: false` leaves the ticker stopped: frames are drawn only by explicit ticker calls. */
   async init(container: HTMLDivElement, options: EngineOptions = {}): Promise<void> {
-    const dpr = window.devicePixelRatio;
+    this.screenDpr = window.devicePixelRatio;
+    this.maxResolution = options.maxResolution ?? Infinity;
+    const dpr = Math.min(this.screenDpr, this.maxResolution);
     this._viewport.dpr = dpr;
 
     this.app = new Application();
     await this.app.init({
-      // WebGL skips an advanced blend mode (a 'saturation' sprite draws as a flat fill, with a
-      // warning every frame) unless the frame is drawn through a back buffer.
-      useBackBuffer: options.useBackBuffer === true,
       autoStart: options.autoStart !== false,
       resizeTo: undefined,
       resolution: dpr,
@@ -171,12 +173,9 @@ export class PixiRenderEngine implements RenderEngine {
     if (this.onChange) this.pending = widen(this.pending, scope);
   }
 
-  /** Frames drawn since the last call: the diagnostics readout's "drawn" count. */
-  takeDrawnFrames(): number {
-    if (!this.onChange) return -1;
-    const n = this.drawn;
-    this.drawn = 0;
-    return n;
+  /** Frames drawn since start; the diagnostics readout and the table's picture rule take differences. */
+  drawnFrames(): number {
+    return this.onChange ? this.drawn : -1;
   }
 
   destroy(): void {
@@ -241,6 +240,19 @@ export class PixiRenderEngine implements RenderEngine {
 
   setResolution(dpr: number): void {
     if (!this.app) return;
+    this.screenDpr = dpr;
+    this.applyResolution();
+  }
+
+  setMaxResolution(cap: number): void {
+    this.maxResolution = cap;
+    if (!this.app || Math.min(this.screenDpr, cap) === this._viewport.dpr) return;
+    this.applyResolution();
+  }
+
+  private applyResolution(): void {
+    if (!this.app) return;
+    const dpr = Math.min(this.screenDpr, this.maxResolution);
     this._viewport.dpr = dpr;
     this.app.renderer.resolution = dpr;
     this.resize(this._viewport.width, this._viewport.height);

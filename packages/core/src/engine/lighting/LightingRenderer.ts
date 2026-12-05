@@ -344,6 +344,8 @@ export class LightingRenderer {
   private compositingSprite: Sprite
   private width: number
   private height: number
+  /** The screen density the buffers were made at; they take it at creation and keep it. */
+  private dpr: number
   private iconMap = new Map<string, Sprite>()
   private iconsVisible = true
   /** Lights whose icon stays while the rest are hidden (`setIconsVisible`). */
@@ -435,6 +437,7 @@ export class LightingRenderer {
     this.engine = engine
     this.width = width
     this.height = height
+    this.dpr = engine.viewport().dpr
 
     const fw = Math.max(1, Math.ceil(width * LIGHT_FBO_SCALE))
     const fh = Math.max(1, Math.ceil(height * LIGHT_FBO_SCALE))
@@ -693,10 +696,11 @@ export class LightingRenderer {
     this.updateIcons(lightManager, camX, camY, zoom)
 
     // Viewport first — it sizes the composite, and a resize has to reach the signature
-    // below before the guard can decide the picture is unchanged.
+    // below before the guard can decide the picture is unchanged. A density change alone
+    // (the table lowering its sharpness) remakes the buffers the same way.
     const vp = this.engine.viewport()
-    if (vp.width !== this.width || vp.height !== this.height) {
-      this.resize(vp.width, vp.height)
+    if (vp.width !== this.width || vp.height !== this.height || vp.dpr !== this.dpr) {
+      this.resize(vp.width, vp.height, vp.dpr)
     }
 
     const inputs = this.inputsFor(lightManager, ambientColor, this.sky ?? NOON_FRAME, this.allLit)
@@ -1232,11 +1236,12 @@ export class LightingRenderer {
     return this.lightPool.size + this.darkPool.size + this.glowPool.size
   }
 
-  resize(width: number, height: number): void {
-    if (width === this.width && height === this.height) return
+  resize(width: number, height: number, dpr = this.engine.viewport().dpr): void {
+    if (width === this.width && height === this.height && dpr === this.dpr) return
 
     this.width = width
     this.height = height
+    this.dpr = dpr
 
     const fw = Math.max(1, Math.ceil(width * LIGHT_FBO_SCALE))
     const fh = Math.max(1, Math.ceil(height * LIGHT_FBO_SCALE))

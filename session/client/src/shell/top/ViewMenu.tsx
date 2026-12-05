@@ -20,6 +20,7 @@ import { useStore } from '@dnd/core/src/store/store';
 import { SoundSettings } from '../../modules/sound/SoundSettings';
 import { useTableShell } from '../tableShell';
 import { UI_SCALES, applyUiScale, useUiScale, type UiScale } from '../uiScale';
+import { applyPictureChoice, usePictureChoice, type PictureChoice } from '../../renderer/pictureQuality';
 
 const THEMES: { value: ThemeChoice; label: string }[] = [
   { value: 'light', label: 'Light' },
@@ -27,7 +28,13 @@ const THEMES: { value: ThemeChoice; label: string }[] = [
   { value: 'system', label: 'System' },
 ];
 
-/** The View menu, top right: theme (light by default, dark one click away), UI scale, sound, grid, diagnostics. */
+const PICTURES: { value: PictureChoice; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'sharp', label: 'Sharp' },
+  { value: 'fast', label: 'Fast' },
+];
+
+/** The View menu, top right: theme (light by default, dark one click away), UI scale, picture, sound, grid, diagnostics. */
 /** The keys a slider moves on, which the menu would otherwise take for its own navigation. */
 const SLIDER_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
 
@@ -36,6 +43,7 @@ export function ViewMenu() {
   useTheme();
   const choice = readThemeChoice();
   const scale = useUiScale();
+  const picture = usePictureChoice();
   const grid = useStore((s) => s.grid.visible);
   const diagnostics = useTableShell((s) => s.diagnostics);
   return (
@@ -66,6 +74,17 @@ export function ViewMenu() {
             {UI_SCALES.map((s) => (
               <DropdownMenuRadioItem closeOnClick key={s} value={String(s)} data-testid={`ui-scale-${s}`}>
                 {s}%
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Picture</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={picture} onValueChange={(v) => applyPictureChoice(v as PictureChoice)}>
+            {PICTURES.map((p) => (
+              <DropdownMenuRadioItem closeOnClick key={p.value} value={p.value} data-testid={`picture-${p.value}`}>
+                {p.label}
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>

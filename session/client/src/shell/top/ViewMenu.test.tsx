@@ -22,6 +22,19 @@ describe('ViewMenu', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(false);
   });
 
+  it('picks the picture sharpness and remembers it on this device', async () => {
+    render(<ViewMenu />);
+    fireEvent.click(screen.getByTestId('view-menu'));
+    fireEvent.click(await screen.findByTestId('picture-fast'));
+    expect(localStorage.getItem('gg.table.picture')).toBe('fast');
+    cleanup();
+    render(<ViewMenu />);
+    fireEvent.click(screen.getByTestId('view-menu'));
+    expect((await screen.findByTestId('picture-fast')).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByTestId('picture-auto'));
+    expect(localStorage.getItem('gg.table.picture')).toBe('auto');
+  });
+
   it('holds the sound levels, so volume can change mid-game', async () => {
     render(<ViewMenu />);
     fireEvent.click(screen.getByTestId('view-menu'));
