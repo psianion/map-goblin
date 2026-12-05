@@ -50,14 +50,27 @@ export function doorwayJoins(
 
   const out: DoorwayJoin[] = [];
   for (const { door, piece } of own) {
-    const [a, b] = piece.points as [Pt, Pt];
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (len === 0) continue;
-    const dir: Pt = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
-    const ids = [piece.id, door.id];
-    out.push({ door, piece, ends: [reach(a, [-dir[0], -dir[1]], wallSegments, ids), reach(b, dir, wallSegments, ids)] });
+    const ends = pieceJoins(piece.points[0] as Pt, piece.points[1] as Pt, wallSegments, [piece.id, door.id]);
+    if (ends) out.push({ door, piece, ends });
   }
   return out;
+}
+
+/**
+ * The joins of a piece from `a` to `b`, by `doorwayJoins`'s rule, whether or not it is on a layer
+ * yet (the Door tool's preview of one it would place). Segments named in `skip` are passed over.
+ * Null for a piece of no length.
+ */
+export function pieceJoins(
+  a: Pt,
+  b: Pt,
+  wallSegments: readonly { points: Pt[]; sourceId: string }[],
+  skip: readonly string[],
+): DoorwayJoin['ends'] | null {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (len === 0) return null;
+  const dir: Pt = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+  return [reach(a, [-dir[0], -dir[1]], wallSegments, skip), reach(b, dir, wallSegments, skip)];
 }
 
 /**

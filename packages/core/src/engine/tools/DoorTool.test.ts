@@ -47,7 +47,7 @@ vi.mock('../assetPackInstance', () => ({
 vi.mock('../../assets/textureLoader', () => ({ resolveTexture: () => ({ width: 0 }) }));
 
 import { Container } from 'pixi.js';
-import { DoorTool, clampDoorWidth } from './DoorTool';
+import { DoorTool, clampDoorWidth, doorHoverLine } from './DoorTool';
 import { useStore } from '../../store/store';
 import { undoManager } from '../../store/undoManager';
 import { createWallRemovalCommand } from '../../store/commands';
@@ -626,13 +626,32 @@ describe('DoorTool', () => {
 
   // ── Placement ghost ──────────────────────────────────────────────────────
 
-  it('ghosts the door a click would place, faded and untinted', () => {
+  it('ghosts the door a click would place over its marks, the art at 0.85, untinted', () => {
     tool.onPointerMove({ x: 5, y: 5.1 });
-    expect(ghost.children.length).toBeGreaterThan(0);
-    expect(ghost.alpha).toBe(0.5);
+    expect(ghost.children).toHaveLength(2);
+    expect(ghost.alpha).toBe(1);
+    expect((ghost.children[1] as { alpha: number }).alpha).toBe(0.85);
     expect(ghost.tint).toBe(0xffffff);
     // Nothing was committed by hovering.
     expect(doors()).toHaveLength(0);
+  });
+
+  it('says on the status bar what kind of door the click would place, and nothing once the ghost goes', () => {
+    tool.onPointerMove({ x: 5, y: 5.1 });
+    expect(doorHoverLine()).toBe('Door on this wall');
+    tool.onPointerMove({ x: 5, y: 50 });
+    expect(doorHoverLine()).toBe('Free-standing door, no wall within a cell');
+    click(tool, 5, 5.1);
+    tool.onPointerMove({ x: 5.6, y: 5.1 });
+    expect(doorHoverLine()).toBe('Overlaps another door');
+    tool.cancel();
+    expect(doorHoverLine()).toBeNull();
+  });
+
+  it('across a corridor the status bar says the door joins both walls', () => {
+    useStore.getState().addWall(layer().id, { ...structuredClone(WALL), id: 'w2', points: [[0, 7.5], [10, 7.5]] });
+    tool.onPointerMove({ x: 5, y: 6.25 });
+    expect(doorHoverLine()).toBe('Door across this passage, joined to both walls');
   });
 
   it('with no wall in snap range the ghost is the free-standing door, not the wall’s', () => {
