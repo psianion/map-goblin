@@ -109,17 +109,26 @@ export function doorPlacement(layer: DungeonLayer, door: DoorChild): { position:
   return { position: r?.position ?? door.position, angle: r?.angle ?? door.angle };
 }
 
+/** The most a wall may run off a door's own line and still take it when anchored, as a sine: 30°. */
+const ANCHOR_TURN = Math.sin(Math.PI / 6);
+
 /**
  * Where anchoring puts a freestanding door: onto the nearest wall within one cell of it,
- * other than its own piece, long enough to take it. Null when there is none.
+ * other than its own piece, long enough to take it and running within 30° of the door's own
+ * line (a wall across it, as a passage's side walls are, would turn it and cut a hole in
+ * itself). Null when there is none.
  */
 export function anchorFor(
   layer: DungeonLayer,
   door: DoorChild,
 ): Pick<DoorChild, 'wallId' | 'position' | 'angle'> | null {
   const own = isOwnPiece(layer, door.id)?.id ?? (door.freestanding ? door.wallId : null);
-  const walls = resolveWalls(layer).filter((w) => w.id !== own && polylineLength(w.points) >= door.width - 1e-6);
-  const at = doorPlacement(layer, door).position;
+  const { position: at, angle } = doorPlacement(layer, door);
+  const walls = resolveWalls(layer).filter((w) => {
+    if (w.id === own || polylineLength(w.points) < door.width - 1e-6) return false;
+    const near = snapToNearestWall(at, [w], ANCHOR_REACH);
+    return near !== null && Math.abs(Math.sin(near.angle - angle)) <= ANCHOR_TURN;
+  });
   const snap = snapToNearestWall(at, walls, ANCHOR_REACH);
   const wall = snap ? walls.find((w) => w.id === snap.wallId) : undefined;
   if (!snap || !wall) return null;

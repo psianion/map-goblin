@@ -3,6 +3,8 @@ import { useStore } from './store';
 import { undoManager } from './undoManager';
 import { doorwayEditCommand, revertDoorwayLive, writeDoorwayLive } from './doorwayCommands';
 import { doorStanding } from '../shared/freestandingDoor';
+import { isOwnPiece } from '../shared/doorwaySeal';
+import { createChildRemovalCommand } from './commands';
 import type { DoorChild, WallSegment } from '../shared/types';
 import type { DungeonLayer } from './types';
 
@@ -99,6 +101,15 @@ describe('a width edit on a door that stands on its own piece', () => {
     expect(undoManager.canUndo()).toBe(false);
     expect(doorNow().width).toBe(1);
     expect(pointsOf('piece')).toEqual([[8, 0], [9, 0]]);
+  });
+
+  it('after a width edit the door still owns its piece: no stub is left, and Delete takes the piece with it', () => {
+    seed([wall('piece', [8, 0], [9.4, 0])], { position: [8.7, 0], width: 1.4 });
+    undoManager.execute(doorwayEditCommand('Door width', live(), 'd1', {}, {}, { width: 0.8 })!);
+    near(pointsOf('piece'), [[8.3, 0], [9.1, 0]]);
+    expect(isOwnPiece(live(), 'd1')?.id).toBe('piece');
+    undoManager.execute(createChildRemovalCommand(live().id, 'd1'));
+    expect(live().standaloneWalls).toEqual([]);
   });
 
   it('narrows a door stored wider than its piece about where it is drawn', () => {

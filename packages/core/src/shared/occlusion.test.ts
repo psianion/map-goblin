@@ -118,4 +118,9 @@ describe('buildOcclusionSegments', () => {
       expect(dx * dx + dy * dy).toBeGreaterThan(0);
     });
   });
+
+  it('a door interval too short to draw leaves the wall whole: no hole nothing controls', () => {
+    const result = buildOcclusionSegments([makeWall()], [makeDoor({ position: [50, 0], width: 0.005 })]);
+    expect(result.map((s) => [s.sourceType, s.points])).toEqual([['wall', [[0, 0], [100, 0]]]]);
+  });
 });

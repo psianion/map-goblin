@@ -73,6 +73,25 @@ describe('freestanding doors', () => {
     expect(anchorFor(layerWith([piece, wall('far', [[5, 12], [15, 12]])], d), d)).toBeNull();
     expect(anchorFor(layerWith([piece, wall('stub', [[10, 10.5], [10.4, 10.5]])], d), d)).toBeNull();
   });
+
+  it('anchor only onto a wall running within 30° of their own line: one across it is passed over', () => {
+    const piece = wall('p', [[9.5, 10], [10.5, 10]]);
+    const d = door({ freestanding: true });
+    const across = wall('x', [[10.6, 5], [10.6, 15]]);
+    expect(anchorFor(layerWith([piece, across], d), d)).toBeNull();
+    // 20° off the door's line is close enough; with both in reach, the one it may take wins.
+    const slant = Math.tan((20 * Math.PI) / 180);
+    const near = wall('w', [[5, 10.9 - 5 * slant], [15, 10.9 + 5 * slant]]);
+    const to = anchorFor(layerWith([piece, across, near], d), d);
+    expect(to?.wallId).toBe('w');
+    expect(to?.angle).toBeCloseTo((20 * Math.PI) / 180);
+  });
+
+  it('a door across a passage has no wall to hang on: the passage’s side walls run across it', () => {
+    const d = door({ position: [10, 6.995], angle: Math.PI / 2, width: 0.95, freestanding: true });
+    const l = layerWith([wall('n', [[0, 6], [20, 6]]), wall('s', [[0, 8], [20, 8]]), wall('p', [[10, 6.52], [10, 7.47]])], d);
+    expect(anchorFor(l, d)).toBeNull();
+  });
 });
 
 describe('doorStanding', () => {

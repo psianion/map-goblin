@@ -133,6 +133,9 @@ export function buildOcclusionSegments(
 
     let cursor = 0;
     for (const { tStart, tEnd, door } of doorIntervals) {
+      // A door interval too short to draw is skipped, the cursor left where it is: the wall
+      // runs on across it rather than leaving a hole no door controls.
+      if ((tEnd - tStart) * wallLen <= MIN_SEGMENT_LENGTH) continue;
       if (tStart > cursor + MIN_SEGMENT_LENGTH / wallLen) {
         const segStart = lerp2d(start, end, cursor);
         const segEnd = lerp2d(start, end, tStart);

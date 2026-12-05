@@ -44,7 +44,10 @@ export function WidthField({ def, value, onChange }: SettingProps<number>) {
       const id = s.selection.selectedIds[0];
       const host = id ? doorHost(s, id) : null;
       const w = host ? doorModel(host.door, host.room, host.wallSetId).width : null;
-      return w ? { min: w.min, max: w.max } : { min: 1, max: 1 };
+      if (!w) return { min: 1, max: 1 };
+      // A door on its own piece may be narrower than its style's least (a piece cut to a
+      // passage's rock): the slider reaches down to the width it has, so it can show and keep it.
+      return host && isOwnPiece(host.layer, host.door.id) ? { min: Math.min(w.min, value), max: w.max } : { min: w.min, max: w.max };
     }),
   );
   return (

@@ -193,6 +193,10 @@ describe('renderDoors sprite dispatch', () => {
     expect(render([resolved('archway', { bare: true })])).toEqual([]);
   });
 
+  it.each(['single', 'double', 'portcullis'] as const)('draws a %s saved flagged bare as the door it is: bare counts only on an archway', (style) => {
+    expect(render([resolved(style, { bare: true })]).length).toBeGreaterThan(0);
+  });
+
   it('builds a cave portcullis from its pieces: the iron gate down, the slot and sockets raised', () => {
     getTextureOrNull.mockReturnValue(packTexture(200, 200));
     const onCave = (state: DoorChild['state']) => ({

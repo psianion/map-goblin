@@ -241,6 +241,41 @@ describe('DoorTool', () => {
       expect(piece()).toBeDefined();
     });
 
+    it('a drag moves the door with its piece, one undo step, keeping its angle and width', () => {
+      click(tool, 5, 50);
+      const id = doors()[0].id;
+      const pieceId = doors()[0].wallId;
+      drag(tool, [5, 50], [8, 52]);
+      expect(doors()[0]).toMatchObject({ id, wallId: pieceId, position: [8, 52], angle: 0, width: 1, freestanding: true });
+      expect(piece()!.points).toEqual([[7.5, 52], [8.5, 52]]);
+      undoManager.undo();
+      expect(doors()[0].position).toEqual([5, 50]);
+      expect(piece()!.points).toEqual([[4.5, 50], [5.5, 50]]);
+    });
+
+    it('dragged onto another wall it stays on its own piece: no hop, no stray piece', () => {
+      click(tool, 5, 50);
+      const pieceId = doors()[0].wallId;
+      drag(tool, [5, 50], [5, 5.2]);
+      expect(doors()[0]).toMatchObject({ wallId: pieceId, angle: 0 });
+      expect(doors()[0].position[1]).toBeCloseTo(5.2, 9);
+      expect(piece()!.points.map((p) => p[1])).toEqual([doors()[0].position[1], doors()[0].position[1]]);
+      expect(layer().standaloneWalls).toHaveLength(2);
+      expect(layer().children.filter((c) => c.childType === 'door' && c.wallId === 'w1')).toHaveLength(0);
+    });
+
+    it('Escape mid-drag puts the door and its piece back', () => {
+      click(tool, 5, 50);
+      tool.onPointerMove({ x: 5, y: 50 });
+      tool.onPointerDown({ x: 5, y: 50 });
+      tool.onPointerMove({ x: 7, y: 51 });
+      expect(piece()!.points).toEqual([[6.5, 51], [7.5, 51]]);
+      tool.onKeyDown(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(doors()[0].position).toEqual([5, 50]);
+      expect(piece()!.points).toEqual([[4.5, 50], [5.5, 50]]);
+      expect(undoManager.size()).toBe(1);
+    });
+
     it('Delete on a door on a long wall leaves the wall', () => {
       click(tool, 5, 5.1);
       tool.onKeyDown(new KeyboardEvent('keydown', { key: 'Delete' }));

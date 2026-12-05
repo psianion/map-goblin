@@ -1,5 +1,8 @@
 import type { AnyChild, CliffEntrance, LightChild, DungeonLayer, PlateauChild, StairSpan, ZoneChild } from '../store/types';
-import type { RingGeometry, Room, ShapeChild, WallSegment } from '../shared/types';
+import type { DoorChild, RingGeometry, Room, ShapeChild, WallSegment } from '../shared/types';
+import { isOwnPiece } from '../shared/doorwaySeal';
+import { pieceMeets } from '../shared/doorwayJoins';
+import { blockingLinesOf } from './lighting/raycaster';
 import { caveEdges, drawnShapeRings, wallWidthPin } from '../shared/caveFloor';
 import { layerDrawStyle } from './levelLook';
 import { flattenRing } from '../shared/bezier';
@@ -222,10 +225,33 @@ function* childHits(
         const pos = doorPositions.get(child.id) ?? child.position;
         const dist = Math.hypot(pos[0] - point[0], pos[1] - point[1]);
         if (dist <= Math.max(child.width / 2, DOOR_MIN_HIT_RADIUS)) yield child;
+        else if (layer && child.bare && child.style === 'archway' && onOpeningSpan(layer, child, point)) yield child;
         break;
       }
     }
   }
+}
+
+/**
+ * Whether `point` lies on an Opening's span, within a door's least hit reach of its line: an
+ * Opening draws nothing, so the gap is what is clicked. On its own piece the span runs to the
+ * walls the piece's ends meet (`pieceMeets`), wall line to wall line across a passage.
+ */
+function onOpeningSpan(layer: DungeonLayer, door: DoorChild, point: [number, number]): boolean {
+  const piece = isOwnPiece(layer, door.id);
+  if (!piece) return false;
+  const [a, b] = piece.points as [number, number][];
+  const [ma, mb] = pieceMeets(a, b, blockingLinesOf(layer), [piece.id, door.id]) ?? [null, null];
+  return projectPointOntoLineSegment(point, ma ?? a, mb ?? b).distance <= DOOR_MIN_HIT_RADIUS;
+}
+
+/** The door whose own piece `wall` is, when it would answer a click itself: a click on the piece picks it. */
+function pieceDoor(layer: DungeonLayer, wall: WallSegment, opts?: PickOptions): DoorChild | null {
+  for (const c of layer.children) {
+    if (c.childType !== 'door' || c.wallId !== wall.id || !c.visible || (c.locked && !takesLocked(opts))) continue;
+    if (isOwnPiece(layer, c.id)) return c;
+  }
+  return null;
 }
 
 export function hitTestChildren(
@@ -585,7 +611,10 @@ function* layerHits(layer: DungeonLayer, point: [number, number], opts?: PickOpt
   const zoneHits = [...childHits(zones, point, layer, opts)] as ZoneChild[];
   for (const z of zoneHits) if (pointOnZoneEdge(z, point, opts?.zoom)) yield childHit(layer.id, z);
   const walls = wallHits(layer, point, opts);
-  for (const w of walls) yield wallHit(layer.id, w);
+  for (const w of walls) {
+    const door = pieceDoor(layer, w, opts);
+    yield door ? childHit(layer.id, door) : wallHit(layer.id, w);
+  }
   // A brush cave's rock is its wall: a click on it, inside or outside the outline, takes the cave.
   for (const c of caveRockHits(layer, point, opts)) yield childHit(layer.id, c);
   // Plateaus draw over the floors and the rooms on them: next, before either.

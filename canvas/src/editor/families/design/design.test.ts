@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { render } from '@testing-library/react';
 import { useStore } from '@/store/store';
 import { undoManager } from '@/store/undoManager';
 import { createDefaultState, createDungeonLayer } from '@/store/factories';
@@ -11,6 +13,7 @@ import { validateRegistry } from '@/editor/registry/validate';
 import { createSettings } from '@/editor/registry/settings';
 import { design, DESIGN_CARDS } from './index';
 import { doorKitSwatches, installedDoorKits, kitTileLabels, pickDoorKit } from './doorModel';
+import { WidthField } from './DoorFields';
 import { directionAt, directionWords, snapDirection } from './plateauModel';
 
 vi.mock('@dnd/core/src/assets/packCatalog', async (importOriginal) => {
@@ -1028,6 +1031,48 @@ describe('the door card', () => {
     expect(read('door', 'card.door.width', d1())).toBeCloseTo(0.9, 9);
     expect(d1().width).toBe(2);
     expect(undoManager.size()).toBe(0);
+  });
+
+  /** d1 stood free on its own piece, 0.9 long, as a door cut back to a passage's rock is. */
+  const onOwnPiece = (over: Partial<DoorChild> = {}) =>
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
+      l.standaloneWalls.push({ ...structuredClone(wall), id: 'p', points: [[10, 6.55], [10, 7.45]] });
+      const d = l.children.find((c) => c.id === 'd1') as DoorChild;
+      Object.assign(d, { wallId: 'p', position: [10, 7], angle: Math.PI / 2, width: 0.9, freestanding: true, ...over });
+    });
+
+  it('keeps the width of a door on its own piece, and its piece’s length, through a style change', () => {
+    onOwnPiece();
+    for (const next of ['double', 'portcullis', 'opening', 'archway', 'portal', 'single']) {
+      write('door', 'card.door.style', ['d1'], next);
+      expect(d1().width, next).toBe(0.9);
+      expect(wallOf('p').points, next).toEqual([[10, 6.55], [10, 7.45]]);
+    }
+  });
+
+  it('lets the Width slider start at the width a door on its own piece has, under its style’s least', () => {
+    onOwnPiece({ style: 'double' });
+    const view = render(createElement(WidthField, { def: field('door', 'card.door.width') as never, value: read('door', 'card.door.width', d1()) as number, onChange: () => {} }));
+    const input = view.container.querySelector('input[type="range"]') as HTMLInputElement;
+    expect(Number(input.min)).toBeCloseTo(0.9, 9);
+    view.unmount();
+  });
+
+  it('renames a door still under its old style’s automatic name, and leaves a typed name alone', () => {
+    useStore.setState((s) => {
+      (s.layers.find((x) => x.id === 'l1') as DungeonLayer).children[0].name = 'Single 3';
+    });
+    write('door', 'card.door.style', ['d1'], 'double');
+    expect(d1().name).toBe('Double 1');
+    write('door', 'card.door.style', ['d1'], 'opening');
+    expect(d1().name).toBe('Opening 1');
+    undoManager.undo();
+    undoManager.undo();
+    expect(d1().name).toBe('Single 3');
+    write('door', 'card.door.name', ['d1'], 'Cellar door');
+    write('door', 'card.door.style', ['d1'], 'portal');
+    expect(d1()).toMatchObject({ style: 'portal', name: 'Cellar door' });
   });
 
   it('keeps the old name for an empty one', () => {

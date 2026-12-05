@@ -21,7 +21,8 @@ import type { DoorGap } from './wallNodeRenderer';
  */
 export function rockGaps<G extends Omit<DoorGap, 'mouth' | 'entrance'>>(cuts: G[], door: DoorChild, setId: string | undefined): (G & { mouth?: true; entrance?: string })[] {
   if (!setId || !isBandSet(setId)) return cuts;
-  if (door.bare) {
+  // Only an archway is an Opening: any other door saved with the flag is the door its style says.
+  if (door.bare && door.style === 'archway') {
     const piece = wallMouthPiece(setId, door.width, door.piece);
     return cuts.map((c, k) => ({ ...c, mouth: true, ...(piece && k === 0 && { entrance: piece.key }) }));
   }

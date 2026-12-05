@@ -692,10 +692,12 @@ export function createSelectionRemovalCommand(
  */
 export function createChildRemovalCommand(layerId: string, childId: string, label = 'Delete'): Command {
   // A door on its own piece of wall (a free-standing door) takes the piece with it, in
-  // the same step, so no stray stub of wall is left on the floor.
+  // the same step, so no stray stub of wall is left on the floor; unless another door hangs
+  // on the piece too, which keeps it.
   const layer = useStore.getState().layers.find((l) => l.id === layerId);
   const piece = layer?.type === 'dungeon' ? isOwnPiece(layer as DungeonLayer, childId) : null;
-  if (piece) {
+  const shared = piece && (layer as DungeonLayer).children.some((c) => c.childType === 'door' && c.id !== childId && c.wallId === piece.id);
+  if (piece && !shared) {
     return new CompositeCommand(label, [new RemoveChildCommand(label, layerId, childId), new RemoveWallCommand(layerId, piece.id)]);
   }
   // On any layer: a lamp's light may sit on a lighting layer above the lamp.

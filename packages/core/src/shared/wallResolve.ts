@@ -386,11 +386,14 @@ const APERTURE_PARALLEL = 0.25;
 /** Shorter than this, an overlap is float noise at an abutment, not a doorway. */
 const APERTURE_MIN_SPAN = 1e-6;
 
+/** Shorter than this, a door's span only grazes another wall: no cut, so no hairline hole nothing draws or controls. */
+const APERTURE_MIN_CUT = 0.05;
+
 /**
  * The stretch of `wall` the door's own span covers, expressed as the door
  * `buildOcclusionSegments` would cut it out with — centre and width of the
  * overlap between the door's span projected onto the wall's chord and the chord
- * itself. `null` when the two only abut.
+ * itself. `null` when the two only abut or overlap by less than `APERTURE_MIN_CUT`.
  *
  * This is what stops the aperture from being a whole-wall toggle. The occlusion
  * split projects the door centre onto the wall *clamped to its ends*, so a jamb
@@ -418,7 +421,7 @@ function apertureOnWall(
   const s2 = along(r.position[0] + dx, r.position[1] + dy);
   const lo = Math.max(0, Math.min(s1, s2));
   const hi = Math.min(len, Math.max(s1, s2));
-  if (hi - lo < APERTURE_MIN_SPAN) return null;
+  if (hi - lo < APERTURE_MIN_CUT) return null;
   const mid = (lo + hi) / 2;
   return { position: [a[0] + ux * mid, a[1] + uy * mid], width: hi - lo };
 }

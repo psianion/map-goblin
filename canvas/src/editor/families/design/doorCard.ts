@@ -16,10 +16,10 @@ import { doorwayEditCommand } from '@dnd/core/src/store/doorwayCommands';
 import { DOOR_ANGLE_STEP, doorAngleValue, doorStyleLabel, PLACEABLE_DOOR_STYLES } from '@dnd/core/src/engine/tools/DoorTool';
 import { doorKitById, doorKitFor, doorKitOf, doorShowsHinges, isKitStyle, MAX_OPEN_ANGLE, type DoorJamb, type DoorKitId } from '@dnd/core/src/assets/doorKits';
 import { defineCard, defineCardField } from '@/editor/registry/define';
-import { cleanDoorName, DOOR_HINGES, DOOR_STATES, DOOR_SWINGS, doorModel, doorStyleChange, OPEN_ANGLE_STEP, swingChoice, swingValue, type DoorMaterial } from '@/editor/models/selectionModel';
+import { cleanDoorName, DOOR_HINGES, DOOR_STATES, DOOR_SWINGS, doorModel, OPEN_ANGLE_STEP, swingChoice, swingValue, type DoorMaterial } from '@/editor/models/selectionModel';
 import { editChildren, editKey, runEdit } from './cardWrites';
 import { SELECTION_VERBS } from './verbs';
-import { choiceStyle, doorDeg, doorHost, doorStyleChoice, doorStyleChoiceLabel, installedDoorKits, liveKit, state, type DoorStyleChoice } from './doorModel';
+import { doorDeg, doorHost, doorStyleChoice, doorStyleChoiceLabel, doorStyleCommand, installedDoorKits, liveKit, state, type DoorStyleChoice } from './doorModel';
 import { AngleField, MaterialField, NameField, WidthField } from './DoorFields';
 import { entranceKitValue, pickedMouthDoor, pickEntranceKit, resizePickedMouthDoor } from './entranceModel';
 import { EntranceKitField } from './StairsFields';
@@ -53,18 +53,11 @@ const style = defineCardField<'door', DoorStyleChoice>({
   control: 'select',
   options: STYLES.map((value) => ({ value, label: doorStyleChoiceLabel(value) })),
   read: (o) => doorStyleChoice(o.style, o.bare),
-  // The width follows the style, and the walls around a doorway follow the width.
-  // Opening is an archway flagged bare; any other choice clears the flag.
+  // The same change the canvas menu makes (`doorStyleCommand`).
   write: (_store, ids, choice) => {
-    const next = choiceStyle(choice);
-    const bare = choice === 'opening' ? true : undefined;
     const cmds = ids.flatMap((id) => {
-      const host = doorHost(state(), id);
-      if (!host || doorStyleChoice(host.door.style, host.door.bare) === choice) return [];
-      const { after } = doorStyleChange(host.door, next, host.room, bare);
-      const cmd = doorwayEditCommand('Door style', host.layer, id, { style: host.door.style, bare: host.door.bare }, { style: next, bare }, {
-        width: (after as Partial<DoorChild>).width,
-      });
+      const layer = selectLayerForChild(state(), id);
+      const cmd = layer ? doorStyleCommand(layer, id, choice) : null;
       return cmd ? [cmd] : [];
     });
     runEdit('Door style', cmds);
@@ -105,8 +98,8 @@ function standFree(layerId: string, door: DoorChild, at: { position: [number, nu
 
 /**
  * Freestanding, both ways, each door one step. On, the door stands where it is on a piece of
- * its own; off, it hangs on the nearest wall within one cell and its piece goes, and with no
- * wall there it stays free and the hint says so.
+ * its own; off, it hangs on the nearest wall within one cell running near its own line
+ * (`anchorFor`) and its piece goes, and with no such wall it stays free and the hint says so.
  */
 const freestanding = defineCardField<'door', boolean>({
   id: 'card.door.freestanding',
@@ -149,7 +142,7 @@ const freestanding = defineCardField<'door', boolean>({
         ]),
       );
     }
-    if (refused && cmds.length === 0) notify.warning('No wall within one cell to hang the door on');
+    if (refused && cmds.length === 0) notify.warning('No wall to hang the door on');
     runEdit(on ? 'Stand door free' : 'Anchor door', cmds);
   },
 });

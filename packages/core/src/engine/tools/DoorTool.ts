@@ -34,8 +34,8 @@ import {
 } from '../../store/commands';
 import { undoManager } from '../../store/undoManager';
 import { useStore } from '../../store/store';
-import { findDoorway, overDoorway } from '../../shared/doorwaySeal';
-import { doorwayEditCommand, revertDoorwayLive, writeDoorwayLive } from '../../store/doorwayCommands';
+import { findDoorway, isOwnPiece, overDoorway } from '../../shared/doorwaySeal';
+import { doorwayEditCommand, ownPieceMoveCommand, revertDoorwayLive, writeDoorwayLive } from '../../store/doorwayCommands';
 import { notify } from '../../shared/notify';
 import { blockedLayerReason, noEditableLayerMessage, resolveEditableLayer } from './layerGuard';
 import { entranceAt, entranceFootprint, entranceSpanAt, stairSpanAt, stairsAt, type StairPlan } from '../../shared/stairPlace';
@@ -482,6 +482,8 @@ export class DoorTool implements DrawingTool {
   /** The layer as the slide found it, and the last point slid to inside the door's doorway. */
   private dragLayerFrom: DungeonLayer | null = null;
   private sealAt: [number, number] | null = null;
+  /** How far a door on its own piece has been dragged, with the piece, from where the slide found it. */
+  private pieceShift: [number, number] | null = null;
   /** Holds the placement ghost. Owned here, parented to the shared preview layer. */
   private ghost: Container;
   /** What the ghost currently shows, quantized; null when it is empty. */
@@ -1155,6 +1157,15 @@ export class DoorTool implements DrawingTool {
     this.dragLayerFrom ??= layer;
     const from = this.dragLayerFrom;
     const doorway = findDoorway(from, door.id);
+    // A door on its own piece, in no doorway, moves with the piece, keeping its angle and
+    // width: it is never re-anchored by a drag. Each tick is written from where the slide started.
+    if (!doorway && this.pressPoint && isOwnPiece(from, door.id)) {
+      this.dragFrom ??= anchorOf(door);
+      this.pieceShift = [point.x - this.pressPoint.x, point.y - this.pressPoint.y];
+      revertDoorwayLive(from, door.id);
+      ownPieceMoveCommand('Move door', from, door.id, this.pieceShift)?.execute();
+      return;
+    }
     if (doorway && overDoorway(doorway, [point.x, point.y], SNAP_THRESHOLD)) {
       this.dragFrom ??= anchorOf(door);
       this.sealAt = [point.x, point.y];
@@ -1213,12 +1224,22 @@ export class DoorTool implements DrawingTool {
     const doorId = this.pressedDoorId;
     const layerFrom = this.dragLayerFrom;
     const sealAt = this.sealAt;
+    const pieceShift = this.pieceShift;
     this.pressedDoorId = null;
     this.pressPoint = null;
     this.dragFrom = null;
     this.dragLayerFrom = null;
     this.sealAt = null;
+    this.pieceShift = null;
     if (!from || !doorId) return;
+
+    // A door moved with its own piece: both, as one undo entry.
+    if (layerFrom && pieceShift) {
+      revertDoorwayLive(layerFrom, doorId);
+      const cmd = ownPieceMoveCommand('Move door', layerFrom, doorId, pieceShift);
+      if (cmd) undoManager.execute(cmd);
+      return;
+    }
 
     // A slide inside the doorway: the door and the walls it moved, as one undo entry.
     if (layerFrom && sealAt) {
@@ -1324,13 +1345,14 @@ export class DoorTool implements DrawingTool {
     if (this.entrancePress?.moved) useStore.getState().updateChild(this.entrancePress.layerId, this.entrancePress.plateauId, { entrances: this.entrancePress.before });
     this.entrancePress = null;
     this.hoveredEntrance = null;
-    if (this.dragLayerFrom && this.sealAt && this.pressedDoorId) {
+    if (this.dragLayerFrom && (this.sealAt || this.pieceShift) && this.pressedDoorId) {
       revertDoorwayLive(this.dragLayerFrom, this.pressedDoorId);
     } else if (layer && this.dragFrom && this.pressedDoorId) {
       useStore.getState().updateChild(layer.id, this.pressedDoorId, this.dragFrom);
     }
     this.dragLayerFrom = null;
     this.sealAt = null;
+    this.pieceShift = null;
     this.dragFrom = null;
     this.pressedDoorId = null;
     this.pressPoint = null;

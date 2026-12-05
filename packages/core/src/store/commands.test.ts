@@ -1184,3 +1184,27 @@ describe('AddChildCommand with an index, ChildOrderCommand, SetGroupMergedComman
     expect('affectsRooms' in new SetGroupMergedCommand(layerId, 'g', true)).toBe(false);
   });
 });
+
+describe('createChildRemovalCommand — a door on its own piece', () => {
+  beforeEach(() => {
+    useStore.getState().resetToDefault();
+    undoManager.clear();
+  });
+
+  const piece: WallSegment = { id: 'p', points: [[9, 10], [11, 10]], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 };
+  const door = (id: string, x: number): DoorChild => ({
+    id, name: id, childType: 'door', visible: true, wallId: 'p', position: [x, 10], angle: 0, width: 1,
+    style: 'single', state: 'closed', isSecret: false, freestanding: true,
+  });
+  const layer = () => useStore.getState().layers.find((l): l is DungeonLayer => l.type === 'dungeon')!;
+
+  it('takes the piece only when no other door hangs on it', () => {
+    useStore.getState().addWall(layer().id, structuredClone(piece));
+    useStore.getState().addChild(layer().id, door('a', 9.5));
+    useStore.getState().addChild(layer().id, door('b', 10.5));
+    undoManager.execute(createChildRemovalCommand(layer().id, 'a'));
+    expect(layer().standaloneWalls.map((w) => w.id)).toEqual(['p']);
+    undoManager.execute(createChildRemovalCommand(layer().id, 'b'));
+    expect(layer().standaloneWalls).toEqual([]);
+  });
+});

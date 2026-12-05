@@ -284,6 +284,19 @@ describe('toOcclusionDoors — the aperture is the door span, not the whole wall
     expect(jamb('right')[0].blocksLight).toBe(true);
   });
 
+  it('cuts nothing out of a wall its span only grazes: no hairline hole beside the door', () => {
+    // As on "Rooms repro": a wall starting 0.01 inside the door's span, one row in front of it.
+    const l = layer({
+      standaloneWalls: [
+        wall({ id: 'doorway', points: [[4, 0], [6, 0]] }),
+        wall({ id: 'beside', points: [[5.99, 0.5], [9, 0.5]] }),
+      ],
+      children: [door({ wallId: 'doorway', position: [5, 0], width: 2, state: 'open' })],
+    });
+    const beside = segmentsOf(l).filter((s) => s.sourceId === 'beside' || (s.sourceType === 'door' && s.points[0][1] === 0.5));
+    expect(beside.map((s) => [s.sourceType, s.points])).toEqual([['wall', [[5.99, 0.5], [9, 0.5]]]]);
+  });
+
   it("opens the door's own span", () => {
     const gap = segmentsOf(jambed('open')).find((s) => s.sourceType === 'door');
     expect(gap!.blocksLight).toBe(false);

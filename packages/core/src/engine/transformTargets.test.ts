@@ -125,6 +125,18 @@ describe('transform targets', () => {
     expect((find('d') as DoorChild).position).toEqual([3, 0]);
   });
 
+  it('a door on its own piece moves with its piece, one undo entry, keeping its angle and width', () => {
+    addWall('p', [9.5, 10], [10.5, 10]);
+    door('d', 'p', [10, 10]);
+    state().updateChild(layer().id, 'd', { freestanding: true } as Partial<AnyChild>);
+    run(transformCommand('Nudge', targetsOf(['d']), translation(1, 2)));
+    expect(find('d')).toMatchObject({ wallId: 'p', position: [11, 12], angle: 0, width: 1 });
+    expect(findWall('p').points).toEqual([[10.5, 12], [11.5, 12]]);
+    undoManager.undo();
+    expect((find('d') as DoorChild).position).toEqual([10, 10]);
+    expect(findWall('p').points).toEqual([[9.5, 10], [10.5, 10]]);
+  });
+
   it('a door rides with its wall, never twice', () => {
     addWall('w', [0, 0], [6, 0]);
     door('d', 'w', [2, 0]);

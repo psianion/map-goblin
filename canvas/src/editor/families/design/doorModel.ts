@@ -2,16 +2,17 @@
 
 import { useStore } from '@/store/store';
 import { selectChildById, selectLayerForChild } from '@/store/selectors';
-import type { DoorChild, DoorStyle, DungeonLayer, MapBuilderStore } from '@/store/types';
-import { doorStyleLabel } from '@dnd/core/src/engine/tools/DoorTool';
-import { doorOpeningLimit, resolveDoors, resolveWalls } from '@dnd/core/src/shared/wallResolve';
-import { doorwayRoom } from '@dnd/core/src/shared/doorwaySeal';
+import type { Command, DoorChild, DoorStyle, DungeonLayer, MapBuilderStore } from '@/store/types';
+import { doorStyleLabel, nextAuthoredName } from '@dnd/core/src/engine/tools/DoorTool';
+import { doorOpeningLimit, doorOpeningLimitOn, resolveDoors, resolveWalls } from '@dnd/core/src/shared/wallResolve';
+import { doorwayRoom, isOwnPiece } from '@dnd/core/src/shared/doorwaySeal';
+import { doorwayEditCommand } from '@dnd/core/src/store/doorwayCommands';
 import { doorWallLook } from '@dnd/core/src/engine/doorRenderer';
 import { doorKitIds, doorKitKey, doorKitById, doorKitOf, isKitStyle, type DoorKit, type DoorKitId } from '@dnd/core/src/assets/doorKits';
 import { getCatalogEntry } from '@dnd/core/src/assets/packCatalog';
 import { edgeStyles, ringStyles } from '@dnd/core/src/shared/wallLook';
 import { layerDrawStyle, layerLevelLook } from '@dnd/core/src/engine/levelLook';
-import { doorMaterialOptions } from '@/editor/models/selectionModel';
+import { doorMaterialOptions, doorStyleChange } from '@/editor/models/selectionModel';
 import type { Swatch } from '@/editor/SwatchPicker';
 import { editChildren } from './cardWrites';
 
@@ -32,6 +33,34 @@ export const choiceStyle = (choice: DoorStyleChoice): DoorStyle => (choice === '
 
 export const doorStyleChoiceLabel = (choice: DoorStyleChoice): string =>
   choice === 'opening' ? 'Opening' : choice === 'stairs' ? 'Stairs' : doorStyleLabel(choice);
+
+/**
+ * The one style change the card and the canvas menu both make: door `doorId` on `layer` to
+ * `choice` as one undo step, null when it is that style already. Style, `bare` (an Opening's,
+ * cleared by any other choice) and width go together: the width follows the style
+ * (`doorStyleChange`) and the walls around a doorway follow the width, but a door on its own
+ * piece keeps its width and its piece its length. A name that is still the old style's
+ * automatic one ("Double 1") becomes the new style's next; a typed name is left alone.
+ */
+export function doorStyleCommand(layer: DungeonLayer, doorId: string, choice: DoorStyleChoice): Command | null {
+  const door = layer.children.find((c): c is DoorChild => c.id === doorId && c.childType === 'door');
+  const was = door && doorStyleChoice(door.style, door.bare);
+  if (!door || !was || was === choice) return null;
+  const next = choiceStyle(choice);
+  const bare = choice === 'opening' ? true : undefined;
+  const named = new RegExp(`^${doorStyleChoiceLabel(was)} \\d+$`).test(door.name);
+  const own = isOwnPiece(layer, doorId) !== null;
+  const room = doorwayRoom(layer, doorId) ?? doorOpeningLimitOn(layer, doorId);
+  const width = own ? undefined : (doorStyleChange(door, next, room, bare).after as Partial<DoorChild>).width;
+  return doorwayEditCommand(
+    'Door style',
+    layer,
+    doorId,
+    { style: door.style, bare: door.bare, ...(named ? { name: door.name } : {}) },
+    { style: next, bare, ...(named ? { name: nextAuthoredName(layer.children, doorStyleChoiceLabel(choice)) } : {}) },
+    width === undefined ? {} : { width },
+  );
+}
 
 export interface DoorHost {
   layer: DungeonLayer;
