@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   createMapsSlice,
   measureGridSize,
+  revealedLayers,
   resetMapDB,
   restoreLastDeletedMap,
   setThumbnailProvider,
@@ -15,7 +16,8 @@ const { restoreCustomImages, order } = vi.hoisted(() => {
 });
 vi.mock('../../assets/textureLoader', () => ({ restoreCustomImages }));
 import { useStore } from '../store';
-import type { DungeonLayer } from '../types';
+import type { DungeonLayer, SerializedMapData } from '../types';
+import { createDungeonLayer } from '../factories';
 
 // The slice is thin orchestration over a MapDB, so it is tested against an in-memory fake
 // rather than a real IndexedDB — the production implementation (canvas/src/io/mapIndexDB)
@@ -432,5 +434,75 @@ describe('duplicateMap', () => {
 
     expect(state.saveCurrentMap).not.toHaveBeenCalled();
     expect(Array.from(rows.get('copy')!.data)).toEqual([1]);
+  });
+});
+
+// A reveal at the table folds rooms into the open map: only the layers it touched may be new
+// objects, and the store must end exactly where a full load of the merged document puts it.
+describe('revealedLayers', () => {
+  const floor = (id: string, x: number) => ({
+    id, name: 'f', childType: 'shape' as const, visible: true, shapeType: 'rectangle' as const,
+    contours: [[[x, 0], [x + 2, 0], [x + 2, 2], [x, 2]]] as [number, number][][],
+    textureScale: 1, textureOffsetX: 0, textureOffsetY: 0, textureFillRotation: 0, textureTint: '#ffffff',
+  });
+  /** A map with two dungeon layers, each holding one floor, as a file holds it. */
+  function savedMap(): SerializedMapData {
+    const store = useStore.getState();
+    store.resetToDefault();
+    store.addLayer(createDungeonLayer('Layer 2'));
+    for (const [i, layer] of useStore.getState().layers.filter((l) => l.type === 'dungeon').entries()) {
+      useStore.getState().addChild(layer.id, floor(`floor-${i}`, i * 4));
+    }
+    return structuredClone(useStore.getState().getSerializableState());
+  }
+  /** Everything `loadFromFile` installs that a reveal could reach. */
+  const installed = () => {
+    const s = useStore.getState();
+    return {
+      layers: s.layers, levels: s.levels, mapSettings: s.mapSettings, prep: s.prep,
+      grid: { visible: s.grid.visible, snapDivision: s.grid.snapDivision }, images: s.assets.customImages,
+    };
+  };
+  /** The document with one more floor folded into its first dungeon layer, the rest shared. */
+  const reveal = (prev: SerializedMapData): SerializedMapData => {
+    const target = prev.layers.find((l) => l.type === 'dungeon')!;
+    return {
+      ...prev,
+      layers: prev.layers.map((l) => (l === target ? { ...l, children: [...(l as DungeonLayer).children, floor('floor-new', 20)] } as DungeonLayer : l)),
+    };
+  };
+
+  it('keeps every layer the reveal left alone, and ends where a full load of the merged map does', () => {
+    const prev = savedMap();
+    useStore.getState().loadFromFile(prev);
+    const before = useStore.getState().layers;
+    const next = reveal(prev);
+    const layers = revealedLayers(prev, next, before);
+    expect(layers).not.toBeNull();
+    useStore.setState((s) => {
+      s.layers = layers!;
+    });
+    useStore.getState().normalizeChildGroups();
+    useStore.getState().applyAssetNameShim();
+    const after = useStore.getState().layers;
+    const touched = next.layers.findIndex((l, i) => l !== prev.layers[i]);
+    after.forEach((layer, i) => {
+      if (i === touched) expect(layer).not.toBe(before[i]);
+      else expect(layer).toBe(before[i]);
+    });
+    const incremental = structuredClone(installed());
+    useStore.getState().loadFromFile(structuredClone(next));
+    expect(incremental).toEqual(structuredClone(installed()));
+  });
+
+  it('answers null for anything but a reveal, which loads whole', () => {
+    const prev = savedMap();
+    useStore.getState().loadFromFile(prev);
+    const held = useStore.getState().layers;
+    const next = reveal(prev);
+    expect(revealedLayers(prev, { ...next, mapSettings: { ...next.mapSettings } }, held)).toBeNull();
+    expect(revealedLayers(prev, { ...next, levels: [...(next.levels ?? [])] }, held)).toBeNull();
+    expect(revealedLayers(prev, { ...next, layers: next.layers.slice(1) }, held)).toBeNull();
+    expect(revealedLayers(prev, structuredClone(next), held)).toBeNull();
   });
 });

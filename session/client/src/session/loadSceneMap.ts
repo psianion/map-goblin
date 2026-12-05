@@ -36,17 +36,15 @@ export function withoutSecretDoors(
 ): SerializedMapData {
   return {
     ...data,
-    layers: data.layers.map((layer) =>
-      'children' in layer
-        ? {
-            ...layer,
-            children: layer.children.filter(
-              (child) =>
-                !(child.childType === 'door' && (child as DoorChild).isSecret && !revealed.has(child.id)),
-            ),
-          }
-        : layer,
-    ),
+    // A layer with nothing to drop stays the object it was, so a reveal folded in after this
+    // leaves every layer it did not touch as the engine already holds it (`revealedLayers`).
+    layers: data.layers.map((layer) => {
+      if (!('children' in layer)) return layer;
+      const children = layer.children.filter(
+        (child) => !(child.childType === 'door' && (child as DoorChild).isSecret && !revealed.has(child.id)),
+      );
+      return children.length === layer.children.length ? layer : { ...layer, children };
+    }),
   };
 }
 

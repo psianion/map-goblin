@@ -242,27 +242,37 @@ export function fogScene(): FogScene {
     cloudTint,
     timeBucket: timeBucket(sky.minutes),
     look: effectiveFogLook(mapSettings, fog),
-    pools: solid ? glowPools(pools, cleared, own) : pools,
+    // The DM's own view draws no cloud, so no glow either: left empty, a carried torch walking
+    // about the DM's map is not a change to anything this seat draws.
+    pools: solid ? glowPools(pools, cleared, own) : [],
   };
 }
 
 /**
- * Fires when anything the fog is built from changes, and once on subscribe. The session store
+ * Fires with the scene when what the fog draws changes, and once on subscribe. The session store
  * fires on every ping and the core store on every camera nudge; slice identity tells those apart,
  * because both stores replace slices wholesale.
+ *
+ * Slice identity only says something *may* have changed: another seat's token stepping replaces
+ * the whole tokens module, a carried torch rewrites `layers`. So once a frame the scene is worked
+ * out again and compared by value with the one last drawn, and only a real difference (this
+ * seat's own tokens, the record, the frame, the glow it may see, the look) rebuilds.
  *
  * Coalesced to the frame, with a timer floor under it (`REBUILD_FLOOR_MS`) since a hidden tab
  * never gets a frame. The first paint stays synchronous, and so does the one for each document
  * the engine loads: the mask has to exist before the map under it is drawn, or a player sees one
  * unmasked frame.
  */
-export function subscribeFogScene(onChange: () => void): () => void {
+export function subscribeFogScene(onChange: (scene: FogScene) => void): () => void {
   let last: unknown[] = [];
+  /** The scene the last rebuild drew, by value. */
+  let drawn = '';
   let queued = false;
   // The document the engine holds, and the load that put it there (`terrainSplats.rev` bumps on
-  // every `loadFromFile`). A new document reaches the session store a beat before GameRenderer
-  // loads it: until then the fog stays the one over the map on screen, and the load rebuilds at
-  // once, before the engine draws a frame of the new map (walk finding R2).
+  // every `loadFromFile`; a reveal folded in says so through `docShown`). A new document reaches
+  // the session store a beat before GameRenderer loads it: until then the fog stays the one over
+  // the map on screen, and the load rebuilds at once, before the engine draws a frame of the new
+  // map (walk finding R2).
   let shownDoc = useSessionStore.getState().mapData;
   let shownRev = useStore.getState().terrainSplats.rev;
 
@@ -289,31 +299,39 @@ export function subscribeFogScene(onChange: () => void): () => void {
   };
 
   // A rebuild that throws must not end the fog: it is logged, and the change detector forgets
-  // what it saw, so the next store write of any kind rebuilds again.
-  const rebuild = (): void => {
+  // what it saw, so the next store write of any kind rebuilds again. A loaded document always
+  // rebuilds, whatever the scene compares as: the engine under the fog is a new one.
+  const rebuild = (force: boolean): void => {
     try {
-      onChange();
+      const scene = fogScene();
+      const key = JSON.stringify(scene);
+      if (!force && key === drawn) return;
+      drawn = key;
+      onChange(scene);
     } catch (err) {
       console.error('[fog] rebuild failed', err);
       last = [];
+      drawn = '';
     }
   };
   const flush = (): void => {
     if (!queued) return;
     queued = false;
-    rebuild();
+    rebuild(false);
   };
   const check = (): void => {
     const rev = useStore.getState().terrainSplats.rev;
-    if (rev !== shownRev) {
+    const { mapData, docShown } = useSessionStore.getState();
+    // A reveal folded into the open map bumps no rev: the engine says it holds the document.
+    if (rev !== shownRev || (docShown === mapData && shownDoc !== mapData)) {
       shownRev = rev;
-      shownDoc = useSessionStore.getState().mapData;
+      shownDoc = mapData;
       if (!changed()) return;
       queued = false;
-      rebuild();
+      rebuild(true);
       return;
     }
-    if (useSessionStore.getState().mapData !== shownDoc) return;
+    if (mapData !== shownDoc) return;
     if (!changed() || queued) return;
     queued = true;
     requestAnimationFrame(flush);
@@ -323,7 +341,7 @@ export function subscribeFogScene(onChange: () => void): () => void {
   const unsubSession = useSessionStore.subscribe(check);
   const unsubMap = useStore.subscribe(check);
   const unsubAsPlayers = useAsPlayers.subscribe(check);
-  if (changed()) rebuild();
+  if (changed()) rebuild(true);
   return () => {
     queued = false;
     unsubSession();
@@ -346,10 +364,17 @@ function mountPlayerFog(engine: RenderEngine, sceneGraph: SceneGraph): () => voi
   scrimSprite.visible = false;
   // The two stencils, both the mask. Pixi takes a Sprite as an alpha mask; kept out of the build
   // from the first frame, since a white fill drawn as content would be one frame of the whole map.
+  // And not renderable, the state Pixi itself puts a sprite in when something wears it: Pixi's
+  // transform pass hands every visible, renderable view of a group that did not rebuild this
+  // frame to its pipe, built or not, and a sprite no build drew has no batch to update. Left
+  // renderable, the first camera move with nothing else changing on screen threw inside the
+  // render, which stopped the ticker for good (the DM's seat, where nothing wears them).
   const sightSprite = new Sprite(tiers.mask);
   sightSprite.includeInBuild = false;
+  sightSprite.renderable = false;
   const shownSprite = new Sprite(tiers.mask);
   shownSprite.includeInBuild = false;
+  shownSprite.renderable = false;
   // …and their fail-dark twins for a seat with no composited mask: empty, so they hide everything.
   const sightMask = new Graphics();
   sightMask.includeInBuild = false;
@@ -439,33 +464,47 @@ function mountPlayerFog(engine: RenderEngine, sceneGraph: SceneGraph): () => voi
   };
   (window as Window & { __fogProbe?: typeof fogProbe }).__fogProbe = fogProbe;
 
-  const rebuild = (): void => {
+  /**
+   * What the composited mask was last built from — the frame, the record, this seat's own tokens
+   * and the fade — and what that run answered. The mask is the costly part of a rebuild, and a
+   * glow or a palette moving leaves it as it was.
+   */
+  let maskKey = '';
+  let raster = false;
+  let planCover: Bounds | null = null;
+
+  const rebuild = (scene: FogScene): void => {
     const startedAt = performance.now();
-    const scene = fogScene();
     const showing = scene.bounds !== null;
     solid = scene.solid;
     layer.visible = showing;
     const lit = composite();
     if (lit) lit.alpha = GRADE_STRENGTH;
 
-    // The scrim opens as far into the fog as the cloud thins, the wander included.
-    const band = edgeBand(scene.look.fade) + EDGE_WANDER;
-    const plan = tierPlan({ frame: scene.bounds, cleared: scene.cleared, own: scene.own, band });
-    cleared = plan.cells;
-    fog.setMaskBounds(plan.cover);
-    // The frame the glow stays inside and the cover is cut at; set before `setLook`, whose soft
-    // re-render reads the cover past the frame as shown.
-    fog.setFrame(scene.bounds);
-    const fit = fog.maskFit();
-    const raster = showing && fit !== null;
-    // Run even when nothing can be composited, so no target keeps the previous rebuild's holes.
-    tiers.run(raster ? plan : { cover: null, ops: [], cells: plan.cells }, { scale: fit?.scale ?? 1, fade: edgeBlurCells(scene.look.fade) });
+    const nextMaskKey = JSON.stringify([scene.bounds, scene.cleared, scene.own, scene.look.fade]);
+    if (nextMaskKey !== maskKey) {
+      // The scrim opens as far into the fog as the cloud thins, the wander included.
+      const band = edgeBand(scene.look.fade) + EDGE_WANDER;
+      const plan = tierPlan({ frame: scene.bounds, cleared: scene.cleared, own: scene.own, band });
+      cleared = plan.cells;
+      planCover = plan.cover;
+      fog.setMaskBounds(plan.cover);
+      // The frame the glow stays inside and the cover is cut at; set before `setLook`, whose soft
+      // re-render reads the cover past the frame as shown.
+      fog.setFrame(scene.bounds);
+      const fit = fog.maskFit();
+      raster = showing && fit !== null;
+      // Run even when nothing can be composited, so no target keeps the previous rebuild's holes.
+      tiers.run(raster ? plan : { cover: null, ops: [], cells: plan.cells }, { scale: fit?.scale ?? 1, fade: edgeBlurCells(scene.look.fade) });
+      // Only once it is composited: a run that threw is run again by the next rebuild.
+      maskKey = nextMaskKey;
+    }
     scrim.clear();
-    if (showing && !raster && scene.solid && plan.cover) {
-      const { minX, minY, maxX, maxY } = plan.cover;
+    if (showing && !raster && scene.solid && planCover) {
+      const { minX, minY, maxX, maxY } = planCover;
       scrim.rect(minX, minY, maxX - minX, maxY - minY).fill({ color: 0x000000, alpha: 1 });
     }
-    const cover = raster ? plan.cover : null;
+    const cover = raster ? planCover : null;
     liveCover = cover;
     scrimSprite.visible = raster && scene.solid;
     fog.mesh.visible = showing && scene.solid;
@@ -503,10 +542,24 @@ function mountPlayerFog(engine: RenderEngine, sceneGraph: SceneGraph): () => voi
     fog.setMist(MEMORY_MIST * (MEMORY_WASH_FLOOR + (1 - MEMORY_WASH_FLOOR) * scene.darkness));
     fog.setPools(scene.pools);
     fog.setOwn(scene.own.map(ownClearing));
+    // The cloud buffer is drawn from the look, the palette and the pools: before the next frame.
+    if (fog.mesh.visible) fog.drawCloud(coverScreen(), false);
     // Palette, mist, pools: shader settings, which Pixi's change queues do not see.
     engine.requestRender('live');
     fogProbe.rebuilds += 1;
     fogProbe.lastRebuildMs = performance.now() - startedAt;
+  };
+
+  /**
+   * The cover quad tracks the viewport, so the fog lies over map and void alike. Answers the
+   * screen's own world rect, which the cloud buffer covers.
+   */
+  const coverScreen = (): Bounds => {
+    const vp = engine.viewport();
+    const tl = engine.screenToWorld(0, 0);
+    const br = engine.screenToWorld(vp.width, vp.height);
+    fog.cover({ minX: tl.x - 2, minY: tl.y - 2, maxX: br.x + 2, maxY: br.y + 2 });
+    return { minX: tl.x, minY: tl.y, maxX: br.x, maxY: br.y };
   };
 
   // Per frame: mirror the camera (the layer lives in screen space, above the lighting composite)
@@ -516,24 +569,24 @@ function mountPlayerFog(engine: RenderEngine, sceneGraph: SceneGraph): () => voi
     layer.position.copyFrom(world.position);
     layer.scale.copyFrom(world.scale);
     if (!layer.visible) return;
-    // The cover quad tracks the viewport, so the fog lies over map and void alike.
-    const vp = engine.viewport();
-    const tl = engine.screenToWorld(0, 0);
-    const br = engine.screenToWorld(vp.width, vp.height);
-    fog.cover({ minX: tl.x - 2, minY: tl.y - 2, maxX: br.x + 2, maxY: br.y + 2 });
+    const screen = coverScreen();
     // The line keeps its pixel width: re-stroked when the zoom moves, not every frame.
-    const worldPerPx = (br.x - tl.x) / Math.max(1, vp.width);
+    const worldPerPx = (screen.maxX - screen.minX) / Math.max(1, engine.viewport().width);
     if (outline.visible && Math.abs(worldPerPx - strokedPx) > strokedPx * 0.01) strokeOutline(worldPerPx);
-    if (prefersReducedMotion()) return;
-    fog.advance(ticker.deltaMS / 1000);
     // The clock is a shader setting Pixi's change queues do not see. The cloud drifts slowly, so
     // it is shown DRIFT_FPS times a second, and each of those frames is only the screen layers
-    // over the kept map picture, never the map.
-    const now = performance.now();
-    if (now - driftShownAt >= 1000 / DRIFT_FPS) {
-      driftShownAt = now;
-      engine.requestRender('live');
+    // over the kept map picture, never the map. Drawing the cloud buffer asks for that frame.
+    let due = false;
+    if (!prefersReducedMotion()) {
+      fog.advance(ticker.deltaMS / 1000);
+      const now = performance.now();
+      if (now - driftShownAt >= 1000 / DRIFT_FPS) {
+        driftShownAt = now;
+        due = true;
+      }
     }
+    // A pan, a zoom, a resize or a resolution change redraws it at once, whatever the clock says.
+    if (fog.mesh.visible) fog.drawCloud(screen, due);
   };
 
   const ticker = engine.ticker();

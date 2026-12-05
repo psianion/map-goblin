@@ -8,7 +8,7 @@
 // is one import specifier instead of a second manifest entry + lockfile churn, and it
 // guarantees the same module instance the engine itself booted with. Swap it for a plain
 // `'pixi.js'` the day session-client declares the dep.
-import { useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Container, Graphics, Sprite, Text, Texture, type Ticker } from 'pixi.js';
 import { SIZE_CELLS, type Disposition, type Token, type TokensState } from '@dnd/mechanics/tokens';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
@@ -17,7 +17,7 @@ import { getCatalogEntry } from '@dnd/core/src/assets/packCatalog';
 import { load as loadPackTexture, resolveTexture } from '@dnd/core/src/assets/textureLoader';
 import { endpoints } from '../../endpoints';
 import { addScreenOverlay, mountWhenEngineReady, sightMaskOf } from '../../renderer/overlayLayer';
-import { shownSceneId, useModuleState, useSessionStore } from '../../session/store';
+import { shownSceneId, useSessionStore } from '../../session/store';
 import { useAsPlayers } from '../fog/asPlayers';
 import { glyphTexture, type GlyphName } from './tokenGlyphs';
 import { badgeKeys, badgeSlots, deathSavesOf, isDown, tempShare } from './tokenMarks';
@@ -66,12 +66,14 @@ export function initials(name: string): string {
  * (`react-refresh/only-export-components`).
  */
 export function useClaimedTokens(): Token[] {
-  const state = useModuleState<TokensState>('tokens');
-  const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
-  const identityId = useSessionStore((s) => s.you?.identityId);
-  return useMemo(
-    () => tokensOf(state, sceneId).filter((t) => t.ownerId === identityId),
-    [state, sceneId, identityId],
+  // Compared item by item: another seat's token moving leaves this seat's own tokens the very
+  // objects they were (patches share what they do not touch), so nothing here re-renders.
+  return useSessionStore(
+    useShallow((s) =>
+      tokensOf(s.session?.modules.tokens as TokensState | undefined, s.session?.activeSceneId ?? null).filter(
+        (t) => t.ownerId === s.you?.identityId,
+      ),
+    ),
   );
 }
 

@@ -1,5 +1,6 @@
-import { BlurFilter, ColorMatrixFilter, Container, FillGradient, Graphics, RenderTexture, Sprite } from 'pixi.js'
+import { BlurFilter, ColorMatrixFilter, Container, FillGradient, Graphics, Matrix, RenderTexture, Sprite } from 'pixi.js'
 import type { RenderEngine } from '../RenderEngine'
+import type { WorldBounds } from '../../shared/mapBounds'
 import type { LightChild } from '../../store/types'
 import type { GlowProp, LightManager, Regions } from './LightManager'
 import type { VisibilityVertex } from './ClockwiseSweep'
@@ -61,11 +62,11 @@ export function lightSetSignature(
 }
 
 /**
- * Everything the composite is a function of, as one string. The four draws below are memoised
+ * Everything the composite is a function of, as one string. The draws below are memoised
  * on it: an idle frame (nothing moved, nothing animating) compares one string and draws
  * nothing.
  *
- * - camera and viewport: the buffers are screen space;
+ * - camera and viewport: the final pass and the hot buffer are screen space;
  * - `gradeKey`: the shown level's regions, the sky (coarsened, `skyKey`) and the DM-lit switch;
  * - the light set (`lightSetSignature`) and the glowing props;
  * - `time`, only while something animates (a flicker, a pulse, an animated glow): then every
@@ -208,6 +209,11 @@ const PENUMBRA_MAX_PX = 12
 /** The grade mask's own soft edge, buffer pixels: a mood threshold is a fade, not a line. */
 const GRADE_BLUR_PX = 3
 /**
+ * The same soft edge over the map, in cells: GRADE_BLUR_PX at 20 px a cell, the zoom the camera
+ * opens at. The grade is drawn once for the map, so its edge is a width on the ground now.
+ */
+const GRADE_BLUR_CELLS = GRADE_BLUR_PX / (20 * 0.5)
+/**
  * Daylight spilling into a dark room (`daylightSpill`): each nested band's alpha, nearest the
  * open edge first. Drawn deepest first, they stack to about 100 / 70 / 40 / 15 % of the
  * brighter side's grade over the room's own, and the blur below melts the steps into one fade.
@@ -221,6 +227,53 @@ export const SPILL_BLUR_CELLS = 0.5
  * linear resolution and the composite sprite's linear filter stretches it back.
  */
 const LIGHT_FBO_SCALE = 0.5
+
+/**
+ * The static buffers lie over the map, not the screen, at this many texels a cell: as sharp as
+ * the half-resolution screen buffers at 96 px a cell. A map too big for that gets fewer, so its
+ * long side stays at STATIC_MAX_TEXELS.
+ */
+const STATIC_TEXELS_PER_CELL = 48
+const STATIC_MAX_TEXELS = 2048
+/** Cells of margin round the map's frame that the static buffers cover too. */
+const STATIC_PAD_CELLS = 2
+
+/**
+ * How long a light stays hot after its last change, ms. A light being dragged or carried is
+ * drawn on the screen-space hot buffer, and baked into the static one once it has rested this long.
+ */
+export const HOT_MS = 400
+
+/**
+ * Where a buffer lies over the world: world (0, 0) lands at (`ox`, `oy`) in the buffer's own
+ * units, a cell spans `tpu` of them, and the buffer is `width`×`height` units. The final pass
+ * and the hot buffer are the camera's space at half scale; the static buffers lie over the map.
+ */
+interface Space {
+  ox: number
+  oy: number
+  tpu: number
+  width: number
+  height: number
+}
+
+const spaceKey = (s: Space): string => `${s.ox}|${s.oy}|${s.tpu}|${s.width}|${s.height}`
+
+/** The static buffers' space: the map's frame and its margin, whole cells, at the static density. */
+function mapSpace(frame: WorldBounds): Space {
+  const x0 = Math.floor(frame.minX) - STATIC_PAD_CELLS
+  const y0 = Math.floor(frame.minY) - STATIC_PAD_CELLS
+  const cw = Math.ceil(frame.maxX) + STATIC_PAD_CELLS - x0
+  const ch = Math.ceil(frame.maxY) + STATIC_PAD_CELLS - y0
+  const tpu = Math.min(STATIC_TEXELS_PER_CELL, STATIC_MAX_TEXELS / Math.max(cw, ch))
+  return {
+    ox: -x0 * tpu,
+    oy: -y0 * tpu,
+    tpu,
+    width: Math.max(1, Math.round(cw * tpu)),
+    height: Math.max(1, Math.round(ch * tpu)),
+  }
+}
 
 /** The bulb glyph's on-screen box — the hit radius (`LIGHT_ICON_RADIUS_PX`) is its half-width. */
 const ICON_SIZE_PX = LIGHT_ICON_RADIUS_PX * 2
@@ -310,6 +363,8 @@ export interface LightingStats {
   finalPasses: number
   /** Content-mask passes (`setContent`): the world rendered for its coverage, then inverted onto white. */
   contentPasses: number
+  /** Hot-buffer passes: the lights that move, animate or fade, drawn screen space (light and darkness each count). */
+  hotPasses: number
   /** Duration of the last composite, ms. */
   compositeMs: number
 }
@@ -332,27 +387,49 @@ export interface LightingStats {
  *     where content was drawn and white where only the sheet is. The composite sprite
  *     multiplies it over the scene.
  *
- * Every light's Graphics is pooled by id and drawn in world space under the camera transform:
- * a pan or zoom redraws the buffers but rebuilds no geometry and allocates nothing.
+ * Draws 1–4 lie over the map, not the screen (`mapSpace`: the map's frame at a fixed density,
+ * resolution 1), and are redrawn only when their own inputs change; the camera is not one of
+ * them. A pan or a zoom runs the final pass alone, which poses those buffers under the camera,
+ * lays the level's grade round the frame, and white there once a content mask is set. The
+ * lights that move, animate or fade (`hotSet`) are left out of the static light and darkness
+ * buffers and drawn every time they change into a screen-space hot buffer at half resolution,
+ * never denser than the static buffers, so a light looks the same either side of the switch.
+ * The export (`renderInto`) is one space throughout, the export's own, as before.
+ *
+ * Every light's Graphics is pooled by id and drawn in world space under its buffer's pose: a
+ * pass rebuilds no geometry and allocates nothing.
  */
 export class LightingRenderer {
   private engine: RenderEngine
+  /** The final picture, screen space at half resolution: what the composite sprite multiplies. */
   private lightFBO: RenderTexture
-  private gradeRT: RenderTexture
-  private lightRT: RenderTexture
-  private darkRT: RenderTexture
+  // ── The static buffers over the map, made on the first frame and remade when their size changes ──
+  private staticSpace: Space | null = null
+  private gradeRT: RenderTexture | null = null
+  private lightRT: RenderTexture | null = null
+  /** Made on the first static darkness source. */
+  private darkRT: RenderTexture | null = null
+  // ── The hot buffers, screen space at half resolution, made on first use ──
+  private hotRT: RenderTexture | null = null
+  private hotDarkRT: RenderTexture | null = null
   private compositingSprite: Sprite
   private width: number
   private height: number
   /** The screen density the buffers were made at; they take it at creation and keep it. */
   private dpr: number
+  /** The map's frame the static buffers cover (`setFrame`); the view's rect without one. */
+  private frame: WorldBounds | null = null
   private iconMap = new Map<string, Sprite>()
   private iconsVisible = true
   /** Lights whose icon stays while the rest are hidden (`setIconsVisible`). */
   private iconExcept: ReadonlySet<string> = NO_IDS
   private lastSignature = ''
   private lastGradeKey = ''
+  private lastLightKey = ''
   private lastDarkKey = ''
+  private lastHotKey = ''
+  /** Per light on show: what it last looked like, and when that last changed (`hotSet`). */
+  private seen = new Map<string, { key: string; at: number }>()
   /** Presence weight per light id — see `advancePresence`. Empty until the first frame. */
   private presence = new Map<string, number>()
   private lastTickMs = 0
@@ -373,20 +450,30 @@ export class LightingRenderer {
   private darkRoot = new Container()
   private darkLayer = new Container()
   private finalRoot = new Container()
+  /** The level's grade under the whole view: what shows round the map's frame. */
+  private finalBg = new Graphics()
+  private finalBgKey = ''
   private gradeSprite: Sprite
   private lightSprite: Sprite
+  private hotSprite: Sprite
   private darkSprite: Sprite
+  private hotDarkSprite: Sprite
   // ── The content mask (see `setContent`) ──
   private content: LightingContent | null = null
-  /** The world's content at full logical size and half resolution; null until content is set. */
+  /** The world's content over the map, at the static buffers' size; null until content is set. */
   private contentRT: RenderTexture | null = null
-  /** 1 - coverage, at the buffers' size; null until content is set. */
+  /** 1 - coverage, at the static buffers' size; null until content is set. */
   private paperRT: RenderTexture | null = null
   private lastContentKey = ''
   private paperRoot = new Container()
   private paperBg = new Graphics()
   private contentSprite: Sprite
   private paperSprite: Sprite
+  /** White round the map's frame, screened like the paper: no content is drawn out there. */
+  private paperOutside = new Graphics()
+  private outsideKey = ''
+  /** The content pass's pose of the world over the map, held so the pass allocates nothing. */
+  private contentTransform = new Matrix()
   private lightPool = new Map<string, PoolEntry>()
   private darkPool = new Map<string, PoolEntry>()
   private glowPool = new Map<string, Sprite>()
@@ -413,6 +500,7 @@ export class LightingRenderer {
     darkPasses: 0,
     finalPasses: 0,
     contentPasses: 0,
+    hotPasses: 0,
     compositeMs: 0,
   }
 
@@ -429,7 +517,9 @@ export class LightingRenderer {
   invalidate(): void {
     this.lastSignature = ''
     this.lastGradeKey = ''
+    this.lastLightKey = ''
     this.lastDarkKey = ''
+    this.lastHotKey = ''
     this.lastContentKey = ''
   }
 
@@ -442,9 +532,6 @@ export class LightingRenderer {
     const fw = Math.max(1, Math.ceil(width * LIGHT_FBO_SCALE))
     const fh = Math.max(1, Math.ceil(height * LIGHT_FBO_SCALE))
     this.lightFBO = engine.createRenderTexture(fw, fh)
-    this.gradeRT = engine.createRenderTexture(fw, fh)
-    this.lightRT = engine.createRenderTexture(fw, fh)
-    this.darkRT = engine.createRenderTexture(fw, fh)
 
     this.gradeRoot.label = 'gradeRoot'
     this.gradeBg.label = 'gradeBg'
@@ -474,22 +561,32 @@ export class LightingRenderer {
     this.darkBlur.blendMode = 'add'
 
     this.finalRoot.label = 'finalRoot'
-    this.gradeSprite = new Sprite(this.gradeRT)
+    this.finalBg.label = 'finalBg'
+    this.gradeSprite = new Sprite()
     this.gradeSprite.label = 'gradeSprite'
-    this.lightSprite = new Sprite(this.lightRT)
+    this.lightSprite = new Sprite()
     this.lightSprite.label = 'lightSprite'
     this.lightSprite.blendMode = 'add'
-    this.darkSprite = new Sprite(this.darkRT)
+    this.hotSprite = new Sprite()
+    this.hotSprite.label = 'hotSprite'
+    this.hotSprite.blendMode = 'add'
+    this.hotSprite.visible = false
+    this.darkSprite = new Sprite()
     this.darkSprite.label = 'darkSprite'
     this.darkSprite.tint = 0x000000
     this.darkSprite.alpha = DARKNESS_ALPHA
+    this.darkSprite.visible = false
+    this.hotDarkSprite = new Sprite()
+    this.hotDarkSprite.label = 'hotDarkSprite'
+    this.hotDarkSprite.tint = 0x000000
+    this.hotDarkSprite.alpha = DARKNESS_ALPHA
+    this.hotDarkSprite.visible = false
     // Coverage black on white: a black tint keeps the content's alpha and nothing else.
     this.paperRoot.label = 'paperRoot'
     this.paperBg.label = 'paperBg'
     this.contentSprite = new Sprite()
     this.contentSprite.label = 'contentSprite'
     this.contentSprite.tint = 0x000000
-    this.contentSprite.scale.set(LIGHT_FBO_SCALE)
     this.paperRoot.addChild(this.paperBg)
     this.paperRoot.addChild(this.contentSprite)
     // Screen: 1 - (1 - paper) × (1 - light) = light where content is, white where it is not.
@@ -497,11 +594,18 @@ export class LightingRenderer {
     this.paperSprite.label = 'paperSprite'
     this.paperSprite.blendMode = 'screen'
     this.paperSprite.visible = false
+    this.paperOutside.label = 'paperOutside'
+    this.paperOutside.blendMode = 'screen'
+    this.paperOutside.visible = false
 
+    this.finalRoot.addChild(this.finalBg)
     this.finalRoot.addChild(this.gradeSprite)
     this.finalRoot.addChild(this.lightSprite)
+    this.finalRoot.addChild(this.hotSprite)
     this.finalRoot.addChild(this.darkSprite)
+    this.finalRoot.addChild(this.hotDarkSprite)
     this.finalRoot.addChild(this.paperSprite)
+    this.finalRoot.addChild(this.paperOutside)
 
     this.compositingSprite = new Sprite(this.lightFBO)
     this.compositingSprite.label = 'lightingComposite'
@@ -570,23 +674,52 @@ export class LightingRenderer {
    */
   setContent(content: LightingContent | null): void {
     this.content = content
-    if (content && !this.contentRT) this.makeContentBuffers()
     if (!content) this.dropContentBuffers()
     this.paperSprite.visible = content !== null
     this.invalidate()
   }
 
-  private makeContentBuffers(): void {
-    const fw = Math.max(1, Math.ceil(this.width * LIGHT_FBO_SCALE))
-    const fh = Math.max(1, Math.ceil(this.height * LIGHT_FBO_SCALE))
-    // Full logical size, so the world renders through its own camera transform, at half the
-    // screen's resolution: the same pixels the other buffers hold.
-    this.contentRT = this.engine.createRenderTexture(
-      Math.max(1, this.width),
-      Math.max(1, this.height),
-      this.engine.viewport().dpr * LIGHT_FBO_SCALE,
-    )
-    this.paperRT = this.engine.createRenderTexture(fw, fh)
+  /**
+   * The map's frame (`computeMapFrame`), which the static buffers cover with a margin. The
+   * render loop sets it every frame; a host that sets none gets the view's rect, which redraws
+   * the static buffers on every pan, as every buffer was before.
+   */
+  setFrame(frame: WorldBounds | null): void {
+    this.frame = frame
+  }
+
+  /**
+   * The static buffers for `space`: kept while their size holds (a new origin or density only
+   * redraws them, through the keys), remade when it does not. Resolution 1, so a change of the
+   * screen's sharpness leaves them alone. The darkness buffer waits for a darkness source.
+   */
+  private ensureStatic(space: Space): void {
+    const was = this.staticSpace
+    if (!was || was.width !== space.width || was.height !== space.height || !this.gradeRT) {
+      this.dropStatic()
+      this.gradeRT = this.engine.createRenderTexture(space.width, space.height, 1)
+      this.lightRT = this.engine.createRenderTexture(space.width, space.height, 1)
+    }
+    this.staticSpace = space
+    if (this.content && !this.contentRT) {
+      this.contentRT = this.engine.createRenderTexture(space.width, space.height, 1)
+      this.paperRT = this.engine.createRenderTexture(space.width, space.height, 1)
+    }
+  }
+
+  private dropStatic(): void {
+    this.gradeRT?.destroy(true)
+    this.lightRT?.destroy(true)
+    this.darkRT?.destroy(true)
+    this.gradeRT = null
+    this.lightRT = null
+    this.darkRT = null
+    this.dropContentBuffers()
+    this.staticSpace = null
+    this.lastGradeKey = ''
+    this.lastLightKey = ''
+    this.lastDarkKey = ''
+    this.lastContentKey = ''
   }
 
   private dropContentBuffers(): void {
@@ -728,11 +861,19 @@ export class LightingRenderer {
     // A moving cone redraws every tick. A flicker or pulse on its own is a light standing still,
     // so it redraws on its own slower clock (AMBIENT_STEP_MS): every redraw here puts a whole
     // frame on the screen, and on a weak GPU sixty of those a second is the table's frame rate.
-    const moving = !isFrozen() && visibleLights.some(isMoving)
+    const frozen = isFrozen()
+    const moving = !frozen && visibleLights.some(isMoving)
     const ambient =
-      !isFrozen() && (visibleLights.some((l) => l.animation !== undefined) || glows.some((g) => g.animation !== undefined))
+      !frozen && (visibleLights.some((l) => l.animation !== undefined) || glows.some((g) => g.animation !== undefined))
     const clock = moving ? now : ambient ? Math.floor(now / AMBIENT_STEP_MS) * AMBIENT_STEP_MS : undefined
-    const signature = lightingSignature(
+    const stale = (id: string): number => lightManager.staleStamp(id)
+    const hot = this.hotSet(visibleLights, stale, weightOf, now, frozen)
+    const space = mapSpace(
+      this.frame ?? { minX: camX, minY: camY, maxX: camX + this.width / zoom, maxY: camY + this.height / zoom },
+    )
+    // The static buffers' space and which lights are hot are inputs too: a light cooling down
+    // changes nothing else, and has to be baked in.
+    const signature = `${lightingSignature(
       camX,
       camY,
       zoom,
@@ -740,27 +881,194 @@ export class LightingRenderer {
       this.height,
       this.gradeKeyOf(inputs),
       visibleLights,
-      (id) => lightManager.staleStamp(id),
+      stale,
       weightOf,
       lightManager.getGlowKey(),
       clock,
       this.content?.revision() ?? '',
-    )
+    )}|${spaceKey(space)}|${[...hot].join(',')}`
     if (signature === this.lastSignature) return
     this.lastSignature = signature
 
     const started = performance.now()
-    this.composite(lightManager, visibleLights, glows, zoom, inputs, this.width, this.height, weightOf, {
-      fbo: this.lightFBO,
-      gradeRT: this.gradeRT,
-      lightRT: this.lightRT,
-      darkRT: this.darkRT,
-      contentRT: this.contentRT,
-      paperRT: this.paperRT,
-      memo: true,
-    })
+    const S = LIGHT_FBO_SCALE
+    const cam: Space = {
+      ox: -camX * zoom * S,
+      oy: -camY * zoom * S,
+      tpu: zoom * S,
+      width: Math.max(1, Math.ceil(this.width * S)),
+      height: Math.max(1, Math.ceil(this.height * S)),
+    }
+    this.compositeLive(lightManager, visibleLights, glows, inputs, weightOf, hot, frozen, clock, space, cam)
     this.stats.compositeMs = performance.now() - started
     this.stats.recomposites++
+  }
+
+  /**
+   * The lights drawn on the hot buffer this frame: moving (`isMoving`), animated, fading in or
+   * out, or changed in the last HOT_MS (dragged, carried, its polygon re-swept). A freeze stills
+   * motion and animation, so those are static under it. A light seen for the first time is not
+   * a change: it fades in, which makes it hot for as long as that takes.
+   */
+  private hotSet(
+    lights: readonly LightChild[],
+    stale: (id: string) => number,
+    weightOf: (id: string) => number,
+    now: number,
+    frozen: boolean,
+  ): Set<string> {
+    const hot = new Set<string>()
+    for (const l of lights) {
+      const key = lightSetSignature([l], stale)
+      let seen = this.seen.get(l.id)
+      if (!seen) {
+        seen = { key, at: -Infinity }
+        this.seen.set(l.id, seen)
+      } else if (seen.key !== key) {
+        seen.key = key
+        seen.at = now
+      }
+      const w = weightOf(l.id)
+      if ((!frozen && (isMoving(l) || l.animation !== undefined)) || (w > 0 && w < 1) || now - seen.at < HOT_MS) hot.add(l.id)
+    }
+    if (this.seen.size > lights.length) {
+      const live = new Set(lights.map((l) => l.id))
+      for (const id of this.seen.keys()) if (!live.has(id)) this.seen.delete(id)
+    }
+    return hot
+  }
+
+  /**
+   * One live recomposite. Each static buffer is redrawn when its own key moves; the hot buffers
+   * whenever a hot light or an animated glow changes or the camera moves; the final pass always.
+   */
+  private compositeLive(
+    lightManager: LightManager,
+    visibleLights: readonly LightChild[],
+    glows: readonly GlowProp[],
+    inputs: FrameInputs,
+    weightOf: (lightId: string) => number,
+    hot: ReadonlySet<string>,
+    frozen: boolean,
+    clock: number | undefined,
+    space: Space,
+    cam: Space,
+  ): void {
+    this.ensureStatic(space)
+    const stale = (id: string): number => lightManager.staleStamp(id)
+    const softness = inputs.sky.penumbraScale
+    const sk = spaceKey(space)
+    const gradeKey = this.gradeKeyOf(inputs)
+
+    const lit = visibleLights.filter((l) => !l.darkness)
+    const dark = inputs.allLit ? [] : visibleLights.filter((l) => l.darkness)
+    const liveIds = new Set(lightManager.getLights().map((l) => l.id))
+    this.prune(this.lightPool, this.lightLayer, liveIds)
+    this.prune(this.darkPool, this.darkLayer, liveIds)
+    const staticLit = lit.filter((l) => !hot.has(l.id))
+    const hotLit = lit.filter((l) => hot.has(l.id))
+    const staticDark = dark.filter((l) => !hot.has(l.id))
+    const hotDark = dark.filter((l) => hot.has(l.id))
+    const hotGlow = (g: GlowProp): boolean => !frozen && g.animation !== undefined
+    const staticGlows = new Set(glows.filter((g) => !hotGlow(g)).map((g) => g.prop.id))
+    const hotGlows = new Set(glows.filter(hotGlow).map((g) => g.prop.id))
+
+    // ── Static: grade, lights, darkness and content, over the map ──
+    const gradeAt = `${gradeKey}|${sk}`
+    if (gradeAt !== this.lastGradeKey) {
+      this.lastGradeKey = gradeAt
+      const blur = GRADE_BLUR_CELLS * space.tpu
+      this.drawGrade(inputs, space, this.gradeRT!, blur, blurPasses(blur))
+    }
+    // A glow whose picture has not landed yet is not drawn; counted, so it is once it has.
+    const ready = glows.filter((g) => (resolveTexture(g.prop.assetId)?.width ?? 0) > 1).length
+    const lightKey = `${gradeAt}|${softness}|${lightSetSignature(staticLit, stale)}|${lightManager.getGlowKey()}|${[...staticGlows].join(',')}|${ready}`
+    const hasHot = hotLit.length > 0 || hotDark.length > 0 || hotGlows.size > 0
+    const hotSpace = this.hotSpaceOf(cam, space)
+    const hotKey = hasHot
+      ? `${spaceKey(hotSpace)}|${gradeKey}|${softness}|${lightSetSignature(hotLit, stale, weightOf)}|${lightSetSignature(hotDark, stale, weightOf)}|${[...hotGlows].join(',')}|${lightManager.getGlowKey()}|${ready}|${clock ?? ''}`
+      : ''
+    const drawStaticLight = lightKey !== this.lastLightKey
+    const drawHot = hasHot && hotKey !== this.lastHotKey
+    this.lastHotKey = hotKey
+
+    let posed: ReadonlySet<string> = NO_IDS
+    if (drawStaticLight || drawHot) {
+      posed = this.poseLights(lightManager, lit, inputs, weightOf)
+      this.syncGlows(glows, inputs.t)
+    }
+    if (drawStaticLight) {
+      this.lastLightKey = lightKey
+      this.drawLights(space, this.lightRT!, posed, (id) => !hot.has(id), staticGlows, softness)
+      this.stats.lightPasses++
+    }
+
+    const darkKey = staticDark.length > 0 ? `${sk}|${softness}|${lightSetSignature(staticDark, stale)}` : ''
+    const drawStaticDark = darkKey !== '' && darkKey !== this.lastDarkKey
+    this.lastDarkKey = darkKey
+    let posedDark: ReadonlySet<string> = NO_IDS
+    if (drawStaticDark || (drawHot && hotDark.length > 0)) posedDark = this.poseDark(lightManager, dark, inputs, weightOf)
+    if (drawStaticDark) {
+      this.darkRT ??= this.engine.createRenderTexture(space.width, space.height, 1)
+      this.drawDark(space, this.darkRT, posedDark, (id) => !hot.has(id), softness)
+      this.stats.darkPasses++
+    }
+
+    const content = this.content
+    if (content && this.contentRT && this.paperRT) {
+      const contentKey = `${sk}|${content.revision()}`
+      if (contentKey !== this.lastContentKey) {
+        this.lastContentKey = contentKey
+        this.drawContent(content, space, this.contentRT, this.paperRT, false)
+      }
+    }
+
+    // ── Hot: the lights that move, animate or fade, on screen ──
+    if (drawHot) {
+      const S = LIGHT_FBO_SCALE
+      const fw = Math.max(1, Math.ceil(this.width * S))
+      const fh = Math.max(1, Math.ceil(this.height * S))
+      if (hotLit.length > 0 || hotGlows.size > 0) {
+        this.hotRT ??= this.engine.createRenderTexture(fw, fh)
+        this.drawLights(hotSpace, this.hotRT, posed, (id) => hot.has(id), hotGlows, softness)
+        this.stats.hotPasses++
+      }
+      if (hotDark.length > 0) {
+        this.hotDarkRT ??= this.engine.createRenderTexture(fw, fh)
+        this.drawDark(hotSpace, this.hotDarkRT, posedDark, (id) => hot.has(id), softness)
+        this.stats.hotPasses++
+      }
+    }
+
+    this.drawFinal(
+      cam,
+      this.lightFBO,
+      {
+        space,
+        grade: this.gradeRT!,
+        light: this.lightRT!,
+        dark: staticDark.length > 0 ? this.darkRT : null,
+        paper: content ? this.paperRT : null,
+      },
+      hasHot
+        ? {
+            space: hotSpace,
+            light: hotLit.length > 0 || hotGlows.size > 0 ? this.hotRT : null,
+            dark: hotDark.length > 0 ? this.hotDarkRT : null,
+          }
+        : null,
+      this.levelGradeOf(inputs),
+    )
+  }
+
+  /**
+   * The hot buffers' space: the camera's, at half the screen's resolution as before, but never
+   * denser than the static buffers. Zoomed in past them it covers more than the view, at their
+   * density, and the final pass stretches it back.
+   */
+  private hotSpaceOf(cam: Space, stat: Space): Space {
+    const k = Math.min(1, stat.tpu / (cam.tpu * this.dpr))
+    return { ox: cam.ox * k, oy: cam.oy * k, tpu: cam.tpu * k, width: cam.width, height: cam.height }
   }
 
   /**
@@ -806,15 +1114,33 @@ export class LightingRenderer {
       if (manager) dropPools()
       const inputs: FrameInputs = { ...this.inputsFor(lightManager, '#ffffff', sky, false), t: 0, mt: 0 }
       const lights = lightManager.getVisibleLights().filter((l) => nightOnlyActive(l, sky.darkness))
-      this.composite(lightManager, lights, lightManager.getGlows(), zoom, inputs, width, height, () => 1, {
+      // One space throughout, the export's: every buffer, the content pass and the final share it.
+      const o = this.engine.worldToScreen(0, 0)
+      const space: Space = { ox: o.x * LIGHT_FBO_SCALE, oy: o.y * LIGHT_FBO_SCALE, tpu: zoom * LIGHT_FBO_SCALE, width: fw, height: fh }
+      const softness = sky.penumbraScale
+      const liveIds = new Set(lightManager.getLights().map((l) => l.id))
+      this.prune(this.lightPool, this.lightLayer, liveIds)
+      this.prune(this.darkPool, this.darkLayer, liveIds)
+      this.drawGrade(inputs, space, gradeRT, GRADE_BLUR_PX, 2)
+      const glows = lightManager.getGlows()
+      const posed = this.poseLights(lightManager, lights.filter((l) => !l.darkness), inputs, () => 1)
+      this.syncGlows(glows, inputs.t)
+      this.drawLights(space, lightRT, posed, () => true, new Set(glows.map((g) => g.prop.id)), softness)
+      this.stats.lightPasses++
+      const dark = lights.filter((l) => l.darkness)
+      const posedDark = this.poseDark(lightManager, dark, inputs, () => 1)
+      if (posedDark.size > 0) {
+        this.drawDark(space, darkRT, posedDark, () => true, softness)
+        this.stats.darkPasses++
+      }
+      if (this.content && contentRT && paperRT) this.drawContent(this.content, space, contentRT, paperRT, true)
+      this.drawFinal(
+        space,
         fbo,
-        gradeRT,
-        lightRT,
-        darkRT,
-        contentRT,
-        paperRT,
-        memo: false,
-      })
+        { space, grade: gradeRT, light: lightRT, dark: posedDark.size > 0 ? darkRT : null, paper: this.content ? paperRT : null },
+        null,
+        this.levelGradeOf(inputs),
+      )
 
       const sprite = new Sprite(fbo)
       sprite.label = 'lightingCompositeExport'
@@ -841,8 +1167,9 @@ export class LightingRenderer {
       contentRT?.destroy(true)
       paperRT?.destroy(true)
       if (manager) dropPools()
-      // The pooled geometry was posed for the export's transform; the next live frame re-poses it.
-      this.invalidate()
+      // The live buffers were not touched: the static ones still hold the map, and every pass
+      // poses the pooled geometry afresh. The final pass is run once more to put its sprites back.
+      this.lastSignature = ''
     }
   }
 
@@ -919,12 +1246,10 @@ export class LightingRenderer {
     }
   }
 
-  /** Puts a world-space container under the current camera, scaled into buffer pixels. */
-  private poseWorld(c: Container, zoom: number): void {
-    const S = LIGHT_FBO_SCALE
-    const o = this.engine.worldToScreen(0, 0)
-    c.position.set(o.x * S, o.y * S)
-    c.scale.set(zoom * S)
+  /** Puts a world-space container where `space` lies over the world, scaled into buffer units. */
+  private poseWorld(c: Container, space: Space): void {
+    c.position.set(space.ox, space.oy)
+    c.scale.set(space.tpu)
   }
 
   /** The pooled entry for `id`, made on first use. */
@@ -1042,69 +1367,45 @@ export class LightingRenderer {
   }
 
   /**
-   * The four draws. `target.memo` is the live pass: the grade and darkness buffers are only
-   * redrawn when their own inputs move, so an animation tick redraws the light buffer and the
-   * final composite alone.
+   * The grade mask for `space`: the level's grade over the whole buffer, each room face in its
+   * own grade with a soft edge of `blur` buffer units, and the daylight spills.
    */
-  private composite(
-    lightManager: LightManager,
-    visibleLights: readonly LightChild[],
-    glows: readonly GlowProp[],
-    zoom: number,
-    inputs: FrameInputs,
-    width: number,
-    height: number,
-    weightOf: (lightId: string) => number,
-    target: {
-      fbo: RenderTexture
-      gradeRT: RenderTexture
-      lightRT: RenderTexture
-      darkRT: RenderTexture
-      contentRT: RenderTexture | null
-      paperRT: RenderTexture | null
-      memo: boolean
-    },
-  ): void {
-    const S = LIGHT_FBO_SCALE
-    const fbw = Math.ceil(width * S)
-    const fbh = Math.ceil(height * S)
-    const o = this.engine.worldToScreen(0, 0)
-    const cameraKey = `${o.x}|${o.y}|${zoom}|${width}|${height}`
-    const levelGrade = this.levelGradeOf(inputs)
-
-    // ── 1. Grade mask ──
-    const gradeKey = `${this.gradeKeyOf(inputs)}|${cameraKey}`
-    if (!target.memo || gradeKey !== this.lastGradeKey) {
-      this.lastGradeKey = target.memo ? gradeKey : ''
-      this.gradeBg.clear()
-      this.gradeBg.rect(0, 0, fbw, fbh)
-      this.gradeBg.fill({ color: hexNum(levelGrade), alpha: 1 })
-      const facesKey = this.gradeKeyOf(inputs)
-      if (facesKey !== this.gradeFacesKey) {
-        this.gradeFacesKey = facesKey
-        this.gradeFaces.clear()
-        for (const room of inputs.regions.rooms) {
-          if (room.face.length < 3) continue
-          this.gradeFaces.poly(room.face.flat())
-          this.gradeFaces.fill({ color: hexNum(this.gradeOf(room.light, inputs)), alpha: 1 })
-        }
-        this.drawSpills(inputs)
+  private drawGrade(inputs: FrameInputs, space: Space, target: RenderTexture, blur: number, quality: number): void {
+    this.gradeBg.clear()
+    this.gradeBg.rect(0, 0, space.width, space.height)
+    this.gradeBg.fill({ color: hexNum(this.levelGradeOf(inputs)), alpha: 1 })
+    const facesKey = this.gradeKeyOf(inputs)
+    if (facesKey !== this.gradeFacesKey) {
+      this.gradeFacesKey = facesKey
+      this.gradeFaces.clear()
+      for (const room of inputs.regions.rooms) {
+        if (room.face.length < 3) continue
+        this.gradeFaces.poly(room.face.flat())
+        this.gradeFaces.fill({ color: hexNum(this.gradeOf(room.light, inputs)), alpha: 1 })
       }
-      this.poseWorld(this.gradeFaces, zoom)
-      this.poseWorld(this.gradeSpill, zoom)
-      this.spillBlur.strength = SPILL_BLUR_CELLS * zoom * S
-      this.spillBlur.quality = blurPasses(this.spillBlur.strength)
-      this.engine.renderToTexture(this.gradeRoot, target.gradeRT, true, 'live')
-      this.stats.gradePasses++
+      this.drawSpills(inputs)
     }
+    this.poseWorld(this.gradeFaces, space)
+    this.poseWorld(this.gradeSpill, space)
+    this.gradeBlur.strength = blur
+    this.gradeBlur.quality = quality
+    this.spillBlur.strength = SPILL_BLUR_CELLS * space.tpu
+    this.spillBlur.quality = blurPasses(this.spillBlur.strength)
+    this.engine.renderToTexture(this.gradeRoot, target, true, 'live')
+    this.stats.gradePasses++
+  }
 
-    // ── 2. Light buffer ──
-    const lit = visibleLights.filter((l) => !l.darkness)
-    const dark = inputs.allLit ? [] : visibleLights.filter((l) => l.darkness)
-    const liveIds = new Set(lightManager.getLights().map((l) => l.id))
-    this.prune(this.lightPool, this.lightLayer, liveIds)
-    this.prune(this.darkPool, this.darkLayer, liveIds)
-    for (const e of this.lightPool.values()) e.g.visible = false
+  /**
+   * Builds and poses the pooled geometry of every lit light in `lit` — in world space, so the
+   * same pose serves every buffer — and returns the ids posed (a light with no polygon has none).
+   */
+  private poseLights(
+    lightManager: LightManager,
+    lit: readonly LightChild[],
+    inputs: FrameInputs,
+    weightOf: (lightId: string) => number,
+  ): Set<string> {
+    const posed = new Set<string>()
     for (const light of lit) {
       const verts = lightManager.getOrComputePolygon(light)
       if (!verts || verts.length < 3) continue
@@ -1113,87 +1414,190 @@ export class LightingRenderer {
       const anim = animationFactor(light.animation, light.id, inputs.t)
       const grade = this.gradeAt(light.position.x, light.position.y, inputs)
       const [r, g, b] = gradedLight(light.color, grade)
-      e.g.visible = true
       e.g.position.set(light.position.x, light.position.y)
       e.g.scale.set(anim.radius)
       this.poseWedge(e, this.lightLayer, light, inputs.mt, anim.radius)
       e.g.tint = (r << 16) | (g << 8) | b
       e.g.alpha = clamp01(light.intensity * headroom(grade) * easePresence(weightOf(light.id)) * anim.intensity)
+      posed.add(light.id)
     }
-    this.syncGlows(glows, inputs.t)
-    this.poseWorld(this.lightLayer, zoom)
-    this.poseWorld(this.glowLayer, zoom)
-    const softness = inputs.sky.penumbraScale
-    this.penumbra.strength = Math.min(PENUMBRA_MAX_PX * softness, PENUMBRA_CELLS * softness * zoom * S)
-    // T9 — enough passes that the penumbra is a gradient: two left a wall's shadow edge in treads.
-    this.penumbra.quality = blurPasses(this.penumbra.strength)
-    this.lightLayer.filters = this.penumbra.strength >= 0.5 ? this.penumbraFilters : NO_FILTERS
-    this.engine.renderToTexture(this.lightRoot, target.lightRT, true, 'live')
-    this.stats.lightPasses++
+    return posed
+  }
 
-    // ── 3. Darkness mask ──
-    for (const e of this.darkPool.values()) e.g.visible = false
-    const darkParts: (string | number)[] = [cameraKey]
+  /**
+   * The penumbra for `space`: PENUMBRA_CELLS on the ground, capped in buffer units, with enough
+   * passes that it is a gradient (T9: two left a wall's shadow edge in treads).
+   */
+  private penumbraFor(space: Space, softness: number): void {
+    this.penumbra.strength = Math.min(PENUMBRA_MAX_PX * softness, PENUMBRA_CELLS * softness * space.tpu)
+    this.penumbra.quality = blurPasses(this.penumbra.strength)
+  }
+
+  /** One light pass into `target`: the posed lights `inPass` takes and the glows in `glowIds`, blurred once as a sum. */
+  private drawLights(
+    space: Space,
+    target: RenderTexture,
+    posed: ReadonlySet<string>,
+    inPass: (lightId: string) => boolean,
+    glowIds: ReadonlySet<string>,
+    softness: number,
+  ): void {
+    for (const [id, e] of this.lightPool) e.g.visible = posed.has(id) && inPass(id)
+    for (const [id, sprite] of this.glowPool) sprite.visible = glowIds.has(id)
+    this.poseWorld(this.lightLayer, space)
+    this.poseWorld(this.glowLayer, space)
+    this.penumbraFor(space, softness)
+    this.lightLayer.filters = this.penumbra.strength >= 0.5 ? this.penumbraFilters : NO_FILTERS
+    this.engine.renderToTexture(this.lightRoot, target, true, 'live')
+  }
+
+  /** Builds and poses every darkness source's pooled geometry; returns the ids posed. */
+  private poseDark(
+    lightManager: LightManager,
+    dark: readonly LightChild[],
+    inputs: FrameInputs,
+    weightOf: (lightId: string) => number,
+  ): Set<string> {
+    const posed = new Set<string>()
     for (const light of dark) {
       const verts = lightManager.getOrComputePolygon(light)
       if (!verts || verts.length < 3) continue
       const e = this.entry(this.darkPool, this.darkLayer, light.id)
-      const key = geometryKey(light, lightManager)
-      this.build(e, light, verts, key)
-      e.g.visible = true
+      this.build(e, light, verts, geometryKey(light, lightManager))
       e.g.position.set(light.position.x, light.position.y)
       e.g.scale.set(1)
       this.poseWedge(e, this.darkLayer, light, inputs.mt, 1)
       e.g.tint = 0xffffff
       e.g.alpha = clamp01(light.intensity * easePresence(weightOf(light.id)))
-      darkParts.push(light.id, key, Math.round(e.g.alpha * 64), e.wedge ? e.wedge.rotation : '')
+      posed.add(light.id)
     }
-    this.darkSprite.visible = darkParts.length > 1
-    if (this.darkSprite.visible) {
-      const darkKey = darkParts.join('|')
-      if (!target.memo || darkKey !== this.lastDarkKey) {
-        this.lastDarkKey = target.memo ? darkKey : ''
-        this.poseWorld(this.darkLayer, zoom)
-        this.darkBlur.strength = this.penumbra.strength
-        this.darkBlur.quality = this.penumbra.quality
-        this.darkLayer.filters = this.darkBlur.strength >= 0.5 ? this.darkFilters : NO_FILTERS
-        this.engine.renderToTexture(this.darkRoot, target.darkRT, true, 'live')
-        this.stats.darkPasses++
-      }
-    } else {
-      this.lastDarkKey = ''
-    }
+    return posed
+  }
 
-    // ── 4. Content mask: the world's coverage, black on white ──
-    const content = this.content
-    const { contentRT, paperRT } = target
-    this.paperSprite.visible = content !== null && contentRT !== null && paperRT !== null
-    if (content && contentRT && paperRT) {
-      const contentKey = `${cameraKey}|${content.revision()}`
-      if (!target.memo || contentKey !== this.lastContentKey) {
-        this.lastContentKey = target.memo ? contentKey : ''
-        const restore = isolateContent(content)
-        try {
-          this.engine.renderToTexture(content.root, contentRT, true)
-        } finally {
-          restore()
-        }
-        this.contentSprite.texture = contentRT
-        this.paperBg.clear()
-        this.paperBg.rect(0, 0, fbw, fbh)
-        this.paperBg.fill(0xffffff)
-        this.engine.renderToTexture(this.paperRoot, paperRT, true, 'live')
-        this.stats.contentPasses++
-      }
-      this.paperSprite.texture = paperRT
-    }
+  /** One darkness pass into `target`: the posed sources `inPass` takes, blurred like the light. */
+  private drawDark(
+    space: Space,
+    target: RenderTexture,
+    posed: ReadonlySet<string>,
+    inPass: (lightId: string) => boolean,
+    softness: number,
+  ): void {
+    for (const [id, e] of this.darkPool) e.g.visible = posed.has(id) && inPass(id)
+    this.poseWorld(this.darkLayer, space)
+    this.penumbraFor(space, softness)
+    this.darkBlur.strength = this.penumbra.strength
+    this.darkBlur.quality = this.penumbra.quality
+    this.darkLayer.filters = this.darkBlur.strength >= 0.5 ? this.darkFilters : NO_FILTERS
+    this.engine.renderToTexture(this.darkRoot, target, true, 'live')
+  }
 
-    // ── 5. Final: grade + light, darkness laid over both, the bare sheet screened back to white ──
-    this.gradeSprite.texture = target.gradeRT
-    this.lightSprite.texture = target.lightRT
-    this.darkSprite.texture = target.darkRT
-    this.engine.renderToTexture(this.finalRoot, target.fbo, true, 'live')
+  /**
+   * The content mask for `space`: the world with everything but the content muted, then its
+   * coverage laid black on white. `viaCamera` is the export's way, the world through its own
+   * transform at half resolution; otherwise the world is posed over the map for the pass.
+   */
+  private drawContent(
+    content: LightingContent,
+    space: Space,
+    contentRT: RenderTexture,
+    paperRT: RenderTexture,
+    viaCamera: boolean,
+  ): void {
+    const restore = isolateContent(content)
+    try {
+      if (viaCamera) {
+        this.engine.renderToTexture(content.root, contentRT, true)
+      } else {
+        this.contentTransform.set(space.tpu, 0, 0, space.tpu, space.ox, space.oy)
+        this.engine.renderToTexture(content.root, contentRT, true, 'all', this.contentTransform)
+      }
+    } finally {
+      restore()
+    }
+    this.contentSprite.texture = contentRT
+    this.contentSprite.scale.set(viaCamera ? LIGHT_FBO_SCALE : 1)
+    this.paperBg.clear()
+    this.paperBg.rect(0, 0, space.width, space.height)
+    this.paperBg.fill(0xffffff)
+    this.engine.renderToTexture(this.paperRoot, paperRT, true, 'live')
+    this.stats.contentPasses++
+  }
+
+  /**
+   * The final pass into `target`, in `cam`'s space: the level's grade under it all, then the
+   * static buffers posed where they lie, the hot ones over them, grade + light with the darkness
+   * laid over both in black, and the paper screened over the lot — with white round the static
+   * buffers, where no content is drawn. In the export `cam` is the static space itself, so each
+   * buffer lands at the origin unscaled and nothing lies round it: the four draws as before.
+   */
+  private drawFinal(
+    cam: Space,
+    target: RenderTexture,
+    stat: { space: Space; grade: RenderTexture; light: RenderTexture; dark: RenderTexture | null; paper: RenderTexture | null },
+    hot: { space: Space; light: RenderTexture | null; dark: RenderTexture | null } | null,
+    levelGrade: string,
+  ): void {
+    const around = cam !== stat.space
+    const k = cam.tpu / stat.space.tpu
+    const x = cam.ox - stat.space.ox * k
+    const y = cam.oy - stat.space.oy * k
+    const place = (sprite: Sprite, texture: RenderTexture, px: number, py: number, scale: number): void => {
+      sprite.texture = texture
+      sprite.position.set(px, py)
+      sprite.scale.set(scale)
+    }
+    this.finalBg.visible = around
+    if (around) {
+      const key = `${levelGrade}|${cam.width}|${cam.height}`
+      if (key !== this.finalBgKey) {
+        this.finalBgKey = key
+        this.finalBg.clear()
+        this.finalBg.rect(0, 0, cam.width, cam.height)
+        this.finalBg.fill({ color: hexNum(levelGrade), alpha: 1 })
+      }
+    }
+    place(this.gradeSprite, stat.grade, x, y, k)
+    place(this.lightSprite, stat.light, x, y, k)
+    this.darkSprite.visible = stat.dark !== null
+    if (stat.dark) place(this.darkSprite, stat.dark, x, y, k)
+    this.paperSprite.visible = stat.paper !== null
+    if (stat.paper) place(this.paperSprite, stat.paper, x, y, k)
+    this.paperOutside.visible = around && stat.paper !== null
+    if (this.paperOutside.visible) this.drawOutside(cam, x, y, stat.space.width * k, stat.space.height * k)
+
+    const kh = hot ? cam.tpu / hot.space.tpu : 1
+    this.hotSprite.visible = !!hot?.light
+    if (hot?.light) place(this.hotSprite, hot.light, cam.ox - hot.space.ox * kh, cam.oy - hot.space.oy * kh, kh)
+    this.hotDarkSprite.visible = !!hot?.dark
+    if (hot?.dark) place(this.hotDarkSprite, hot.dark, cam.ox - hot.space.ox * kh, cam.oy - hot.space.oy * kh, kh)
+
+    this.engine.renderToTexture(this.finalRoot, target, true, 'live')
     this.stats.finalPasses++
+  }
+
+  /**
+   * White over all of `cam` but the static buffers' rect (`x`, `y`, `w`, `h` in its units),
+   * reaching one unit into it: the margin there holds no content, so the seam is white on white.
+   */
+  private drawOutside(cam: Space, x: number, y: number, w: number, h: number): void {
+    const x0 = Math.max(0, x + 1)
+    const y0 = Math.max(0, y + 1)
+    const x1 = Math.min(cam.width, x + w - 1)
+    const y1 = Math.min(cam.height, y + h - 1)
+    const key = `${x0}|${y0}|${x1}|${y1}|${cam.width}|${cam.height}`
+    if (key === this.outsideKey) return
+    this.outsideKey = key
+    const g = this.paperOutside
+    g.clear()
+    if (x1 <= x0 || y1 <= y0) {
+      g.rect(0, 0, cam.width, cam.height)
+    } else {
+      if (y0 > 0) g.rect(0, 0, cam.width, y0)
+      if (y1 < cam.height) g.rect(0, y1, cam.width, cam.height - y1)
+      if (x0 > 0) g.rect(0, y0, x0, y1 - y0)
+      if (x1 < cam.width) g.rect(x1, y0, cam.width - x1, y1 - y0)
+    }
+    g.fill(0xffffff)
   }
 
   /** One pooled white sprite per glowing prop, posed on the prop, alpha = strength (× its animation). */
@@ -1250,17 +1654,14 @@ export class LightingRenderer {
     this.compositingSprite.texture = this.lightFBO
     this.compositingSprite.width = width
     this.compositingSprite.height = height
-    this.gradeRT.destroy(true)
-    this.gradeRT = this.engine.createRenderTexture(fw, fh)
-    this.lightRT.destroy(true)
-    this.lightRT = this.engine.createRenderTexture(fw, fh)
-    this.darkRT.destroy(true)
-    this.darkRT = this.engine.createRenderTexture(fw, fh)
-    if (this.contentRT) {
-      this.dropContentBuffers()
-      this.makeContentBuffers()
-    }
-    this.invalidate()
+    // The hot buffers are screen-sized and are made again on their next pass. The static ones
+    // lie over the map at resolution 1: neither the screen's size nor its density touches them.
+    this.hotRT?.destroy(true)
+    this.hotRT = null
+    this.hotDarkRT?.destroy(true)
+    this.hotDarkRT = null
+    this.lastHotKey = ''
+    this.lastSignature = ''
   }
 
   destroy(): void {
@@ -1282,10 +1683,11 @@ export class LightingRenderer {
     this.spillBlur.destroy()
     this.glowWhite.destroy()
     this.lightFBO.destroy(true)
-    this.gradeRT.destroy(true)
-    this.lightRT.destroy(true)
-    this.darkRT.destroy(true)
-    this.dropContentBuffers()
+    this.hotRT?.destroy(true)
+    this.hotDarkRT?.destroy(true)
+    this.hotRT = null
+    this.hotDarkRT = null
+    this.dropStatic()
     this.content = null
     this.paperRoot.destroy({ children: true })
     this.gradeRoot.destroy({ children: true })

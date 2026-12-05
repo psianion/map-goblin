@@ -10,7 +10,7 @@ import { Users } from '@dnd/ui/icons';
 import { useStore } from '@dnd/core/src/store/store';
 import { mountWhenEngineReady } from '../../renderer/overlayLayer';
 import { worldToScreen } from '../../renderer/camera';
-import { useModuleState, useSessionStore } from '../../session/store';
+import { useSessionStore } from '../../session/store';
 import { useActiveTool } from '../../session/tools';
 import { cellRect, sendCommand, useTable, type Cell } from './lobbyState';
 
@@ -120,7 +120,8 @@ function Outline({ rect, draft }: { rect: PartyStartArea; draft: boolean }) {
 export function PartyStartLayer() {
   const dm = useSessionStore((s) => s.you?.role === 'dm');
   const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
-  const area = useModuleState<TokensState>('tokens')?.partyStart?.[sceneId ?? ''];
+  // The one area, not the module: a token moving on the map leaves this layer alone.
+  const area = useSessionStore((s) => (s.session?.modules.tokens as TokensState | undefined)?.partyStart?.[sceneId ?? '']);
   const { started } = useTable();
   const armed = useActiveTool((s) => s.activeTool === 'party-start') && dm;
   const [draft, setDraft] = useState<PartyStartArea | null>(null);

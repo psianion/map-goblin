@@ -1,10 +1,44 @@
-import { Application, Container, RenderTexture, Sprite, UPDATE_PRIORITY, type Renderer, type Ticker } from 'pixi.js';
-import type { RenderEngine, CameraState, EngineOptions } from './RenderEngine';
+import { Application, Container, Matrix, RenderTexture, Sprite, UPDATE_PRIORITY, type Renderer, type Ticker } from 'pixi.js';
+import { liveViewOf, type RenderEngine, type CameraState, type EngineOptions, type MapView } from './RenderEngine';
 import type { Point, Viewport } from '../types/geometry';
 import { classify, widen, worldKey, type FrameScope } from './frameScheduler';
 
 /** Screen px per grid cell the camera opens at. */
 export const INITIAL_ZOOM = 20;
+
+/**
+ * Device pixels the kept picture may hold: its window reaches up to half a view past each
+ * side of the screen, less where that would pass this.
+ */
+const KEPT_TEXEL_BUDGET = 8_000_000;
+/** How far a zoom may stretch the kept picture, either way, before it is drawn again. */
+const KEPT_STRETCH = 1.5;
+/** How long the camera must be still before a stretched or off-grid picture is drawn again, ms. */
+const KEPT_REST_MS = 120;
+/**
+ * The least share of a view the window must reach past each side to be worth keeping through a
+ * pan. Under it every pan would leave the window and pay for a bake and a copy, more than the
+ * straight draw it replaces, so camera frames on such a screen are drawn straight as before.
+ */
+const KEPT_MIN_MARGIN = 0.1;
+
+/** The share of a view the window reaches past the screen, both sides together, within the texel budget. */
+function keptReach(width: number, height: number, resolution: number): number {
+  return Math.min(1, Math.max(0, Math.sqrt(KEPT_TEXEL_BUDGET / Math.max(1, width * height * resolution * resolution)) - 1));
+}
+
+/** The world rect the kept picture covers, the zoom it was drawn at and the resolution it holds. */
+interface KeptWindow {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  zoom: number;
+  resolution: number;
+  /** Its size in device pixels, the kept texture's. */
+  pixelWidth: number;
+  pixelHeight: number;
+}
 
 /** True when the page was opened with ?e2e=1 — opts into the perf costs E2E pixel-sampling needs. */
 function isE2E(): boolean {
@@ -25,11 +59,19 @@ export class PixiRenderEngine implements RenderEngine {
   private onChange = false;
   /** What has been asked for since the last frame, on top of what Pixi's queues say. */
   private pending: FrameScope = 'all';
-  /** The map as last drawn, kept for frames where only the layers over it change. */
+  /** The map as last drawn over a window round the view, kept for frames where it did not change. */
   private keptMap: RenderTexture | null = null;
   private keptSprite: Sprite | null = null;
   /** The map changed since the kept picture was drawn. */
   private keptStale = true;
+  /** The window the map should be drawn over now (`planWindow`), and the one the kept picture holds. */
+  private window: KeptWindow | null = null;
+  private keptWindow: KeptWindow | null = null;
+  /** The last frame on screen came from the kept picture, not from the world drawn straight. */
+  private onKept = false;
+  private cameraAt = '';
+  private cameraMovedAt = 0;
+  private bakeTransform = new Matrix();
   private worldAt: string | null = null;
   private drawn = 0;
 
@@ -94,12 +136,13 @@ export class PixiRenderEngine implements RenderEngine {
   }
 
   /**
-   * Draw a frame only when something on screen changed, and when only the layers over the map
-   * changed, draw them over a kept picture of the map (see frameScheduler.ts).
+   * Draw a frame only when something on screen changed, and when the map itself did not, draw
+   * the layers over it on a kept picture of the map, posed from the camera (see frameScheduler.ts).
    *
    * The ticker still runs every listener every tick — they are what move things — but the draw
-   * Application put on it is swapped for `drawFrame`. The world and the screen layers become
-   * render groups, so each keeps its own change queue and the two can be told apart.
+   * Application put on it is swapped for `drawFrame`, and `planWindow` runs before them all.
+   * The world and the screen layers become render groups, so each keeps its own change queue
+   * and the two can be told apart.
    */
   private drawOnChange(app: Application): void {
     this.onChange = true;
@@ -112,7 +155,97 @@ export class PixiRenderEngine implements RenderEngine {
     app.stage.addChildAt(sprite, 0);
     this.keptSprite = sprite;
     app.ticker.remove(app.render, app);
+    // First on the tick, so what follows the camera inside the world (`mapView`) draws for the
+    // window the draw at the end of the tick will keep.
+    app.ticker.add(this.planWindow, this, UPDATE_PRIORITY.HIGH);
     app.ticker.add(this.drawFrame, this, UPDATE_PRIORITY.LOW);
+  }
+
+  /**
+   * The window the map is kept over for this tick. It holds while the view stays inside it and
+   * the zoom within KEPT_STRETCH of the one it was drawn at, and is planned afresh round the view
+   * when either fails — and once more when the camera has rested KEPT_REST_MS on a picture that
+   * is stretched or off the pixel grid, so the map at rest is pixel-exact.
+   */
+  private planWindow(): void {
+    const app = this.app;
+    if (!app) return;
+    const camera = worldKey(this.worldContainer);
+    const now = performance.now();
+    if (camera !== this.cameraAt) {
+      this.cameraAt = camera;
+      this.cameraMovedAt = now;
+    }
+    const resolution = app.renderer.resolution;
+    const w = this.window;
+    if (!w || w.resolution !== resolution || !this.holds(w)) {
+      this.window = this.windowFor(resolution);
+    } else if (this.windowed() && this.onKept && now - this.cameraMovedAt >= KEPT_REST_MS && !this.exact(w)) {
+      this.window = this.windowFor(resolution);
+    }
+  }
+
+  /**
+   * Whether this screen, at this resolution, leaves the window a margin worth keeping through a
+   * pan (KEPT_MIN_MARGIN). Read every time, so a resize or a lowered resolution (the table's
+   * Auto sharpness) brings the window back, or takes it away, on the next frame.
+   */
+  private windowed(): boolean {
+    const { width, height, dpr } = this._viewport;
+    return keptReach(width, height, dpr) / 2 >= KEPT_MIN_MARGIN;
+  }
+
+  /** Whether the kept picture over `w` can stand in for the world: the view inside it, the zoom within the stretch. */
+  private holds(w: KeptWindow): boolean {
+    const view = liveViewOf(this);
+    const stretch = this.worldContainer.scale.x / w.zoom;
+    return (
+      view.minX >= w.minX &&
+      view.minY >= w.minY &&
+      view.maxX <= w.maxX &&
+      view.maxY <= w.maxY &&
+      stretch <= KEPT_STRETCH &&
+      stretch >= 1 / KEPT_STRETCH
+    );
+  }
+
+  /** Whether the picture over `w` lands texel for pixel under the camera: unscaled, on whole device pixels. */
+  private exact(w: KeptWindow): boolean {
+    const zoom = this.worldContainer.scale.x;
+    if (w.zoom !== zoom) return false;
+    const { x, y } = this.worldContainer.position;
+    const px = (w.minX * zoom + x) * w.resolution;
+    const py = (w.minY * zoom + y) * w.resolution;
+    return Math.abs(px - Math.round(px)) < 1e-3 && Math.abs(py - Math.round(py)) < 1e-3;
+  }
+
+  /**
+   * A window round the view at the camera's zoom: as far past each side as the texel budget
+   * allows, up to half a view, with its corner on a whole device pixel. Its size in pixels
+   * depends on the screen alone, so a new window reuses the kept texture.
+   */
+  private windowFor(resolution: number): KeptWindow {
+    const { width, height } = this._viewport;
+    const zoom = this.worldContainer.scale.x;
+    const { x, y } = this.worldContainer.position;
+    const reach = keptReach(width, height, resolution);
+    // Device pixels from the screen's corner to the window's, and the window's size in them.
+    const left = Math.floor((-reach * width * resolution) / 2);
+    const top = Math.floor((-reach * height * resolution) / 2);
+    const pixelWidth = Math.max(1, Math.ceil(width * (1 + reach) * resolution) + 2);
+    const pixelHeight = Math.max(1, Math.ceil(height * (1 + reach) * resolution) + 2);
+    const minX = (left / resolution - x) / zoom;
+    const minY = (top / resolution - y) / zoom;
+    return {
+      minX,
+      minY,
+      maxX: minX + pixelWidth / resolution / zoom,
+      maxY: minY + pixelHeight / resolution / zoom,
+      zoom,
+      resolution,
+      pixelWidth,
+      pixelHeight,
+    };
   }
 
   private drawFrame(): void {
@@ -124,16 +257,29 @@ export class PixiRenderEngine implements RenderEngine {
       classify({ stage: app.stage, world: this.worldContainer, live: this.overlayContainer, own: new Set([sprite]), worldAt: this.worldAt }),
     );
     this.pending = 'none';
-    if (scope === 'none') return;
-    if (scope === 'all') {
-      // The map changed (a pan, a zoom, an edit): drawn straight to the screen, as every frame
-      // used to be. The kept picture is redrawn only when a frame of the layers alone comes
-      // next, so a pan pays for no second full-screen pass.
+    // A window planned since the last bake: the camera left the old one, or came to rest on it
+    // stretched or off the pixel grid.
+    const windowed = this.windowed();
+    const replanned = this.window !== this.keptWindow;
+    if (scope === 'none' && !(windowed && replanned && this.onKept)) return;
+    if ((scope === 'all' && (!windowed || !replanned)) || (scope === 'camera' && !windowed)) {
+      // The map itself changed (an edit, a door, a stroke), or the camera moved on a screen too
+      // big for the window to reach past it: drawn straight to the screen, as every frame used
+      // to be. The kept picture is drawn again only when a frame that can use it comes next, so
+      // continuous changes to the map, and pans there, pay for no second pass.
       app.render();
       this.keptStale = true;
+      this.onKept = false;
     } else {
-      if (this.keptStale || !this.keptMap) this.drawMap(sprite);
-      this.keptStale = false;
+      // The camera moved, a screen layer changed, or the map is due a new window: the kept
+      // picture, drawn again first when it is stale or does not hold the view, posed from the
+      // camera, with the screen layers over it. A camera moved after `planWindow` (by a later
+      // listener) gets its window here.
+      if (!this.window || this.window.resolution !== app.renderer.resolution || !this.holds(this.window)) {
+        this.window = this.windowFor(app.renderer.resolution);
+      }
+      if (this.keptStale || !this.keptMap || this.window !== this.keptWindow) this.bake(sprite, this.window);
+      this.pose(sprite);
       // The kept picture stands in for the world for this one draw; the world is shown again
       // straight after, so anything else that renders it (the lighting's content pass, the
       // players' view page, the export) finds it as it always was.
@@ -142,31 +288,47 @@ export class PixiRenderEngine implements RenderEngine {
       app.render();
       this.worldContainer.renderable = true;
       sprite.renderable = false;
+      this.onKept = true;
     }
     this.worldAt = worldKey(this.worldContainer);
     this.drawn++;
   }
 
-  /** Draw the world into the kept picture, sized to the screen at the screen's resolution. */
-  private drawMap(sprite: Sprite): void {
+  /** Draw the world over `w` into the kept picture, at its zoom and resolution, through a pose of its own. */
+  private bake(sprite: Sprite, w: KeptWindow): void {
     const app = this.app;
     if (!app) return;
-    const { width, height } = this._viewport;
-    const resolution = app.renderer.resolution;
     const kept = this.keptMap;
-    if (!kept || kept.width !== width || kept.height !== height || kept.source.resolution !== resolution) {
+    if (!kept || kept.source.pixelWidth !== w.pixelWidth || kept.source.pixelHeight !== w.pixelHeight || kept.source.resolution !== w.resolution) {
       kept?.destroy(true);
-      this.keptMap = RenderTexture.create({ width: Math.max(1, width), height: Math.max(1, height), resolution });
+      this.keptMap = RenderTexture.create({ width: w.pixelWidth / w.resolution, height: w.pixelHeight / w.resolution, resolution: w.resolution });
       sprite.texture = this.keptMap;
-      sprite.width = Math.max(1, width);
-      sprite.height = Math.max(1, height);
     }
     app.renderer.render({
       container: this.worldContainer,
       target: this.keptMap!,
       clear: true,
       clearColor: app.renderer.background.colorRgba,
+      transform: this.bakeTransform.set(w.zoom, 0, 0, w.zoom, -w.minX * w.zoom, -w.minY * w.zoom),
     });
+    this.keptWindow = w;
+    this.keptStale = false;
+  }
+
+  /** Put the kept picture where its window lies under the camera, stretched by the zoom since it was drawn. */
+  private pose(sprite: Sprite): void {
+    const w = this.keptWindow;
+    if (!w) return;
+    const zoom = this.worldContainer.scale.x;
+    const { x, y } = this.worldContainer.position;
+    sprite.position.set(w.minX * zoom + x, w.minY * zoom + y);
+    sprite.scale.set(zoom / w.zoom);
+  }
+
+  mapView(): MapView {
+    // Without a margin worth keeping, the map follows the view, as it did before the window.
+    const w = this.onChange && this.windowed() ? this.window : null;
+    return w ?{ minX: w.minX, minY: w.minY, maxX: w.maxX, maxY: w.maxY, zoom: w.zoom, held: true } : liveViewOf(this);
   }
 
   requestRender(scope: 'live' | 'all' = 'all'): void {
@@ -226,6 +388,9 @@ export class PixiRenderEngine implements RenderEngine {
     this.app.renderer.resize(width, height);
     this._viewport.width = width;
     this._viewport.height = height;
+    // A window sized for the old screen or resolution: planned again on the next tick.
+    this.window = null;
+    this.keptStale = true;
     this.requestRender('all');
     for (const cb of this.resizeCallbacks) cb(width, height);
   }
@@ -294,9 +459,9 @@ export class PixiRenderEngine implements RenderEngine {
     });
   }
 
-  renderToTexture(container: Container, texture: RenderTexture, clear = true, shows: 'live' | 'all' = 'all'): void {
+  renderToTexture(container: Container, texture: RenderTexture, clear = true, shows: 'live' | 'all' = 'all', transform?: Matrix): void {
     if (!this.app) throw new Error('Engine not initialized');
-    this.app.renderer.render({ container, target: texture, clear });
+    this.app.renderer.render(transform ? { container, target: texture, clear, transform } : { container, target: texture, clear });
     // A picture drawn offscreen is invisible to Pixi's change queues, and drawing a piece of
     // the scene this way empties that piece's queue: either way the screen is due a frame.
     this.requestRender(shows);

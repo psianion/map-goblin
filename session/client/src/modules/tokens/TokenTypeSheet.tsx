@@ -8,7 +8,7 @@ import { Button, Caption, ColourRow, InputRow, PrimaryButton, SecondaryButton, S
 import { Trash2 } from '@dnd/ui/icons';
 import { notify } from '@dnd/ui/toast';
 import type { TokenDef, TokenKind, TokenSize, TokensState, Nameplate, HpVisibility } from '@dnd/mechanics/tokens';
-import { useModuleState, useSessionStore } from '../../session/store';
+import { useSessionStore } from '../../session/store';
 import { SheetFrame } from '../../shell/sheets/SheetFrame';
 import { closeSheet } from '../../shell/sheets/registry';
 import { HP_LABEL, KIND_LABEL, NAMEPLATE_LABEL, SIZE_LABEL, numText, parseWhole, sendTokens, useNewTokenDefaults } from './play';
@@ -73,7 +73,8 @@ function draftOf(def: TokenDef | undefined, scaleValue: number, defaults: Return
 }
 
 export function TokenTypeSheet({ defId }: { defId?: string }) {
-  const def = useModuleState<TokensState>('tokens')?.library?.[defId ?? ''];
+  // The one def, not the module: a token moving on the map leaves this sheet alone.
+  const def = useSessionStore((s) => (s.session?.modules.tokens as TokensState | undefined)?.library?.[defId ?? '']);
   const scale = mapScale(useSessionStore((s) => s.mapData));
   const players = useSessionStore((s) => s.session?.players ?? NO_PLAYERS).filter((p) => p.role === 'player');
   const [draft, setDraft] = useState<Draft>(() => draftOf(def, scale.value, useNewTokenDefaults.getState()));

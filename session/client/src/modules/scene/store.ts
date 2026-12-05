@@ -62,7 +62,7 @@ export const useSceneLibrary = create<SceneLibrary>()((set, get) => ({
       // asks for one — re-sending it is the refetch for the WS-driven parts of the table
       // (fog's map picker, the player-facing list). `refresh()` is the matching refetch for
       // this store's own REST-backed copy.
-      client?.send({ type: 'join', protocolVersion: PROTOCOL_VERSION });
+      client?.send({ type: 'join', protocolVersion: PROTOCOL_VERSION, patches: true });
     }),
 
   republish: (sceneId, file) =>
@@ -70,7 +70,7 @@ export const useSceneLibrary = create<SceneLibrary>()((set, get) => ({
       const { token, client } = useSessionStore.getState();
       if (!token) return;
       await publishScene(sceneId, token, await readMapFile(file));
-      client?.send({ type: 'join', protocolVersion: PROTOCOL_VERSION });
+      client?.send({ type: 'join', protocolVersion: PROTOCOL_VERSION, patches: true });
     }),
 
   rename: (sceneId, name) =>

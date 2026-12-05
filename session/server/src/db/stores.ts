@@ -680,16 +680,21 @@ export class ThumbnailStore {
   }
 }
 
+/** How long a streamed write may wait in memory before it is written (`putSoon`). */
+export const HOLD_MS = 1000
+
 /**
  * D5 — one row per `(campaign_id, module)`. State is opaque JSON: the registry knows what
- * shape it is, this class only knows how to keep it. Written on every `setState`; the rows
- * are a few KB and the database is in WAL mode, so measure before batching anything.
+ * shape it is, this class only knows how to keep it. Written on every `setState`, except the
+ * steps of a move still streaming in (a drag), which wait in memory a moment (`putSoon`).
  */
 export class ModuleStateStore {
   readonly #get
   readonly #put
   readonly #list
   #revision = 0
+  /** Streamed writes not in the database yet, by campaign and module. */
+  readonly #held = new Map<string, { campaignId: string; moduleId: string; state: unknown; timer: NodeJS.Timeout }>()
 
   constructor(db: Database) {
     this.#list = db.prepare<[string], { module: string; state: string }>(
@@ -704,20 +709,77 @@ export class ModuleStateStore {
     )
   }
 
-  /** undefined = never written, which is the registry's cue to seed `initialState`. */
+  /**
+   * undefined = never written, which is the registry's cue to seed `initialState`. A held write
+   * reads back at once, as a copy, the way a row is parsed fresh for every reader.
+   */
   get(campaignId: string, moduleId: string): unknown {
+    const held = this.#held.get(heldKey(campaignId, moduleId))
+    if (held) return structuredClone(held.state)
     const row = this.#get.get(campaignId, moduleId)
     return row === undefined ? undefined : JSON.parse(row.state)
   }
 
+  /** Written now; a streamed write still held for the same slice is superseded. */
   put(campaignId: string, moduleId: string, state: unknown): void {
+    this.#drop(heldKey(campaignId, moduleId))
     this.#put.run(campaignId, moduleId, JSON.stringify(state))
     this.#revision++
   }
 
+  /**
+   * One step of a move still streaming in: readable at once, written within `HOLD_MS`, so a
+   * drag's ten steps a second cost the database one write a second. The step that ends the
+   * drag is a `put` (or a `flush`), which lands it.
+   */
+  putSoon(campaignId: string, moduleId: string, state: unknown): void {
+    const key = heldKey(campaignId, moduleId)
+    const held = this.#held.get(key)
+    if (held) {
+      held.state = state
+    } else {
+      const timer = setTimeout(() => this.#write(key), HOLD_MS)
+      timer.unref()
+      this.#held.set(key, { campaignId, moduleId, state, timer })
+    }
+    this.#revision++
+  }
+
+  /** Every held write written now: for one campaign, one slice of it, or all of them. */
+  flush(campaignId?: string, moduleId?: string): void {
+    for (const [key, held] of this.#held) {
+      if (campaignId !== undefined && held.campaignId !== campaignId) continue
+      if (moduleId !== undefined && held.moduleId !== moduleId) continue
+      this.#write(key)
+    }
+  }
+
+  #write(key: string): void {
+    const held = this.#drop(key)
+    if (!held) return
+    try {
+      this.#put.run(held.campaignId, held.moduleId, JSON.stringify(held.state))
+    } catch (err) {
+      // A timer that outlived its database (a test tearing down) has nowhere to write to.
+      console.warn(`[state] held ${held.moduleId} write was not saved`, err)
+    }
+  }
+
+  #drop(key: string): { campaignId: string; moduleId: string; state: unknown } | undefined {
+    const held = this.#held.get(key)
+    if (!held) return undefined
+    clearTimeout(held.timer)
+    this.#held.delete(key)
+    return held
+  }
+
   /** Every module's slice for a campaign, by module name — the campaign export's state.json. */
   listByCampaign(campaignId: string): Record<string, unknown> {
-    return Object.fromEntries(this.#list.all(campaignId).map((row) => [row.module, JSON.parse(row.state)]))
+    const rows = Object.fromEntries(this.#list.all(campaignId).map((row) => [row.module, JSON.parse(row.state)]))
+    for (const held of this.#held.values()) {
+      if (held.campaignId === campaignId) rows[held.moduleId] = structuredClone(held.state)
+    }
+    return rows
   }
 
   /**
@@ -729,6 +791,8 @@ export class ModuleStateStore {
     return this.#revision
   }
 }
+
+const heldKey = (campaignId: string, moduleId: string): string => `${campaignId}\u0000${moduleId}`
 
 export interface JournalRow {
   session_id: string

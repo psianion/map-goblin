@@ -26,13 +26,24 @@
 // The flat scrim beneath it (FogRenderer) opens only that band round the cleared cells.
 //
 // ponytail: pixi through @dnd/core, the same reach-through TokenRenderer documents.
-import { BlurFilter, Container, Geometry, Graphics, Mesh, RenderTexture, Shader, Sprite } from 'pixi.js';
+import {
+  BlurFilter,
+  BufferImageSource,
+  Container,
+  Geometry,
+  Graphics,
+  Mesh,
+  RenderTexture,
+  Shader,
+  Sprite,
+  UniformGroup,
+} from 'pixi.js';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { FogLook } from '@dnd/core/src/shared/fogLook';
 import { DEFAULT_FOG_LOOK } from '@dnd/core/src/shared/fogLook';
 import { isFrozen } from '@dnd/core/src/shared/freeze';
 import type { Bounds } from './FogRenderer';
-import { CLOUD_NOISE_GLSL, LAYER_TYPE_CODE, capLayers } from './cloudNoise';
+import { CLOUD_NOISE_TABLE_GLSL, LAYER_TYPE_CODE, NOISE_TABLE_SIZE, capLayers, noiseTableData } from './cloudNoise';
 import {
   EDGE_FEATHER_FROM,
   EDGE_WANDER,
@@ -137,18 +148,130 @@ const VERTEX = /* glsl */ `
   }
 `;
 
+/**
+ * The most a stratum's noise reaches (billow's four octaves at their peak), so the cloud buffer
+ * stores every stratum whole in a 0..1 channel.
+ */
+const STRATA_RANGE = 1.0625;
+
+/**
+ * How big the cloud buffer is for a screen: half its device pixels each way, so the cloud's noise
+ * runs for a quarter of the pixels the screen has.
+ */
+export const cloudBufferSize = (vp: { width: number; height: number; dpr: number }): [number, number] => [
+  Math.max(1, Math.ceil((vp.width * vp.dpr) / 2)),
+  Math.max(1, Math.ceil((vp.height * vp.dpr) / 2)),
+];
+
+/** The cloud buffer's quad: the screen's world rect (`uCloudRect`), drawn over the whole target. */
+const CLOUD_VERTEX = /* glsl */ `
+  in vec2 aPosition;
+  out vec2 vWorld;
+  out vec2 vUv;
+  uniform mat3 uProjectionMatrix;
+  uniform mat3 uWorldTransformMatrix;
+  uniform mat3 uTransformMatrix;
+  uniform vec4 uCloudRect;
+  void main() {
+    vec3 pos = uTransformMatrix * vec3(aPosition, 1.0);
+    gl_Position = vec4((uProjectionMatrix * uWorldTransformMatrix * pos).xy, 0.0, 1.0);
+    vWorld = uCloudRect.xy + aPosition * uCloudRect.zw;
+    vUv = aPosition;
+  }
+`;
+
+/**
+ * The cloud buffer's first half: the shared warp field and the torch glow, at half resolution.
+ * Both are smooth over many pixels, so stretched back with linear filtering they read as they did
+ * worked out at every pixel. rg = the warp + 0.5, b = the glow (clamped as the cloud uses it).
+ */
+export const CLOUD_WARP_FRAGMENT = /* glsl */ `
+  #define MAX_POOLS ${MAX_POOLS}
+  precision mediump float;
+  in vec2 vWorld;
+  uniform float uTime;
+  uniform float uWind;
+  uniform float uNoise;
+  uniform vec4 uPools[MAX_POOLS];
+  uniform int uPoolCount;
+
+${CLOUD_NOISE_TABLE_GLSL}
+
+  void main() {
+    // One wind multiplier drives every layer's drift and the shared warp field (D6) — wind
+    // reads through the same uTime reduced motion already freezes, so slowing/stopping the
+    // clock stops the wind too, with nothing extra to gate.
+    float t = uTime * uWind;
+    vec2 uv = vWorld * uNoise;
+    // Shared gentle warp keeps every stratum organic without reading as smoke.
+    vec2 wp = uv * 1.6 + vec2(t * 0.012, -t * 0.004);
+    vec2 w = vec2(fbm(wp), fbm(wp + vec2(5.2, 1.3))) - 0.5;
+
+    // Torch glow (D4): the party's light warms the fog around it, as lamps do in real mist.
+    // Darkvision pools stay cold — a torch is a light, a darkvision ring is an eye, and only
+    // the light should tint the cloud warm. T8: the player's seat sends only the lights it may
+    // know of (glowPools in FogRenderer), so a lamp on ground nobody has revealed warms nothing.
+    float glow = 0.0;
+    for (int i = 0; i < MAX_POOLS; i++) {
+      if (i >= uPoolCount) break;
+      vec4 p = uPools[i];
+      if (p.z >= 0.0) continue; // not warm — see uPools' comment in FRAGMENT
+      glow += 1.0 - smoothstep(0.0, p.w * ${GLOW_REACH.toFixed(3)}, distance(vWorld, p.xy));
+    }
+    gl_FragColor = vec4(w + 0.5, clamp(glow, 0.0, 1.0), 1.0);
+  }
+`;
+
+/**
+ * The cloud buffer's second half: the three strata's noise, each layer's own character and
+ * drift, read through the first half's warp at the same texel. rgb = the three layers.
+ */
+export const CLOUD_STRATA_FRAGMENT = /* glsl */ `
+  precision mediump float;
+  in vec2 vWorld;
+  in vec2 vUv;
+  uniform sampler2D uCloudWarp;
+  uniform float uTime;
+  uniform float uWind;
+  uniform float uNoise;
+  uniform vec4 uLayerA[3];
+  uniform vec4 uLayerB[3];
+
+${CLOUD_NOISE_TABLE_GLSL}
+
+  void main() {
+    float t = uTime * uWind;
+    vec2 uv = vWorld * uNoise;
+    vec2 w = texture(uCloudWarp, vUv).rg - 0.5;
+    vec3 strata = vec3(0.0);
+    for (int i = 0; i < 3; i++) {
+      int type = int(uLayerA[i].x + 0.5);
+      float scale = uLayerA[i].z;
+      float speed = uLayerA[i].w;
+      float angle = uLayerB[i].x;
+      vec2 dir = vec2(cos(angle), sin(angle));
+      float ni = layerNoise(type, uv * scale + dir * (t * speed) + 0.6 * w, dir);
+      if (i == 0) strata.r = ni;
+      else if (i == 1) strata.g = ni;
+      else strata.b = ni;
+    }
+    gl_FragColor = vec4(strata / ${STRATA_RANGE.toFixed(4)}, 1.0);
+  }
+`;
+
 const FRAGMENT = /* glsl */ `
   #define MAX_POOLS ${MAX_POOLS}
   #define MAX_OWN ${MAX_OWN}
   precision mediump float;
   in vec2 vWorld;
+  // The cloud buffer (CLOUD_WARP_FRAGMENT, CLOUD_STRATA_FRAGMENT) and the world rect it covers.
+  uniform sampler2D uCloudWarp;
+  uniform sampler2D uCloudStrata;
+  uniform vec4 uCloudRect;
   uniform sampler2D uMask;
   uniform sampler2D uMaskSoft;
   // P8 — the mask's coverage, blurred by EDGE_FEATHER_CELLS: the inward feather at hidden ground.
   uniform sampler2D uMaskEdge;
-  uniform float uTime;
-  uniform float uWind;
-  uniform float uNoise;
   uniform float uWarp;
   uniform float uDense;
   uniform float uMist;
@@ -184,7 +307,7 @@ const FRAGMENT = /* glsl */ `
   // darkvision eye) packs into the *sign* of its inner radius rather than a fourth uniform
   // array: nothing in this codebase proves a second array-shaped uniform uploads without a
   // live GL context to check it against (this file's tests explain why), and vec4 already
-  // carries the one spare bit torch glow needs. poolAt and the glow loop below both read
+  // carries the one spare bit torch glow needs. poolAt and CLOUD_WARP_FRAGMENT's glow both read
   // abs()/the sign of .z for it — see LivingFog.setPools in the TS half of this file.
   uniform vec4 uPools[MAX_POOLS];
   uniform int uPoolCount;
@@ -192,7 +315,6 @@ const FRAGMENT = /* glsl */ `
   uniform vec4 uOwn[MAX_OWN];
   uniform int uOwnCount;
 
-${CLOUD_NOISE_GLSL}
   // The tier mask, softened inward only. Live texels read the blurred copy, remapped so the
   // fade lands exactly on the neighbour's level at the line (a 1|0 edge blurs to 0.5 there,
   // a 1|0.5 edge to 0.75 — so 2b−1 is 0 against hidden and 0.5 against a memory); memory and
@@ -295,15 +417,14 @@ ${CLOUD_NOISE_GLSL}
   }
 
   void main() {
-    // One wind multiplier drives every layer's drift and the shared warp field (D6) — wind
-    // reads through the same uTime reduced motion already freezes, so slowing/stopping the
-    // clock stops the wind too, with nothing extra to gate.
-    float t = uTime * uWind;
-    vec2 uv = vWorld * uNoise;
-
-    // Shared gentle warp keeps every stratum organic without reading as smoke.
-    vec2 wp = uv * 1.6 + vec2(t * 0.012, -t * 0.004);
-    vec2 w = vec2(fbm(wp), fbm(wp + vec2(5.2, 1.3))) - 0.5;
+    // The cloud itself — its warp, its three strata and the torch glow — is worked out at half
+    // the screen's resolution into the cloud buffer, and read back here stretched with linear
+    // filtering. Everything that cuts the cloud (the mask, the own clearings, the frame) is still
+    // read at every pixel, so the edge is exactly as sharp or as soft as before.
+    vec2 cuv = (vWorld - uCloudRect.xy) / uCloudRect.zw;
+    vec4 warpGlow = texture(uCloudWarp, cuv);
+    vec3 strata = texture(uCloudStrata, cuv).rgb * ${STRATA_RANGE.toFixed(4)};
+    vec2 w = warpGlow.rg - 0.5;
 
     // The layer stack (D5): each of the 3 layers picks its own noise character, tint and
     // drift. Density is the strength-weighted mean; colour mixes up from the base, one tint
@@ -314,14 +435,9 @@ ${CLOUD_NOISE_GLSL}
     float top = 0.0;
     vec3 col = uDeep;
     for (int i = 0; i < 3; i++) {
-      int type = int(uLayerA[i].x + 0.5);
       float strength = uLayerA[i].y;
-      float scale = uLayerA[i].z;
-      float speed = uLayerA[i].w;
-      float angle = uLayerB[i].x;
       vec3 tint = uLayerB[i].yzw;
-      vec2 dir = vec2(cos(angle), sin(angle));
-      float ni = layerNoise(type, uv * scale + dir * (t * speed) + 0.6 * w, dir);
+      float ni = i == 0 ? strata.r : (i == 1 ? strata.g : strata.b);
       den += strength * ni;
       wsum += strength;
       col = mix(col, tint, strength * (0.15 + 0.85 * smoothstep(0.25, 0.90, ni)));
@@ -337,17 +453,8 @@ ${CLOUD_NOISE_GLSL}
     // the mist the renderer used to pass whole.
     float weight = clamp(wsum, 0.0, 3.0);
 
-    // Torch glow (D4): the party's light warms the fog around it, as lamps do in real mist.
-    // Darkvision pools stay cold — a torch is a light, a darkvision ring is an eye, and only
-    // the light should tint the cloud warm. T8: the player's seat sends only the lights it may
-    // know of (glowPools in FogRenderer), so a lamp on ground nobody has revealed warms nothing.
-    float glow = 0.0;
-    for (int i = 0; i < MAX_POOLS; i++) {
-      if (i >= uPoolCount) break;
-      vec4 p = uPools[i];
-      if (p.z >= 0.0) continue; // not warm — see uPools' comment above
-      glow += 1.0 - smoothstep(0.0, p.w * ${GLOW_REACH.toFixed(3)}, distance(vWorld, p.xy));
-    }
+    // Torch glow (D4), from the cloud buffer: see CLOUD_WARP_FRAGMENT.
+    float glow = warpGlow.b;
     // P7 — and only over the map: a torch by the edge does not warm the cover out in the void.
     float inMap = onMap(vWorld);
     glow *= inMap;
@@ -580,6 +687,14 @@ export interface LivingFog {
   cover(bounds: Bounds): void;
   /** Advance the clock. The caller decides whether reduced motion freezes it. */
   advance(dtSeconds: number): void;
+  /**
+   * Draw the cloud into its half-size buffer over the screen's world rect, sized off the engine's
+   * viewport and resolution as they are now. Only when something it is drawn from moved — the
+   * screen, its size, a setting — or `clockDue` says the clock's step is due on screen.
+   */
+  drawCloud(screen: Bounds, clockDue: boolean): void;
+  /** The cloud buffer's two targets, for tests and dev probes. */
+  readonly cloudTextures: { warp: RenderTexture; strata: RenderTexture };
   destroy(): void;
 }
 
@@ -614,45 +729,85 @@ export function createLivingFog(engine: RenderEngine, initialLook: LivingFogLook
   const maskEdgeRT = RenderTexture.create({ width: 4, height: 4 });
   const maskScene = new Container();
 
+  // The cloud buffer, half the screen each way (`cloudBufferSize`): the warp and glow in one
+  // target, the three strata in the other, which reads the first. Resized in place, like the
+  // masks: the shaders' binds hold their sources.
+  const cloudWarpRT = RenderTexture.create({ width: 1, height: 1, resolution: 1 });
+  const cloudStrataRT = RenderTexture.create({ width: 1, height: 1, resolution: 1 });
+  // The noise the buffer's octaves are read off (`noiseTableData`): wrapping, so it tiles.
+  const noiseTable = new BufferImageSource({
+    resource: noiseTableData(),
+    width: NOISE_TABLE_SIZE,
+    height: NOISE_TABLE_SIZE,
+    format: 'rgba8unorm',
+    scaleMode: 'linear',
+    addressMode: 'repeat',
+    label: 'fog-noise-table',
+  });
+
+  // One uniform group for the cloud pass and the buffer's two: each program reads the names it
+  // declares, so a setting lands in every pass that uses it.
+  const fogUniforms = new UniformGroup({
+    uTime: { value: 0, type: 'f32' },
+    uWind: { value: DEFAULT_FOG_LOOK.wind, type: 'f32' },
+    uNoise: { value: 1 / NOISE_CELLS, type: 'f32' },
+    uWarp: { value: EDGE_WARP, type: 'f32' },
+    uDense: { value: initialLook.dense, type: 'f32' },
+    uMist: { value: initialLook.mist, type: 'f32' },
+    uMemoryHold: { value: MEMORY_HOLD, type: 'f32' },
+    uRim: { value: initialLook.rim, type: 'f32' },
+    uFade: { value: DEFAULT_FOG_LOOK.fade, type: 'f32' },
+    uSeamLobe: { value: SEAM_LOBE, type: 'f32' },
+    uVeil: { value: DEFAULT_FOG_LOOK.veil, type: 'f32' },
+    uGlow: { value: DEFAULT_FOG_LOOK.glow, type: 'f32' },
+    uOneTier: { value: initialLook.oneTier ? 1 : 0, type: 'f32' },
+    uEdgeRamp: { value: edgeRampEnds(DEFAULT_FOG_LOOK.fade), type: 'vec2<f32>' },
+    uMaskRect: { value: [0, 0, 0, 0], type: 'vec4<f32>' },
+    uFrame: { value: [0, 0, 0, 0], type: 'vec4<f32>' },
+    uTexel: { value: 0, type: 'f32' },
+    uCoverRect: { value: [0, 0, 1, 1], type: 'vec4<f32>' },
+    uDeep: { value: [0, 0, 0], type: 'vec3<f32>' },
+    uMid: { value: [0, 0, 0], type: 'vec3<f32>' },
+    uWash: { value: [0, 0, 0], type: 'vec3<f32>' },
+    uWashAlpha: { value: 0, type: 'f32' },
+    uPools: { value: new Float32Array(MAX_POOLS * 4), type: 'vec4<f32>', size: MAX_POOLS },
+    uPoolCount: { value: 0, type: 'i32' },
+    uOwn: { value: new Float32Array(MAX_OWN * 4), type: 'vec4<f32>', size: MAX_OWN },
+    uOwnCount: { value: 0, type: 'i32' },
+    uLayerA: { value: new Float32Array(3 * 4), type: 'vec4<f32>', size: 3 },
+    uLayerB: { value: new Float32Array(3 * 4), type: 'vec4<f32>', size: 3 },
+    uCloudRect: { value: [0, 0, 1, 1], type: 'vec4<f32>' },
+  });
   const shader = Shader.from({
     gl: { vertex: VERTEX, fragment: FRAGMENT },
     resources: {
       uMask: maskRT.source,
       uMaskSoft: maskSoftRT.source,
       uMaskEdge: maskEdgeRT.source,
-      fogUniforms: {
-        uTime: { value: 0, type: 'f32' },
-        uWind: { value: DEFAULT_FOG_LOOK.wind, type: 'f32' },
-        uNoise: { value: 1 / NOISE_CELLS, type: 'f32' },
-        uWarp: { value: EDGE_WARP, type: 'f32' },
-        uDense: { value: initialLook.dense, type: 'f32' },
-        uMist: { value: initialLook.mist, type: 'f32' },
-        uMemoryHold: { value: MEMORY_HOLD, type: 'f32' },
-        uRim: { value: initialLook.rim, type: 'f32' },
-        uFade: { value: DEFAULT_FOG_LOOK.fade, type: 'f32' },
-        uSeamLobe: { value: SEAM_LOBE, type: 'f32' },
-        uVeil: { value: DEFAULT_FOG_LOOK.veil, type: 'f32' },
-        uGlow: { value: DEFAULT_FOG_LOOK.glow, type: 'f32' },
-        uOneTier: { value: initialLook.oneTier ? 1 : 0, type: 'f32' },
-        uEdgeRamp: { value: edgeRampEnds(DEFAULT_FOG_LOOK.fade), type: 'vec2<f32>' },
-        uMaskRect: { value: [0, 0, 0, 0], type: 'vec4<f32>' },
-        uFrame: { value: [0, 0, 0, 0], type: 'vec4<f32>' },
-        uTexel: { value: 0, type: 'f32' },
-        uCoverRect: { value: [0, 0, 1, 1], type: 'vec4<f32>' },
-        uDeep: { value: [0, 0, 0], type: 'vec3<f32>' },
-        uMid: { value: [0, 0, 0], type: 'vec3<f32>' },
-        uWash: { value: [0, 0, 0], type: 'vec3<f32>' },
-        uWashAlpha: { value: 0, type: 'f32' },
-        uPools: { value: new Float32Array(MAX_POOLS * 4), type: 'vec4<f32>', size: MAX_POOLS },
-        uPoolCount: { value: 0, type: 'i32' },
-        uOwn: { value: new Float32Array(MAX_OWN * 4), type: 'vec4<f32>', size: MAX_OWN },
-        uOwnCount: { value: 0, type: 'i32' },
-        uLayerA: { value: new Float32Array(3 * 4), type: 'vec4<f32>', size: 3 },
-        uLayerB: { value: new Float32Array(3 * 4), type: 'vec4<f32>', size: 3 },
-      },
+      uCloudWarp: cloudWarpRT.source,
+      uCloudStrata: cloudStrataRT.source,
+      fogUniforms,
     },
   });
-  const uniforms = shader.resources.fogUniforms.uniforms as {
+  const cloudWarpShader = Shader.from({
+    gl: { vertex: CLOUD_VERTEX, fragment: CLOUD_WARP_FRAGMENT },
+    resources: { uNoiseTable: noiseTable, fogUniforms },
+  });
+  const cloudStrataShader = Shader.from({
+    gl: { vertex: CLOUD_VERTEX, fragment: CLOUD_STRATA_FRAGMENT },
+    resources: { uCloudWarp: cloudWarpRT.source, uNoiseTable: noiseTable, fogUniforms },
+  });
+  const cloudWarpMesh = new Mesh({ geometry, shader: cloudWarpShader });
+  const cloudStrataMesh = new Mesh({ geometry, shader: cloudStrataShader });
+  const cloudWarpScene = new Container();
+  cloudWarpScene.addChild(cloudWarpMesh);
+  const cloudStrataScene = new Container();
+  cloudStrataScene.addChild(cloudStrataMesh);
+  /** The screen rect the buffer was last drawn over, and whether a setting it reads moved since. */
+  let cloudAt: Bounds | null = null;
+  let cloudStale = true;
+
+  const uniforms = fogUniforms.uniforms as {
     uTime: number;
     uWind: number;
     uFade: number;
@@ -669,6 +824,7 @@ export function createLivingFog(engine: RenderEngine, initialLook: LivingFogLook
     uTexel: number;
     uEdgeRamp: Float32Array | number[];
     uCoverRect: Float32Array | number[];
+    uCloudRect: Float32Array | number[];
     uDeep: Float32Array | number[];
     uMid: Float32Array | number[];
     uLayerA: Float32Array;
@@ -737,6 +893,7 @@ export function createLivingFog(engine: RenderEngine, initialLook: LivingFogLook
       uniforms.uLayerB[i * 4 + 2] = tint[1];
       uniforms.uLayerB[i * 4 + 3] = tint[2];
     });
+    cloudStale = true;
   };
   applyLookColors();
 
@@ -833,6 +990,7 @@ export function createLivingFog(engine: RenderEngine, initialLook: LivingFogLook
         uniforms.uPools[i * 4 + 3] = p.outer;
       });
       uniforms.uPoolCount = kept.length;
+      cloudStale = true;
     },
     setOwn(own) {
       const kept = own.slice(0, MAX_OWN);
@@ -855,8 +1013,42 @@ export function createLivingFog(engine: RenderEngine, initialLook: LivingFogLook
       time = isFrozen() ? 0 : time + dtSeconds;
       uniforms.uTime = time;
     },
+    drawCloud(screen, clockDue) {
+      const [w, h] = [screen.maxX - screen.minX, screen.maxY - screen.minY];
+      if (!(w > 0 && h > 0)) return;
+      const [tw, th] = cloudBufferSize(engine.viewport());
+      const sized = cloudWarpRT.width === tw && cloudWarpRT.height === th;
+      const moved =
+        !cloudAt ||
+        cloudAt.minX !== screen.minX ||
+        cloudAt.minY !== screen.minY ||
+        cloudAt.maxX !== screen.maxX ||
+        cloudAt.maxY !== screen.maxY;
+      if (!clockDue && !cloudStale && sized && !moved) return;
+      cloudStale = false;
+      cloudAt = { ...screen };
+      if (!sized) {
+        // In place, never recreated — the cloud pass's bind holds the sources.
+        cloudWarpRT.resize(tw, th);
+        cloudStrataRT.resize(tw, th);
+      }
+      setVec(uniforms.uCloudRect, [screen.minX, screen.minY, w, h]);
+      cloudWarpMesh.scale.set(tw, th);
+      cloudStrataMesh.scale.set(tw, th);
+      // The warp first: the strata read it.
+      engine.renderToTexture(cloudWarpScene, cloudWarpRT, true, 'live');
+      engine.renderToTexture(cloudStrataScene, cloudStrataRT, true, 'live');
+    },
+    cloudTextures: { warp: cloudWarpRT, strata: cloudStrataRT },
     destroy() {
       if (!mesh.destroyed) mesh.destroy();
+      cloudWarpScene.destroy({ children: true });
+      cloudStrataScene.destroy({ children: true });
+      cloudWarpShader.destroy();
+      cloudStrataShader.destroy();
+      cloudWarpRT.destroy(true);
+      cloudStrataRT.destroy(true);
+      noiseTable.destroy();
       maskScene.destroy({ children: true });
       softScene.destroy({ children: true });
       soften.destroy();

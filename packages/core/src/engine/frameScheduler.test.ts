@@ -82,11 +82,44 @@ describe('classify', () => {
     expect(classify(t.parts())).toBe('all');
   });
 
-  it('reads a camera move as all', () => {
+  it('reads a camera move as camera: a pan and a zoom', () => {
     const t = table();
     const lastDrawn = t.parts();
     t.world.position.set(10, 0);
+    expect(classify(lastDrawn)).toBe('camera');
+    drawn(t.stage);
+    const panned = t.parts();
+    t.world.scale.set(1.3);
+    expect(classify(panned)).toBe('camera');
+  });
+
+  it('reads a camera move with a screen layer changed as camera, which draws both', () => {
+    const t = table();
+    const lastDrawn = t.parts();
+    t.world.position.set(10, 0);
+    t.token.position.set(3, 4);
+    expect(classify(lastDrawn)).toBe('camera');
+  });
+
+  it('reads a camera move with the map changed as all', () => {
+    const t = table();
+    const lastDrawn = t.parts();
+    t.world.position.set(10, 0);
+    t.wall.clear().rect(0, 0, 2, 2).fill(0xffffff);
     expect(classify(lastDrawn)).toBe('all');
+  });
+
+  it('reads the world faded or hidden as all, not as a camera move', () => {
+    const t = table();
+    const lastDrawn = t.parts();
+    t.world.alpha = 0.5;
+    expect(classify(lastDrawn)).toBe('all');
+  });
+
+  it('reads the first frame’s world as all', () => {
+    const t = table();
+    t.world.position.set(10, 0);
+    expect(classify(t.parts(null))).toBe('all');
   });
 
   it('ignores its own show and hide of the world and the kept picture', () => {
@@ -106,7 +139,7 @@ describe('classify', () => {
     drawn(t.stage);
     t.world.renderable = true;
     t.world.scale.set(2);
-    expect(classify(t.parts(worldAt))).toBe('all');
+    expect(classify(t.parts(worldAt))).toBe('camera');
   });
 
   it('draws it all before the stage is split into groups', () => {
@@ -124,5 +157,12 @@ describe('widen', () => {
     expect(widen('live', 'all')).toBe('all');
     expect(widen('all', 'none')).toBe('all');
     expect(widen('none', 'none')).toBe('none');
+  });
+
+  it('puts camera between live and all', () => {
+    expect(widen('live', 'camera')).toBe('camera');
+    expect(widen('camera', 'none')).toBe('camera');
+    expect(widen('camera', 'all')).toBe('all');
+    expect(widen('all', 'camera')).toBe('all');
   });
 });

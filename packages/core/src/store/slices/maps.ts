@@ -1,8 +1,53 @@
 import type { StateCreator } from 'zustand';
-import type { Layer, MapBuilderStore, MapMeta, MapSettings, MapsSlice, TerrainData } from '../types';
+import type { Layer, MapBuilderStore, MapMeta, MapSettings, MapsSlice, SerializedMapData, TerrainData } from '../types';
 import type { MapDB, MapRecord } from '../mapIO';
 import { getMapDBFactory, getMapSerializer } from '../mapIO';
 import { computeMapFrame } from '../../shared/mapBounds';
+import { migrateToLatest } from '../migration';
+import { migrateRooms } from '../roomMigration';
+import { isBandSet } from '../../assets/packCatalog';
+import { isCaveBandAsset } from '../../assets/caveWallKit';
+import { materialFillId, pieceNameOf } from '../../assets/materialKit';
+import { assetsBooted } from '../../engine/boot';
+
+/**
+ * A reveal folded into the open map without reloading it: the table's rooms arriving as the
+ * party explores. `prev` is the document the store was loaded from, and `next` that document
+ * with the reveal folded in, sharing by identity every layer the reveal left alone.
+ *
+ * Answers the layers `loadFromFile(next)` would install — read through the same migrations —
+ * except that each layer `next` shares with `prev` is the store's own object from `held`,
+ * untouched, so the scene graph redraws only the layers the reveal changed and keeps what it
+ * derived for the rest. Null when anything else `loadFromFile` reads differs (settings, grid,
+ * levels, prep, images, the list of layers): that is another document, and it loads whole.
+ */
+export function revealedLayers(prev: SerializedMapData, next: SerializedMapData, held: readonly Layer[]): Layer[] | null {
+  if (
+    next.version !== prev.version ||
+    next.mapSettings !== prev.mapSettings ||
+    next.grid !== prev.grid ||
+    next.levels !== prev.levels ||
+    next.prep !== prev.prep ||
+    next.customImages !== prev.customImages ||
+    next.layers.length !== prev.layers.length ||
+    next.layers.some((layer, i) => layer.id !== prev.layers[i]!.id)
+  ) {
+    return null;
+  }
+  // As `loadFromFile` reads a document: the format migration, then the room migration.
+  const read = migrateRooms(
+    migrateToLatest(next, { isBandSet, isCaveBandAsset, fillOf: materialFillId, nameOf: pieceNameOf, whole: !assetsBooted() }),
+  );
+  const heldById = new Map(held.map((layer) => [layer.id, layer]));
+  if (read.layers.length !== next.layers.length) return null;
+  const layers: Layer[] = [];
+  for (const [i, layer] of read.layers.entries()) {
+    if (layer.id !== next.layers[i]!.id) return null;
+    const kept = next.layers[i] === prev.layers[i] ? heldById.get(layer.id) : undefined;
+    layers.push(kept ?? layer);
+  }
+  return layers;
+}
 
 // Module-level singleton — opened once on first use.
 // Store the opening promise to prevent race conditions (React Strict Mode double-mount).

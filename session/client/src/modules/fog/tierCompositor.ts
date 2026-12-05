@@ -14,9 +14,11 @@
 //   - A Pixi `Filter` composites with its own `blendMode`, not its target's, so a blur used
 //     under anything but `normal` has to be told.
 //
-// ponytail: the display objects for one run are built fresh and destroyed on the next. That is
-// a handful of Graphics per fog mutation against the Clipper pass this replaces; the things
-// that must survive — the targets, the filters, the cell texture's GPU source — do.
+// The display objects one run draws with are kept for the next: each target holds one object per
+// op, cleared and redrawn in place while the plan keeps its shape, and only rebuilt where an op
+// of another kind takes its place. A fog mutation then costs draws, not new Graphics and their
+// GPU buffers. The things that must survive anyway — the targets, the filters, the cell
+// texture's GPU source — do.
 
 import {
   BlurFilter,
@@ -87,6 +89,11 @@ export function coverageFilter(): ColorMatrixFilter {
   return filter;
 }
 
+/** One op's drawing object, kept between runs. A feathered sprite is wrapped in a group with its `beyond` fill (T6). */
+type Slot =
+  | { kind: 'graphics' | 'cells' | 'sprite'; root: Container }
+  | { kind: 'feather'; root: Container; sprite: Sprite; shown: Graphics };
+
 export function createTierCompositor(engine: TierRenderer, shared?: TierTextures): TierCompositor {
   const targets = new Map<TierTarget, { rt: RenderTexture; scene: Container; owned: boolean }>(
     TARGET_ORDER.map((name) => {
@@ -155,22 +162,42 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
     return cellTex as Texture;
   };
 
-  const clearScene = (scene: Container): void => {
-    // Children too: a feathered sprite comes wrapped in a group with its `beyond` fill (T6).
-    for (const child of scene.removeChildren()) child.destroy({ children: true });
+  /** Each target's drawing objects, one per op of the last run, in op order. */
+  const slots = new Map<TierTarget, Slot[]>(TARGET_ORDER.map((name) => [name, []]));
+
+  const make = (kind: Slot['kind']): Slot => {
+    switch (kind) {
+      case 'graphics':
+        return { kind, root: new Graphics() };
+      case 'cells':
+      case 'sprite':
+        return { kind, root: new Sprite() };
+      case 'feather': {
+        // T6 — the source's coverage with the cover past the map's edge counted as shown, then
+        // blurred: the feather eases a tier in from hidden ground, never from the frame.
+        const sprite = new Sprite();
+        sprite.filters = [edgeCoverage];
+        const shown = new Graphics();
+        const root = new Container();
+        root.addChild(sprite, shown);
+        root.filters = [edgeBlur];
+        return { kind, root, sprite, shown };
+      }
+    }
   };
 
-  const build = (op: DrawOp, cover: Bounds, scale: number, beyond: readonly Bounds[]): Container => {
+  const draw = (op: DrawOp, slot: Slot, cover: Bounds, scale: number, beyond: readonly Bounds[]): void => {
     switch (op.kind) {
       case 'rect': {
-        const g = new Graphics()
+        const g = slot.root as Graphics;
+        g.clear()
           .rect(op.rect.minX, op.rect.minY, op.rect.maxX - op.rect.minX, op.rect.maxY - op.rect.minY)
           .fill({ color: op.color, alpha: 1 });
         g.blendMode = op.blend;
-        return g;
+        return;
       }
       case 'polys': {
-        const g = new Graphics();
+        const g = (slot.root as Graphics).clear();
         for (const poly of op.polys) {
           if (poly.length < 3) continue;
           g.poly(poly.flat(), true);
@@ -189,10 +216,11 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
           }
         }
         g.blendMode = op.blend;
-        return g;
+        return;
       }
       case 'cells': {
-        const sprite = new Sprite(uploadCells(op.cells));
+        const sprite = slot.root as Sprite;
+        sprite.texture = uploadCells(op.cells);
         sprite.position.set(op.cells.minX, op.cells.minY);
         // One texel per cell, so the sprite is `cols × rows` *world units* wide and the
         // scene's own transform does the upscale through the sampler.
@@ -203,38 +231,35 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
         if (op.blurCells > 0) {
           memoryBlur.strength = op.blurCells * scale;
           memoryBlur.blendMode = op.blend;
-          sprite.filters = [memoryBlur];
+          if (sprite.filters?.[0] !== memoryBlur) sprite.filters = [memoryBlur];
+        } else if (sprite.filters) {
+          sprite.filters = null;
         }
-        return sprite;
+        return;
       }
       default: {
-        const sprite = new Sprite(rtOf(op.source));
+        const sprite = slot.kind === 'feather' ? slot.sprite : (slot.root as Sprite);
+        sprite.texture = rtOf(op.source);
         sprite.position.set(cover.minX, cover.minY);
         sprite.width = cover.maxX - cover.minX;
         sprite.height = cover.maxY - cover.minY;
         sprite.blendMode = op.blend;
-        if (op.featherCells) {
+        if (slot.kind === 'feather' && op.featherCells) {
           edgeBlur.strength = op.featherCells * scale;
           edgeBlur.quality = blurPasses(edgeBlur.strength);
           edgeBlur.blendMode = op.blend;
-          // T6 — the source's coverage with the cover past the map's edge counted as shown, then
-          // blurred: the feather eases a tier in from hidden ground, never from the frame.
           sprite.blendMode = 'normal';
-          sprite.filters = [edgeCoverage];
-          const group = new Container();
-          group.addChild(sprite);
-          if (beyond.length > 0) {
-            const shown = new Graphics();
-            for (const r of beyond) shown.rect(r.minX, r.minY, r.maxX - r.minX, r.maxY - r.minY).fill({ color: 0xffffff, alpha: 1 });
-            group.addChild(shown);
-          }
-          group.filters = [edgeBlur];
-          return group;
+          const shown = slot.shown.clear();
+          for (const r of beyond) shown.rect(r.minX, r.minY, r.maxX - r.minX, r.maxY - r.minY).fill({ color: 0xffffff, alpha: 1 });
+          shown.visible = beyond.length > 0;
         }
-        return sprite;
       }
     }
   };
+
+  /** The kind of object an op draws with: an op of another kind needs another object. */
+  const kindOf = (op: DrawOp): Slot['kind'] =>
+    op.kind === 'rect' || op.kind === 'polys' ? 'graphics' : op.kind === 'cells' ? 'cells' : op.featherCells ? 'feather' : 'sprite';
 
   return {
     mask: rtOf('mask'),
@@ -242,8 +267,9 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
     scrim: rtOf('scrim'),
     run(plan, look) {
       const cover = plan.cover;
-      for (const name of TARGET_ORDER) clearScene(sceneOf(name));
       if (!cover || cover.maxX <= cover.minX || cover.maxY <= cover.minY) {
+        // Taken off the scenes, not destroyed: the next plan that covers something draws with them.
+        for (const name of TARGET_ORDER) sceneOf(name).removeChildren();
         // Nothing composited and nothing stale left behind: an empty mask reads as hidden
         // everywhere, which is this seat's fog.
         for (const name of TARGET_ORDER) engine.renderToTexture(sceneOf(name), rtOf(name), true, 'live');
@@ -268,7 +294,26 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
         scene.position.set(-cover.minX * sx, -cover.minY * sy);
       }
       const beyond = plan.beyond ?? [];
-      for (const op of plan.ops) sceneOf(op.target).addChild(build(op, cover, look.scale, beyond));
+      const used = new Map<TierTarget, number>(TARGET_ORDER.map((name) => [name, 0]));
+      for (const op of plan.ops) {
+        const list = slots.get(op.target) as Slot[];
+        const at = used.get(op.target) as number;
+        used.set(op.target, at + 1);
+        if (list[at]?.kind !== kindOf(op)) {
+          list[at]?.root.destroy({ children: true });
+          list[at] = make(kindOf(op));
+        }
+        draw(op, list[at] as Slot, cover, look.scale, beyond);
+      }
+      for (const name of TARGET_ORDER) {
+        const list = slots.get(name) as Slot[];
+        for (const gone of list.splice(used.get(name) as number)) gone.root.destroy({ children: true });
+        const scene = sceneOf(name);
+        if (scene.children.length !== list.length || list.some((s, i) => scene.children[i] !== s.root)) {
+          scene.removeChildren();
+          if (list.length > 0) scene.addChild(...list.map((s) => s.root));
+        }
+      }
 
       // In target order, so a sprite never samples a target that has not been rendered yet.
       // Every target is rendered whether or not the plan gave it work: a target left holding
@@ -286,6 +331,8 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
       return cover;
     },
     destroy() {
+      // Kept objects first: one a coverless run took off its scene is no scene's child.
+      for (const list of slots.values()) for (const slot of list.splice(0)) slot.root.destroy({ children: true });
       for (const name of TARGET_ORDER) {
         const target = targets.get(name) as { rt: RenderTexture; scene: Container; owned: boolean };
         target.scene.destroy({ children: true });

@@ -24,7 +24,7 @@ export class CommandRouter {
   handle(conn: ClientConnection, msg: Command, scope: CommandScope): void {
     // ponytail: `msg.seq` is the client's own de-dup tag; nothing server-side reads it.
     let error: CommandError | null
-    const ctx = this.contextOf(conn, scope)
+    const ctx: DispatchContext = { ...this.contextOf(conn, scope), ...(msg.streamed === true ? { streamed: true } : {}) }
     // Only a DM's command from the wire is recorded for undo; a player's, and anything the
     // server dispatches itself, never comes through here as one.
     const dm = conn.identity.role === 'dm'
