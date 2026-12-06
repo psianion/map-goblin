@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { useStore } from '@/store/store';
 import { undoManager } from '@/store/undoManager';
 import { createDefaultState, createDungeonLayer } from '@/store/factories';
@@ -1122,6 +1122,21 @@ describe('the door card', () => {
     const [min, max] = widthRange();
     expect(min).toBeCloseTo(1, 9);
     expect(max).toBeCloseTo(1.5, 9);
+  });
+
+  it('takes the Width slider’s top step to the passage itself when the passage lies off the steps', () => {
+    passage(6.21, 7.79);
+    onOwnPiece({ style: 'double' });
+    write('door', 'card.door.width', ['d1'], 1.25);
+    const onChange = vi.fn();
+    const view = render(createElement(WidthField, { def: field('door', 'card.door.width') as never, value: read('door', 'card.door.width', d1()) as number, onChange }));
+    const input = view.container.querySelector('input[type="range"]') as HTMLInputElement;
+    expect(Number(input.max)).toBeCloseTo(1.58, 9);
+    fireEvent.change(input, { target: { value: '1.5' } });
+    expect(onChange).toHaveBeenLastCalledWith(1.58);
+    fireEvent.change(input, { target: { value: '1' } });
+    expect(onChange).toHaveBeenLastCalledWith(1);
+    view.unmount();
   });
 
   it('keeps a Double’s least of two cells where its passage has room for it', () => {
