@@ -666,8 +666,18 @@ export function createSelectionRemovalCommand(
     }
   }
   const kept = childIds.filter((c) => !withWall.has(c.id));
+  // A piece shared by doors that all go here goes too, once: each door alone keeps it for the others.
+  const going = new Set(kept.map((c) => c.id));
+  const sharedPieces = new Map<string, string>();
+  for (const { layerId, id } of kept) {
+    const layer = layers.find((l) => l.id === layerId)!;
+    const piece = isOwnPiece(layer, id);
+    const on = piece ? layer.children.filter((c) => c.childType === 'door' && (c as import('../shared/types').DoorChild).wallId === piece.id) : [];
+    if (piece && on.length > 1 && on.every((c) => going.has(c.id))) sharedPieces.set(piece.id, layerId);
+  }
   const commands: Command[] = [
     ...kept.map((c) => createChildRemovalCommand(c.layerId, c.id, label)),
+    ...[...sharedPieces].map(([wallId, layerId]) => new RemoveWallCommand(layerId, wallId)),
     ...walls.map((w) => createWallRemovalCommand(w.layerId, w.wallId)),
     ...rooms.map((r) => new RemoveRoomCommand(r.layerId, r.roomId)),
   ];
@@ -692,10 +702,12 @@ export function createSelectionRemovalCommand(
  */
 export function createChildRemovalCommand(layerId: string, childId: string, label = 'Delete'): Command {
   // A door on its own piece of wall (a free-standing door) takes the piece with it, in
-  // the same step, so no stray stub of wall is left on the floor.
+  // the same step, so no stray stub of wall is left on the floor; unless another door hangs
+  // on the piece too, which keeps it.
   const layer = useStore.getState().layers.find((l) => l.id === layerId);
   const piece = layer?.type === 'dungeon' ? isOwnPiece(layer as DungeonLayer, childId) : null;
-  if (piece) {
+  const shared = piece && (layer as DungeonLayer).children.some((c) => c.childType === 'door' && c.id !== childId && c.wallId === piece.id);
+  if (piece && !shared) {
     return new CompositeCommand(label, [new RemoveChildCommand(label, layerId, childId), new RemoveWallCommand(layerId, piece.id)]);
   }
   // On any layer: a lamp's light may sit on a lighting layer above the lamp.

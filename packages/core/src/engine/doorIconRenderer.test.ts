@@ -198,6 +198,18 @@ describe('mountDoorIcons', () => {
     h.unmount();
   });
 
+  it('marks a shut door saved flagged bare as shut: only an archway is an Opening', () => {
+    const layer = createDungeonLayer('L');
+    layer.children = [makeDoor({ id: 'double', style: 'double', bare: true })];
+    seed(layer);
+
+    const h = mount();
+    h.tick();
+
+    expect(h.sprites.map((s) => s.texture)).toEqual(['door-closed']);
+    h.unmount();
+  });
+
   it('skips doors on a hidden layer', () => {
     const layer = createDungeonLayer('L');
     layer.visible = false;

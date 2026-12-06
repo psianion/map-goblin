@@ -35,7 +35,7 @@ const line = (x0: number, x1: number): RockLine => ({
 
 const SCENE = 'scene-rock'
 
-function scene() {
+function scene(rockLines: RockLine[] = [line(0, 10), line(30, 40)]) {
   const layer = {
     id: 'layer-1',
     name: 'Caves',
@@ -50,7 +50,7 @@ function scene() {
     style: {},
     sublayerVisibility: { floor: true, grid: true, walls: true },
     rooms: [room('hall', 0, 0, 10, 10), room('vault', 30, 0, 40, 10)],
-    rockLines: [line(0, 10), line(30, 40)],
+    rockLines,
   } as unknown as DungeonLayer
   const data: SerializedMapData = {
     version: '3.1',
@@ -78,5 +78,12 @@ describe('rock lines on the player’s copy of the map', () => {
   it('hands a reveal the lines of every room the seat now holds', () => {
     const delta = mapDeltaFor(scene(), SCENE, ['vault'], {}, new Set(['hall', 'vault']))
     expect(delta.layers[0].rockLines).toEqual([line(0, 10), line(30, 40)])
+  })
+
+  it('sends the open line of one stretch of a ring drawn edge by edge by the same rule: with the room it edges, never to a seat without it', () => {
+    const stretch: RockLine = { edge: [[0, 10], [10, 10]], closed: false, runs: [[[0, 10.2], [10, 10.2]]] }
+    const s = scene([stretch, line(30, 40)])
+    expect((redactMapForViewer(s, fogOnWith(s, ['hall']), {}).layers[0] as DungeonLayer).rockLines).toEqual([stretch])
+    expect((redactMapForViewer(s, fogOnWith(s, ['vault']), {}).layers[0] as DungeonLayer).rockLines).toEqual([line(30, 40)])
   })
 })

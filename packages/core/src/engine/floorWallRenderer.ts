@@ -8,7 +8,7 @@ import * as textureLoader from '../assets/textureLoader';
 import { unitTexture } from '../assets/textureLoader';
 import { getWallSet, hasLiveTexture, isBandSet, isMeasuredBandSet } from '../assets/packCatalog';
 import { renderEdgeTransitions } from './edgeTransitions';
-import { renderNodeWalls } from './wallNodeRenderer';
+import { likeEdgeRuns, renderNodeWalls } from './wallNodeRenderer';
 import { bandFloorFit, fittedFloor, ringFloorOf, type FloorFit } from './caveBandRenderer';
 import { renderDoors } from './doorRenderer';
 import { resolveStyle } from './styleResolver';
@@ -21,6 +21,7 @@ import { computeMergedFloor } from './mergedFloor';
 import { layerSlopes, plateauAlongWalls, plateauDrawOrder, plateauTopFills, plateauTopTiles, renderPlateaus, slopeFaceTiles, type TopFill } from './plateauRenderer';
 import { hasPlateaus } from '../shared/plateaus';
 import { DEFAULT_TEXTURE_SCALE } from '../shared/types';
+import { isOpening } from '../shared/doorSpan';
 import { FACE_TILE_CELLS, faceDirectionOf, wobbleSeed } from '../shared/plateauShade';
 import { getTerrainRenderer } from './terrain/TerrainRenderer';
 import { deskSubdividesGrid, getEditorDesk } from './editorDesk';
@@ -35,8 +36,9 @@ import { paintRamp, pruneSoftMasks, rampMaskSprite } from './softPiece';
 import { mouthLines, mouthRamp } from './softEdge';
 import type { Ramp } from './rampMask';
 import { wallShadowRamp, type LaidRock } from './wallShadow';
-import { laidCaves } from './material/materialRenderer';
+import { caveRockLines, laidCaves } from './material/materialRenderer';
 import { afterArtSettles } from './lateArt';
+import { clearClosingRocks, closingRocks, closingShadow, drawClosingRocks, ownPieceOf } from './doorRock';
 
 /** A '#rrggbb' as a number; NaN for anything else, missing included. */
 function parseColor(hex: string | undefined): number {
@@ -549,7 +551,7 @@ export function redrawGrid(layer: DungeonLayer, entry: LayerEntry): void {
   const fitted = floorFits.get(layer.id);
   const fit = fitted && fitted.floor === layer.mergedFloor ? fitted.fit : undefined;
   // They fade out across a cave's mouth as its floor does, by the same ramp.
-  const opening = layer.children.some((c) => (c.childType === 'door' && c.bare) || (c.childType === 'plateau' && ((c.stairs?.length ?? 0) > 0 || (c.entrances?.length ?? 0) > 0)));
+  const opening = layer.children.some((c) => (c.childType === 'door' && isOpening(c)) || (c.childType === 'plateau' && ((c.stairs?.length ?? 0) > 0 || (c.entrances?.length ?? 0) > 0)));
   const walls = opening ? resolveWalls(layer) : [];
   const mouths = layerMouths(layer, polygons, opening ? [...resolveDoors(layer, walls).filter((d) => d.door.visible), ...stairOpenings(layer, walls)] : []);
   const groups: [string, Polygon[], Ramp | null][] = [...byColor].map(([color, rings]): [string, Polygon[], Ramp | null] => {
@@ -674,8 +676,9 @@ function drawFaceTile(floor: Container, layerId: string, plateau: PlateauChild, 
 }
 
 /**
- * The floor rings drawn whole (no per-edge looks) whose wall set no installed pack lists, so
- * nothing was laid round them.
+ * What was laid round nothing because its wall set no installed pack lists: each floor ring drawn
+ * whole (no per-edge looks) in such a set, and each stretch of a ring drawn edge by edge
+ * (`likeEdgeRuns`, as the walls lay them) in one.
  */
 function uninstalledRings(
   polygons: Polygon[],
@@ -683,10 +686,16 @@ function uninstalledRings(
   edges: readonly (DungeonStyle[] | null)[],
   style: DungeonStyle,
 ): Polygon[] {
-  return polygons.filter((poly, i) => {
-    if (poly.length < 3 || (edges[i] && edges[i]!.length === poly.length)) return false;
-    const setId = styleWallLook(rings[i] ?? style).setId;
-    return !!setId && !isBandSet(setId) && getWallSet(setId).length === 0;
+  const missing = (setId: string | undefined): boolean => !!setId && !isBandSet(setId) && getWallSet(setId).length === 0;
+  return polygons.flatMap((poly, i) => {
+    if (poly.length < 3) return [];
+    const own = edges[i];
+    if (own && own.length === poly.length) {
+      return likeEdgeRuns(poly, own.map((s) => styleWallLook(s)))
+        .filter((run) => missing(run.look.setId))
+        .map((run) => run.points);
+    }
+    return missing(styleWallLook(rings[i] ?? style).setId) ? [poly] : [];
   });
 }
 
@@ -738,7 +747,8 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
   // Not the walls: `renderNodeWalls` pools its stone sprites, reassigning the
   // ones already in the container and trimming the tail itself. Emptying it
   // here would throw the pool away on every rebuild, which is the allocation
-  // this drag path exists to avoid.
+  // this drag path exists to avoid. The rock closing in on doors is not part of the pool.
+  clearClosingRocks(walls);
   for (const child of doorsSublayer.removeChildren()) child.destroy();
 
   // paths sublayer removed in v2.0 model — spline paths are no longer separate
@@ -754,6 +764,7 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
   // edits because their geometry is derived here rather than read off the child.
   const resolvedWalls = resolveWalls(layer);
   const doors = openedBy(layer, resolvedWalls);
+  const linesOfDoors = layer.rockLines;
   // The marks that tell wall types apart are the editor's: drawn under a desk unless the desk
   // turns them off, which the table's does (players never see them).
   const desk = getEditorDesk();
@@ -788,7 +799,12 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
       waitFor: (id) => armLateTextureRebuild(layer.id, id),
       onBandLaid: (laid) => {
         fits.push(bandFloorFit(laid.ring, laid.placed, laid.gaps, laid.size));
-        const line = rockLineOf(laid.ring, laid.placed);
+        const line = rockLineOf(laid.ring, laid.placed, true, laid.size);
+        if (line) rockLines.push(line);
+      },
+      // A ring drawn edge by edge: one open line per stretch its rock was laid along.
+      onRunLaid: (laid) => {
+        const line = rockLineOf(laid.edge, laid.placed, false, laid.size);
         if (line) rockLines.push(line);
       },
       onRockLaid: (laid) => rock.push(laid),
@@ -803,12 +819,15 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
   // The walls' floor shadow, along all of that rock, over the floor's paint and under the rock.
   // An Opening on cave rock is kept clear of it as a carved mouth is.
   const opened = openingRegions(openingLines(layer, doors));
+  // The rock closing in on doors casts its own, kept to what it keeps (`closingShadow`).
+  let closedShadow: Ramp | null = null;
   const drawWallShadow = (): void => {
     const shadow = wallShadowRamp(rock, opened.length > 0 ? [...(layer.caveOpenings ?? []), ...opened] : layer.caveOpenings);
-    if (!shadow) return;
+    if (!shadow && !closedShadow) return;
     const host = new Container();
     host.label = 'wall-shadow';
-    paintRamp(host, shadow, { color: 0x000000 });
+    if (shadow) paintRamp(host, shadow, { color: 0x000000 });
+    if (closedShadow) paintRamp(host, closedShadow, { color: 0x000000 });
     floor.addChild(host);
   };
   storeRockLines(layer.id, 'floor', rockLines, layer.rockLines?.length ? uninstalledRings(layer.mergedFloor ?? [], rings, edges, drawStyle) : []);
@@ -828,9 +847,24 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
     : undefined;
   if (fit && layer.mergedFloor) floorFits.set(layer.id, { floor: layer.mergedFloor, fit });
   else floorFits.delete(layer.id);
-  if (doors.length > 0) {
+  // A door on its own piece is held inside the rock's faces and closed in by rock read off the
+  // lines, so a painted cave's, written by its own pass after this one, are written here first.
+  if (doors.some((d) => ownPieceOf(layer, d))) {
+    const caves = caveRockLines(layer);
+    storeRockLines(layer.id, 'cave', caves.lines, caves.missing);
+    reread();
+  }
+  // Lines written new just now hold such a door inside their faces: resolved again.
+  const shown = layer.rockLines === linesOfDoors ? doors : openedBy(layer, resolvedWalls);
+  // The rock closing in on a door across a cave passage, under the passage's own rock, with its floor shadow.
+  const closing = closingRocks(layer, shown);
+  if (closing.length > 0) {
+    drawClosingRocks(walls, closing);
+    closedShadow = closingShadow(closing);
+  }
+  if (shown.length > 0) {
     const gridCellSize = useStore.getState().grid.snapDivision || 1;
-    renderDoors(doorsSublayer, doors, drawStyle, gridCellSize, rings, edges);
+    renderDoors(doorsSublayer, shown, drawStyle, gridCellSize, rings, edges);
   }
 
   // Plateaus, band by band, over the ground (plateauRenderer.ts). Ahead of the no-floor

@@ -307,17 +307,10 @@ export function laidCaves(layer: DungeonLayer): LaidCave[] {
  * The rock round a layer's painted caves of one material, as laid (`laidCaves`). The floors'
  * own fill is drawn with the other pieces.
  */
-function drawCave(host: Container, layer: DungeonLayer, laid: LaidCave, lines: RockLine[]): void {
+function drawCave(host: Container, layer: DungeonLayer, laid: LaidCave): void {
   const { cave } = laid;
   const piece = new Container();
   piece.label = `cave-${cave.material}`;
-  // A measured kit's rock is saved as the line it was laid on (rockLines.ts).
-  const onLaid = isMeasuredBandSet(cave.material)
-    ? (ring: Polygon, placed: WalkPlacement[]) => {
-        const line = rockLineOf(ring, placed);
-        if (line) lines.push(line);
-      }
-    : undefined;
   drawOutlineBand(
     piece,
     cave.rings,
@@ -325,10 +318,29 @@ function drawCave(host: Container, layer: DungeonLayer, laid: LaidCave, lines: R
     bandFillColor({ floorColor: layer.style.floorColor, textureId: materialFillId(cave.material) }),
     laid.gaps,
     laid.size,
-    onLaid,
+    undefined,
     laid.placed,
   );
   host.addChild(piece);
+}
+
+/**
+ * The lines a layer's painted caves' measured rock was laid on (rockLines.ts), each ring as the
+ * walk took it (`laidCaves`), and the rings of the caves whose kit is not installed, which keep
+ * the lines they were saved with (`storeRockLines`).
+ */
+export function caveRockLines(layer: DungeonLayer): { lines: RockLine[]; missing: Polygon[] } {
+  const caves = caveEdges(layer);
+  const lines: RockLine[] = [];
+  for (const laid of caves.length > 0 ? laidCaves(layer) : []) {
+    if (!isMeasuredBandSet(laid.cave.material)) continue;
+    laid.rings.forEach((ring, i) => {
+      const line = rockLineOf(ring, laid.placed[i], true, laid.size);
+      if (line) lines.push(line);
+    });
+  }
+  const missing = layer.rockLines?.length ? caves.filter((c) => !isBandSet(c.material)).flatMap((c) => c.rings) : [];
+  return { lines, missing };
 }
 
 /**
@@ -349,12 +361,12 @@ export function drawLayerMaterials(layer: DungeonLayer): void {
   for (const child of host.removeChildren()) child.destroy({ children: true });
   bare.delete(layer.id);
   const caves = caveEdges(layer);
-  const lines: RockLine[] = [];
   if (caves.length > 0) {
     awaitArt(layer, caves.map((c) => c.material));
-    for (const laid of laidCaves(layer)) drawCave(host, layer, laid, lines);
+    for (const laid of laidCaves(layer)) drawCave(host, layer, laid);
   }
-  // A cave whose kit is not installed laid nothing: the line it was saved with stays.
-  const missing = layer.rockLines?.length ? caves.filter((c) => !isBandSet(c.material)).flatMap((c) => c.rings) : [];
+  // A measured kit's rock is saved as the line it was laid on; a cave whose kit is not installed
+  // laid nothing, and the line it was saved with stays.
+  const { lines, missing } = caveRockLines(layer);
   storeRockLines(layer.id, 'cave', lines, missing);
 }

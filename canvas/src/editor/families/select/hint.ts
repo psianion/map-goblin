@@ -6,7 +6,7 @@ import type { MapBuilderStore } from '@/store/types';
 import type { EditorState, HintLine } from '@/editor/registry/types';
 import { PICK_CHIPS, pickOnlyBinding } from './pickOnly';
 import { mergePlan } from './merge';
-import { isFreestanding } from '@dnd/core/src/shared/freestandingDoor';
+import { doorStanding } from '@dnd/core/src/shared/freestandingDoor';
 import type { DoorChild } from '@/store/types';
 import { compareLayerIds } from '@/store/selectors';
 import { levelLabel } from '@/editor/surfaces/model';
@@ -105,7 +105,9 @@ function selectLine(s: MapBuilderStore): HintLine {
   const merge = mergePlan(state);
   const pair = merge ? [t(`${'refusal' in merge ? merge.refusal : 'touching at one point'} ·`)] : [];
   const only = ids.length === 1 ? sel.children[0] : undefined;
-  const free = only?.child.childType === 'door' && isFreestanding(only.layer, only.child as DoorChild) ? [t('freestanding ·')] : [];
+  // A door says where it stands, as its card does: across a passage, or free.
+  const standing = only?.child.childType === 'door' ? doorStanding(only.layer, only.child as DoorChild) : 'wall';
+  const free = standing === 'passage' ? [t('across a passage ·')] : standing === 'free' ? [t('freestanding ·')] : [];
   const below = only?.child.childType === 'asset' && only.child.belowWater ? [t('below water ·')] : [];
   return {
     label: title,

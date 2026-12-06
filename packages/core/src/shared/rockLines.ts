@@ -29,14 +29,144 @@ export function onRockEdge(p: Pt, line: RockLine): boolean {
   return onLine(p, line.edge, line.closed);
 }
 
+/**
+ * Whether `line` is one stretch of a floor ring drawn edge by edge: a wall's line that is open.
+ * Only the Door tool reads these (`toRockFaces`); light, sight, movement and the cliffs keep to
+ * the drawn edge there.
+ */
+export function isRunLine(line: RockLine): boolean {
+  return line.kind !== 'cliff' && !line.closed;
+}
+
 const wallMemo = new WeakMap<readonly RockLine[], RockLine[]>();
 
-/** The walls' lines of a layer's rock lines, a plateau cliff's own left out: the list itself when it has none. Kept per list. */
+/**
+ * The walls' lines of a layer's rock lines, a plateau cliff's own and each stretch's (`isRunLine`)
+ * left out: the list itself when it has none. Kept per list.
+ */
 export function wallLines(lines: RockLine[] | undefined): RockLine[] | undefined {
-  if (!lines || !lines.some((l) => l.kind === 'cliff')) return lines;
+  if (!lines || !lines.some((l) => l.kind === 'cliff' || isRunLine(l))) return lines;
   let walls = wallMemo.get(lines);
-  if (!walls) wallMemo.set(lines, (walls = lines.filter((l) => l.kind !== 'cliff')));
+  if (!walls) wallMemo.set(lines, (walls = lines.filter((l) => l.kind !== 'cliff' && !isRunLine(l))));
   return walls;
+}
+
+const outlineMemo = new WeakMap<readonly RockLine[], RockLine[]>();
+
+/** `lines` without the stretches' (`isRunLine`): the list itself when it has none. Kept per list. */
+function withoutRunLines(lines: readonly RockLine[]): readonly RockLine[] {
+  if (!lines.some(isRunLine)) return lines;
+  let kept = outlineMemo.get(lines);
+  if (!kept) outlineMemo.set(lines, (kept = lines.filter((l) => !isRunLine(l))));
+  return kept;
+}
+
+// ─── The clear gap across a passage ─────────────────────────
+
+/** How far past a wall line a door looks for the rock it meets, cells. */
+export const ROCK_FACE_REACH = 1;
+
+/** A stretch of a face line's run, `FACE_CHUNK` segments at most, in the box it lies in, with its line's half. */
+interface FaceChunk {
+  pts: readonly Pt[];
+  half: number;
+  box: [number, number, number, number];
+}
+
+/** How many segments of a run one box holds: a ray across a passage then tests a few segments, not a whole ring. */
+const FACE_CHUNK = 16;
+
+const faceMemo = new WeakMap<readonly RockLine[], FaceChunk[]>();
+
+/**
+ * The lines a rock face is read off: a wall's (not a cliff's) that records its rock's half width,
+ * their runs cut into boxed stretches. Kept per list.
+ */
+function faceLines(lines: readonly RockLine[] | undefined): FaceChunk[] {
+  if (!lines || lines.length === 0) return [];
+  let kept = faceMemo.get(lines);
+  if (!kept) {
+    kept = [];
+    for (const l of lines) {
+      if (l.kind === 'cliff' || l.half === undefined) continue;
+      for (const run of l.runs) {
+        for (let i = 0; i + 1 < run.length; i += FACE_CHUNK) {
+          const pts = run.slice(i, i + FACE_CHUNK + 1);
+          const box = boxOf(pts, 0);
+          kept.push({ pts, half: l.half, box });
+        }
+      }
+    }
+    faceMemo.set(lines, kept);
+  }
+  return kept;
+}
+
+/** Whether any of `lines` has a face to read (`clearGap`): none, and nothing is ever measured. */
+export function hasRockFaces(lines: readonly RockLine[] | undefined): boolean {
+  return faceLines(lines).length > 0;
+}
+
+const NO_FACES: readonly [null, null] = [null, null];
+
+/**
+ * The clear gap along a door's line: from `centre`, along -u and +u (u at `angle`, radians), how
+ * far the nearest rock face lies, or null on a side with none. A face is where the line crosses a
+ * wall's rock line (a stretch's included, a cliff's not), less that line's `half`, and lies past
+ * the centre. Looked for out to `reach` each way ([back, ahead], or one for both): one cell past
+ * the wall line each end meets. Reads only `layer.rockLines`: a layer whose lines record no
+ * `half` has no faces, and nothing is measured.
+ */
+export function clearGap(
+  layer: { rockLines?: RockLine[] },
+  centre: Pt,
+  angle: number,
+  reach: number | readonly [number | null, number | null],
+): readonly [number | null, number | null] {
+  const lines = faceLines(layer.rockLines);
+  if (lines.length === 0) return NO_FACES;
+  const u: Pt = [Math.cos(angle), Math.sin(angle)];
+  const [back, ahead] = typeof reach === 'number' ? [reach, reach] : reach;
+  const face = (sign: number, far: number | null): number | null => {
+    const hit = far === null ? null : faceAlong(lines, centre, u, sign, far);
+    return hit && hit.at - hit.half;
+  };
+  return [face(-1, back), face(1, ahead)];
+}
+
+/**
+ * Where the line from `centre` at `angle` (radians) first meets the rock whose face `clearGap`
+ * finds that way, out to `far`: how far along it crosses that rock's line (the rock's centre),
+ * and the line's half. Null where no face is found.
+ */
+export function rockCrossing(layer: { rockLines?: RockLine[] }, centre: Pt, angle: number, far: number): { at: number; half: number } | null {
+  const lines = faceLines(layer.rockLines);
+  return lines.length === 0 ? null : faceAlong(lines, centre, [Math.cos(angle), Math.sin(angle)], 1, far);
+}
+
+/**
+ * Along `sign`·u from `c`, out to `far`, the crossing of `lines` whose face (the crossing less its
+ * line's half) lies nearest past `c`: how far along it crosses, and that half. Null for none.
+ */
+function faceAlong(chunks: readonly FaceChunk[], c: Pt, u: Pt, sign: number, far: number): { at: number; half: number } | null {
+  const b: Pt = [c[0] + u[0] * sign * far, c[1] + u[1] * sign * far];
+  const [x0, x1] = c[0] < b[0] ? [c[0], b[0]] : [b[0], c[0]];
+  const [y0, y1] = c[1] < b[1] ? [c[1], b[1]] : [b[1], c[1]];
+  let best: { at: number; half: number } | null = null;
+  for (const { pts, half, box } of chunks) {
+    if (box[0] > x1 || box[2] < x0 || box[1] > y1 || box[3] < y0) continue;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [p, q] = [pts[i], pts[i + 1]];
+      const d = (b[0] - c[0]) * (q[1] - p[1]) - (b[1] - c[1]) * (q[0] - p[0]);
+      if (Math.abs(d) < 1e-12) continue;
+      const t = ((p[0] - c[0]) * (q[1] - p[1]) - (p[1] - c[1]) * (q[0] - p[0])) / d;
+      const s = ((p[0] - c[0]) * (b[1] - c[1]) - (p[1] - c[1]) * (b[0] - c[0])) / d;
+      if (t <= 0 || t > 1 || s < 0 || s > 1) continue;
+      const at = t * far;
+      if (at - half > 0 && (best === null || at - half < best.at - best.half)) best = { at, half };
+    }
+  }
+  return best;
 }
 
 /** Whether `line` was laid for the closed ring `ring` as it stands: each lies along the other. */
@@ -265,11 +395,13 @@ function boxOf(pts: readonly Pt[], pad: number): [number, number, number, number
  * drawn or blocks along it stands on the wall's line. Matched by geometry, either way round:
  * the rock is taken the way the run goes. Where the rock stops along a stretch (a door, an
  * erased mouth) the drawn points are kept across the gap. `segs` maps each new segment to the
- * drawn one it stands for. A run along no rock line is handed back as it is. Pixi-free.
+ * drawn one it stands for. A run along no rock line is handed back as it is. A stretch's line
+ * (`isRunLine`) is never laid on. Pixi-free.
  */
-export function alongRock(points: readonly Pt[], closed: boolean, lines: readonly RockLine[] | undefined): AlongRock {
+export function alongRock(points: readonly Pt[], closed: boolean, all: readonly RockLine[] | undefined): AlongRock {
   const count = closed ? points.length : points.length - 1;
   const same: AlongRock = { points: points as V[], segs: Array.from({ length: Math.max(0, count) }, (_, i) => i), on: new Array<number>(Math.max(0, count)).fill(-1), replaced: [] };
+  const lines = all && withoutRunLines(all);
   if (!lines || lines.length === 0 || points.length < 2) return same;
   const path = pathOf(points, closed);
   if (path.total < ALONG_MIN) return same;

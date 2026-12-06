@@ -7,7 +7,7 @@ import { Sprite, Container, Graphics, Rectangle, Texture } from 'pixi.js';
 import type { DungeonStyle, WallSegment } from '../store/types';
 import type { CornerStyle, WallEdits } from '../shared/types';
 import type { Polygon } from '../types/geometry';
-import { standaloneWallLook, styleWallLook, wallTypeGroup, type WallTypeGroup } from '../shared/wallLook';
+import { standaloneWallLook, styleWallLook, wallTypeGroup, type WallLook, type WallTypeGroup } from '../shared/wallLook';
 import * as textureLoader from '../assets/textureLoader';
 import { resolveTexture } from '../assets/textureLoader';
 import {
@@ -851,6 +851,39 @@ export interface RenderNodeWallsOptions {
    * lays the wall's floor shadow along it (wallShadow.ts).
    */
   onRockLaid?: (laid: { placed: WalkPlacement[]; closed: boolean; size: number }) => void;
+  /**
+   * Called for each stretch of a ring drawn edge by edge (`renderRingEdges`) that a measured band
+   * kit was laid along: the stretch as drawn, in ring order (`likeEdgeRuns`), what it laid and the size.
+   */
+  onRunLaid?: (laid: { edge: [number, number][]; placed: WalkPlacement[]; size: number }) => void;
+}
+
+/**
+ * Ring `poly` as runs of like edges (edge `e` runs from vertex `e` to `e + 1` and draws with
+ * `looks[e]`): one per stretch of edges alike in set, width and tint, in ring order, starting at
+ * an edge whose look differs from the one before it so no run straddles a seam. Each run's points
+ * go from its first edge's start to its last edge's end.
+ */
+export function likeEdgeRuns<L extends Pick<WallLook, 'setId' | 'width' | 'tint'>>(poly: Polygon, looks: readonly L[]): { look: L; points: [number, number][] }[] {
+  const n = poly.length;
+  const key = (e: number): string => `${looks[e].setId ?? ''}|${looks[e].width}|${looks[e].tint}`;
+  let start = 0;
+  while (start < n && key(start) === key((start + n - 1) % n)) start++;
+  if (start === n) start = 0;
+  const runs: { look: L; points: [number, number][] }[] = [];
+  for (let k = 0; k < n; ) {
+    const e0 = (start + k) % n;
+    let len = 1;
+    while (k + len < n && key((start + k + len) % n) === key(e0)) len++;
+    const points: [number, number][] = [];
+    for (let j = 0; j <= len; j++) {
+      const [x, y] = poly[(e0 + j) % n];
+      points.push([x, y]);
+    }
+    k += len;
+    runs.push({ look: looks[e0], points });
+  }
+  return runs;
 }
 
 /**
@@ -1025,7 +1058,6 @@ export function renderNodeWalls(
    * they are keyed on the whole ring's layout.
    */
   const renderRingEdges = (i: number, poly: Polygon, edges: readonly DungeonStyle[]): void => {
-    const n = poly.length;
     const looks = edges.map((s) => styleWallLook(s));
     const sameShape = looks.every((l) => l.setId === looks[0].setId && l.width === looks[0].width);
     const ringDoorGaps = doorGaps.filter((g) => g.ring === i);
@@ -1064,31 +1096,14 @@ export function renderNodeWalls(
       return;
     }
 
-    // Runs of like edges. Start the walk at an edge whose look differs from the one
-    // before it, so no run straddles the seam.
-    const key = (e: number): string => `${looks[e].setId ?? ''}|${looks[e].width}|${looks[e].tint}`;
-    let start = 0;
-    while (start < n && key(start) === key((start + n - 1) % n)) start++;
-    if (start === n) start = 0;
     const isOriented = (() => {
       if (!looks.some((l) => bandFor(l.setId))) return true;
       oriented ??= orientRings(polygons);
       return oriented[i] === poly;
     })();
     const gaps = [...ringDoorGaps, ...ringGaps.filter((g) => g.ring === i), ...ringOpeningGaps(poly, i, options.openings)];
-    const runs: { look: (typeof looks)[number]; points: [number, number][] }[] = [];
-    for (let k = 0; k < n; ) {
-      const e0 = (start + k) % n;
-      let len = 1;
-      while (k + len < n && key((start + k + len) % n) === key(e0)) len++;
-      const points: [number, number][] = [];
-      for (let j = 0; j <= len; j++) {
-        const [x, y] = poly[(e0 + j) % n];
-        points.push([x, y]);
-      }
-      k += len;
-      runs.push({ look: looks[e0], points });
-    }
+    // Runs of like edges (`likeEdgeRuns`), each laid in its own look.
+    const runs = likeEdgeRuns(poly, looks);
     const turns = ringTransitions(runs, isOriented, gaps);
     for (let r = 0; r < runs.length; r++) {
       const look = runs[r].look;
@@ -1104,6 +1119,7 @@ export function renderNodeWalls(
         const [head, tail] = turns.pieces[r];
         const placed = layBandChain(run, gaps, bandPiecesFor(look.setId), size, false, [false, false], [false, false], isOriented ? [head, tail] : [tail, head]);
         if (!fill) options.onRockLaid?.({ placed, closed: false, size });
+        if (!fill) options.onRunLaid?.({ edge: runs[r].points, placed, size });
         const mouths = mouthPieces(run, gaps, bandPiecesFor(look.setId), false, placed);
         pools.set(
           wallsContainer,

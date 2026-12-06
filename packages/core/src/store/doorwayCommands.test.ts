@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useStore } from './store';
 import { undoManager } from './undoManager';
-import { doorwayEditCommand, revertDoorwayLive, writeDoorwayLive } from './doorwayCommands';
+import { doorwayEditCommand, ownPieceMoveCommand, revertDoorwayLive, writeDoorwayLive } from './doorwayCommands';
+import { doorStanding } from '../shared/freestandingDoor';
+import { isOwnPiece } from '../shared/doorwaySeal';
+import { createChildRemovalCommand } from './commands';
 import type { DoorChild, WallSegment } from '../shared/types';
 import type { DungeonLayer } from './types';
 
@@ -69,5 +72,87 @@ describe('doorway edits', () => {
     expect(doorNow().width).toBe(2);
     expect(pointsOf('left')).toEqual([[0, 0], [8, 0]]);
     expect(undoManager.canUndo()).toBe(false);
+  });
+});
+
+describe('a width edit on a door that stands on its own piece', () => {
+  const seed = (walls: WallSegment[], over: Partial<DoorChild>) => {
+    useStore.getState().resetToDefault();
+    undoManager.clear();
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.type === 'dungeon') as DungeonLayer;
+      l.standaloneWalls = walls;
+      l.children = [{ ...structuredClone(door), wallId: 'piece', freestanding: true, ...over }];
+    });
+  };
+  const near = (pts: [number, number][], want: [number, number][]) =>
+    pts.forEach((p, i) => {
+      expect(p[0]).toBeCloseTo(want[i][0], 9);
+      expect(p[1]).toBeCloseTo(want[i][1], 9);
+    });
+
+  it('resizes the piece about the door’s centre, in the same undo step', () => {
+    seed([wall('piece', [8, 0], [9, 0])], { position: [8.5, 0], width: 1 });
+    undoManager.execute(doorwayEditCommand('Door width', live(), 'd1', {}, {}, { width: 2 })!);
+    expect(doorNow().width).toBe(2);
+    near([doorNow().position], [[8.5, 0]]);
+    near(pointsOf('piece'), [[7.5, 0], [9.5, 0]]);
+    undoManager.undo();
+    expect(undoManager.canUndo()).toBe(false);
+    expect(doorNow().width).toBe(1);
+    expect(pointsOf('piece')).toEqual([[8, 0], [9, 0]]);
+  });
+
+  it('after a width edit the door still owns its piece: no stub is left, and Delete takes the piece with it', () => {
+    seed([wall('piece', [8, 0], [9.4, 0])], { position: [8.7, 0], width: 1.4 });
+    undoManager.execute(doorwayEditCommand('Door width', live(), 'd1', {}, {}, { width: 0.8 })!);
+    near(pointsOf('piece'), [[8.3, 0], [9.1, 0]]);
+    expect(isOwnPiece(live(), 'd1')?.id).toBe('piece');
+    undoManager.execute(createChildRemovalCommand(live().id, 'd1'));
+    expect(live().standaloneWalls).toEqual([]);
+  });
+
+  it('narrows a door stored wider than its piece about where it is drawn', () => {
+    // Double 2 to 6: width 2 on a 0.9 piece, drawn centred on it.
+    seed([wall('piece', [8, 0], [8.9, 0])], { position: [8.45, 0], width: 2 });
+    undoManager.execute(doorwayEditCommand('Door width', live(), 'd1', {}, {}, { width: 0.5 })!);
+    expect(doorNow().width).toBe(0.5);
+    near(pointsOf('piece'), [[8.2, 0], [8.7, 0]]);
+  });
+
+  it('a door across a passage is never wider than the passage, wall line to wall line', () => {
+    const corridor = [wall('n', [0, 6], [20, 6]), wall('s', [0, 8], [20, 8])];
+    seed([...corridor, wall('piece', [10, 6.52], [10, 7.47])], { position: [10, 6.995], angle: Math.PI / 2, width: 0.95 });
+    undoManager.execute(doorwayEditCommand('Door width', live(), 'd1', {}, {}, { width: 5 })!);
+    expect(doorNow().width).toBeCloseTo(2, 9);
+    near([doorNow().position], [[10, 7]]);
+    near(pointsOf('piece'), [[10, 6], [10, 8]]);
+    expect(pointsOf('n')).toEqual([[0, 6], [20, 6]]);
+    undoManager.undo();
+    expect(pointsOf('piece')).toEqual([[10, 6.52], [10, 7.47]]);
+  });
+
+  it('a door widened to its passage stays across it, and widening it again changes nothing', () => {
+    const corridor = [wall('n', [0, 6], [20, 6]), wall('s', [0, 8], [20, 8])];
+    seed([...corridor, wall('piece', [10, 6.52], [10, 7.47])], { position: [10, 6.995], angle: Math.PI / 2, width: 0.95 });
+    undoManager.execute(doorwayEditCommand('Door width', live(), 'd1', {}, {}, { width: 5 })!);
+    expect(doorStanding(live(), doorNow())).toBe('passage');
+    const again = doorwayEditCommand('Door width', live(), 'd1', {}, {}, { width: 5 });
+    if (again) undoManager.execute(again);
+    expect(doorNow().width).toBeCloseTo(2, 9);
+    near(pointsOf('piece'), [[10, 6], [10, 8]]);
+    expect(doorStanding(live(), doorNow())).toBe('passage');
+  });
+});
+
+describe('a flagged door on a long wall', () => {
+  it('moves alone: there is no piece to move with it', () => {
+    useStore.getState().resetToDefault();
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.type === 'dungeon') as DungeonLayer;
+      l.standaloneWalls = [wall('long', [0, 0], [10, 0])];
+      l.children = [{ ...structuredClone(door), wallId: 'long', position: [3, 0], width: 1, freestanding: true }];
+    });
+    expect(ownPieceMoveCommand('Move door', live(), 'd1', [1, 1])).toBeNull();
   });
 });

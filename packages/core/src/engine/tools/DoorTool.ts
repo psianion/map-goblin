@@ -6,8 +6,9 @@ import type { DoorStyle } from '../../shared/types';
 import { nextAuthoredName } from '../../shared/authoredName';
 import { projectPointOntoLineSegment, snapToNearestWall, type WallSnapResult } from '../../shared/wallSnap';
 import { floorEdgeOpenSpans, mouthBridges, MOUTH_REACH } from '../../shared/caveFloor';
-import { bandSize, isMeasuredBandSet } from '../../assets/packCatalog';
-import { bandPiecesFor, kitRockWidth, nearestMouthWidth, wallMouths, wallMouthWidths } from '../../assets/caveWallKit';
+import { nearestMouthWidth, wallMouths, wallMouthWidths } from '../../assets/caveWallKit';
+import { isMeasuredBandSet } from '../../assets/packCatalog';
+import { clearGap, ROCK_FACE_REACH } from '../../shared/rockLines';
 import {
   doorWallId,
   polylineLength,
@@ -20,9 +21,9 @@ import {
 import { renderResolvedDoor } from '../doorRenderer';
 import { isKitStyle } from '../../assets/doorKits';
 import { freePiece } from '../../shared/freestandingDoor';
-import { minDoorWidth, spanBetweenWalls, type DoorSpan } from '../../shared/doorSpan';
+import { isOpening, minDoorWidth, spanBetweenWalls, type DoorSpan } from '../../shared/doorSpan';
 import { edgeStyles, ringStyles, wallWidthOf } from '../../shared/wallLook';
-import { layerDrawStyle, layerLevelLook } from '../levelLook';
+import { layerDrawStyle, layerLevelLook, wallSetOf } from '../levelLook';
 import { bindDoorToRooms } from '../../shared/roomBinding';
 import { DOOR_MIN_HIT_RADIUS as MIN_HIT_RADIUS } from '../hitTest';
 import {
@@ -34,8 +35,8 @@ import {
 } from '../../store/commands';
 import { undoManager } from '../../store/undoManager';
 import { useStore } from '../../store/store';
-import { findDoorway, overDoorway } from '../../shared/doorwaySeal';
-import { doorwayEditCommand, revertDoorwayLive, writeDoorwayLive } from '../../store/doorwayCommands';
+import { findDoorway, isOwnPiece, overDoorway } from '../../shared/doorwaySeal';
+import { doorwayEditCommand, ownPieceMoveCommand, revertDoorwayLive, writeDoorwayLive } from '../../store/doorwayCommands';
 import { notify } from '../../shared/notify';
 import { blockedLayerReason, noEditableLayerMessage, resolveEditableLayer } from './layerGuard';
 import { entranceAt, entranceFootprint, entranceSpanAt, stairSpanAt, stairsAt, type StairPlan } from '../../shared/stairPlace';
@@ -43,6 +44,9 @@ import type { CliffEntrance, PlateauChild, StairSpan } from '../../shared/types'
 import { entrancePick, entranceSelectionId, stairsPick, stairsSelectionId } from '../../store/selectionResolve';
 import { stairKitFor } from '../../assets/stairKits';
 import { drawStairs, entranceVariants, entranceWidths, withMouth } from '../plateauRenderer';
+import { previewMarks, previewSentence, type DoorRefusal, type PreviewMarks } from './doorPreview';
+import { blockingLinesOf } from '../lighting/raycaster';
+import { JOIN_REACH } from '../../shared/doorwayJoins';
 
 
 /**
@@ -155,57 +159,47 @@ function overMouth(w: ResolvedWall, layer: DungeonLayer): boolean {
   return spans.some(([t0, t1]) => t0 < 1e-9 && t1 > 1 - 1e-9);
 }
 
-/** How far past a gap's drawn edges a door looks for the rock it meets, cells. */
-const ROCK_FACE_REACH = 1;
-
 /**
- * A door across a gap in a measured kit's rock (`span`, the wall set `setId`), carried or cut
- * back at each end to the rock's face: where its line first meets a saved rock line (`rockLines`,
- * the rock's centre) within ROCK_FACE_REACH of the drawn edge, less half the rock's width as laid.
- * So its frame meets the rock, which may stand in over the drawn edge or out from it. As given
- * where no rock line is found at an end, or the kit is not measured.
+ * A door across a gap in a measured kit's rock (`span`), carried or cut back at each end to the
+ * rock's face (`clearGap`): where its line first meets a saved rock line (the rock's centre, a
+ * whole ring's or a stretch's) within ROCK_FACE_REACH of the drawn edge, less half the rock's
+ * width as that line was laid. So its frame meets the rock, which may stand in over the drawn edge
+ * or out from it. As given at an end where no rock line is found, or whose wall is not a measured
+ * kit's rock (a stone wall with rock behind it). `faces`: whether both ends met the rock's face.
  */
-export function toRockFaces(span: DoorSpan, layer: DungeonLayer, setId: string | undefined): DoorSpan {
-  const lines = (layer.rockLines ?? []).filter((l) => l.kind !== 'cliff');
-  if (lines.length === 0 || !isMeasuredBandSet(setId)) return span;
-  const half = (kitRockWidth(bandPiecesFor(setId)) * bandSize(setId!, layerDrawStyle(layer).wallWidth)) / 2;
+export function toRockFaces(span: DoorSpan, layer: DungeonLayer): DoorSpan & { faces: boolean } {
+  const far = span.width / 2 + ROCK_FACE_REACH;
+  const reach = (wall: ResolvedWall): number | null => (isMeasuredBandSet(wallSetOf(wall, layer).textureSetId) ? far : null);
+  const [back, ahead] = clearGap(layer, span.centre, span.angle, [reach(span.wallA), reach(span.wallB ?? span.wallA)]);
+  if (back === null && ahead === null) return { ...span, faces: false };
   const u: [number, number] = [Math.cos(span.angle), Math.sin(span.angle)];
   const c = span.centre;
-  // Along ±u from the centre, the nearest crossing of a rock line.
-  const meet = (sign: number): number | null => {
-    const far = span.width / 2 + ROCK_FACE_REACH;
-    const b: [number, number] = [c[0] + u[0] * sign * far, c[1] + u[1] * sign * far];
-    let best: number | null = null;
-    for (const l of lines) {
-      for (const run of l.runs) {
-        for (let i = 0; i + 1 < run.length; i++) {
-          const [p, q] = [run[i], run[i + 1]];
-          const d = (b[0] - c[0]) * (q[1] - p[1]) - (b[1] - c[1]) * (q[0] - p[0]);
-          if (Math.abs(d) < 1e-12) continue;
-          const t = ((p[0] - c[0]) * (q[1] - p[1]) - (p[1] - c[1]) * (q[0] - p[0])) / d;
-          const s = ((p[0] - c[0]) * (b[1] - c[1]) - (p[1] - c[1]) * (b[0] - c[0])) / d;
-          if (t <= 0 || t > 1 || s < 0 || s > 1) continue;
-          const at = t * far - half;
-          if (at > 0 && (best === null || at < best)) best = at;
-        }
-      }
-    }
-    return best;
-  };
-  const a = meet(-1) ?? span.width / 2;
-  const b = meet(1) ?? span.width / 2;
+  const a = back ?? span.width / 2;
+  const b = ahead ?? span.width / 2;
   const mid = (b - a) / 2;
-  return { ...span, centre: [c[0] + u[0] * mid, c[1] + u[1] * mid], width: a + b };
+  return { ...span, centre: [c[0] + u[0] * mid, c[1] + u[1] * mid], width: a + b, faces: back !== null && ahead !== null };
 }
 
-/** The wall set a wall draws with: a floor ring's or edge's look, else its own pin. */
-function wallSetOf(wall: ResolvedWall, layer: DungeonLayer): Pick<WallSegment, 'textureSetId' | 'textureTint'> {
-  if (wall.kind === 'floor' && wall.ring !== undefined) {
-    const look = layerLevelLook(layer);
-    const s = (wall.edge !== undefined ? edgeStyles(layer, look)?.[wall.ring]?.[wall.edge] : undefined) ?? ringStyles(layer, look)[wall.ring] ?? layer.style;
-    return { textureSetId: s.wallTextureSetId, textureTint: s.wallTextureTint };
-  }
-  return { textureSetId: wall.textureSetId, textureTint: wall.textureTint };
+/**
+ * A door `width` wide in the clear gap `cut` (`toRockFaces`) of `span`, the gap between its walls,
+ * kept so both ends of its piece join those walls (within `JOIN_REACH` of the span's ends): the
+ * least move off the gap's centre that does, widened the least that does where the walls stand
+ * further apart than the width and two reaches, never past the clear gap.
+ */
+export function joinedBetween(span: DoorSpan, cut: DoorSpan, width: number): { centre: [number, number]; width: number } {
+  const u: [number, number] = [Math.cos(span.angle), Math.sin(span.angle)];
+  const o = span.centre;
+  // Along u from the span's centre: its walls at ±h, the clear gap from a to b about m.
+  const h = span.width / 2;
+  const m = (cut.centre[0] - o[0]) * u[0] + (cut.centre[1] - o[1]) * u[1];
+  const [a, b] = [m - cut.width / 2, m + cut.width / 2];
+  // A hair inside the reach, so an end the reach away still joins.
+  const reach = JOIN_REACH - 1e-9;
+  const w = Math.min(cut.width, Math.max(width, 2 * h - 2 * reach));
+  const lo = Math.max(a + w / 2, h - reach - w / 2);
+  const hi = Math.min(b - w / 2, -h + reach + w / 2);
+  const c = lo <= hi ? Math.min(hi, Math.max(lo, m)) : m;
+  return { centre: [o[0] + u[0] * c, o[1] + u[1] * c], width: w };
 }
 
 /**
@@ -226,6 +220,76 @@ const WIDTH_EPSILON = 1e-6;
 /** Ghost alpha and the tint that says "this click will do nothing". */
 const GHOST_ALPHA = 0.5;
 const INVALID_TINT = 0xcc3344;
+
+/**
+ * The placement preview's marks (`previewMarks`), in screen pixels at every zoom: the line a
+ * 4 px ink casing under a 2 px white core, a joined end a white dot with an ink ring, an open end
+ * a hollow ink ring with a white inner line. The wall past a door on a wall is fainter. The line
+ * under the door's span lies under its art (at DOOR_ART_ALPHA); the joins and the end marks go
+ * over the art, so a leaf or a kit's jambs never hide them.
+ */
+const MARK_INK = 0x2b2420;
+const MARK_CASING_PX = 4;
+const MARK_CORE_PX = 2;
+const MARK_END_PX = 4;
+const MARK_PAST_ALPHA = 0.45;
+const DOOR_ART_ALPHA = 0.85;
+
+/** `pts` in `g` as a mark's line: the ink casing, then the white core, `px` world units a pixel. */
+function markRun(g: Graphics, pts: [number, number][], px: number, alpha: number): void {
+  for (const [color, width] of [[MARK_INK, MARK_CASING_PX], [0xffffff, MARK_CORE_PX]] as const) {
+    g.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
+    g.stroke({ color, width: width * px, alpha, cap: 'round', join: 'round' });
+  }
+}
+
+/** The marks under the door's art at `zoom` (screen pixels per cell): the wall past it, and the line. */
+function drawLineMarks(marks: PreviewMarks, zoom: number): Graphics {
+  const px = 1 / zoom;
+  const g = new Graphics();
+  for (const past of marks.past) markRun(g, past, px, MARK_PAST_ALPHA);
+  markRun(g, marks.line, px, 1);
+  return g;
+}
+
+/** The marks over the door's art at `zoom`: each join, from an end of the piece to its wall, and each end. */
+function drawEndMarks(marks: PreviewMarks, zoom: number): Graphics {
+  const px = 1 / zoom;
+  const g = new Graphics();
+  for (const join of marks.joins) markRun(g, join, px, 1);
+  const r = MARK_END_PX * px;
+  for (const { at, joined } of marks.ends) {
+    if (joined) {
+      g.circle(at[0], at[1], r).fill({ color: 0xffffff }).stroke({ color: MARK_INK, width: 1.5 * px });
+    } else {
+      g.circle(at[0], at[1], r).stroke({ color: MARK_INK, width: 3 * px });
+      g.circle(at[0], at[1], r).stroke({ color: 0xffffff, width: 1 * px });
+    }
+  }
+  return g;
+}
+
+/** The status bar's sentence for the door a click would place, while the pointer is over it. */
+let hoverLine: string | null = null;
+const hoverListeners = new Set<() => void>();
+
+/** What the Door tool's placement preview says on the status bar, or null when it shows none. */
+export function doorHoverLine(): string | null {
+  return hoverLine;
+}
+
+/** Called whenever `doorHoverLine()` changes. Returns the unsubscribe. */
+export function subscribeDoorHoverLine(fn: () => void): () => void {
+  hoverListeners.add(fn);
+  return () => hoverListeners.delete(fn);
+}
+
+function setHoverLine(next: string | null): void {
+  if (hoverLine === next) return;
+  hoverLine = next;
+  for (const fn of hoverListeners) fn();
+}
 
 /**
  * World-unit step the ghost's rebuild key quantizes to. Keyed on the *snapped*
@@ -345,6 +409,10 @@ interface DoorPlan {
   door: DoorChild;
   wall: ResolvedWall;
   valid: boolean;
+  /** Why the click would place nothing; null when it would place the door. */
+  refused: DoorRefusal | null;
+  /** Where `placementAt` put the door. */
+  placement: Placement['kind'];
   /** A free-standing door's own piece of wall, placed with it (its id filled in on commit). */
   piece?: WallSegment;
 }
@@ -417,6 +485,8 @@ export class DoorTool implements DrawingTool {
   /** The layer as the slide found it, and the last point slid to inside the door's doorway. */
   private dragLayerFrom: DungeonLayer | null = null;
   private sealAt: [number, number] | null = null;
+  /** How far a door on its own piece has been dragged, with the piece, from where the slide found it. */
+  private pieceShift: [number, number] | null = null;
   /** Holds the placement ghost. Owned here, parented to the shared preview layer. */
   private ghost: Container;
   /** What the ghost currently shows, quantized; null when it is empty. */
@@ -635,6 +705,7 @@ export class DoorTool implements DrawingTool {
     if (key === this.ghostKey) return;
     this.clearGhost();
     this.ghostKey = key;
+    this.ghost.alpha = GHOST_ALPHA;
     this.ghost.tint = plan.valid ? 0xffffff : INVALID_TINT;
     drawStairs(this.ghost, [{ ...plan.flight, span: { ...plan.flight.span, ...(kit && { kit }) } }]);
   }
@@ -714,6 +785,7 @@ export class DoorTool implements DrawingTool {
     if (key === this.ghostKey) return true;
     this.clearGhost();
     this.ghostKey = key;
+    this.ghost.alpha = GHOST_ALPHA;
     this.ghost.tint = plan.valid ? 0xffffff : INVALID_TINT;
     this.ghost.addChild(new Graphics().poly(entranceFootprint(plan.info).flat(), true).fill({ color: 0x2b2420, alpha: 0.35 }).stroke({ color: 0x2b2420, width: 0.06, alpha: 0.9 }));
     return true;
@@ -738,7 +810,7 @@ export class DoorTool implements DrawingTool {
       ...plan.door,
       id: crypto.randomUUID(),
       // L6: auto-named by style — "Portcullis 1", "Archway 2".
-      name: nextAuthoredName(layer.children, plan.door.bare ? 'Opening' : doorStyleLabel(plan.door.style)),
+      name: nextAuthoredName(layer.children, isOpening(plan.door) ? 'Opening' : doorStyleLabel(plan.door.style)),
     };
     const piece = plan.piece ? { ...plan.piece, id: crypto.randomUUID() } : null;
     if (piece) door.wallId = piece.id;
@@ -772,13 +844,24 @@ export class DoorTool implements DrawingTool {
   private planAt(layer: DungeonLayer, point: Point, walls: ResolvedWall[]): DoorPlan | null {
     const placement = placementAt(point, walls, layer);
     this.snapResult = placement.kind === 'along' ? placement.snap : null;
+    const plan = this.placementPlan(layer, point, walls, placement);
+    return plan && { ...plan, placement: placement.kind };
+  }
+
+  private placementPlan(layer: DungeonLayer, point: Point, walls: ResolvedWall[], placement: Placement): Omit<DoorPlan, 'placement'> | null {
     if (placement.kind === 'along') return this.plan(layer, walls);
     if (placement.kind === 'bridge') return this.bridgePlan(placement.wall);
     if (placement.kind === 'span') {
       // The door matches the walls it joins: the near wall's set and tint, as it draws, and meets their rock's face.
       const pins = wallSetOf(placement.span.wallA, layer);
-      const span = toRockFaces(placement.span, layer, pins.textureSetId);
-      return this.freePlan(layer, { x: span.centre[0], y: span.centre[1] }, span.angle, span.width, pins);
+      const span = toRockFaces(placement.span, layer);
+      if (!span.faces) return this.freePlan(layer, { x: span.centre[0], y: span.centre[1] }, span.angle, span.width, pins);
+      // Between two rock faces it keeps the Width setting, no less than the style's least and no
+      // more than the gap, centred in it: the rock closes in on it (doorRock.ts).
+      const settings = useStore.getState().tools.settings;
+      const set = Math.min(span.width, Math.max(settings.doorWidth || 1, minDoorWidth(settings.doorStyle ?? 'single', settings.doorBare)));
+      const at = joinedBetween(placement.span, span, set);
+      return this.freePlan(layer, { x: at.centre[0], y: at.centre[1] }, span.angle, at.width, pins);
     }
     return this.freePlan(layer, point);
   }
@@ -787,7 +870,7 @@ export class DoorTool implements DrawingTool {
    * The door a click at the current snap would place, with the width it would
    * get and whether it would be allowed.
    */
-  private plan(layer: DungeonLayer, walls: ResolvedWall[]): DoorPlan | null {
+  private plan(layer: DungeonLayer, walls: ResolvedWall[]): Omit<DoorPlan, 'placement'> | null {
     const snap = this.snapResult;
     if (!snap) return null;
     const wall = walls.find((w) => w.id === snap.wallId);
@@ -813,7 +896,7 @@ export class DoorTool implements DrawingTool {
       angle: snap.angle,
       // The width the DM asked for, fitted to the wall: a shorter wall takes a
       // narrower door. Only a wall shorter than the style's minimum is left too
-      // short, and `isPlaceable`'s width-vs-wall check previews that red. A mouth keeps its width.
+      // short, and `refusal`'s width-vs-wall check previews that red. A mouth keeps its width.
       width: mouthWidths.length > 0 ? mouthWidth : clampDoorWidth(settings.doorWidth || 1, style, wallLength, settings.doorBare),
       style,
       state: 'closed',
@@ -829,7 +912,8 @@ export class DoorTool implements DrawingTool {
     draft.position = placed.position;
     draft.angle = placed.angle;
 
-    return { door: draft, wall, valid: this.isPlaceable(draft, wall, wallLength, layer, walls) };
+    const refused = this.refusal(draft, wall, wallLength, layer, walls);
+    return { door: draft, wall, valid: refused === null, refused };
   }
 
   /**
@@ -837,7 +921,7 @@ export class DoorTool implements DrawingTool {
    * of its own, as wide as the opening and centred on the line across it (`seamBridgeWall`),
    * which it resolves onto. So it cuts nothing of the walls either side.
    */
-  private bridgePlan(wall: ResolvedWall): DoorPlan {
+  private bridgePlan(wall: ResolvedWall): Omit<DoorPlan, 'placement'> {
     const settings = useStore.getState().tools.settings;
     const style = settings.doorStyle ?? 'single';
     const [a, b] = [wall.points[0], wall.points[wall.points.length - 1]];
@@ -855,7 +939,7 @@ export class DoorTool implements DrawingTool {
       isSecret: settings.doorSecret ?? false,
       ...newDoorLook(style),
     };
-    return { door, wall, valid: true };
+    return { door, wall, valid: true, refused: null };
   }
 
   /**
@@ -871,7 +955,7 @@ export class DoorTool implements DrawingTool {
     spanAngle?: number,
     spanWidth?: number,
     pins: Pick<WallSegment, 'textureSetId' | 'textureTint'> = {},
-  ): DoorPlan {
+  ): Omit<DoorPlan, 'placement'> {
     const settings = useStore.getState().tools.settings;
     const style = settings.doorStyle ?? 'single';
     const width = spanWidth ?? Math.max(settings.doorWidth || 1, minDoorWidth(style, settings.doorBare));
@@ -898,18 +982,18 @@ export class DoorTool implements DrawingTool {
       freestanding: true,
       ...newDoorLook(style),
     };
-    return { door, wall: { ...piece, kind: 'standalone' }, valid: true, piece };
+    return { door, wall: { ...piece, kind: 'standalone' }, valid: true, refused: null, piece };
   }
 
-  /** M8 (too wide for its wall) and overlap, the two rules a click is silent about. */
-  private isPlaceable(
+  /** M8 (too wide for its wall) and overlap, the two rules a click is silent about: which one refuses it, or null. */
+  private refusal(
     door: DoorChild,
     wall: ResolvedWall,
     wallLength: number,
     layer: DungeonLayer,
     walls: ResolvedWall[],
-  ): boolean {
-    if (door.width > wallLength + WIDTH_EPSILON) return false;
+  ): DoorRefusal | null {
+    if (door.width > wallLength + WIDTH_EPSILON) return 'tooWide';
 
     // Overlap is checked against the doors that currently *resolve* onto this
     // wall — a floor door stores no wall id, so its anchor is only known once
@@ -923,9 +1007,9 @@ export class DoorTool implements DrawingTool {
         existing.position[0] - door.position[0],
         existing.position[1] - door.position[1],
       );
-      if (dist < (existing.door.width + door.width) / 2) return false;
+      if (dist < (existing.door.width + door.width) / 2) return 'overlap';
     }
-    return true;
+    return null;
   }
 
   /**
@@ -934,6 +1018,8 @@ export class DoorTool implements DrawingTool {
    * styles (the level's look, and the ring and edge pins of a floor wall). Red
    * says the click will do nothing and why it is refusing (the door overlaps one
    * already there, or its wall is shorter than the style's narrowest door).
+   * Under the art, the marks (`previewMarks`): the line the door will close and
+   * which of its ends join a wall; the status bar says what kind of door it is.
    *
    * ponytail: no subscription to the tool settings — a style or width change
    * shows on the next pointer move. Add one if the panel ever needs to redraw
@@ -943,8 +1029,9 @@ export class DoorTool implements DrawingTool {
     // Over a placed door the click selects rather than places, and during a
     // slide the door itself is tracking the cursor: either way a placement
     // ghost would be a lie. Open floor shows the free-standing door.
-    const plan = this.hoveredDoorId || this.dragFrom || layer.locked ? null : this.planAt(layer, point, doorSnapWalls(layer));
-    if (!plan) {
+    const walls = this.hoveredDoorId || this.dragFrom || layer.locked ? null : doorSnapWalls(layer);
+    const plan = walls && this.planAt(layer, point, walls);
+    if (!walls || !plan) {
       this.clearGhost();
       return;
     }
@@ -955,6 +1042,10 @@ export class DoorTool implements DrawingTool {
     }
 
     const { door } = plan;
+    // Only a door on its own piece is joined to anything: one along a wall needs no lines.
+    const marks = previewMarks(plan, plan.piece ? blockingLinesOf(layer) : []);
+    // The preview sits in the camera's world container: its scale is the zoom.
+    const zoom = this.ghost.parent?.parent?.scale.x || 1;
     const key = [
       Math.round(door.position[0] / GHOST_QUANTIZE),
       Math.round(door.position[1] / GHOST_QUANTIZE),
@@ -966,17 +1057,29 @@ export class DoorTool implements DrawingTool {
       plan.valid,
       plan.wall.id,
       plan.wall.textureSetId,
+      marks.kind,
+      marks.refused,
+      marks.ends[0].joined,
+      marks.ends[1].joined,
+      zoom.toFixed(3),
     ].join(':');
     if (key === this.ghostKey) return;
 
     this.clearGhost();
     this.ghostKey = key;
+    this.ghost.alpha = 1;
     this.ghost.tint = plan.valid ? 0xffffff : INVALID_TINT;
+    this.ghost.addChild(drawLineMarks(marks, zoom));
+    const art = new Container();
+    art.alpha = DOOR_ART_ALPHA;
+    this.ghost.addChild(art);
+    this.ghost.addChild(drawEndMarks(marks, zoom));
+    setHoverLine(previewSentence(marks));
     const level = layerLevelLook(layer);
     renderResolvedDoor(
-      this.ghost,
+      art,
       // A plain opening draws nothing once placed; its ghost is the arch, so the click has a preview.
-      { door: door.bare ? { ...door, bare: false } : door, wall: plan.wall, t: 0.5, position: door.position, angle: door.angle, detached: false },
+      { door: isOpening(door) ? { ...door, bare: false } : door, wall: plan.wall, t: 0.5, position: door.position, angle: door.angle, detached: false },
       layerDrawStyle(layer),
       ringStyles(layer, level),
       edgeStyles(layer, level),
@@ -984,6 +1087,7 @@ export class DoorTool implements DrawingTool {
   }
 
   private clearGhost(): void {
+    setHoverLine(null);
     if (this.ghostKey === null) return;
     for (const child of this.ghost.removeChildren()) child.destroy();
     this.ghostKey = null;
@@ -1063,6 +1167,15 @@ export class DoorTool implements DrawingTool {
     this.dragLayerFrom ??= layer;
     const from = this.dragLayerFrom;
     const doorway = findDoorway(from, door.id);
+    // A door on its own piece, in no doorway, moves with the piece, keeping its angle and
+    // width: it is never re-anchored by a drag. Each tick is written from where the slide started.
+    if (!doorway && this.pressPoint && isOwnPiece(from, door.id)) {
+      this.dragFrom ??= anchorOf(door);
+      this.pieceShift = [point.x - this.pressPoint.x, point.y - this.pressPoint.y];
+      revertDoorwayLive(from, door.id);
+      ownPieceMoveCommand('Move door', from, door.id, this.pieceShift)?.execute();
+      return;
+    }
     if (doorway && overDoorway(doorway, [point.x, point.y], SNAP_THRESHOLD)) {
       this.dragFrom ??= anchorOf(door);
       this.sealAt = [point.x, point.y];
@@ -1121,12 +1234,22 @@ export class DoorTool implements DrawingTool {
     const doorId = this.pressedDoorId;
     const layerFrom = this.dragLayerFrom;
     const sealAt = this.sealAt;
+    const pieceShift = this.pieceShift;
     this.pressedDoorId = null;
     this.pressPoint = null;
     this.dragFrom = null;
     this.dragLayerFrom = null;
     this.sealAt = null;
+    this.pieceShift = null;
     if (!from || !doorId) return;
+
+    // A door moved with its own piece: both, as one undo entry.
+    if (layerFrom && pieceShift) {
+      revertDoorwayLive(layerFrom, doorId);
+      const cmd = ownPieceMoveCommand('Move door', layerFrom, doorId, pieceShift);
+      if (cmd) undoManager.execute(cmd);
+      return;
+    }
 
     // A slide inside the doorway: the door and the walls it moved, as one undo entry.
     if (layerFrom && sealAt) {
@@ -1232,13 +1355,14 @@ export class DoorTool implements DrawingTool {
     if (this.entrancePress?.moved) useStore.getState().updateChild(this.entrancePress.layerId, this.entrancePress.plateauId, { entrances: this.entrancePress.before });
     this.entrancePress = null;
     this.hoveredEntrance = null;
-    if (this.dragLayerFrom && this.sealAt && this.pressedDoorId) {
+    if (this.dragLayerFrom && (this.sealAt || this.pieceShift) && this.pressedDoorId) {
       revertDoorwayLive(this.dragLayerFrom, this.pressedDoorId);
     } else if (layer && this.dragFrom && this.pressedDoorId) {
       useStore.getState().updateChild(layer.id, this.pressedDoorId, this.dragFrom);
     }
     this.dragLayerFrom = null;
     this.sealAt = null;
+    this.pieceShift = null;
     this.dragFrom = null;
     this.pressedDoorId = null;
     this.pressPoint = null;

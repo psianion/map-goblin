@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { fireEvent, render } from '@testing-library/react';
 import { useStore } from '@/store/store';
 import { undoManager } from '@/store/undoManager';
 import { createDefaultState, createDungeonLayer } from '@/store/factories';
@@ -11,7 +13,9 @@ import { validateRegistry } from '@/editor/registry/validate';
 import { createSettings } from '@/editor/registry/settings';
 import { design, DESIGN_CARDS } from './index';
 import { doorKitSwatches, installedDoorKits, kitTileLabels, pickDoorKit } from './doorModel';
+import { WidthField } from './DoorFields';
 import { directionAt, directionWords, snapDirection } from './plateauModel';
+import { selectHint } from '@/editor/families/select/hint';
 
 vi.mock('@dnd/core/src/assets/packCatalog', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@dnd/core/src/assets/packCatalog')>();
@@ -987,6 +991,178 @@ describe('the door card', () => {
     write('door', 'card.door.freestanding', ['d1'], false);
     expect(d1()).toMatchObject({ wallId: 'p', freestanding: true });
     expect(undoManager.size()).toBe(0);
+  });
+
+  it('a door across a passage says so where the Freestanding switch would be', () => {
+    const stands = field('door', 'card.door.stands');
+    const free = field('door', 'card.door.freestanding');
+    expect(stands.visibleWhen!(d1())).toBe(false);
+    expect(free.visibleWhen!(d1())).toBe(true);
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
+      l.standaloneWalls.push(
+        { ...structuredClone(wall), id: 'n', points: [[0, 6], [20, 6]] },
+        { ...structuredClone(wall), id: 's', points: [[0, 8], [20, 8]] },
+        { ...structuredClone(wall), id: 'p', points: [[10, 6.52], [10, 7.47]] },
+      );
+      const d = l.children.find((c) => c.id === 'd1') as DoorChild;
+      Object.assign(d, { wallId: 'p', position: [10, 7], angle: Math.PI / 2, width: 2, style: 'double', freestanding: true });
+    });
+    expect(stands.visibleWhen!(d1())).toBe(true);
+    expect(stands.control).toBe('readout');
+    expect(read('door', 'card.door.stands', d1())).toBe('Across a passage');
+    expect(free.visibleWhen!(d1())).toBe(false);
+    // The status bar says the same as the card.
+    useStore.getState().setSelectedIds(['d1']);
+    const hint = () => selectHint(useStore.getState() as never).segments.map((x) => x.text).join(' ');
+    expect(hint()).toContain('across a passage ·');
+    expect(hint()).not.toContain('freestanding');
+    // One wall gone: free-standing again, and the switch is back.
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
+      l.standaloneWalls = l.standaloneWalls.filter((w) => w.id !== 's');
+    });
+    expect(stands.visibleWhen!(d1())).toBe(false);
+    expect(free.visibleWhen!(d1())).toBe(true);
+    expect(hint()).toContain('freestanding ·');
+  });
+
+  it('shows the width a door on its own piece has, not the wider one it stores', () => {
+    expect(read('door', 'card.door.width', d1())).toBe(1);
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
+      l.standaloneWalls.push({ ...structuredClone(wall), id: 'p', points: [[10, 6.55], [10, 7.45]] });
+      const d = l.children.find((c) => c.id === 'd1') as DoorChild;
+      Object.assign(d, { wallId: 'p', position: [10, 7], angle: Math.PI / 2, width: 2, style: 'double', freestanding: true });
+    });
+    expect(read('door', 'card.door.width', d1())).toBeCloseTo(0.9, 9);
+    expect(d1().width).toBe(2);
+    expect(undoManager.size()).toBe(0);
+  });
+
+  /** d1 stood free on its own piece, 0.9 long, as a door cut back to a passage's rock is. */
+  const onOwnPiece = (over: Partial<DoorChild> = {}) =>
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
+      l.standaloneWalls.push({ ...structuredClone(wall), id: 'p', points: [[10, 6.55], [10, 7.45]] });
+      const d = l.children.find((c) => c.id === 'd1') as DoorChild;
+      Object.assign(d, { wallId: 'p', position: [10, 7], angle: Math.PI / 2, width: 0.9, freestanding: true, ...over });
+    });
+
+  it('keeps the width of a door on its own piece, and its piece’s length, through a style change', () => {
+    onOwnPiece();
+    for (const next of ['double', 'portcullis', 'opening', 'archway', 'portal', 'single']) {
+      write('door', 'card.door.style', ['d1'], next);
+      expect(d1().width, next).toBe(0.9);
+      expect(wallOf('p').points, next).toEqual([[10, 6.55], [10, 7.45]]);
+    }
+  });
+
+  it('a style change on a door in a doorway still takes the doorway with its width', () => {
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
+      l.standaloneWalls = [
+        { ...structuredClone(wall), id: 'left', points: [[0, 0], [8, 0]] },
+        { ...structuredClone(wall), id: 'gap', points: [[8, 0], [9, 0]] },
+        { ...structuredClone(wall), id: 'right', points: [[9, 0], [16, 0]] },
+      ];
+      Object.assign(l.children.find((c) => c.id === 'd1') as DoorChild, { wallId: 'gap', position: [8.5, 0], width: 1 });
+    });
+    write('door', 'card.door.style', ['d1'], 'double');
+    expect(d1().width).toBe(2);
+    expect(wallOf('left').points).toEqual([[0, 0], [7.5, 0]]);
+    expect(wallOf('right').points).toEqual([[9.5, 0], [16, 0]]);
+  });
+
+  it('lets the Width slider of a door across a passage reach the passage, wall line to wall line', () => {
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
+      l.standaloneWalls.push(
+        { ...structuredClone(wall), id: 'n', points: [[0, 6], [20, 6]] },
+        { ...structuredClone(wall), id: 's', points: [[0, 8], [20, 8]] },
+      );
+    });
+    onOwnPiece();
+    const view = render(createElement(WidthField, { def: field('door', 'card.door.width') as never, value: read('door', 'card.door.width', d1()) as number, onChange: () => {} }));
+    const input = view.container.querySelector('input[type="range"]') as HTMLInputElement;
+    expect(Number(input.max)).toBeCloseTo(2, 9);
+    view.unmount();
+  });
+
+  it('lets the Width slider start at the width a door on its own piece has, under its style’s least', () => {
+    onOwnPiece({ style: 'double' });
+    const view = render(createElement(WidthField, { def: field('door', 'card.door.width') as never, value: read('door', 'card.door.width', d1()) as number, onChange: () => {} }));
+    const input = view.container.querySelector('input[type="range"]') as HTMLInputElement;
+    expect(Number(input.min)).toBeCloseTo(0.9, 9);
+    view.unmount();
+  });
+
+  /** Walls across d1's line at y `north` and `south`: the passage its own piece stands across. */
+  const passage = (north: number, south: number) =>
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
+      l.standaloneWalls.push(
+        { ...structuredClone(wall), id: 'n', points: [[0, north], [20, north]] },
+        { ...structuredClone(wall), id: 's', points: [[0, south], [20, south]] },
+      );
+    });
+  const widthRange = () => {
+    const view = render(createElement(WidthField, { def: field('door', 'card.door.width') as never, value: read('door', 'card.door.width', d1()) as number, onChange: () => {} }));
+    const input = view.container.querySelector('input[type="range"]') as HTMLInputElement;
+    const range = [Number(input.min), Number(input.max)];
+    view.unmount();
+    return range;
+  };
+
+  it('keeps the Width slider moving once a Double fills a passage under two cells wide', () => {
+    passage(6.25, 7.75);
+    onOwnPiece({ style: 'double' });
+    write('door', 'card.door.width', ['d1'], 1.5);
+    expect(d1().width).toBeCloseTo(1.5, 9);
+    const [min, max] = widthRange();
+    expect(min).toBeCloseTo(1, 9);
+    expect(max).toBeCloseTo(1.5, 9);
+  });
+
+  it('takes the Width slider’s top step to the passage itself when the passage lies off the steps', () => {
+    passage(6.21, 7.79);
+    onOwnPiece({ style: 'double' });
+    write('door', 'card.door.width', ['d1'], 1.25);
+    const onChange = vi.fn();
+    const view = render(createElement(WidthField, { def: field('door', 'card.door.width') as never, value: read('door', 'card.door.width', d1()) as number, onChange }));
+    const input = view.container.querySelector('input[type="range"]') as HTMLInputElement;
+    expect(Number(input.max)).toBeCloseTo(1.58, 9);
+    fireEvent.change(input, { target: { value: '1.5' } });
+    expect(onChange).toHaveBeenLastCalledWith(1.58);
+    fireEvent.change(input, { target: { value: '1' } });
+    expect(onChange).toHaveBeenLastCalledWith(1);
+    view.unmount();
+  });
+
+  it('keeps a Double’s least of two cells where its passage has room for it', () => {
+    passage(5.5, 8.5);
+    onOwnPiece({ style: 'double' });
+    write('door', 'card.door.width', ['d1'], 2);
+    expect(d1().width).toBeCloseTo(2, 9);
+    const [min, max] = widthRange();
+    expect(min).toBeCloseTo(2, 9);
+    expect(max).toBeCloseTo(3, 9);
+  });
+
+  it('renames a door still under its old style’s automatic name, and leaves a typed name alone', () => {
+    useStore.setState((s) => {
+      (s.layers.find((x) => x.id === 'l1') as DungeonLayer).children[0].name = 'Single 3';
+    });
+    write('door', 'card.door.style', ['d1'], 'double');
+    expect(d1().name).toBe('Double 1');
+    write('door', 'card.door.style', ['d1'], 'opening');
+    expect(d1().name).toBe('Opening 1');
+    undoManager.undo();
+    undoManager.undo();
+    expect(d1().name).toBe('Single 3');
+    write('door', 'card.door.name', ['d1'], 'Cellar door');
+    write('door', 'card.door.style', ['d1'], 'portal');
+    expect(d1()).toMatchObject({ style: 'portal', name: 'Cellar door' });
   });
 
   it('keeps the old name for an empty one', () => {

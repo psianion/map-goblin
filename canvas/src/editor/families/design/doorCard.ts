@@ -1,4 +1,4 @@
-// The door card: Name, Style, State, Freestanding, Opens to, Secret, Width, Angle, then the kit fields
+// The door card: Name, Style, State, Freestanding (or Stands, for a door across a passage), Opens to, Secret, Width, Angle, then the kit fields
 // (Material, Hinge, Swing, Hinges, Jamb). Material and the hanging rows list only the door kits
 // an installed pack ships the art for; with none installed they are not shown at all. Jamb shows
 // for any door a cave's jamb rock closes.
@@ -9,17 +9,18 @@ import { AddWallCommand, CompositeCommand, RemoveWallCommand, UpdateChildCommand
 import type { AnyChild, Command, DoorChild } from '@/store/types';
 import { resolveDoors, resolveWalls } from '@dnd/core/src/shared/wallResolve';
 import { isOwnPiece, turnOwnPiece } from '@dnd/core/src/shared/doorwaySeal';
-import { anchorFor, doorPlacement, freePiece, isFreestanding } from '@dnd/core/src/shared/freestandingDoor';
+import { isOpening } from '@dnd/core/src/shared/doorSpan';
+import { anchorFor, doorPlacement, doorStanding, freePiece, isFreestanding } from '@dnd/core/src/shared/freestandingDoor';
 import { blockedLayerReason } from '@dnd/core/src/engine/tools/layerGuard';
 import { notify } from '@dnd/ui/toast';
 import { doorwayEditCommand } from '@dnd/core/src/store/doorwayCommands';
 import { DOOR_ANGLE_STEP, doorAngleValue, doorStyleLabel, PLACEABLE_DOOR_STYLES } from '@dnd/core/src/engine/tools/DoorTool';
 import { doorKitById, doorKitFor, doorKitOf, doorShowsHinges, isKitStyle, MAX_OPEN_ANGLE, type DoorJamb, type DoorKitId } from '@dnd/core/src/assets/doorKits';
 import { defineCard, defineCardField } from '@/editor/registry/define';
-import { cleanDoorName, DOOR_HINGES, DOOR_STATES, DOOR_SWINGS, doorModel, doorStyleChange, OPEN_ANGLE_STEP, swingChoice, swingValue, type DoorMaterial } from '@/editor/models/selectionModel';
+import { cleanDoorName, DOOR_HINGES, DOOR_STATES, DOOR_SWINGS, doorModel, OPEN_ANGLE_STEP, swingChoice, swingValue, type DoorMaterial } from '@/editor/models/selectionModel';
 import { editChildren, editKey, runEdit } from './cardWrites';
 import { SELECTION_VERBS } from './verbs';
-import { choiceStyle, doorDeg, doorHost, doorStyleChoice, doorStyleChoiceLabel, installedDoorKits, liveKit, state, type DoorStyleChoice } from './doorModel';
+import { doorDeg, doorHost, doorStyleChoice, doorStyleChoiceLabel, doorStyleCommand, installedDoorKits, liveKit, state, type DoorStyleChoice } from './doorModel';
 import { AngleField, MaterialField, NameField, WidthField } from './DoorFields';
 import { entranceKitValue, pickedMouthDoor, pickEntranceKit, resizePickedMouthDoor } from './entranceModel';
 import { EntranceKitField } from './StairsFields';
@@ -53,18 +54,11 @@ const style = defineCardField<'door', DoorStyleChoice>({
   control: 'select',
   options: STYLES.map((value) => ({ value, label: doorStyleChoiceLabel(value) })),
   read: (o) => doorStyleChoice(o.style, o.bare),
-  // The width follows the style, and the walls around a doorway follow the width.
-  // Opening is an archway flagged bare; any other choice clears the flag.
+  // The same change the canvas menu makes (`doorStyleCommand`).
   write: (_store, ids, choice) => {
-    const next = choiceStyle(choice);
-    const bare = choice === 'opening' ? true : undefined;
     const cmds = ids.flatMap((id) => {
-      const host = doorHost(state(), id);
-      if (!host || doorStyleChoice(host.door.style, host.door.bare) === choice) return [];
-      const { after } = doorStyleChange(host.door, next, host.room, bare);
-      const cmd = doorwayEditCommand('Door style', host.layer, id, { style: host.door.style, bare: host.door.bare }, { style: next, bare }, {
-        width: (after as Partial<DoorChild>).width,
-      });
+      const layer = selectLayerForChild(state(), id);
+      const cmd = layer ? doorStyleCommand(layer, id, choice) : null;
       return cmd ? [cmd] : [];
     });
     runEdit('Door style', cmds);
@@ -105,8 +99,8 @@ function standFree(layerId: string, door: DoorChild, at: { position: [number, nu
 
 /**
  * Freestanding, both ways, each door one step. On, the door stands where it is on a piece of
- * its own; off, it hangs on the nearest wall within one cell and its piece goes, and with no
- * wall there it stays free and the hint says so.
+ * its own; off, it hangs on the nearest wall within one cell running near its own line
+ * (`anchorFor`) and its piece goes, and with no such wall it stays free and the hint says so.
  */
 const freestanding = defineCardField<'door', boolean>({
   id: 'card.door.freestanding',
@@ -115,6 +109,8 @@ const freestanding = defineCardField<'door', boolean>({
   default: false,
   home: 'card',
   control: 'switch',
+  // A door across a passage says so instead (`stands`).
+  visibleWhen: (o) => !acrossPassage(o),
   read: (o) => {
     const layer = selectLayerForChild(state(), o.id);
     return !!layer && isFreestanding(layer, o);
@@ -147,9 +143,28 @@ const freestanding = defineCardField<'door', boolean>({
         ]),
       );
     }
-    if (refused && cmds.length === 0) notify.warning('No wall within one cell to hang the door on');
+    if (refused && cmds.length === 0) notify.warning('No wall to hang the door on');
     runEdit(on ? 'Stand door free' : 'Anchor door', cmds);
   },
+});
+
+/** Whether the door stands across a passage: on its own piece, both ends joined (`doorStanding`). */
+function acrossPassage(o: DoorChild): boolean {
+  const layer = selectLayerForChild(state(), o.id);
+  return !!layer && doorStanding(layer, o) === 'passage';
+}
+
+/** A door across a passage, read-only: it and its piece close the passage, so there is no wall to anchor it to. */
+const stands = defineCardField<'door', string>({
+  id: 'card.door.stands',
+  label: 'Stands',
+  schema: z.string(),
+  default: '',
+  home: 'card',
+  control: 'readout',
+  visibleWhen: acrossPassage,
+  read: () => 'Across a passage',
+  write: () => {},
 });
 
 const opensTo = defineCardField<'door', number>({
@@ -189,7 +204,13 @@ const width = defineCardField<'door', number>({
   home: 'card',
   control: 'custom',
   render: WidthField,
-  read: (o) => o.width,
+  // The width the door has where it stands: a door on its own piece no wider than the piece,
+  // whatever it stores (resolveDoors).
+  read: (o) => {
+    const layer = selectLayerForChild(state(), o.id);
+    const r = layer ? resolveDoors(layer, resolveWalls(layer)).find((x) => x.door.id === o.id) : undefined;
+    return r?.door.width ?? o.width;
+  },
   // Each tick is computed from the layer as it stands, and the drag folds into one step. An Opening
   // in rock with mouth pieces takes the width of the rock's nearest.
   write: (_store, ids, w) => {
@@ -305,7 +326,7 @@ const mouth = defineCardField<'door', string>({
   control: 'custom',
   section: 'Kit',
   render: EntranceKitField,
-  visibleWhen: (o) => o.bare === true && pickedMouthDoor(state())?.door.id === o.id,
+  visibleWhen: (o) => isOpening(o) && pickedMouthDoor(state())?.door.id === o.id,
   read: () => entranceKitValue(state()),
   write: (_store, _ids, value) => pickEntranceKit(value),
 });
@@ -343,5 +364,5 @@ export const doorCard = defineCard<'door'>({
   title: (o) => o.name || doorStyleLabel(o.style),
   // A door rides its wall: it is not flipped, turned or copied on its own (cardActions).
   verbs: SELECTION_VERBS,
-  fields: [name, style, doorState, freestanding, opensTo, secret, width, angle, material, hinge, swing, hinges, mouth, jamb],
+  fields: [name, style, doorState, freestanding, stands, opensTo, secret, width, angle, material, hinge, swing, hinges, mouth, jamb],
 });

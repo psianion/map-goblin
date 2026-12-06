@@ -179,6 +179,65 @@ describe('buildChildMenu', () => {
     expect([back.style, back.width]).toEqual(['single', 1]);
   });
 
+  it('door menu lists Opening as its own style, ticks it on an opening, and offers no Open or Lock on an archway', () => {
+    const opening = { ...makeDoor(), style: 'archway' as const, bare: true, state: 'open' as const }
+    useStore.getState().addChild(layer().id, opening)
+    const rows = buildChildMenu(ctx(opening))
+    const style = rows.find((r): r is MenuSubmenuRow => 'type' in r && r.type === 'submenu' && r.label === 'Style')!
+    expect(labels(style.rows)).toEqual(['Single', 'Double', 'Portcullis', 'Archway', 'Portal', 'Opening'])
+    const ticked = style.rows.filter((r) => 'checked' in r && r.checked)
+    expect(labels(ticked)).toEqual(['Opening'])
+    expect(labels(rows)).not.toContain('Open')
+    expect(labels(rows)).not.toContain('Close')
+    expect(labels(rows)).not.toContain('Lock')
+    expect(labels(rows)).not.toContain('Unlock')
+  });
+
+  it('a style from the menu and from the card give the same door, for every pair of styles, on a wall and on its own piece', async () => {
+    // Loaded here: the card's module reaches back into this one.
+    await import('@/editor/registry')
+    const { cards } = await import('@/editor/families')
+    const CHOICES = ['single', 'double', 'portcullis', 'archway', 'portal', 'opening'] as const
+    const LABEL: Record<(typeof CHOICES)[number], string> = { single: 'Single', double: 'Double', portcullis: 'Portcullis', archway: 'Archway', portal: 'Portal', opening: 'Opening' }
+    const card = cards.find((c) => c.kind === 'door')!.fields.find((f) => f.id === 'card.door.style')!
+    const seed = (from: (typeof CHOICES)[number], own: boolean) => {
+      useStore.getState().resetToDefault()
+      const wall: WallSegment = own
+        ? { id: 'p', points: [[10, 6.55], [10, 7.45]], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 }
+        : { id: 'w', points: [[0, 0], [10, 0]], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 }
+      useStore.getState().addWall(layer().id, wall)
+      const door: DoorChild = {
+        ...makeDoor(),
+        name: `${LABEL[from]} 1`,
+        wallId: wall.id,
+        position: own ? [10, 7] : [5, 0],
+        angle: own ? Math.PI / 2 : 0,
+        width: own ? 0.9 : from === 'single' || from === 'opening' ? 1 : 2,
+        style: from === 'opening' ? 'archway' : from,
+        ...(from === 'opening' ? { bare: true } : {}),
+        ...(own ? { freestanding: true } : {}),
+      }
+      useStore.getState().addChild(layer().id, door)
+      useStore.getState().setSelectedIds([door.id])
+    }
+    const doorNow = () => structuredClone(layer().children.find((c) => c.id === 'door-1'))
+    for (const own of [false, true]) {
+      for (const from of CHOICES) {
+        for (const to of CHOICES) {
+          if (from === to) continue
+          seed(from, own)
+          card.write(useStore as never, ['door-1'], to)
+          const byCard = doorNow()
+          seed(from, own)
+          const style = buildChildMenu(ctx(layer().children.find((c) => c.id === 'door-1') as DoorChild))
+            .find((r): r is MenuSubmenuRow => 'type' in r && r.type === 'submenu' && r.label === 'Style')!
+          ;(style.rows.find((r) => 'label' in r && r.label === LABEL[to]) as { onSelect: () => void }).onSelect()
+          expect(doorNow(), `${own ? 'own piece' : 'wall'}: ${from} to ${to}`).toEqual(byCard)
+        }
+      }
+    }
+  });
+
   it('a style picked from the menu keeps a wide door on a doorway piece the run has room for', () => {
     const piece = (id: string, a: number, b: number): WallSegment => ({
       id, points: [[a, 0], [b, 0]], wallType: 'normal', direction: 'both', color: '#000', roughness: 0,

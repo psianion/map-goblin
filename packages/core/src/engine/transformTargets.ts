@@ -11,7 +11,8 @@ import type { AnyChild, Command, DoorChild, DungeonLayer, Layer, WallSegment } f
 import { useStore } from '../store/store';
 import { CompositeCommand, SetRoomAnchorCommand, UpdateChildCommand, UpdateWallCommand } from '../store/commands';
 import { createPropPatchCommand, type AlignEdge, type PropPatch } from '../store/propEdits';
-import { doorwayEditCommand } from '../store/doorwayCommands';
+import { doorwayEditCommand, ownPieceMoveCommand } from '../store/doorwayCommands';
+import { findDoorway, isOwnPiece } from '../shared/doorwaySeal';
 import { isLockedObject, resolveSelection } from '../store/selectionResolve';
 import { flattenRing } from '../shared/bezier';
 import { mapFades } from '../shared/pieceFades';
@@ -171,7 +172,8 @@ function childTarget(layer: DungeonLayer, child: AnyChild): TransformTarget {
 
 /**
  * A door lives on its wall: it moves only along it (a nudge's step projected onto the
- * wall's line, the doorway sealed again), never turns or resizes, and is not in the box.
+ * wall's line, the doorway sealed again), never turns or resizes, and is not in the box. A
+ * door on its own piece, in no doorway, moves with the piece by the whole step instead.
  */
 function doorTarget(layer: DungeonLayer, door: DoorChild): TransformTarget {
   return {
@@ -182,6 +184,15 @@ function doorTarget(layer: DungeonLayer, door: DoorChild): TransformTarget {
     edit(t) {
       if (isIdentity(t) || Math.abs(t.rotation) > 1e-9 || Math.abs(t.scaleX - 1) > 1e-9 || Math.abs(t.scaleY - 1) > 1e-9) {
         return null;
+      }
+      if (!findDoorway(layer, door.id) && isOwnPiece(layer, door.id)) {
+        return {
+          type: 'command',
+          build: (label) => {
+            const live = findLayer(layer.id);
+            return live ? ownPieceMoveCommand(label, live, door.id, [t.translateX, t.translateY]) : null;
+          },
+        };
       }
       const host = layer.standaloneWalls.find((w) => w.id === door.wallId);
       if (!host || host.points.length < 2) return null;

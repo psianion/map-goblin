@@ -6,14 +6,16 @@ import { useStore } from './store';
 import { CompositeCommand, UpdateChildCommand, UpdateWallCommand } from './commands';
 import type { Command, DungeonLayer } from './types';
 import type { AnyChild, DoorChild } from '../shared/types';
-import { sealDoorway, type DoorwaySeal } from '../shared/doorwaySeal';
+import { isOwnPiece, sealDoorway, type DoorwaySeal } from '../shared/doorwaySeal';
+import { resizeOwnPiece } from '../shared/freestandingDoor';
 
 /**
  * One undo step for a door edit on `layer` (the layer as it stood before the edit):
  * `before`/`after` are the door fields the caller changes (style, say), and `next` the
  * width and/or centre it ends at. When the door sits in a doorway, the door's width and
- * centre and the walls bounding it ride along; otherwise it is the door's fields alone,
- * with `next.width` among them.
+ * centre and the walls bounding it ride along. A door on its own piece takes `next.width`
+ * with its piece (`resizeOwnPiece`). Otherwise it is the door's fields alone, with
+ * `next.width` among them.
  */
 export function doorwayEditCommand(
   label: string,
@@ -25,7 +27,7 @@ export function doorwayEditCommand(
 ): Command | null {
   const door = layer.children.find((c): c is DoorChild => c.id === doorId && c.childType === 'door');
   if (!door) return null;
-  const seal = sealDoorway(layer, doorId, next);
+  const seal = sealDoorway(layer, doorId, next) ?? (next.width !== undefined ? resizeOwnPiece(layer, doorId, next.width) : null);
   const doorBefore: Partial<DoorChild> = { ...before };
   const doorAfter: Partial<DoorChild> = { ...after };
   if (seal) {
@@ -44,6 +46,22 @@ export function doorwayEditCommand(
   return new CompositeCommand(label, [
     doorCmd,
     ...seal.walls.map((w) => new UpdateWallCommand(layer.id, w.id, { points: w.before }, { points: w.after })),
+  ]);
+}
+
+/**
+ * A door on its own piece moved by `delta` together with its piece, as one undo step: its
+ * angle and width are kept, and its joins are read again wherever it stops. Null when the
+ * door is not on its own piece or nothing moves.
+ */
+export function ownPieceMoveCommand(label: string, layer: DungeonLayer, doorId: string, delta: [number, number]): Command | null {
+  const door = layer.children.find((c): c is DoorChild => c.id === doorId && c.childType === 'door');
+  const piece = isOwnPiece(layer, doorId);
+  if (!door || !piece || (delta[0] === 0 && delta[1] === 0)) return null;
+  const shift = (p: [number, number]): [number, number] => [p[0] + delta[0], p[1] + delta[1]];
+  return new CompositeCommand(label, [
+    new UpdateChildCommand(label, layer.id, doorId, { position: [...door.position] } as Partial<AnyChild>, { position: shift(door.position) } as Partial<AnyChild>),
+    new UpdateWallCommand(layer.id, piece.id, { points: piece.points.map((p) => [...p] as [number, number]) }, { points: piece.points.map(shift) }),
   ]);
 }
 

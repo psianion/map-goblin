@@ -5,6 +5,7 @@
 
 import type { Polygon } from '../types/geometry';
 import type { DoorChild } from '../shared/types';
+import { isOpening } from '../shared/doorSpan';
 import type { DungeonLayer } from '../store/types';
 import { doorOpeningCuts, type ResolvedDoor, type ResolvedWall } from '../shared/wallResolve';
 import { doorWallLook, edgeStyles, ringStyles } from '../shared/wallLook';
@@ -21,7 +22,7 @@ import type { DoorGap } from './wallNodeRenderer';
  */
 export function rockGaps<G extends Omit<DoorGap, 'mouth' | 'entrance'>>(cuts: G[], door: DoorChild, setId: string | undefined): (G & { mouth?: true; entrance?: string })[] {
   if (!setId || !isBandSet(setId)) return cuts;
-  if (door.bare) {
+  if (isOpening(door)) {
     const piece = wallMouthPiece(setId, door.width, door.piece);
     return cuts.map((c, k) => ({ ...c, mouth: true, ...(piece && k === 0 && { entrance: piece.key }) }));
   }
@@ -49,7 +50,7 @@ export function openingLines(layer: DungeonLayer, doors: readonly ResolvedDoor[]
   const setOf = wallSetsOf(layer);
   const out: Polygon[] = [];
   for (const d of doors) {
-    if (!d.door.bare || d.detached || d.door.visible === false) continue;
+    if (!isOpening(d.door) || d.detached || d.door.visible === false) continue;
     const setId = setOf(d);
     if (!setId || !isBandSet(setId)) continue;
     const [ux, uy] = [Math.cos(d.angle), Math.sin(d.angle)];

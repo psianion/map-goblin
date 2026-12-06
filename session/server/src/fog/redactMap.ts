@@ -23,6 +23,8 @@ import { resolveDoors, resolveWalls } from '@dnd/core/src/shared/wallResolve'
 import { doorWallLook, edgeStyles, levelStyle, ringStyles } from '@dnd/core/src/shared/wallLook'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the look chain
 import { levelOf } from '@dnd/core/src/shared/lookScope'
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the doorway joins the occlusion adds
+import { layerJoins } from '@dnd/core/src/engine/lighting/raycaster'
 import type { Environment } from '@dnd/core/src/shared/world'
 import type {
   AnyChild,
@@ -151,9 +153,11 @@ export function redactMapForViewer(
       if (!layer.rooms?.length && !hidden) {
         const kids = childrenOf(layer)
         const shipped = kids.filter((child) => childShips(child, layer, scene, kept, doors, cut))
+        const joins = joinWalls(layer, shipped, wallsOf(layer))
         // Untouched when there was nothing to take, so a layer with no doors stays the very
         // object it arrived as rather than growing an empty `children` it never had.
-        return shipped.length === kids.length ? layer : { ...layer, children: shipped }
+        if (shipped.length === kids.length && joins.length === 0) return layer
+        return { ...layer, children: shipped, ...(joins.length ? { standaloneWalls: [...wallsOf(layer), ...joins] } : {}) }
       }
       // eslint-disable-next-line @typescript-eslint/no-unused-vars -- S5: areas never travel (`withStandIns`)
       const { areas: _areas, ...rest } = layer
@@ -270,24 +274,19 @@ function slice(
   cut: Cut = cutFor(scene, kept),
   places: Places = NO_PLACES,
 ): { rooms: Room[]; children: AnyChild[]; standaloneWalls: WallSegment[]; rockLines?: RockLine[] } {
+  const children = childrenOf(layer)
+    .filter((child) => childShips(child, layer, scene, kept, doors, cut))
+    // A door on the edge of the known world keeps only the side the party has been, and is
+    // drawn where the referee's full map puts it.
+    .map((child) => (child.childType === 'door' ? facing(placed(scene, child), facingSet) : withoutGroup(child)))
+  // A wall belongs to the rooms on either side of it, so one shared with a room the
+  // player has seen survives — it is that room's own outline either way.
+  const walls = cut.open
+    ? [...wallsOf(layer)]
+    : wallsOf(layer).filter((wall) => scene.roomsAlong(wall).some((room) => kept.has(room)))
   return {
-    ...withStandIns(
-      scene.campaignId,
-      layer,
-      (layer.rooms ?? []).filter((room) => kept.has(room.id)),
-      childrenOf(layer)
-        .filter((child) => childShips(child, layer, scene, kept, doors, cut))
-        // A door on the edge of the known world keeps only the side the party has been, and is
-        // drawn where the referee's full map puts it.
-        .map((child) => (child.childType === 'door' ? facing(placed(scene, child), facingSet) : withoutGroup(child))),
-      facingSet,
-      places,
-    ),
-    // A wall belongs to the rooms on either side of it, so one shared with a room the
-    // player has seen survives — it is that room's own outline either way.
-    standaloneWalls: cut.open
-      ? [...wallsOf(layer)]
-      : wallsOf(layer).filter((wall) => scene.roomsAlong(wall).some((room) => kept.has(room))),
+    ...withStandIns(scene.campaignId, layer, (layer.rooms ?? []).filter((room) => kept.has(room.id)), children, facingSet, places),
+    standaloneWalls: [...walls, ...joinWalls(layer, children, walls)],
     // A measured kit's rock line goes with the rooms it edges: those within a cell of its drawn
     // outline. Against every room the player holds, so a reveal's list is the whole of theirs.
     // With fog off the whole map ships, and every line with it.
@@ -308,6 +307,58 @@ function rockLineNear(line: RockLine, scene: SceneMap, rooms: ReadonlySet<string
       room.boundary.some(([x, y]) => distanceToPoly(line.edge, x, y) <= ROCK_LINE_REACH)
     )
   })
+}
+
+const joinCache = new WeakMap<DungeonLayer, ReturnType<typeof layerJoins>>()
+
+/** The doorway joins of a layer of the full map (`layerJoins`). Once per parsed layer. */
+function joinsOf(stored: DungeonLayer): ReturnType<typeof layerJoins> {
+  let joins = joinCache.get(stored)
+  if (!joins) {
+    joins = layerJoins({ ...stored, children: [...childrenOf(stored)], standaloneWalls: [...wallsOf(stored)] })
+    joinCache.set(stored, joins)
+  }
+  return joins
+}
+
+/** How long the stub standing in for a wall a join meets is, cells. */
+const JOIN_STUB = 0.1
+
+/**
+ * A door across a passage stands on its own short piece, and the full map closes the slits
+ * between the piece's ends and the walls it stands between with joins (`layerJoins`). A
+ * player's copy works a join out for itself only when it holds the door and the drawn wall
+ * the join meets; where it does not, the copy is sent what it lacks as a hidden two-point wall
+ * of the piece's type (`visible: false`: it draws nothing), so the light on the player's
+ * screen stops where the referee's does. Only for a piece that is itself sent.
+ *
+ * - The door withheld (an unfound secret door): the join itself, along the piece's line.
+ * - The door sent, the wall it meets not (not sent, or a floor edge, cave edge or rock line the
+ *   copy cannot name): a stub of that wall, JOIN_STUB long at right angles to the piece across
+ *   the point the join meets, so the copy works the join out itself, with the door's rules. A
+ *   wall along the door's own line would be cut by the door (`toOcclusionDoors`); one across it
+ *   is not.
+ */
+function joinWalls(stored: DungeonLayer, children: readonly AnyChild[], walls: readonly WallSegment[]): WallSegment[] {
+  const joins = joinsOf(stored)
+  if (joins.length === 0) return []
+  const sentWalls = new Set(walls.map((w) => w.id))
+  const sentDoors = new Set(children.filter((c) => c.childType === 'door').map((c) => c.id))
+  const drawn = new Set(wallsOf(stored).map((w) => w.id))
+  const out: WallSegment[] = []
+  for (const { door, piece, ends } of joins) {
+    if (!sentWalls.has(piece.id)) continue
+    const sent = sentDoors.has(door.id)
+    ends.forEach((end, i) => {
+      if (!end || (sent && drawn.has(end.hit) && sentWalls.has(end.hit))) return
+      const [from, to] = end.stretch
+      const len = Math.hypot(to[0] - from[0], to[1] - from[1])
+      const [nx, ny] = [(-(to[1] - from[1]) / len) * (JOIN_STUB / 2), ((to[0] - from[0]) / len) * (JOIN_STUB / 2)]
+      const points: [number, number][] = sent ? [[to[0] - nx, to[1] - ny], [to[0] + nx, to[1] + ny]] : [from, to]
+      out.push({ ...piece, id: `${piece.id}~join-${i}`, points, visible: false })
+    })
+  }
+  return out
 }
 
 /**

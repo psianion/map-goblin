@@ -42,7 +42,6 @@ import {
 import type {
   AnyChild,
   DoorChild,
-  DoorStyle,
   DungeonLayer,
   LightChild,
   Room,
@@ -77,10 +76,7 @@ import {
 } from '@dnd/core/src/store/propEdits'
 import { propField } from '@dnd/core/src/shared/propFields'
 import { LIGHT_PRESETS, LIGHT_RADIUS_FT } from '@dnd/core/src/store/lightPresets'
-import { clampDoorWidth } from '@dnd/core/src/engine/tools/DoorTool'
-import { doorOpeningLimitOn } from '@dnd/core/src/shared/wallResolve'
-import { doorwayRoom } from '@dnd/core/src/shared/doorwaySeal'
-import { doorwayEditCommand } from '@dnd/core/src/store/doorwayCommands'
+import { doorStyleChoice, doorStyleCommand, type DoorStyleChoice } from '@/editor/families/design/doorModel'
 import {
   alignSelection,
   distributeSelection,
@@ -587,12 +583,14 @@ registerMenu('light', (ctx) => {
   return [...rows, ...sharedVerbs(ctx)]
 })
 
-const DOOR_STYLES: { value: DoorStyle; label: string }[] = [
+// Opening is its own row, as on the card: an archway flagged bare.
+const DOOR_STYLES: { value: DoorStyleChoice; label: string }[] = [
   { value: 'single', label: 'Single' },
   { value: 'double', label: 'Double' },
   { value: 'portcullis', label: 'Portcullis' },
   { value: 'archway', label: 'Archway' },
   { value: 'portal', label: 'Portal' },
+  { value: 'opening', label: 'Opening' },
 ]
 
 registerMenu('door', (ctx) => {
@@ -603,12 +601,17 @@ registerMenu('door', (ctx) => {
     commitChild('Door state', layerId, child.id, { state: child.state }, { state })
   const rows: MenuRow[] = [
     headerRow(child),
-    child.state === 'open'
-      ? { label: 'Close', onSelect: () => setState('closed') }
-      : { label: 'Open', onSelect: () => setState('open') },
-    child.state === 'locked'
-      ? { label: 'Unlock', onSelect: () => setState('closed') }
-      : { label: 'Lock', onSelect: () => setState('locked') },
+    // An archway cannot be shut, so it has no state to set (the card hides its State too).
+    ...(child.style === 'archway'
+      ? []
+      : [
+          child.state === 'open'
+            ? { label: 'Close', onSelect: () => setState('closed') }
+            : { label: 'Open', onSelect: () => setState('open') },
+          child.state === 'locked'
+            ? { label: 'Unlock', onSelect: () => setState('closed') }
+            : { label: 'Lock', onSelect: () => setState('locked') },
+        ]),
     {
       type: 'toggle',
       label: 'Secret',
@@ -623,16 +626,12 @@ registerMenu('door', (ctx) => {
         label: s.label,
         // A real checked state, not ' ✓' pasted into the label — the row
         // announces as one choice of a set and draws the glyph itself.
-        checked: child.style === s.value,
-        // The width follows the style, as in the selection card: a double needs room
-        // for two leaves, and no width may overhang the room the opening has (its wall,
-        // or the straight run of walls it sits in).
-        // In a doorway the walls either side follow the new width, in the same undo step.
+        checked: doorStyleChoice(child.style, child.bare) === s.value,
+        // The same change the selection card makes (`doorStyleCommand`): style, bare and
+        // width together, the walls of a doorway following the width, in one undo step.
         onSelect: () => {
           const layer = (useStore.getState().layers.find((l) => l.id === layerId) as DungeonLayer | undefined) ?? ctx.layer
-          const room = doorwayRoom(layer, child.id) ?? doorOpeningLimitOn(layer, child.id)
-          const width = clampDoorWidth(child.width, s.value, room)
-          const cmd = doorwayEditCommand('Door style', layer, child.id, { style: child.style }, { style: s.value }, { width })
+          const cmd = doorStyleCommand(layer, child.id, s.value)
           if (cmd) undoManager.execute(cmd)
         },
       })),

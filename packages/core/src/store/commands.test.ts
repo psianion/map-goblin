@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useStore } from './store';
-import { AddChildCommand, ChildOrderCommand, LayerWallLookCommand, PresetApplyCommand, PropertyCommand, RemoveChildCommand, ReorderChildCommand, SetAmbientLightCommand, SetEnvironmentSettingsCommand, SetFogLookCommand, SetGroupMergedCommand, SetTimeTintCommand, ShapeStyleCommand, UpdateChildCommand, createChildRemovalCommand } from './commands';
+import { AddChildCommand, ChildOrderCommand, LayerWallLookCommand, PresetApplyCommand, PropertyCommand, RemoveChildCommand, ReorderChildCommand, SetAmbientLightCommand, SetEnvironmentSettingsCommand, SetFogLookCommand, SetGroupMergedCommand, SetTimeTintCommand, ShapeStyleCommand, UpdateChildCommand, createChildRemovalCommand, createSelectionRemovalCommand } from './commands';
 import { createDungeonLayer } from './factories';
 import { undoManager } from './undoManager';
 import { DUNGEON_STYLE_PRESETS } from './presetRegistry';
@@ -1182,5 +1182,68 @@ describe('AddChildCommand with an index, ChildOrderCommand, SetGroupMergedComman
     undoManager.undo();
     expect(group()).toEqual({ id: 'g', name: 'Camp' });
     expect('affectsRooms' in new SetGroupMergedCommand(layerId, 'g', true)).toBe(false);
+  });
+});
+
+describe('createChildRemovalCommand — a door on its own piece', () => {
+  beforeEach(() => {
+    useStore.getState().resetToDefault();
+    undoManager.clear();
+  });
+
+  const piece: WallSegment = { id: 'p', points: [[9, 10], [11, 10]], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 };
+  const door = (id: string, x: number): DoorChild => ({
+    id, name: id, childType: 'door', visible: true, wallId: 'p', position: [x, 10], angle: 0, width: 1,
+    style: 'single', state: 'closed', isSecret: false, freestanding: true,
+  });
+  const layer = () => useStore.getState().layers.find((l): l is DungeonLayer => l.type === 'dungeon')!;
+
+  it('takes the piece only when no other door hangs on it', () => {
+    useStore.getState().addWall(layer().id, structuredClone(piece));
+    useStore.getState().addChild(layer().id, door('a', 9.5));
+    useStore.getState().addChild(layer().id, door('b', 10.5));
+    undoManager.execute(createChildRemovalCommand(layer().id, 'a'));
+    expect(layer().standaloneWalls.map((w) => w.id)).toEqual(['p']);
+    undoManager.execute(createChildRemovalCommand(layer().id, 'b'));
+    expect(layer().standaloneWalls).toEqual([]);
+  });
+});
+
+describe('createSelectionRemovalCommand — doors sharing a piece', () => {
+  beforeEach(() => {
+    useStore.getState().resetToDefault();
+    undoManager.clear();
+  });
+
+  it('deleting every door on a shared piece in one go takes the piece too, once, one undo step', () => {
+    const layer = () => useStore.getState().layers.find((l): l is DungeonLayer => l.type === 'dungeon')!;
+    const door = (id: string, x: number): DoorChild => ({
+      id, name: id, childType: 'door', visible: true, wallId: 'p', position: [x, 10], angle: 0, width: 1,
+      style: 'single', state: 'closed', isSecret: false, freestanding: true,
+    });
+    useStore.getState().addWall(layer().id, { id: 'p', points: [[9, 10], [11, 10]], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 });
+    useStore.getState().addChild(layer().id, door('a', 9.5));
+    useStore.getState().addChild(layer().id, door('b', 10.5));
+    undoManager.execute(createSelectionRemovalCommand(['a', 'b']).command!);
+    expect(layer().children.filter((c) => c.childType === 'door')).toEqual([]);
+    expect(layer().standaloneWalls).toEqual([]);
+    undoManager.undo();
+    expect(layer().standaloneWalls.map((w) => w.id)).toEqual(['p']);
+    expect(layer().children.filter((c) => c.childType === 'door')).toHaveLength(2);
+  });
+});
+
+describe('createChildRemovalCommand — a flagged door on a long wall', () => {
+  it('leaves the wall: it is not the door’s own piece', () => {
+    useStore.getState().resetToDefault();
+    const layer = () => useStore.getState().layers.find((l): l is DungeonLayer => l.type === 'dungeon')!;
+    useStore.getState().addWall(layer().id, { id: 'long', points: [[0, 10], [10, 10]], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 });
+    useStore.getState().addChild(layer().id, {
+      id: 'd', name: 'd', childType: 'door', visible: true, wallId: 'long', position: [3, 10], angle: 0, width: 1,
+      style: 'single', state: 'closed', isSecret: false, freestanding: true,
+    } as DoorChild);
+    undoManager.execute(createChildRemovalCommand(layer().id, 'd'));
+    expect(layer().children.some((c) => c.id === 'd')).toBe(false);
+    expect(layer().standaloneWalls.map((w) => w.id)).toEqual(['long']);
   });
 });

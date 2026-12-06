@@ -20,7 +20,7 @@ import { refreshRooms } from '../store/roomRefresh';
 import { SelectTool } from './tools/SelectTool';
 import type { RenderEngine } from './RenderEngine';
 import type { AnyChild, DungeonLayer, SerializedMapData } from '../store/types';
-import type { AssetChild, ShapeChild, WallSegment, ZoneChild } from '../shared/types';
+import type { AssetChild, DoorChild, ShapeChild, WallSegment, ZoneChild } from '../shared/types';
 
 beforeAll(async () => {
   const { readFileSync } = await import('node:fs' as string);
@@ -149,6 +149,35 @@ describe('hit testing every kind', () => {
     expect(pickAt([30, 2], { zoom: 20 })).toBeNull();
     expect(pickStackAtPoint([30, 2], { zoom: 20 })).toEqual([]);
     expect(pickAt([2, 2], { zoom: 20 })?.id).toBe('in');
+  });
+
+  describe('a door on its own piece', () => {
+    const line = (id: string, a: [number, number], b: [number, number], width: number): WallSegment =>
+      ({ id, points: [a, b], wallType: 'normal', direction: 'both', color: '#000', width, roughness: 0 }) as WallSegment;
+    const door = (over: Partial<DoorChild>): DoorChild => ({
+      id: 'd', name: 'Single 1', childType: 'door', visible: true, wallId: 'p', position: [10, 6.995], angle: Math.PI / 2,
+      width: 0.95, style: 'single', state: 'closed', isSecret: false, freestanding: true, ...over,
+    });
+
+    it('a click on the piece picks the door, not the piece', () => {
+      const l = dungeon();
+      useStore.getState().addWall(l.id, line('p', [10, 6.52], [10, 7.47], 0.8));
+      useStore.getState().addChild(l.id, door({}));
+      // On the piece's band, outside the door's own reach.
+      expect(pickAt([10.3, 6.6], { zoom: 100 })?.id).toBe('d');
+    });
+
+    it('an Opening across a passage is picked anywhere on its span, wall line to wall line', () => {
+      const l = dungeon();
+      useStore.getState().addWall(l.id, line('n', [0, 6], [20, 6], 0.1));
+      useStore.getState().addWall(l.id, line('s', [0, 8], [20, 8], 0.1));
+      useStore.getState().addWall(l.id, line('p', [10, 6.52], [10, 7.47], 0.1));
+      useStore.getState().addChild(l.id, door({ style: 'archway', bare: true, state: 'open' }));
+      expect(pickAt([10, 7.8], { zoom: 100 })?.id).toBe('d');
+      expect(pickAt([10, 6.2], { zoom: 100 })?.id).toBe('d');
+      // Off its line, the passage is not the door.
+      expect(pickAt([11, 7.8], { zoom: 100 })?.id).not.toBe('d');
+    });
   });
 
   it('a light’s footprint is its marker square; other kinds keep their bounds', () => {

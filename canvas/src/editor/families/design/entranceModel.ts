@@ -12,6 +12,7 @@ import { cliffArt } from '@dnd/core/src/engine/plateauKit';
 import { entranceVariants, entranceWidths, withMouth } from '@dnd/core/src/engine/plateauRenderer';
 import { entranceWidth, withEntrance } from '@dnd/core/src/engine/tools/DoorTool';
 import { nearestMouthWidth, wallMouthWidths } from '@dnd/core/src/assets/caveWallKit';
+import { isOpening } from '@dnd/core/src/shared/doorSpan';
 import { doorwayEditCommand } from '@dnd/core/src/store/doorwayCommands';
 import { doorHost } from './doorModel';
 import type { Swatch } from '@/editor/SwatchPicker';
@@ -27,7 +28,7 @@ export function pickedMouthDoor(s: DockState): { door: DoorChild; layer: Dungeon
   if (s.selection.selectedIds.length !== 1) return null;
   // A door's host is read from the layers alone.
   const host = doorHost(s as MapBuilderStore, s.selection.selectedIds[0]);
-  if (!host?.door.bare || wallMouthWidths(host.wallSetId).length === 0) return null;
+  if (!host || !isOpening(host.door) || wallMouthWidths(host.wallSetId).length === 0) return null;
   return { door: host.door, layer: host.layer, setId: host.wallSetId! };
 }
 
