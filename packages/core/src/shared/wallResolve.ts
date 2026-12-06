@@ -51,8 +51,9 @@ export interface ResolvedDoor {
   detached: boolean;
   /**
    * A door on its own piece held inside the rock's faces (`onOwnPiece`): where it stood and how
-   * wide it was before, which is what it blocks along (`toOcclusionDoors`). Walking, sight and
-   * light keep to the door and its joins, wall line to wall line, whatever is drawn.
+   * wide it was before, which is what it blocks along (`toOcclusionDoors`) and cuts out of its
+   * walls (`doorOpeningCuts`). Walking, sight and light keep to the door and its joins, wall line
+   * to wall line, whatever is drawn.
    */
   blocks?: { position: [number, number]; width: number };
 }
@@ -445,6 +446,11 @@ function apertureOnWall(
   return { position: [a[0] + ux * mid, a[1] + uy * mid], width: hi - lo };
 }
 
+/** `r` as it blocks and opens its walls: a door held inside the rock's faces as it stood before (`ResolvedDoor.blocks`). */
+function asBlocking(r: ResolvedDoor): ResolvedDoor {
+  return r.blocks ? { ...r, door: { ...r.door, width: r.blocks.width }, position: r.blocks.position } : r;
+}
+
 /**
  * Resolved doors in the shape `buildOcclusionSegments` groups by: `wallId` is
  * the resolved wall's, `position` is the projected one. Detached doors are
@@ -468,8 +474,7 @@ export function toOcclusionDoors(
   const doors: DoorChild[] = [];
   for (const drawn of resolved) {
     if (drawn.detached) continue;
-    // A door held inside the rock's faces blocks as it stood before (`ResolvedDoor.blocks`).
-    const r = drawn.blocks ? { ...drawn, door: { ...drawn.door, width: drawn.blocks.width }, position: drawn.blocks.position } : drawn;
+    const r = asBlocking(drawn);
     doors.push({ ...r.door, wallId: r.wall!.id, position: r.position, angle: r.angle });
     const reach = r.door.width / 2 + APERTURE_SLACK;
     for (const wall of walls) {
@@ -575,6 +580,9 @@ export function doorOpeningCuts(
 ): { wallId: string; position: [number, number]; width: number; ring?: number }[] {
   const host = resolved.wall;
   if (!host) return [];
+  // A door held inside the rock's faces opens its piece as it stood before: the rock closing in on
+  // it is laid on its own (doorRock.ts), and none of the piece is drawn beside it.
+  resolved = asBlocking(resolved);
   const cuts: { wallId: string; position: [number, number]; width: number; ring?: number }[] = [
     { wallId: host.id, position: resolved.position, width: resolved.door.width, ring: host.ring },
   ];

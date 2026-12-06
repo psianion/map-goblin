@@ -36,8 +36,9 @@ import { paintRamp, pruneSoftMasks, rampMaskSprite } from './softPiece';
 import { mouthLines, mouthRamp } from './softEdge';
 import type { Ramp } from './rampMask';
 import { wallShadowRamp, type LaidRock } from './wallShadow';
-import { laidCaves } from './material/materialRenderer';
+import { caveRockLines, laidCaves } from './material/materialRenderer';
 import { afterArtSettles } from './lateArt';
+import { clearClosingRocks, closingRocks, drawClosingRocks, ownPieceOf } from './doorRock';
 
 /** A '#rrggbb' as a number; NaN for anything else, missing included. */
 function parseColor(hex: string | undefined): number {
@@ -746,7 +747,8 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
   // Not the walls: `renderNodeWalls` pools its stone sprites, reassigning the
   // ones already in the container and trimming the tail itself. Emptying it
   // here would throw the pool away on every rebuild, which is the allocation
-  // this drag path exists to avoid.
+  // this drag path exists to avoid. The rock closing in on doors is not part of the pool.
+  clearClosingRocks(walls);
   for (const child of doorsSublayer.removeChildren()) child.destroy();
 
   // paths sublayer removed in v2.0 model — spline paths are no longer separate
@@ -762,6 +764,7 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
   // edits because their geometry is derived here rather than read off the child.
   const resolvedWalls = resolveWalls(layer);
   const doors = openedBy(layer, resolvedWalls);
+  const linesOfDoors = layer.rockLines;
   // The marks that tell wall types apart are the editor's: drawn under a desk unless the desk
   // turns them off, which the table's does (players never see them).
   const desk = getEditorDesk();
@@ -841,9 +844,24 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
     : undefined;
   if (fit && layer.mergedFloor) floorFits.set(layer.id, { floor: layer.mergedFloor, fit });
   else floorFits.delete(layer.id);
-  if (doors.length > 0) {
+  // A door on its own piece is held inside the rock's faces and closed in by rock read off the
+  // lines, so a painted cave's, written by its own pass after this one, are written here first.
+  if (doors.some((d) => ownPieceOf(layer, d))) {
+    const caves = caveRockLines(layer);
+    storeRockLines(layer.id, 'cave', caves.lines, caves.missing);
+    reread();
+  }
+  // Lines written new just now hold such a door inside their faces: resolved again.
+  const shown = layer.rockLines === linesOfDoors ? doors : openedBy(layer, resolvedWalls);
+  // The rock closing in on a door across a cave passage, under the passage's own rock, with its floor shadow.
+  const closing = closingRocks(layer, shown);
+  if (closing.length > 0) {
+    drawClosingRocks(walls, closing);
+    for (const c of closing) rock.push({ placed: c.placed, closed: false, size: c.size });
+  }
+  if (shown.length > 0) {
     const gridCellSize = useStore.getState().grid.snapDivision || 1;
-    renderDoors(doorsSublayer, doors, drawStyle, gridCellSize, rings, edges);
+    renderDoors(doorsSublayer, shown, drawStyle, gridCellSize, rings, edges);
   }
 
   // Plateaus, band by band, over the ground (plateauRenderer.ts). Ahead of the no-floor

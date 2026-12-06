@@ -22,7 +22,7 @@ import { isKitStyle } from '../../assets/doorKits';
 import { freePiece } from '../../shared/freestandingDoor';
 import { isOpening, minDoorWidth, spanBetweenWalls, type DoorSpan } from '../../shared/doorSpan';
 import { edgeStyles, ringStyles, wallWidthOf } from '../../shared/wallLook';
-import { layerDrawStyle, layerLevelLook } from '../levelLook';
+import { layerDrawStyle, layerLevelLook, wallSetOf } from '../levelLook';
 import { bindDoorToRooms } from '../../shared/roomBinding';
 import { DOOR_MIN_HIT_RADIUS as MIN_HIT_RADIUS } from '../hitTest';
 import {
@@ -173,19 +173,6 @@ export function toRockFaces(span: DoorSpan, layer: DungeonLayer): DoorSpan {
   const b = ahead ?? span.width / 2;
   const mid = (b - a) / 2;
   return { ...span, centre: [c[0] + u[0] * mid, c[1] + u[1] * mid], width: a + b };
-}
-
-/**
- * The wall set a wall draws with, and the width it is laid at: a floor ring's or edge's look, a
- * painted cave's rock width, else its own pins. No width: the layer's (`wallWidthOf`).
- */
-function wallSetOf(wall: ResolvedWall, layer: DungeonLayer): Pick<WallSegment, 'textureSetId' | 'textureTint' | 'width'> {
-  if (wall.kind === 'floor' && wall.ring !== undefined) {
-    const look = layerLevelLook(layer);
-    const s = (wall.edge !== undefined ? edgeStyles(layer, look)?.[wall.ring]?.[wall.edge] : undefined) ?? ringStyles(layer, look)[wall.ring] ?? layer.style;
-    return { textureSetId: s.wallTextureSetId, textureTint: s.wallTextureTint, width: s.wallWidth };
-  }
-  return { textureSetId: wall.textureSetId, textureTint: wall.textureTint, width: wall.kind === 'cave' ? wall.bandWidth : wall.width };
 }
 
 /**

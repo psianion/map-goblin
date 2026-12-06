@@ -249,7 +249,7 @@ export function layerJoins(layer: DungeonLayer): { door: DoorChild; piece: WallS
 }
 
 /** Whether the polyline `pts` passes within 1e-6 of `p`. */
-function passesThrough(pts: [number, number][], p: [number, number]): boolean {
+export function passesThrough(pts: [number, number][], p: [number, number]): boolean {
   for (let i = 0; i + 1 < pts.length; i++) {
     const [a, b] = [pts[i], pts[i + 1]]
     const dx = b[0] - a[0]

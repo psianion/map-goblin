@@ -467,4 +467,12 @@ describe('a door on its own piece between the rock’s faces', () => {
     const segs = (x: DungeonLayer) => buildOcclusionSegments(resolveWalls(x), toOcclusionDoors(resolve(x), resolveWalls(x)));
     expect(segs(l)).toEqual(segs(none));
   });
+
+  it('opens its piece as it did before, so none of the piece is drawn beside it', () => {
+    const l = passage(0.2, 0.2, {}, [[5, 0], [5, 2]]);
+    const none = { ...l, id: `${l.id}-none`, rockLines: undefined };
+    const cuts = (x: DungeonLayer) => doorOpeningCuts(resolve(x)[0], resolveWalls(x));
+    expect(cuts(l)).toEqual(cuts(none));
+    expect(cuts(l)[0].width).toBe(2);
+  });
 });
