@@ -66,13 +66,39 @@ function withoutRunLines(lines: readonly RockLine[]): readonly RockLine[] {
 /** How far past a wall line a door looks for the rock it meets, cells. */
 export const ROCK_FACE_REACH = 1;
 
-const faceMemo = new WeakMap<readonly RockLine[], RockLine[]>();
+/** A stretch of a face line's run, `FACE_CHUNK` segments at most, in the box it lies in, with its line's half. */
+interface FaceChunk {
+  pts: readonly Pt[];
+  half: number;
+  box: [number, number, number, number];
+}
 
-/** The lines a rock face is read off: a wall's (not a cliff's) that records its rock's half width. Kept per list. */
-function faceLines(lines: readonly RockLine[] | undefined): RockLine[] {
+/** How many segments of a run one box holds: a ray across a passage then tests a few segments, not a whole ring. */
+const FACE_CHUNK = 16;
+
+const faceMemo = new WeakMap<readonly RockLine[], FaceChunk[]>();
+
+/**
+ * The lines a rock face is read off: a wall's (not a cliff's) that records its rock's half width,
+ * their runs cut into boxed stretches. Kept per list.
+ */
+function faceLines(lines: readonly RockLine[] | undefined): FaceChunk[] {
   if (!lines || lines.length === 0) return [];
   let kept = faceMemo.get(lines);
-  if (!kept) faceMemo.set(lines, (kept = lines.filter((l) => l.kind !== 'cliff' && l.half !== undefined)));
+  if (!kept) {
+    kept = [];
+    for (const l of lines) {
+      if (l.kind === 'cliff' || l.half === undefined) continue;
+      for (const run of l.runs) {
+        for (let i = 0; i + 1 < run.length; i += FACE_CHUNK) {
+          const pts = run.slice(i, i + FACE_CHUNK + 1);
+          const box = boxOf(pts, 0);
+          kept.push({ pts, half: l.half, box });
+        }
+      }
+    }
+    faceMemo.set(lines, kept);
+  }
   return kept;
 }
 
@@ -105,22 +131,22 @@ export function clearGap(
 }
 
 /** Along `sign`·u from `c`, out to `far`, the nearest crossing of `lines` less its line's half, past `c`; null for none. */
-function faceAlong(lines: readonly RockLine[], c: Pt, u: Pt, sign: number, far: number): number | null {
+function faceAlong(chunks: readonly FaceChunk[], c: Pt, u: Pt, sign: number, far: number): number | null {
   const b: Pt = [c[0] + u[0] * sign * far, c[1] + u[1] * sign * far];
+  const [x0, x1] = c[0] < b[0] ? [c[0], b[0]] : [b[0], c[0]];
+  const [y0, y1] = c[1] < b[1] ? [c[1], b[1]] : [b[1], c[1]];
   let best: number | null = null;
-  for (const l of lines) {
-    const half = l.half!;
-    for (const run of l.runs) {
-      for (let i = 0; i + 1 < run.length; i++) {
-        const [p, q] = [run[i], run[i + 1]];
-        const d = (b[0] - c[0]) * (q[1] - p[1]) - (b[1] - c[1]) * (q[0] - p[0]);
-        if (Math.abs(d) < 1e-12) continue;
-        const t = ((p[0] - c[0]) * (q[1] - p[1]) - (p[1] - c[1]) * (q[0] - p[0])) / d;
-        const s = ((p[0] - c[0]) * (b[1] - c[1]) - (p[1] - c[1]) * (b[0] - c[0])) / d;
-        if (t <= 0 || t > 1 || s < 0 || s > 1) continue;
-        const at = t * far - half;
-        if (at > 0 && (best === null || at < best)) best = at;
-      }
+  for (const { pts, half, box } of chunks) {
+    if (box[0] > x1 || box[2] < x0 || box[1] > y1 || box[3] < y0) continue;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [p, q] = [pts[i], pts[i + 1]];
+      const d = (b[0] - c[0]) * (q[1] - p[1]) - (b[1] - c[1]) * (q[0] - p[0]);
+      if (Math.abs(d) < 1e-12) continue;
+      const t = ((p[0] - c[0]) * (q[1] - p[1]) - (p[1] - c[1]) * (q[0] - p[0])) / d;
+      const s = ((p[0] - c[0]) * (b[1] - c[1]) - (p[1] - c[1]) * (b[0] - c[0])) / d;
+      if (t <= 0 || t > 1 || s < 0 || s > 1) continue;
+      const at = t * far - half;
+      if (at > 0 && (best === null || at < best)) best = at;
     }
   }
   return best;

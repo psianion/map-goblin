@@ -7,6 +7,7 @@ import { nextAuthoredName } from '../../shared/authoredName';
 import { projectPointOntoLineSegment, snapToNearestWall, type WallSnapResult } from '../../shared/wallSnap';
 import { floorEdgeOpenSpans, mouthBridges, MOUTH_REACH } from '../../shared/caveFloor';
 import { nearestMouthWidth, wallMouths, wallMouthWidths } from '../../assets/caveWallKit';
+import { isMeasuredBandSet } from '../../assets/packCatalog';
 import { clearGap, ROCK_FACE_REACH } from '../../shared/rockLines';
 import {
   doorWallId,
@@ -162,17 +163,20 @@ function overMouth(w: ResolvedWall, layer: DungeonLayer): boolean {
  * rock's face (`clearGap`): where its line first meets a saved rock line (the rock's centre, a
  * whole ring's or a stretch's) within ROCK_FACE_REACH of the drawn edge, less half the rock's
  * width as that line was laid. So its frame meets the rock, which may stand in over the drawn edge
- * or out from it. As given at an end where no rock line is found.
+ * or out from it. As given at an end where no rock line is found, or whose wall is not a measured
+ * kit's rock (a stone wall with rock behind it). `faces`: whether both ends met the rock's face.
  */
-export function toRockFaces(span: DoorSpan, layer: DungeonLayer): DoorSpan {
-  const [back, ahead] = clearGap(layer, span.centre, span.angle, span.width / 2 + ROCK_FACE_REACH);
-  if (back === null && ahead === null) return span;
+export function toRockFaces(span: DoorSpan, layer: DungeonLayer): DoorSpan & { faces: boolean } {
+  const far = span.width / 2 + ROCK_FACE_REACH;
+  const reach = (wall: ResolvedWall): number | null => (isMeasuredBandSet(wallSetOf(wall, layer).textureSetId) ? far : null);
+  const [back, ahead] = clearGap(layer, span.centre, span.angle, [reach(span.wallA), reach(span.wallB ?? span.wallA)]);
+  if (back === null && ahead === null) return { ...span, faces: false };
   const u: [number, number] = [Math.cos(span.angle), Math.sin(span.angle)];
   const c = span.centre;
   const a = back ?? span.width / 2;
   const b = ahead ?? span.width / 2;
   const mid = (b - a) / 2;
-  return { ...span, centre: [c[0] + u[0] * mid, c[1] + u[1] * mid], width: a + b };
+  return { ...span, centre: [c[0] + u[0] * mid, c[1] + u[1] * mid], width: a + b, faces: back !== null && ahead !== null };
 }
 
 /**
@@ -828,7 +832,11 @@ export class DoorTool implements DrawingTool {
       // The door matches the walls it joins: the near wall's set and tint, as it draws, and meets their rock's face.
       const pins = wallSetOf(placement.span.wallA, layer);
       const span = toRockFaces(placement.span, layer);
-      return this.freePlan(layer, { x: span.centre[0], y: span.centre[1] }, span.angle, span.width, pins);
+      // Between two rock faces it keeps the Width setting, no less than the style's least and no
+      // more than the gap, centred in it: the rock closes in on it (doorRock.ts).
+      const settings = useStore.getState().tools.settings;
+      const width = span.faces ? Math.min(span.width, Math.max(settings.doorWidth || 1, minDoorWidth(settings.doorStyle ?? 'single', settings.doorBare))) : span.width;
+      return this.freePlan(layer, { x: span.centre[0], y: span.centre[1] }, span.angle, width, pins);
     }
     return this.freePlan(layer, point);
   }

@@ -263,22 +263,61 @@ describe('a door across a passage of a ring drawn edge by edge', () => {
     expect(cut.width).toBeLessThan(3);
   });
 
-  it('is placed by the Door tool on a piece between the rock’s faces', () => {
+  /** The door the Door tool places with a click at (15, `y`), and the ends of its piece along y. */
+  function place(settings: Partial<ReturnType<typeof useStore.getState>['tools']['settings']>, y = 4.5): { door: DoorChild; ys: number[] } {
+    useStore.getState().updateToolSettings({ doorFreestanding: false, ...settings });
+    const tool = new DoorTool(new Container());
+    tool.onPointerMove({ x: 15, y });
+    tool.onPointerDown({ x: 15, y });
+    tool.onPointerUp({ x: 15, y });
+    const door = dungeon().children.find((c): c is DoorChild => c.childType === 'door')!;
+    const piece = dungeon().standaloneWalls.find((w) => w.id === door.wallId)!;
+    return { door, ys: piece.points.map((p) => p[1]).sort((p, q) => p - q) };
+  }
+
+  it('is placed by the Door tool at the Width setting, centred between the rock’s faces', () => {
     seedKits();
     setUp();
     const layer = rebuild();
     const [top, bottom] = faces(layer);
-    useStore.getState().updateToolSettings({ doorStyle: 'single', doorFreestanding: false });
-    const tool = new DoorTool(new Container());
-    tool.onPointerMove({ x: 15, y: 4.5 });
-    tool.onPointerDown({ x: 15, y: 4.5 });
-    tool.onPointerUp({ x: 15, y: 4.5 });
-    const door = dungeon().children.find((c): c is DoorChild => c.childType === 'door')!;
+    // A gap wider than a Single's Width of 1 and narrower than a Double's least of 2.
+    expect(bottom - top).toBeGreaterThan(1);
+    expect(bottom - top).toBeLessThan(2);
+    const { door, ys } = place({ doorStyle: 'single', doorWidth: 1 });
     expect(door.freestanding).toBe(true);
-    const piece = dungeon().standaloneWalls.find((w) => w.id === door.wallId)!;
-    const ys = piece.points.map((p) => p[1]).sort((p, q) => p - q);
+    expect(door.width).toBeCloseTo(1, 9);
+    expect(ys[1] - ys[0]).toBeCloseTo(1, 9);
+    expect((ys[0] + ys[1]) / 2).toBeCloseTo((top + bottom) / 2, 5);
+  });
+
+  it('fills the gap between the faces when the style’s least or the Width setting is wider', () => {
+    for (const settings of [{ doorStyle: 'double' as const, doorWidth: 1 }, { doorStyle: 'single' as const, doorWidth: 3 }]) {
+      seedKits();
+      setUp();
+      const layer = rebuild();
+      const [top, bottom] = faces(layer);
+      const { door, ys } = place(settings);
+      expect(door.width).toBeCloseTo(bottom - top, 5);
+      expect(ys[0]).toBeCloseTo(top, 5);
+      expect(ys[1]).toBeCloseTo(bottom, 5);
+      resetAssetPackManager();
+      useStore.getState().resetToDefault();
+    }
+  });
+
+  it('is placed as before where one end meets a stone wall: cut back to the rock’s face at the other only', () => {
+    seedKits();
+    setUp();
+    useStore.setState((s) => {
+      (s.layers.find((la) => la.id === dungeon().id) as DungeonLayer).standaloneWalls = [{ id: 'stone', points: [[14, 5.8], [16, 5.8]], wallType: 'normal', direction: 'both', color: '#000000', roughness: 0, textureSetId: STONE }];
+    });
+    const layer = rebuild();
+    const [top] = faces(layer);
+    const { door, ys } = place({ doorStyle: 'single', doorWidth: 1 }, 4.4);
+    // From the north rock's face to the stone wall's face (the layer's wall width, half each side),
+    // not to a face of the south rock standing within reach behind the stone wall.
     expect(ys[0]).toBeCloseTo(top, 5);
-    expect(ys[1]).toBeCloseTo(bottom, 5);
-    expect(door.width).toBeLessThanOrEqual(bottom - top + 1e-6);
+    expect(ys[1]).toBeCloseTo(5.8 - LAYER_WIDTH / 2, 5);
+    expect(door.width).toBeGreaterThan(1);
   });
 });
