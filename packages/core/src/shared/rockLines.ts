@@ -29,14 +29,36 @@ export function onRockEdge(p: Pt, line: RockLine): boolean {
   return onLine(p, line.edge, line.closed);
 }
 
+/**
+ * Whether `line` is one stretch of a floor ring drawn edge by edge: a wall's line that is open.
+ * Only the Door tool reads these (`toRockFaces`); light, sight, movement and the cliffs keep to
+ * the drawn edge there.
+ */
+export function isRunLine(line: RockLine): boolean {
+  return line.kind !== 'cliff' && !line.closed;
+}
+
 const wallMemo = new WeakMap<readonly RockLine[], RockLine[]>();
 
-/** The walls' lines of a layer's rock lines, a plateau cliff's own left out: the list itself when it has none. Kept per list. */
+/**
+ * The walls' lines of a layer's rock lines, a plateau cliff's own and each stretch's (`isRunLine`)
+ * left out: the list itself when it has none. Kept per list.
+ */
 export function wallLines(lines: RockLine[] | undefined): RockLine[] | undefined {
-  if (!lines || !lines.some((l) => l.kind === 'cliff')) return lines;
+  if (!lines || !lines.some((l) => l.kind === 'cliff' || isRunLine(l))) return lines;
   let walls = wallMemo.get(lines);
-  if (!walls) wallMemo.set(lines, (walls = lines.filter((l) => l.kind !== 'cliff')));
+  if (!walls) wallMemo.set(lines, (walls = lines.filter((l) => l.kind !== 'cliff' && !isRunLine(l))));
   return walls;
+}
+
+const outlineMemo = new WeakMap<readonly RockLine[], RockLine[]>();
+
+/** `lines` without the stretches' (`isRunLine`): the list itself when it has none. Kept per list. */
+function withoutRunLines(lines: readonly RockLine[]): readonly RockLine[] {
+  if (!lines.some(isRunLine)) return lines;
+  let kept = outlineMemo.get(lines);
+  if (!kept) outlineMemo.set(lines, (kept = lines.filter((l) => !isRunLine(l))));
+  return kept;
 }
 
 /** Whether `line` was laid for the closed ring `ring` as it stands: each lies along the other. */
@@ -265,11 +287,13 @@ function boxOf(pts: readonly Pt[], pad: number): [number, number, number, number
  * drawn or blocks along it stands on the wall's line. Matched by geometry, either way round:
  * the rock is taken the way the run goes. Where the rock stops along a stretch (a door, an
  * erased mouth) the drawn points are kept across the gap. `segs` maps each new segment to the
- * drawn one it stands for. A run along no rock line is handed back as it is. Pixi-free.
+ * drawn one it stands for. A run along no rock line is handed back as it is. A stretch's line
+ * (`isRunLine`) is never laid on. Pixi-free.
  */
-export function alongRock(points: readonly Pt[], closed: boolean, lines: readonly RockLine[] | undefined): AlongRock {
+export function alongRock(points: readonly Pt[], closed: boolean, all: readonly RockLine[] | undefined): AlongRock {
   const count = closed ? points.length : points.length - 1;
   const same: AlongRock = { points: points as V[], segs: Array.from({ length: Math.max(0, count) }, (_, i) => i), on: new Array<number>(Math.max(0, count)).fill(-1), replaced: [] };
+  const lines = all && withoutRunLines(all);
   if (!lines || lines.length === 0 || points.length < 2) return same;
   const path = pathOf(points, closed);
   if (path.total < ALONG_MIN) return same;

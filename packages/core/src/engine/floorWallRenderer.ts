@@ -8,7 +8,7 @@ import * as textureLoader from '../assets/textureLoader';
 import { unitTexture } from '../assets/textureLoader';
 import { getWallSet, hasLiveTexture, isBandSet, isMeasuredBandSet } from '../assets/packCatalog';
 import { renderEdgeTransitions } from './edgeTransitions';
-import { renderNodeWalls } from './wallNodeRenderer';
+import { likeEdgeRuns, renderNodeWalls } from './wallNodeRenderer';
 import { bandFloorFit, fittedFloor, ringFloorOf, type FloorFit } from './caveBandRenderer';
 import { renderDoors } from './doorRenderer';
 import { resolveStyle } from './styleResolver';
@@ -675,8 +675,9 @@ function drawFaceTile(floor: Container, layerId: string, plateau: PlateauChild, 
 }
 
 /**
- * The floor rings drawn whole (no per-edge looks) whose wall set no installed pack lists, so
- * nothing was laid round them.
+ * What was laid round nothing because its wall set no installed pack lists: each floor ring drawn
+ * whole (no per-edge looks) in such a set, and each stretch of a ring drawn edge by edge
+ * (`likeEdgeRuns`, as the walls lay them) in one.
  */
 function uninstalledRings(
   polygons: Polygon[],
@@ -684,10 +685,16 @@ function uninstalledRings(
   edges: readonly (DungeonStyle[] | null)[],
   style: DungeonStyle,
 ): Polygon[] {
-  return polygons.filter((poly, i) => {
-    if (poly.length < 3 || (edges[i] && edges[i]!.length === poly.length)) return false;
-    const setId = styleWallLook(rings[i] ?? style).setId;
-    return !!setId && !isBandSet(setId) && getWallSet(setId).length === 0;
+  const missing = (setId: string | undefined): boolean => !!setId && !isBandSet(setId) && getWallSet(setId).length === 0;
+  return polygons.flatMap((poly, i) => {
+    if (poly.length < 3) return [];
+    const own = edges[i];
+    if (own && own.length === poly.length) {
+      return likeEdgeRuns(poly, own.map((s) => styleWallLook(s)))
+        .filter((run) => missing(run.look.setId))
+        .map((run) => run.points);
+    }
+    return missing(styleWallLook(rings[i] ?? style).setId) ? [poly] : [];
   });
 }
 
@@ -790,6 +797,11 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
       onBandLaid: (laid) => {
         fits.push(bandFloorFit(laid.ring, laid.placed, laid.gaps, laid.size));
         const line = rockLineOf(laid.ring, laid.placed);
+        if (line) rockLines.push(line);
+      },
+      // A ring drawn edge by edge: one open line per stretch its rock was laid along.
+      onRunLaid: (laid) => {
+        const line = rockLineOf(laid.edge, laid.placed, false);
         if (line) rockLines.push(line);
       },
       onRockLaid: (laid) => rock.push(laid),

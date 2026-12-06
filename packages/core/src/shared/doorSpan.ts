@@ -40,6 +40,8 @@ export interface DoorSpan {
   width: number;
   /** The wall nearest the pointer, whose look the door takes. */
   wallA: ResolvedWall;
+  /** The wall across the gap from it, where the door's far end meets. Absent: `wallA` stands for it. */
+  wallB?: ResolvedWall;
 }
 
 /** Below this a pointer is on its wall and there is no side to look across to. */
@@ -170,6 +172,7 @@ export function spanBetweenWalls(
     angle: Math.atan2(u[1], u[0]),
     width,
     wallA: near.wall,
+    wallB: far.wall,
   };
 }
 

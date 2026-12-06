@@ -161,20 +161,24 @@ function overMouth(w: ResolvedWall, layer: DungeonLayer): boolean {
 const ROCK_FACE_REACH = 1;
 
 /**
- * A door across a gap in a measured kit's rock (`span`, the wall set `setId`), carried or cut
- * back at each end to the rock's face: where its line first meets a saved rock line (`rockLines`,
- * the rock's centre) within ROCK_FACE_REACH of the drawn edge, less half the rock's width as laid.
- * So its frame meets the rock, which may stand in over the drawn edge or out from it. As given
- * where no rock line is found at an end, or the kit is not measured.
+ * A door across a gap in a measured kit's rock (`span`), carried or cut back at each end to the
+ * rock's face: where its line first meets a saved rock line (`rockLines`, the rock's centre, a
+ * whole ring's or a stretch's) within ROCK_FACE_REACH of the drawn edge, less half the rock's
+ * width as laid along the wall that end meets (its set and width, `wallSetOf`). So its frame meets
+ * the rock, which may stand in over the drawn edge or out from it. As given at an end where no rock
+ * line is found, or whose wall's kit is not measured.
  */
-export function toRockFaces(span: DoorSpan, layer: DungeonLayer, setId: string | undefined): DoorSpan {
+export function toRockFaces(span: DoorSpan, layer: DungeonLayer): DoorSpan {
   const lines = (layer.rockLines ?? []).filter((l) => l.kind !== 'cliff');
-  if (lines.length === 0 || !isMeasuredBandSet(setId)) return span;
-  const half = (kitRockWidth(bandPiecesFor(setId)) * bandSize(setId!, layerDrawStyle(layer).wallWidth)) / 2;
+  if (lines.length === 0) return span;
   const u: [number, number] = [Math.cos(span.angle), Math.sin(span.angle)];
   const c = span.centre;
-  // Along ±u from the centre, the nearest crossing of a rock line.
-  const meet = (sign: number): number | null => {
+  // Along ±u from the centre, the nearest crossing of a rock line, less half the rock of `wall`.
+  const meet = (sign: number, wall: ResolvedWall): number | null => {
+    const look = wallSetOf(wall, layer);
+    const setId = look.textureSetId;
+    if (!isMeasuredBandSet(setId)) return null;
+    const half = (kitRockWidth(bandPiecesFor(setId)) * bandSize(setId!, wallWidthOf(look, layerDrawStyle(layer).wallWidth))) / 2;
     const far = span.width / 2 + ROCK_FACE_REACH;
     const b: [number, number] = [c[0] + u[0] * sign * far, c[1] + u[1] * sign * far];
     let best: number | null = null;
@@ -194,20 +198,23 @@ export function toRockFaces(span: DoorSpan, layer: DungeonLayer, setId: string |
     }
     return best;
   };
-  const a = meet(-1) ?? span.width / 2;
-  const b = meet(1) ?? span.width / 2;
+  const a = meet(-1, span.wallA) ?? span.width / 2;
+  const b = meet(1, span.wallB ?? span.wallA) ?? span.width / 2;
   const mid = (b - a) / 2;
   return { ...span, centre: [c[0] + u[0] * mid, c[1] + u[1] * mid], width: a + b };
 }
 
-/** The wall set a wall draws with: a floor ring's or edge's look, else its own pin. */
-function wallSetOf(wall: ResolvedWall, layer: DungeonLayer): Pick<WallSegment, 'textureSetId' | 'textureTint'> {
+/**
+ * The wall set a wall draws with, and the width it is laid at: a floor ring's or edge's look, a
+ * painted cave's rock width, else its own pins. No width: the layer's (`wallWidthOf`).
+ */
+function wallSetOf(wall: ResolvedWall, layer: DungeonLayer): Pick<WallSegment, 'textureSetId' | 'textureTint' | 'width'> {
   if (wall.kind === 'floor' && wall.ring !== undefined) {
     const look = layerLevelLook(layer);
     const s = (wall.edge !== undefined ? edgeStyles(layer, look)?.[wall.ring]?.[wall.edge] : undefined) ?? ringStyles(layer, look)[wall.ring] ?? layer.style;
-    return { textureSetId: s.wallTextureSetId, textureTint: s.wallTextureTint };
+    return { textureSetId: s.wallTextureSetId, textureTint: s.wallTextureTint, width: s.wallWidth };
   }
-  return { textureSetId: wall.textureSetId, textureTint: wall.textureTint };
+  return { textureSetId: wall.textureSetId, textureTint: wall.textureTint, width: wall.kind === 'cave' ? wall.bandWidth : wall.width };
 }
 
 /**
@@ -862,7 +869,7 @@ export class DoorTool implements DrawingTool {
     if (placement.kind === 'span') {
       // The door matches the walls it joins: the near wall's set and tint, as it draws, and meets their rock's face.
       const pins = wallSetOf(placement.span.wallA, layer);
-      const span = toRockFaces(placement.span, layer, pins.textureSetId);
+      const span = toRockFaces(placement.span, layer);
       return this.freePlan(layer, { x: span.centre[0], y: span.centre[1] }, span.angle, span.width, pins);
     }
     return this.freePlan(layer, point);
