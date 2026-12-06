@@ -853,9 +853,9 @@ export interface RenderNodeWallsOptions {
   onRockLaid?: (laid: { placed: WalkPlacement[]; closed: boolean; size: number }) => void;
   /**
    * Called for each stretch of a ring drawn edge by edge (`renderRingEdges`) that a measured band
-   * kit was laid along: the stretch as drawn, in ring order (`likeEdgeRuns`), and what it laid.
+   * kit was laid along: the stretch as drawn, in ring order (`likeEdgeRuns`), what it laid and the size.
    */
-  onRunLaid?: (laid: { edge: [number, number][]; placed: WalkPlacement[] }) => void;
+  onRunLaid?: (laid: { edge: [number, number][]; placed: WalkPlacement[]; size: number }) => void;
 }
 
 /**
@@ -1119,7 +1119,7 @@ export function renderNodeWalls(
         const [head, tail] = turns.pieces[r];
         const placed = layBandChain(run, gaps, bandPiecesFor(look.setId), size, false, [false, false], [false, false], isOriented ? [head, tail] : [tail, head]);
         if (!fill) options.onRockLaid?.({ placed, closed: false, size });
-        if (!fill) options.onRunLaid?.({ edge: runs[r].points, placed });
+        if (!fill) options.onRunLaid?.({ edge: runs[r].points, placed, size });
         const mouths = mouthPieces(run, gaps, bandPiecesFor(look.setId), false, placed);
         pools.set(
           wallsContainer,

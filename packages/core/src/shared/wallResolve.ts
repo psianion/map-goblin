@@ -1,6 +1,9 @@
 import type { DungeonLayer } from '../store/types';
 import type { DoorChild, WallSegment } from './types';
 import { snapToNearestWall } from './wallSnap';
+import { clearGap, hasRockFaces, ROCK_FACE_REACH } from './rockLines';
+import { pieceMeets } from './doorwayJoins';
+import { LONGEST_PLACED_PIECE } from './doorwaySeal';
 import { caveEdges, caveSeams, caveWallId, caveWallRuns, floorEdgeOpenSpans, onCaveEdge, seamBridgeAt } from './caveFloor';
 import {
   authoredBoundaries,
@@ -46,6 +49,12 @@ export interface ResolvedDoor {
   angle: number;
   /** Detached doors stay listed everywhere but are excluded from occlusion. */
   detached: boolean;
+  /**
+   * A door on its own piece held inside the rock's faces (`onOwnPiece`): where it stood and how
+   * wide it was before, which is what it blocks along (`toOcclusionDoors`). Walking, sight and
+   * light keep to the door and its joins, wall line to wall line, whatever is drawn.
+   */
+  blocks?: { position: [number, number]; width: number };
 }
 
 /**
@@ -358,12 +367,22 @@ export function resolveDoors(
   layer: DungeonLayer,
   resolvedWalls: ResolvedWall[],
 ): ResolvedDoor[] {
-  return memo(doorMemo, layer.id, [layer.children, resolvedWalls], () => {
+  return memo(doorMemo, layer.id, [layer.children, resolvedWalls, layer.rockLines], () => {
     const byId = new Map(resolvedWalls.map((w) => [w.id, w]));
+    // A door on its own piece is held inside the rock's faces, where the lines record them.
+    const faces = hasRockFaces(layer.rockLines) ? { layer, walls: resolvedWalls } : undefined;
     return layer.children
       .filter((c): c is DoorChild => c.childType === 'door')
-      .map((door) => resolveDoor(door, resolvedWalls, byId));
+      .map((door) => resolveDoor(door, resolvedWalls, byId, faces));
   });
+}
+
+/** What the rock faces a door on its own piece is held inside are read from: the layer's rock lines and walls. */
+interface FacesFrom {
+  layer: Pick<DungeonLayer, 'rockLines'>;
+  walls: ResolvedWall[];
+  /** `walls` as the segments an end of a piece meets (`pieceMeets`), made on first use. */
+  segs?: { points: [number, number][]; sourceId: string }[];
 }
 
 /**
@@ -447,8 +466,10 @@ export function toOcclusionDoors(
   walls: ResolvedWall[] = [],
 ): DoorChild[] {
   const doors: DoorChild[] = [];
-  for (const r of resolved) {
-    if (r.detached) continue;
+  for (const drawn of resolved) {
+    if (drawn.detached) continue;
+    // A door held inside the rock's faces blocks as it stood before (`ResolvedDoor.blocks`).
+    const r = drawn.blocks ? { ...drawn, door: { ...drawn.door, width: drawn.blocks.width }, position: drawn.blocks.position } : drawn;
     doors.push({ ...r.door, wallId: r.wall!.id, position: r.position, angle: r.angle });
     const reach = r.door.width / 2 + APERTURE_SLACK;
     for (const wall of walls) {
@@ -586,8 +607,9 @@ function resolveDoor(
   door: DoorChild,
   walls: ResolvedWall[],
   byId: Map<string, ResolvedWall>,
+  faces?: FacesFrom,
 ): ResolvedDoor {
-  if (door.placed) return placedDoor(door, walls, byId);
+  if (door.placed) return placedDoor(door, walls, byId, faces);
   // A hinted wall wins while it exists — that is what makes a door follow a node
   // edit for free. Floor doors and legacy `floor-*` ids never hit, so they
   // re-project onto whichever wall is nearest, hence self-heal across re-unions.
@@ -609,20 +631,56 @@ function resolveDoor(
   const half = length > 0 ? Math.min(0.5, door.width / 2 / length) : 0;
   const t = Math.min(1 - half, Math.max(half, snap.t));
   const at = pointAt(wall.points, t);
-  return { door: onOwnPiece(door, wall), wall, t, position: at.position, angle: at.angle, detached: false };
+  return onOwnPiece({ door, wall, t, position: at.position, angle: at.angle, detached: false }, faces);
 }
 
 /**
- * `door` as resolved onto `wall`: a door flagged free-standing on its own piece (a two-point
- * drawn wall) is never wider than the piece, whatever width it stores, so its art, its cut and
- * its blocking line stay on the piece. Any other door as it is: a door saved before the flag on
- * a short doorway piece between two walls on its line opens into them (`doorOpeningCuts`).
+ * `r` (a door resolved onto `r.wall`) as it stands: a door flagged free-standing on its own piece
+ * (a two-point drawn wall) is never wider than the piece, whatever width it stores, so its art,
+ * its cut and its blocking line stay on the piece. Where the layer's rock lines show the rock's
+ * faces (`faces`, `clearGap`), it is never wider than its clear gap either: narrowed, and moved
+ * along the piece only as far as it must to lie between the faces. Any other door as it is: a
+ * door saved before the flag on a short doorway piece between two walls on its line opens into
+ * them (`doorOpeningCuts`).
  */
-function onOwnPiece(door: DoorChild, wall: ResolvedWall): DoorChild {
-  if (door.freestanding !== true || wall.kind !== 'standalone' || wall.id !== door.wallId || wall.points.length !== 2) return door;
+function onOwnPiece(r: ResolvedDoor, faces?: FacesFrom): ResolvedDoor {
+  const { door, wall } = r;
+  if (!wall || door.freestanding !== true || wall.kind !== 'standalone' || wall.id !== door.wallId || wall.points.length !== 2) return r;
   const [a, b] = wall.points;
   const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-  return door.width > length ? { ...door, width: length } : door;
+  const capped = door.width > length ? { ...r, door: { ...door, width: length } } : r;
+  return faces && length > 0 && length <= LONGEST_PLACED_PIECE + 1e-6 ? withinFaces(capped, a, b, length, faces) : capped;
+}
+
+/**
+ * `r`, on its own piece from `a` to `b` (`length` long), held between the rock's faces either side
+ * of it (`clearGap`, looked for out to one cell past the wall each end of the piece meets) and on
+ * the piece: as it is when it already lies inside.
+ */
+function withinFaces(r: ResolvedDoor, a: [number, number], b: [number, number], length: number, faces: FacesFrom): ResolvedDoor {
+  faces.segs ??= faces.walls.map((w) => ({ points: w.points, sourceId: w.id }));
+  const meets = pieceMeets(a, b, faces.segs, [r.wall!.id, r.door.id]);
+  if (!meets || (!meets[0] && !meets[1])) return r;
+  const c = r.position;
+  const u: [number, number] = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+  const reachTo = (p: [number, number] | null): number | null => (p ? Math.hypot(p[0] - c[0], p[1] - c[1]) + ROCK_FACE_REACH : null);
+  const [back, ahead] = clearGap(faces.layer, c, Math.atan2(u[1], u[0]), [reachTo(meets[0]), reachTo(meets[1])]);
+  if (back === null && ahead === null) return r;
+  // Along the piece (from `a`) about the door's centre: where it may lie, the piece's ends and the faces.
+  const s = (c[0] - a[0]) * u[0] + (c[1] - a[1]) * u[1];
+  const lo = -Math.min(s, back ?? Infinity);
+  const hi = Math.min(length - s, ahead ?? Infinity);
+  const half = r.door.width / 2;
+  if (-half >= lo - 1e-9 && half <= hi + 1e-9) return r;
+  const width = Math.min(r.door.width, hi - lo);
+  const shift = Math.min(hi - width / 2, Math.max(lo + width / 2, 0));
+  return {
+    ...r,
+    door: { ...r.door, width },
+    t: (s + shift) / length,
+    position: [c[0] + u[0] * shift, c[1] + u[1] * shift],
+    blocks: { position: c, width: r.door.width },
+  };
 }
 
 /** How near a placed door's pose must lie to a wall to be standing on it, cells. */
@@ -633,7 +691,7 @@ const PLACED_ON = 1e-3;
  * re-snapped. It is hosted on the wall it stands on where this copy holds one (so the stones and
  * rock there open for it), else on a piece of its own exactly its width, which cuts nothing.
  */
-function placedDoor(door: DoorChild, walls: ResolvedWall[], byId: Map<string, ResolvedWall>): ResolvedDoor {
+function placedDoor(door: DoorChild, walls: ResolvedWall[], byId: Map<string, ResolvedWall>, faces?: FacesFrom): ResolvedDoor {
   const placed = door.placed!;
   const pose = { door, position: door.position, angle: door.angle };
   if (placed.detached) return { ...pose, wall: null, t: 0, detached: true };
@@ -643,7 +701,7 @@ function placedDoor(door: DoorChild, walls: ResolvedWall[], byId: Map<string, Re
   };
   const hinted = placed.wallId ? byId.get(placed.wallId) : undefined;
   const hit = along(hinted) ? hinted : walls.find((w) => along(w));
-  if (hit) return { ...pose, door: onOwnPiece(door, hit), wall: hit, t: along(hit)!.t, detached: false };
+  if (hit) return onOwnPiece({ ...pose, wall: hit, t: along(hit)!.t, detached: false }, faces);
   const [hx, hy] = [(Math.cos(door.angle) * door.width) / 2, (Math.sin(door.angle) * door.width) / 2];
   const own: ResolvedWall = {
     id: placed.wallId || `placed:${door.id}`,

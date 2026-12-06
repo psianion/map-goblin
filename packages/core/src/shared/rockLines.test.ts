@@ -4,7 +4,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { MainModule } from 'clipper2-wasm/dist/clipper2z';
 import { setClipperModule } from '../geometry/Clipper2Engine';
-import { alongRock } from './rockLines';
+import { alongRock, clearGap, hasRockFaces } from './rockLines';
 import { cliffOccluders, edgeHides, layerPlateaus } from './plateaus';
 import type { DungeonLayer, PlateauChild, RockLine } from '../store/types';
 
@@ -107,5 +107,50 @@ describe('a raised room blocks sight on its rock line', () => {
     );
     expect(today).toHaveLength(4);
     expect(cliffOccluders(layer, 1)).toEqual(today);
+  });
+});
+
+describe('clearGap', () => {
+  /** A passage from y 0 to y 2: each side's rock laid along its wall line, 0.25 either side of it. */
+  const north: RockLine = { edge: [[0, 0], [10, 0]], closed: false, runs: [[[0, 0], [10, 0]]], half: 0.25 };
+  const south: RockLine = { edge: [[10, 2], [0, 2]], closed: false, runs: [[[10, 2], [0, 2]]], half: 0.25 };
+  const across = (rockLines: RockLine[], reach: number | [number | null, number | null] = 2) => clearGap({ rockLines }, [5, 1], Math.PI / 2, reach);
+
+  it('finds the face either side on a stretch’s line each side, its half in from the line', () => {
+    const [back, ahead] = across([north, south]);
+    expect(back).toBeCloseTo(0.75, 9);
+    expect(ahead).toBeCloseTo(0.75, 9);
+  });
+
+  it('finds them on a whole ring’s line', () => {
+    const ring2: RockLine = { edge: ring(10, 2), closed: true, runs: [[...ring(10, 2), [0, 0]]], half: 0.3 };
+    const [back, ahead] = across([ring2]);
+    expect(back).toBeCloseTo(0.7, 9);
+    expect(ahead).toBeCloseTo(0.7, 9);
+  });
+
+  it('has a face on one side only where one side has rock, and none past its reach', () => {
+    expect(across([south])[0]).toBeNull();
+    expect(across([south])[1]).toBeCloseTo(0.75, 9);
+    expect(across([north, south], [null, 0.5])).toEqual([null, null]);
+  });
+
+  it('passes over a cliff’s line', () => {
+    const cliff: RockLine = { kind: 'cliff', edge: [[0, 0.5], [10, 0.5]], closed: false, runs: [[[0, 0.5], [10, 0.5]]], half: 0.1 };
+    expect(across([cliff, north, south])).toEqual(across([north, south]));
+    expect(across([cliff])).toEqual([null, null]);
+  });
+
+  it('measures nothing on lines saved without their half', () => {
+    let reads = 0;
+    const counted = (line: RockLine): RockLine => {
+      const { half: _gone, runs, ...rest } = line;
+      void _gone;
+      return Object.defineProperty({ ...rest }, 'runs', { get: () => (reads++, runs), enumerable: true }) as RockLine;
+    };
+    expect(across([counted(north), counted(south)])).toEqual([null, null]);
+    expect(reads).toBe(0);
+    expect(hasRockFaces([counted(north)])).toBe(false);
+    expect(hasRockFaces([north])).toBe(true);
   });
 });

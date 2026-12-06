@@ -256,6 +256,11 @@ export interface RockLine {
   closed: boolean;
   /** The rock's centre line, one open polyline per laid run; a ring laid whole is one run that ends where it starts. */
   runs: [number, number][][];
+  /**
+   * Half the rock's width across as it was laid, cells: its face lies this far either side of a
+   * run (`clearGap`). Absent on a line saved before it was recorded, and on a cliff's.
+   */
+  half?: number;
 }
 
 export interface BackgroundLayer extends BaseLayer {

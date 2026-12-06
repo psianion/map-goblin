@@ -6,8 +6,8 @@ import type { DoorStyle } from '../../shared/types';
 import { nextAuthoredName } from '../../shared/authoredName';
 import { projectPointOntoLineSegment, snapToNearestWall, type WallSnapResult } from '../../shared/wallSnap';
 import { floorEdgeOpenSpans, mouthBridges, MOUTH_REACH } from '../../shared/caveFloor';
-import { bandSize, isMeasuredBandSet } from '../../assets/packCatalog';
-import { bandPiecesFor, kitRockWidth, nearestMouthWidth, wallMouths, wallMouthWidths } from '../../assets/caveWallKit';
+import { nearestMouthWidth, wallMouths, wallMouthWidths } from '../../assets/caveWallKit';
+import { clearGap, ROCK_FACE_REACH } from '../../shared/rockLines';
 import {
   doorWallId,
   polylineLength,
@@ -157,49 +157,20 @@ function overMouth(w: ResolvedWall, layer: DungeonLayer): boolean {
   return spans.some(([t0, t1]) => t0 < 1e-9 && t1 > 1 - 1e-9);
 }
 
-/** How far past a gap's drawn edges a door looks for the rock it meets, cells. */
-const ROCK_FACE_REACH = 1;
-
 /**
  * A door across a gap in a measured kit's rock (`span`), carried or cut back at each end to the
- * rock's face: where its line first meets a saved rock line (`rockLines`, the rock's centre, a
+ * rock's face (`clearGap`): where its line first meets a saved rock line (the rock's centre, a
  * whole ring's or a stretch's) within ROCK_FACE_REACH of the drawn edge, less half the rock's
- * width as laid along the wall that end meets (its set and width, `wallSetOf`). So its frame meets
- * the rock, which may stand in over the drawn edge or out from it. As given at an end where no rock
- * line is found, or whose wall's kit is not measured.
+ * width as that line was laid. So its frame meets the rock, which may stand in over the drawn edge
+ * or out from it. As given at an end where no rock line is found.
  */
 export function toRockFaces(span: DoorSpan, layer: DungeonLayer): DoorSpan {
-  const lines = (layer.rockLines ?? []).filter((l) => l.kind !== 'cliff');
-  if (lines.length === 0) return span;
+  const [back, ahead] = clearGap(layer, span.centre, span.angle, span.width / 2 + ROCK_FACE_REACH);
+  if (back === null && ahead === null) return span;
   const u: [number, number] = [Math.cos(span.angle), Math.sin(span.angle)];
   const c = span.centre;
-  // Along ±u from the centre, the nearest crossing of a rock line, less half the rock of `wall`.
-  const meet = (sign: number, wall: ResolvedWall): number | null => {
-    const look = wallSetOf(wall, layer);
-    const setId = look.textureSetId;
-    if (!isMeasuredBandSet(setId)) return null;
-    const half = (kitRockWidth(bandPiecesFor(setId)) * bandSize(setId!, wallWidthOf(look, layerDrawStyle(layer).wallWidth))) / 2;
-    const far = span.width / 2 + ROCK_FACE_REACH;
-    const b: [number, number] = [c[0] + u[0] * sign * far, c[1] + u[1] * sign * far];
-    let best: number | null = null;
-    for (const l of lines) {
-      for (const run of l.runs) {
-        for (let i = 0; i + 1 < run.length; i++) {
-          const [p, q] = [run[i], run[i + 1]];
-          const d = (b[0] - c[0]) * (q[1] - p[1]) - (b[1] - c[1]) * (q[0] - p[0]);
-          if (Math.abs(d) < 1e-12) continue;
-          const t = ((p[0] - c[0]) * (q[1] - p[1]) - (p[1] - c[1]) * (q[0] - p[0])) / d;
-          const s = ((p[0] - c[0]) * (b[1] - c[1]) - (p[1] - c[1]) * (b[0] - c[0])) / d;
-          if (t <= 0 || t > 1 || s < 0 || s > 1) continue;
-          const at = t * far - half;
-          if (at > 0 && (best === null || at < best)) best = at;
-        }
-      }
-    }
-    return best;
-  };
-  const a = meet(-1, span.wallA) ?? span.width / 2;
-  const b = meet(1, span.wallB ?? span.wallA) ?? span.width / 2;
+  const a = back ?? span.width / 2;
+  const b = ahead ?? span.width / 2;
   const mid = (b - a) / 2;
   return { ...span, centre: [c[0] + u[0] * mid, c[1] + u[1] * mid], width: a + b };
 }

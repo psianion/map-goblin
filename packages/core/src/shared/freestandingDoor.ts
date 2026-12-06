@@ -8,6 +8,7 @@ import { doorWallId, polylineLength, projectDoorOnto, resolveDoors, resolveWalls
 import { snapToNearestWall } from './wallSnap';
 import { isOwnPiece, type DoorwaySeal } from './doorwaySeal';
 import { pieceMeets } from './doorwayJoins';
+import { clearGap, ROCK_FACE_REACH } from './rockLines';
 import { blockingLinesOf } from '../engine/lighting/raycaster';
 
 type Pt = [number, number];
@@ -46,20 +47,40 @@ export function doorStanding(layer: DungeonLayer, door: DoorChild): DoorStanding
 }
 
 /**
- * The passage a door across one stands in, wall line to wall line along its piece: the most it
- * may be (`resizeOwnPiece`). Null for any door not across a passage.
+ * The passage a door on its own piece stands across, as positions along the piece from its first
+ * point: from the wall line each end meets, each side stopped at the rock's face where one is
+ * found (`clearGap`, looked for from `origin` out to one cell past that wall line). Null unless
+ * both ends meet a wall.
+ */
+function passageAlong(layer: DungeonLayer, own: { piece: WallSegment; ends: [Pt | null, Pt | null] }, origin: Pt): [number, number] | null {
+  const [lo, hi] = own.ends;
+  if (!lo || !hi) return null;
+  const [a, b] = own.piece.points as Pt[];
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (length === 0) return null;
+  const dir: Pt = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+  const along = (p: Pt) => (p[0] - a[0]) * dir[0] + (p[1] - a[1]) * dir[1];
+  const [from, to, o] = [along(lo), along(hi), along(origin)];
+  const [back, ahead] = clearGap(layer, origin, Math.atan2(dir[1], dir[0]), [o - from + ROCK_FACE_REACH, to - o + ROCK_FACE_REACH]);
+  return [back === null ? from : Math.max(from, o - back), ahead === null ? to : Math.min(to, o + ahead)];
+}
+
+/**
+ * The passage a door across one stands in along its piece, wall line to wall line, or rock face
+ * to rock face where the rock shows them (`passageAlong`): the most it may be (`resizeOwnPiece`).
+ * Null for any door not across a passage.
  */
 export function passageWidth(layer: DungeonLayer, door: DoorChild): number | null {
   const own = ownPieceMeets(layer, door);
-  const [lo, hi] = own?.ends ?? [null, null];
-  return lo && hi ? Math.hypot(hi[0] - lo[0], hi[1] - lo[1]) : null;
+  const span = own && passageAlong(layer, own, doorPlacement(layer, door).position);
+  return span ? span[1] - span[0] : null;
 }
 
 /**
  * A door on its own piece made `width` wide together with its piece: the piece resized about
  * the door's centre (where the resolver puts it), the door's width and centre with it. A door
- * across a passage is never wider than the passage, wall line to wall line, and stays inside
- * it. Null when the door is not on its own piece.
+ * across a passage is never wider than the passage, wall line to wall line or rock face to rock
+ * face (`passageAlong`), and stays inside it. Null when the door is not on its own piece.
  */
 export function resizeOwnPiece(layer: DungeonLayer, doorId: string, width: number): DoorwaySeal | null {
   const door = layer.children.find((c): c is DoorChild => c.id === doorId && c.childType === 'door');
@@ -74,9 +95,9 @@ export function resizeOwnPiece(layer: DungeonLayer, doorId: string, width: numbe
   const half = Math.min(door.width, length) / 2;
   let centre = Math.min(length - half, Math.max(half, along(door.position)));
   let w = width;
-  const [lo, hi] = own.ends;
-  if (lo && hi) {
-    const [from, to] = [along(lo), along(hi)];
+  const span = passageAlong(layer, own, at(centre));
+  if (span) {
+    const [from, to] = span;
     w = Math.min(w, to - from);
     centre = Math.min(to - w / 2, Math.max(from + w / 2, centre));
   }

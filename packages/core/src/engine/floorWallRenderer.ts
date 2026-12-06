@@ -796,12 +796,12 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
       waitFor: (id) => armLateTextureRebuild(layer.id, id),
       onBandLaid: (laid) => {
         fits.push(bandFloorFit(laid.ring, laid.placed, laid.gaps, laid.size));
-        const line = rockLineOf(laid.ring, laid.placed);
+        const line = rockLineOf(laid.ring, laid.placed, true, laid.size);
         if (line) rockLines.push(line);
       },
       // A ring drawn edge by edge: one open line per stretch its rock was laid along.
       onRunLaid: (laid) => {
-        const line = rockLineOf(laid.edge, laid.placed, false);
+        const line = rockLineOf(laid.edge, laid.placed, false, laid.size);
         if (line) rockLines.push(line);
       },
       onRockLaid: (laid) => rock.push(laid),

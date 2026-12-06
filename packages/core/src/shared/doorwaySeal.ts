@@ -127,11 +127,11 @@ export function findDoorway(layer: DungeonLayer, doorId: string, width?: number)
 
 /**
  * The longest piece the Door tool places, cells: its widest span across a gap (`MIN_SPAN`, 4,
- * the Width setting's most too) carried 1 cell past each end to the rock's face
- * (`ROCK_FACE_REACH`, `toRockFaces`), both in DoorTool.ts. A literal: that file draws with Pixi
- * and reads this one, so this one may not read it.
+ * the Width setting's most too, in DoorTool.ts) carried 1 cell past each end to the rock's face
+ * (`ROCK_FACE_REACH`, `toRockFaces`). A literal: that file draws with Pixi and reads this one, so
+ * this one may not read it.
  */
-const LONGEST_PLACED_PIECE = 6;
+export const LONGEST_PLACED_PIECE = 6;
 
 /**
  * The door's host when it is the door's own piece, as a free-standing door is placed on: a

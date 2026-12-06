@@ -11,6 +11,7 @@ import { seatLine } from './caveBandRenderer';
 import { cliffKey, entrancePlacements, laidRuns, ledgeRuns, walkStretch, walksForward, type CliffWalks, type LaidEntrance } from './plateauRenderer';
 import { cliffChoice } from './plateauKit';
 import { isBandSet, isMeasuredBandSet } from '../assets/packCatalog';
+import { kitRockWidth } from '../assets/caveWallKit';
 import { hasPlateaus, layerPlateaus, type EdgeRun } from '../shared/plateaus';
 import type { WalkPlacement } from './caveWalk';
 
@@ -20,16 +21,20 @@ const round = ([x, y]: [number, number]): [number, number] => [Math.round(x * 10
  * The line one ring's rock was laid on: `edge` the ring as the walk took it, and the rock's
  * seat line (`seatLine`) split into its runs wherever the rock stops. A ring laid whole is one
  * run that ends where it starts. Null when the walk laid nothing. `closed` false: an open run
- * walked as a chain.
+ * walked as a chain. Given the `size` it was laid at, the line records half its rock's width
+ * (`RockLine.half`): the kit's rock across, at that size.
  */
-export function rockLineOf(edge: Polygon, placed: WalkPlacement[], closed = true): RockLine | null {
+export function rockLineOf(edge: Polygon, placed: WalkPlacement[], closed = true, size?: number): RockLine | null {
   const runs = ledgeRuns(placed, closed)
     .map(({ run, open }) => {
       const line = seatLine(run).map(round);
       return open || line.length === 0 ? line : [...line, line[0]];
     })
     .filter((run) => run.length >= 2);
-  return runs.length === 0 ? null : { edge: edge.map(round), closed, runs };
+  if (runs.length === 0) return null;
+  const line: RockLine = { edge: edge.map(round), closed, runs };
+  if (size !== undefined) line.half = (kitRockWidth(placed.map((pl) => pl.piece)) * size) / 2;
+  return line;
 }
 
 /**
@@ -128,7 +133,7 @@ function sameLines(a: readonly RockLine[], b: readonly RockLine[]): boolean {
     a.length === b.length &&
     a.every((x, i) => {
       const y = b[i];
-      return x.kind === y.kind && x.closed === y.closed && samePts(x.edge, y.edge) && x.runs.length === y.runs.length && x.runs.every((r, k) => samePts(r, y.runs[k]));
+      return x.kind === y.kind && x.closed === y.closed && x.half === y.half && samePts(x.edge, y.edge) && x.runs.length === y.runs.length && x.runs.every((r, k) => samePts(r, y.runs[k]));
     })
   );
 }

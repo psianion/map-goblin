@@ -314,7 +314,7 @@ function drawCave(host: Container, layer: DungeonLayer, laid: LaidCave, lines: R
   // A measured kit's rock is saved as the line it was laid on (rockLines.ts).
   const onLaid = isMeasuredBandSet(cave.material)
     ? (ring: Polygon, placed: WalkPlacement[]) => {
-        const line = rockLineOf(ring, placed);
+        const line = rockLineOf(ring, placed, true, laid.size);
         if (line) lines.push(line);
       }
     : undefined;

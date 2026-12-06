@@ -410,3 +410,61 @@ describe('door opening room and cuts', () => {
     expect(doorOpeningCuts(resolve(lost)[0], resolveWalls(lost))).toEqual([]);
   });
 });
+
+describe('a door on its own piece between the rock’s faces', () => {
+  /** A passage from y 0 to y 2 along x, each side's rock on its wall line, `top` and `bottom` either side of it. */
+  const passage = (top: number, bottom: number, d: Partial<DoorChild>, piece: [number, number][] = [[5, 0], [5, 2]]): DungeonLayer =>
+    layer({
+      standaloneWalls: [wall({ id: 'n', points: [[0, 0], [10, 0]] }), wall({ id: 's', points: [[0, 2], [10, 2]] }), wall({ id: 'p', points: piece, width: undefined })],
+      children: [door({ wallId: 'p', position: [5, 1], angle: Math.PI / 2, width: 2, freestanding: true, ...d })],
+      rockLines: [
+        { edge: [[0, 0], [10, 0]], closed: false, runs: [[[0, 0], [10, 0]]], half: top },
+        { edge: [[10, 2], [0, 2]], closed: false, runs: [[[10, 2], [0, 2]]], half: bottom },
+      ],
+    });
+  const ends = (l: DungeonLayer): [number, number] => {
+    const r = resolve(l)[0];
+    return [r.position[1] - r.door.width / 2, r.position[1] + r.door.width / 2];
+  };
+
+  it('is drawn no wider than the faces 1.6 apart, and inside them', () => {
+    const l = passage(0.2, 0.2, {});
+    expect(resolve(l)[0].door.width).toBeCloseTo(1.6, 9);
+    const [a, b] = ends(l);
+    expect(a).toBeCloseTo(0.2, 9);
+    expect(b).toBeCloseTo(1.8, 9);
+  });
+
+  it('moves only as far as it must to lie between them', () => {
+    const [a, b] = ends(passage(0.3, 0.1, {}));
+    expect(a).toBeCloseTo(0.3, 9);
+    expect(b).toBeCloseTo(1.9, 9);
+  });
+
+  it('leaves a door already inside them as it is', () => {
+    const inside = passage(0.2, 0.2, { width: 1 }, [[5, 0.5], [5, 1.5]]);
+    const bare = { ...inside, id: `${inside.id}-bare`, rockLines: undefined };
+    expect(resolve(inside)).toEqual(resolve(bare));
+  });
+
+  it('resolves exactly as before on a layer whose lines record no half, reading none of them', () => {
+    const l = passage(0.2, 0.2, {});
+    let reads = 0;
+    const counted = l.rockLines!.map(({ half: _gone, runs, ...rest }) => {
+      void _gone;
+      return Object.defineProperty({ ...rest }, 'runs', { get: () => (reads++, runs), enumerable: true });
+    }) as NonNullable<DungeonLayer['rockLines']>;
+    const old = { ...l, id: `${l.id}-old`, rockLines: counted };
+    const none = { ...l, id: `${l.id}-none`, rockLines: undefined };
+    expect(resolve(old)).toEqual(resolve(none));
+    expect(resolve(old)[0].door.width).toBe(2);
+    expect(reads).toBe(0);
+  });
+
+  it('blocks as it did before it was held inside them', () => {
+    const l = passage(0.2, 0.2, {});
+    const none = { ...l, id: `${l.id}-none`, rockLines: undefined };
+    const segs = (x: DungeonLayer) => buildOcclusionSegments(resolveWalls(x), toOcclusionDoors(resolve(x), resolveWalls(x)));
+    expect(segs(l)).toEqual(segs(none));
+  });
+});

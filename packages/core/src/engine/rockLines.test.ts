@@ -15,6 +15,8 @@ import type { MainModule } from 'clipper2-wasm/dist/clipper2z';
 import { setClipperModule } from '../geometry/Clipper2Engine';
 import { resetAssetPackManager, seedPack } from '../testing/seedCatalog';
 import { orientRings } from './caveBandRenderer';
+import { bandSize } from '../assets/packCatalog';
+import { bandPiecesFor, kitRockWidth } from '../assets/caveWallKit';
 import { rebuildDungeonLayer } from './floorWallRenderer';
 import type { LayerEntry } from './sceneGraph';
 import type { BandMeasure, ManifestEntry } from './packManifest';
@@ -95,6 +97,25 @@ describe('the rock line written on a rebuild', () => {
 
     rebuildDungeonLayer(dungeon(), entry);
     expect(dungeon().rockLines).toBe(lines);
+  });
+
+  it('records half its rock’s width as laid, and rewrites a line saved without it once', () => {
+    seedMeasuredKit();
+    const layer = setUp(SET);
+    const entry = makeEntry(layer.id);
+    rebuildDungeonLayer(layer, entry);
+    const lines = dungeon().rockLines!;
+    expect(lines[0].half).toBeCloseTo((kitRockWidth(bandPiecesFor(SET)) * bandSize(SET, 0.5)) / 2, 9);
+
+    // A map saved before the half was recorded: the same line without it is written again, once.
+    const old: RockLine = { edge: lines[0].edge, closed: lines[0].closed, runs: lines[0].runs };
+    setUp(SET, [old]);
+    rebuildDungeonLayer(dungeon(), entry);
+    const rewritten = dungeon().rockLines!;
+    expect(rewritten).not.toBe(lines);
+    expect(rewritten).toEqual(lines);
+    rebuildDungeonLayer(dungeon(), entry);
+    expect(dungeon().rockLines).toBe(rewritten);
   });
 
   it('keeps the stored entry of a ring whose kit is not installed', () => {

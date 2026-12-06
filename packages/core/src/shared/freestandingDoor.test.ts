@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { anchorFor, doorStanding, freePiece, isFreestanding } from './freestandingDoor';
+import { anchorFor, doorStanding, freePiece, isFreestanding, passageWidth, resizeOwnPiece } from './freestandingDoor';
 import { doorAngleValue, DOOR_ANGLE_STEP } from '../engine/tools/DoorTool';
 import { createDungeonLayer } from '../store/factories';
 import type { DoorChild, DungeonLayer, WallSegment } from '../store/types';
@@ -123,5 +123,37 @@ describe('doorStanding', () => {
   it('reads the joins the table reads: a door not shown is joined all the same', () => {
     const hidden = { ...across, visible: false };
     expect(doorStanding(layerWith([north, south, piece], hidden), hidden)).toBe('passage');
+  });
+});
+
+describe('the width of a door across a passage in rock', () => {
+  /** A passage from y 0 to y 2, a door 1 wide across it on its own piece, the rock 0.2 in from each wall line. */
+  function passage(half?: number): DungeonLayer {
+    const d = door({ position: [5, 1], angle: Math.PI / 2, width: 1, freestanding: true });
+    const l = layerWith([wall('n', [[0, 0], [10, 0]]), wall('s', [[0, 2], [10, 2]]), wall('p', [[5, 0.5], [5, 1.5]])], d);
+    if (half === undefined) return l;
+    return {
+      ...l,
+      rockLines: [
+        { edge: [[0, 0], [10, 0]], closed: false, runs: [[[0, 0], [10, 0]]], half },
+        { edge: [[10, 2], [0, 2]], closed: false, runs: [[[10, 2], [0, 2]]], half },
+      ],
+    };
+  }
+
+  it('may reach the rock’s faces, no further', () => {
+    const l = passage(0.2);
+    expect(passageWidth(l, l.children[0] as DoorChild)).toBeCloseTo(1.6, 9);
+    const seal = resizeOwnPiece(l, 'd', 3)!;
+    expect(seal.door.width).toBeCloseTo(1.6, 9);
+    const ys = seal.walls[0].after.map((p) => p[1]).sort((p, q) => p - q);
+    expect(ys[0]).toBeCloseTo(0.2, 9);
+    expect(ys[1]).toBeCloseTo(1.8, 9);
+  });
+
+  it('may reach the wall lines where the rock shows no faces', () => {
+    const l = passage();
+    expect(passageWidth(l, l.children[0] as DoorChild)).toBeCloseTo(2, 9);
+    expect(resizeOwnPiece(l, 'd', 3)!.door.width).toBeCloseTo(2, 9);
   });
 });

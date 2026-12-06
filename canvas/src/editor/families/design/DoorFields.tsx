@@ -48,7 +48,7 @@ export function WidthField({ def, value, onChange }: SettingProps<number>) {
       if (!w) return { min: 1, max: 1 };
       // A door on its own piece may be narrower than its style's least (a piece cut to a
       // passage's rock): the slider reaches down to the width it has, so it can show and keep it.
-      // Across a passage it reaches up to the passage, wall line to wall line (`resizeOwnPiece`).
+      // Across a passage it reaches up to the passage, wall line to wall line or rock face to rock face (`resizeOwnPiece`).
       if (!host || !isOwnPiece(host.layer, host.door.id)) return { min: w.min, max: w.max };
       const min = Math.min(w.min, value);
       const passage = passageWidth(host.layer, host.door);

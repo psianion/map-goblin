@@ -155,6 +155,12 @@ describe('rock lines of a ring drawn edge by edge', () => {
     expect(dungeon().rockLines).toBe(lines);
   });
 
+  it('records on each stretch’s line half its rock’s width as laid there', () => {
+    seedKits();
+    setUp();
+    for (const line of rebuild().rockLines!) expect(line.half).toBeCloseTo(halfRock(PASSAGE_WIDTH), 9);
+  });
+
   it('a ring drawn whole in the kit still writes its one closed line round the ring', () => {
     seedKits();
     setUp({ wallTextureSetId: SET }, { wallTextureSetId: SET });

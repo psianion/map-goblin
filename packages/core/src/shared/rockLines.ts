@@ -61,6 +61,71 @@ function withoutRunLines(lines: readonly RockLine[]): readonly RockLine[] {
   return kept;
 }
 
+// ─── The clear gap across a passage ─────────────────────────
+
+/** How far past a wall line a door looks for the rock it meets, cells. */
+export const ROCK_FACE_REACH = 1;
+
+const faceMemo = new WeakMap<readonly RockLine[], RockLine[]>();
+
+/** The lines a rock face is read off: a wall's (not a cliff's) that records its rock's half width. Kept per list. */
+function faceLines(lines: readonly RockLine[] | undefined): RockLine[] {
+  if (!lines || lines.length === 0) return [];
+  let kept = faceMemo.get(lines);
+  if (!kept) faceMemo.set(lines, (kept = lines.filter((l) => l.kind !== 'cliff' && l.half !== undefined)));
+  return kept;
+}
+
+/** Whether any of `lines` has a face to read (`clearGap`): none, and nothing is ever measured. */
+export function hasRockFaces(lines: readonly RockLine[] | undefined): boolean {
+  return faceLines(lines).length > 0;
+}
+
+const NO_FACES: readonly [null, null] = [null, null];
+
+/**
+ * The clear gap along a door's line: from `centre`, along -u and +u (u at `angle`, radians), how
+ * far the nearest rock face lies, or null on a side with none. A face is where the line crosses a
+ * wall's rock line (a stretch's included, a cliff's not), less that line's `half`, and lies past
+ * the centre. Looked for out to `reach` each way ([back, ahead], or one for both): one cell past
+ * the wall line each end meets. Reads only `layer.rockLines`: a layer whose lines record no
+ * `half` has no faces, and nothing is measured.
+ */
+export function clearGap(
+  layer: { rockLines?: RockLine[] },
+  centre: Pt,
+  angle: number,
+  reach: number | readonly [number | null, number | null],
+): readonly [number | null, number | null] {
+  const lines = faceLines(layer.rockLines);
+  if (lines.length === 0) return NO_FACES;
+  const u: Pt = [Math.cos(angle), Math.sin(angle)];
+  const [back, ahead] = typeof reach === 'number' ? [reach, reach] : reach;
+  return [back === null ? null : faceAlong(lines, centre, u, -1, back), ahead === null ? null : faceAlong(lines, centre, u, 1, ahead)];
+}
+
+/** Along `sign`·u from `c`, out to `far`, the nearest crossing of `lines` less its line's half, past `c`; null for none. */
+function faceAlong(lines: readonly RockLine[], c: Pt, u: Pt, sign: number, far: number): number | null {
+  const b: Pt = [c[0] + u[0] * sign * far, c[1] + u[1] * sign * far];
+  let best: number | null = null;
+  for (const l of lines) {
+    const half = l.half!;
+    for (const run of l.runs) {
+      for (let i = 0; i + 1 < run.length; i++) {
+        const [p, q] = [run[i], run[i + 1]];
+        const d = (b[0] - c[0]) * (q[1] - p[1]) - (b[1] - c[1]) * (q[0] - p[0]);
+        if (Math.abs(d) < 1e-12) continue;
+        const t = ((p[0] - c[0]) * (q[1] - p[1]) - (p[1] - c[1]) * (q[0] - p[0])) / d;
+        const s = ((p[0] - c[0]) * (b[1] - c[1]) - (p[1] - c[1]) * (b[0] - c[0])) / d;
+        if (t <= 0 || t > 1 || s < 0 || s > 1) continue;
+        const at = t * far - half;
+        if (at > 0 && (best === null || at < best)) best = at;
+      }
+    }
+  }
+  return best;
+}
+
 /** Whether `line` was laid for the closed ring `ring` as it stands: each lies along the other. */
 export function laidFor(line: RockLine, ring: readonly Pt[]): boolean {
   return ring.length > 0 && ring.every((p) => onLine(p, line.edge, line.closed)) && line.edge.every((p) => onLine(p, ring, true));

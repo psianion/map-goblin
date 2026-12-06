@@ -84,7 +84,7 @@ export function layLayer(input: DungeonLayer): LaidLayer {
       tips.push(...fit.tips);
       gapsFit.push(...fit.gaps);
       fitted = fittedFloor(floorOf(ring), fit);
-      const line = rockLineOf(ring, placed);
+      const line = rockLineOf(ring, placed, true, size);
       if (line) lines.push(line);
     }
     const check = checkBand({ ring, closed, placed, connectors, gaps, openings: kind === 'cliff' ? [] : layer.caveOpenings, floor: fitted, size, overlap: kitOverlap(set), doorPad: FIT_DOOR_PAD });
