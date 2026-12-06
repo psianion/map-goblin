@@ -21,7 +21,8 @@ import { bandSize } from '../assets/packCatalog';
 import { orientRings } from './caveBandRenderer';
 import { rebuildDungeonLayer } from './floorWallRenderer';
 import { computeMergedFloor } from './mergedFloor';
-import { extractMoveSegments, extractWallSegments, layerBlockingLines, layerJoins } from './lighting/raycaster';
+import { blockingLinesOf, extractMoveSegments, extractWallSegments, layerBlockingLines, layerJoins } from './lighting/raycaster';
+import { JOIN_REACH, pieceMeets } from '../shared/doorwayJoins';
 import { DoorTool, toRockFaces } from './tools/DoorTool';
 import { doorStanding } from '../shared/freestandingDoor';
 import { cliffOccluders } from '../shared/plateaus';
@@ -90,12 +91,12 @@ const dungeon = (): DungeonLayer => useStore.getState().layers.find((l): l is Du
 
 /**
  * Two stone rooms joined by a passage 3 cells deep from x 10 to 20 (y 3 to 6) pinned the kit: the
- * outline is one ring drawn edge by edge, with two cave stretches, along y = 3 and y = 6.
+ * outline is one ring drawn edge by edge, with two cave stretches, along y = 3 and y = 6 (or `south`).
  */
-function setUp(passage: Record<string, unknown> = { wallTextureSetId: SET, wallWidth: PASSAGE_WIDTH }, rooms: Record<string, unknown> = { wallTextureSetId: STONE }, extra: DungeonLayer['children'] = []): DungeonLayer {
+function setUp(passage: Record<string, unknown> = { wallTextureSetId: SET, wallWidth: PASSAGE_WIDTH }, rooms: Record<string, unknown> = { wallTextureSetId: STONE }, extra: DungeonLayer['children'] = [], south = 6): DungeonLayer {
   useStore.setState((s) => {
     const l = s.layers.find((la) => la.id === dungeon().id) as DungeonLayer;
-    l.children = [floor('room-a', rect(0, 0, 10, 10), rooms), floor('passage', rect(10, 3, 20, 6), passage), floor('room-b', rect(20, 0, 30, 10), rooms), ...extra];
+    l.children = [floor('room-a', rect(0, 0, 10, 10), rooms), floor('passage', rect(10, 3, 20, south), passage), floor('room-b', rect(20, 0, 30, 10), rooms), ...extra];
     l.mergedFloor = null;
     l.style = { ...l.style, wallTextureSetId: STONE, wallWidth: LAYER_WIDTH };
     delete l.rockLines;
@@ -285,8 +286,9 @@ describe('a door across a passage of a ring drawn edge by edge', () => {
     expect(bottom - top).toBeLessThan(2);
     const { door, ys } = place({ doorStyle: 'single', doorWidth: 1 });
     expect(door.freestanding).toBe(true);
-    expect(door.width).toBeCloseTo(1, 9);
-    expect(ys[1] - ys[0]).toBeCloseTo(1, 9);
+    // The walls 3 apart: 1 wide joins both only centred, each end a hair under a reach from its wall.
+    expect(door.width).toBeCloseTo(1, 6);
+    expect(ys[1] - ys[0]).toBeCloseTo(1, 6);
     expect((ys[0] + ys[1]) / 2).toBeCloseTo((top + bottom) / 2, 5);
   });
 
@@ -319,5 +321,40 @@ describe('a door across a passage of a ring drawn edge by edge', () => {
     expect(ys[0]).toBeCloseTo(top, 5);
     expect(ys[1]).toBeCloseTo(5.8 - LAYER_WIDTH / 2, 5);
     expect(door.width).toBeGreaterThan(1);
+  });
+
+  /** Hand-saved stretch lines along the passage's walls at y 3 and `south`, each its rock's y and half. */
+  function withLines(south: number, north: [number, number], far: [number, number]): void {
+    const line = (edgeY: number, [y, half]: [number, number]): RockLine => ({ edge: [[10, edgeY], [20, edgeY]], closed: false, runs: [[[10, y], [20, y]]], half });
+    useStore.setState((s) => {
+      (s.layers.find((la) => la.id === dungeon().id) as DungeonLayer).rockLines = [line(3, north), line(south, far)];
+    });
+  }
+
+  it('moves a door the least that keeps both its ends joined where centring it between the faces would not', () => {
+    seedKits();
+    // Walls 2.5 apart; the south rock lies out past its wall: faces at 3.3 and 6.0, their middle 4.65.
+    setUp(undefined, undefined, [], 5.5);
+    withLines(5.5, [3, 0.3], [6.3, 0.3]);
+    const { door, ys } = place({ doorStyle: 'single', doorWidth: 1 }, 4.25);
+    // Centred between the faces its north end would stand 1.15 from its wall: moved to 4.5, it joins.
+    expect(door.width).toBeCloseTo(1, 6);
+    expect(ys[0]).toBeCloseTo(4, 6);
+    expect(ys[1]).toBeCloseTo(5, 6);
+    expect(ys[0] - 3).toBeLessThanOrEqual(JOIN_REACH);
+    expect(5.5 - ys[1]).toBeLessThanOrEqual(JOIN_REACH);
+    const piece = dungeon().standaloneWalls.find((w) => w.id === door.wallId)!;
+    expect(pieceMeets(piece.points[0], piece.points[1], blockingLinesOf(dungeon()), [piece.id, door.id])!.every((m) => m !== null)).toBe(true);
+  });
+
+  it('widens a door the least that joins both walls where they stand further apart than its width and two reaches', () => {
+    seedKits();
+    // Walls 3.5 apart, faces at 3.2 and 6.3.
+    setUp(undefined, undefined, [], 6.5);
+    withLines(6.5, [3, 0.2], [6.5, 0.2]);
+    const { door, ys } = place({ doorStyle: 'single', doorWidth: 1 }, 4.75);
+    expect(door.width).toBeCloseTo(1.5, 6);
+    expect(ys[0]).toBeCloseTo(4, 6);
+    expect(ys[1]).toBeCloseTo(5.5, 6);
   });
 });

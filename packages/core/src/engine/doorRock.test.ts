@@ -27,12 +27,12 @@ import { layBandChain, seatLine } from './caveBandRenderer';
 import { blockingLinesOf, extractMoveSegments } from './lighting/raycaster';
 import { rebuildDungeonLayer } from './floorWallRenderer';
 import { computeMergedFloor } from './mergedFloor';
-import { CLOSING_ROCK, closingRocks, type ClosingRock } from './doorRock';
+import { CLOSING_ROCK, closingRocks, closingShadow, type ClosingRock } from './doorRock';
 import { resolveDoors, resolveWalls } from '../shared/wallResolve';
 import type { LayerEntry } from './sceneGraph';
 import type { BandMeasure, ManifestEntry } from './packManifest';
 import { useStore } from '../store/store';
-import type { DoorChild, DungeonLayer, ShapeChild, WallSegment } from '../store/types';
+import type { DoorChild, DungeonLayer, RockLine, ShapeChild, WallSegment } from '../store/types';
 
 beforeAll(async () => {
   const { readFileSync } = await import('node:fs' as string);
@@ -50,14 +50,17 @@ function entry(material: string, gridSize: string, band: BandMeasure): ManifestE
   return { type: 'object', material, gridSize, pieceType: 'object', variant: 'A', set: SET, tags: [], band };
 }
 
+/** The kit's floor shadow, so the closing rock casts one. */
+const SHADOW = { shadowReach: 0.4, shadowStrength: 0.6 };
+
 function seedKits(): void {
   seedTestWallSets([STONE]);
   seedPack('test-pack', {
-    run_2x2_A: entry('run', '2x2', { joints: [[-0.065, 0.983], [-0.065, -0.988]], turnDeg: 0 }),
-    run_2x4_A: entry('run', '2x4', { joints: [[-0.065, 1.983], [-0.065, -1.988]], turnDeg: 0 }),
-    turn_in_2x2_A: entry('turn_in', '2x2', { joints: [[-0.506, 0.983], [0.983, -0.506]], turnDeg: 90 }),
-    turn_out_2x2_A: entry('turn_out', '2x2', { joints: [[-0.025, 0.983], [-0.988, 0.02]], turnDeg: -90 }),
-    tip_1x2_A: entry('tip', '1x2', { joints: [[0, 0.98], [0, 0]], turnDeg: 0, end: true }),
+    run_2x2_A: entry('run', '2x2', { joints: [[-0.065, 0.983], [-0.065, -0.988]], turnDeg: 0, ...SHADOW }),
+    run_2x4_A: entry('run', '2x4', { joints: [[-0.065, 1.983], [-0.065, -1.988]], turnDeg: 0, ...SHADOW }),
+    turn_in_2x2_A: entry('turn_in', '2x2', { joints: [[-0.506, 0.983], [0.983, -0.506]], turnDeg: 90, ...SHADOW }),
+    turn_out_2x2_A: entry('turn_out', '2x2', { joints: [[-0.025, 0.983], [-0.988, 0.02]], turnDeg: -90, ...SHADOW }),
+    tip_1x2_A: entry('tip', '1x2', { joints: [[0, 0.98], [0, 0]], turnDeg: 0, end: true, ...SHADOW }),
   });
 }
 
@@ -113,6 +116,30 @@ const artSpan = (r: ClosingRock): [number, number] => {
   return [Math.min(...s), Math.max(...s)];
 };
 
+/** Across the rock's line: how far its seat lies to one side of the door's line, on average. */
+const artSide = (r: ClosingRock): number => {
+  const s = seatLine(r.placed).map((p) => (p[0] - r.centre[0]) * -r.out[1] + (p[1] - r.centre[1]) * r.out[0]);
+  return s.reduce((x, y) => x + y, 0) / s.length;
+};
+
+/** Along the rock's line out from the door's centre: where what it keeps starts and ends. */
+const keptSpan = (r: ClosingRock): [number, number] => {
+  const s = r.keep.map((p) => (p[0] - r.centre[0]) * r.out[0] + (p[1] - r.centre[1]) * r.out[1]);
+  return [Math.min(...s), Math.max(...s)];
+};
+
+/** Out along the rock's line from the door's centre: where it crosses the wall's own saved rock line (x = 15). */
+function rockCentre(layer: DungeonLayer, r: ClosingRock): number {
+  const y = r.centre[1] + r.out[1] * r.wallLine;
+  const line = layer.rockLines!.find((l) => Math.abs(l.edge[0][1] - y) < 1e-6)!;
+  let centre = NaN;
+  for (const run of line.runs) for (let i = 0; i + 1 < run.length; i++) {
+    const [a, b] = [run[i], run[i + 1]];
+    if ((a[0] - 15) * (b[0] - 15) <= 0 && a[0] !== b[0]) centre = a[1] + ((15 - a[0]) / (b[0] - a[0])) * (b[1] - a[1]);
+  }
+  return (centre - r.centre[1]) * r.out[1];
+}
+
 /** The door's piece from (15, 5.53) to (15, 6.47): a 0.94 door, as Double 4. */
 const D4 = (): [DoorChild, WallSegment] => [door('d4', 'p4', [15, 6], 0.94), piece('p4', [[15, 5.53], [15, 6.47]], { textureSetId: SET })];
 
@@ -123,43 +150,71 @@ describe('the rock closing in on a door across a cave passage', () => {
     seedKits();
   });
 
-  it('is laid on both sides, its art ending on each gap edge, kept to the door’s side of the wall line', () => {
+  it('is laid on both sides, its rock’s centre on the door’s line, from inside the gap out under the wall’s rock, kept from the gap edge to that rock’s centre', () => {
     const [d, p] = D4();
     setUp([d], [p]);
-    const { rocks } = rebuilt();
+    const { layer, rocks } = rebuilt();
     expect(rocks).toHaveLength(2);
     for (const r of rocks) {
       expect(r.setId).toBe(SET);
       expect(r.gapEdge).toBeCloseTo(0.47, 9);
       expect(r.wallLine).toBeCloseTo(1, 9);
+      // Kept out to where the door's line crosses the wall's saved rock line.
+      expect(r.reach).toBeCloseTo(rockCentre(layer, r), 9);
+      expect(keptSpan(r)).toEqual([expect.closeTo(r.gapEdge, 9), expect.closeTo(r.reach, 9)]);
       const [near, far] = artSpan(r);
-      expect(Math.abs(near - r.gapEdge)).toBeLessThan(0.01);
-      // Laid on past the wall line, and kept only up to it.
-      expect(far).toBeGreaterThan(r.wallLine);
-      const along = r.keep.map((q) => (q[0] - r.centre[0]) * r.out[0] + (q[1] - r.centre[1]) * r.out[1]);
-      expect(Math.max(...along)).toBeCloseTo(r.wallLine, 9);
+      expect(near).toBeLessThanOrEqual(r.gapEdge - r.across / 2 + 0.01);
+      expect(far).toBeGreaterThanOrEqual(r.reach - 0.01);
+      expect(Math.abs(artSide(r))).toBeLessThan(0.02);
     }
   });
 
-  it.each([0.5, 1, 1.5])('reaches into the wall’s own rock at every end, laid at width %s: the wall line lies inside that rock, the art past its face', (width) => {
+  it.each([0.5, 1, 1.5])('covers the stretch from the wall rock’s face to the gap edge with its body, laid at width %s', (width) => {
     const [d, p] = D4();
     setUp([d], [p], width);
     const { layer, rocks } = rebuilt();
     expect(rocks).toHaveLength(2);
     for (const r of rocks) {
-      const y = r.centre[1] + r.out[1] * r.wallLine;
-      const line = layer.rockLines!.find((l) => Math.abs(l.edge[0][1] - y) < 1e-6)!;
-      // The rock's centre where the door's line (x = 15) crosses it.
-      let centre = NaN;
-      for (const run of line.runs) for (let i = 0; i + 1 < run.length; i++) {
-        const [a, b] = [run[i], run[i + 1]];
-        if ((a[0] - 15) * (b[0] - 15) <= 0 && a[0] !== b[0]) centre = a[1] + ((15 - a[0]) / (b[0] - a[0])) * (b[1] - a[1]);
-      }
-      const out = (centre - r.centre[1]) * r.out[1];
-      expect(r.wallLine).toBeGreaterThanOrEqual(out - line.half! - 1e-9);
-      expect(r.wallLine).toBeLessThanOrEqual(out + line.half! + 1e-9);
-      expect(artSpan(r)[1]).toBeGreaterThan(out - line.half!);
+      const face = rockCentre(layer, r) - r.across / 2;
+      const [near, far] = artSpan(r);
+      expect(near).toBeLessThanOrEqual(Math.min(face, r.gapEdge));
+      expect(far).toBeGreaterThanOrEqual(Math.max(face, r.gapEdge, r.reach - 0.01));
     }
+  });
+
+  it('reaches a rock line lying wholly out past its wall line, one lying in from it, and the wall line where none is crossed', () => {
+    const [d, p] = D4();
+    const line = (y: number, half: number, edgeY: number): RockLine => ({ edge: [[10, edgeY], [20, edgeY]], closed: false, runs: [[[10, y], [20, y]]], half });
+    // North: rock 4.1 to 4.7, all of it out past the wall line y = 5. South: rock 6.5 to 6.9, in from y = 7.
+    const lined = { ...setUp([d], [p]), rockLines: [line(4.4, 0.3, 5), line(6.7, 0.2, 7)] };
+    const [north, south] = [...closingRocks(lined, resolveDoors(lined, resolveWalls(lined)))].sort((x, y) => x.out[1] - y.out[1]);
+    expect(north.reach).toBeCloseTo(1.6, 9);
+    expect(keptSpan(north)).toEqual([expect.closeTo(0.47, 9), expect.closeTo(1.6, 9)]);
+    // Its body runs unbroken from inside the gap (y 5.53) to past the rock's centre (y 4.4): over the floor at 4.7 to 5.53.
+    expect(artSpan(north)[0]).toBeLessThanOrEqual(0.47);
+    expect(artSpan(north)[1]).toBeGreaterThanOrEqual(1.6 - 0.01);
+    expect(south.reach).toBeCloseTo(0.7, 9);
+    expect(keptSpan(south)).toEqual([expect.closeTo(0.47, 9), expect.closeTo(0.7, 9)]);
+    const bare = { ...lined, rockLines: undefined };
+    for (const r of closingRocks(bare, resolveDoors(bare, resolveWalls(bare)))) {
+      expect(r.reach).toBeCloseTo(r.wallLine, 9);
+      expect(keptSpan(r)[1]).toBeCloseTo(1, 9);
+    }
+  });
+
+  it('casts its floor shadow only along what it keeps', () => {
+    const [d, p] = D4();
+    setUp([d], [p]);
+    const { rocks } = rebuilt();
+    const ramp = closingShadow(rocks)!;
+    expect(ramp).not.toBeNull();
+    expect(ramp.field.alpha.some((v) => v > 0)).toBe(true);
+    expect(ramp.clip).toHaveLength(rocks.length);
+    rocks.forEach((r, i) => {
+      const along = ramp.clip![i].map((q) => (q[0] - r.centre[0]) * r.out[0] + (q[1] - r.centre[1]) * r.out[1]);
+      expect(Math.min(...along)).toBeCloseTo(r.gapEdge, 9);
+      expect(Math.max(...along)).toBeCloseTo(r.reach, 9);
+    });
   });
 
   it('is drawn first in the walls, under the passage’s own rock, and taken out again on the next rebuild', () => {
@@ -191,7 +246,8 @@ describe('the rock closing in on a door across a cave passage', () => {
     expect(rocks).toHaveLength(2);
     for (const r of rocks) {
       expect(r.gapEdge).toBeCloseTo(0.5, 9);
-      expect(Math.abs(artSpan(r)[0] - 0.5)).toBeLessThan(0.01);
+      expect(keptSpan(r)[0]).toBeCloseTo(0.5, 9);
+      expect(artSpan(r)[0]).toBeLessThanOrEqual(0.5);
     }
   });
 

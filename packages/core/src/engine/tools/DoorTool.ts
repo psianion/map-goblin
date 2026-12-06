@@ -46,6 +46,7 @@ import { stairKitFor } from '../../assets/stairKits';
 import { drawStairs, entranceVariants, entranceWidths, withMouth } from '../plateauRenderer';
 import { previewMarks, previewSentence, type DoorRefusal, type PreviewMarks } from './doorPreview';
 import { blockingLinesOf } from '../lighting/raycaster';
+import { JOIN_REACH } from '../../shared/doorwayJoins';
 
 
 /**
@@ -177,6 +178,28 @@ export function toRockFaces(span: DoorSpan, layer: DungeonLayer): DoorSpan & { f
   const b = ahead ?? span.width / 2;
   const mid = (b - a) / 2;
   return { ...span, centre: [c[0] + u[0] * mid, c[1] + u[1] * mid], width: a + b, faces: back !== null && ahead !== null };
+}
+
+/**
+ * A door `width` wide in the clear gap `cut` (`toRockFaces`) of `span`, the gap between its walls,
+ * kept so both ends of its piece join those walls (within `JOIN_REACH` of the span's ends): the
+ * least move off the gap's centre that does, widened the least that does where the walls stand
+ * further apart than the width and two reaches, never past the clear gap.
+ */
+export function joinedBetween(span: DoorSpan, cut: DoorSpan, width: number): { centre: [number, number]; width: number } {
+  const u: [number, number] = [Math.cos(span.angle), Math.sin(span.angle)];
+  const o = span.centre;
+  // Along u from the span's centre: its walls at ±h, the clear gap from a to b about m.
+  const h = span.width / 2;
+  const m = (cut.centre[0] - o[0]) * u[0] + (cut.centre[1] - o[1]) * u[1];
+  const [a, b] = [m - cut.width / 2, m + cut.width / 2];
+  // A hair inside the reach, so an end the reach away still joins.
+  const reach = JOIN_REACH - 1e-9;
+  const w = Math.min(cut.width, Math.max(width, 2 * h - 2 * reach));
+  const lo = Math.max(a + w / 2, h - reach - w / 2);
+  const hi = Math.min(b - w / 2, -h + reach + w / 2);
+  const c = lo <= hi ? Math.min(hi, Math.max(lo, m)) : m;
+  return { centre: [o[0] + u[0] * c, o[1] + u[1] * c], width: w };
 }
 
 /**
@@ -832,11 +855,13 @@ export class DoorTool implements DrawingTool {
       // The door matches the walls it joins: the near wall's set and tint, as it draws, and meets their rock's face.
       const pins = wallSetOf(placement.span.wallA, layer);
       const span = toRockFaces(placement.span, layer);
+      if (!span.faces) return this.freePlan(layer, { x: span.centre[0], y: span.centre[1] }, span.angle, span.width, pins);
       // Between two rock faces it keeps the Width setting, no less than the style's least and no
       // more than the gap, centred in it: the rock closes in on it (doorRock.ts).
       const settings = useStore.getState().tools.settings;
-      const width = span.faces ? Math.min(span.width, Math.max(settings.doorWidth || 1, minDoorWidth(settings.doorStyle ?? 'single', settings.doorBare))) : span.width;
-      return this.freePlan(layer, { x: span.centre[0], y: span.centre[1] }, span.angle, width, pins);
+      const set = Math.min(span.width, Math.max(settings.doorWidth || 1, minDoorWidth(settings.doorStyle ?? 'single', settings.doorBare)));
+      const at = joinedBetween(placement.span, span, set);
+      return this.freePlan(layer, { x: at.centre[0], y: at.centre[1] }, span.angle, at.width, pins);
     }
     return this.freePlan(layer, point);
   }

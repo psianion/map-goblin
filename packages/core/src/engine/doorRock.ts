@@ -1,7 +1,7 @@
 // The rock that closes in on a door across a cave passage: from each wall the door's own piece
 // meets to the door's frame, laid with that wall's own kit (`layBandChain`), as rock meets a door
-// hung on a cave wall. Drawn under the passage's own rock and never past the wall line. It blocks
-// nothing and is stored nowhere: read from the map on each rebuild.
+// hung on a cave wall. Drawn under the passage's own rock and never past the centre of that rock.
+// It blocks nothing and is stored nowhere: read from the map on each rebuild.
 
 import { Container, Graphics } from 'pixi.js';
 import type { DungeonLayer, WallSegment } from '../store/types';
@@ -19,6 +19,9 @@ import { blockingLinesOf, passesThrough } from './lighting/raycaster';
 import { layBandChain, placeBand, planDrawnBand, seatLine, withConnectors } from './caveBandRenderer';
 import { kitOverlap, type WalkPlacement } from './caveWalk';
 import { layerDrawStyle, layerLevelLook, wallSetOf } from './levelLook';
+import { rockCrossing, ROCK_FACE_REACH } from '../shared/rockLines';
+import { wallShadowRamp } from './wallShadow';
+import type { Ramp } from './rampMask';
 
 type Vec = [number, number];
 
@@ -32,19 +35,50 @@ export interface ClosingRock {
   setId: string;
   tint: string | undefined;
   size: number;
-  /** What was laid, slid along the door's line so its art ends on the door's gap edge. */
+  /** What was laid, its rock's centre slid onto the door's line, starting inside the gap. */
   placed: WalkPlacement[];
-  /** What is drawn of it: from the wall line back past the gap edge, twice the rock's width across. */
+  /** What is drawn of it: from the gap edge out to `reach`, twice the rock's width either side, so its sides and any shadow painted on its art are never cut. */
   keep: Polygon;
   /** The door's centre, and the way out along its line toward this end. */
   centre: Vec;
   out: Vec;
-  /** How far out from the centre the door's gap edge and the wall line lie, cells. */
+  /**
+   * How far out from the centre lie the door's gap edge, the wall line, and where the rock is kept
+   * to: the centre of the wall's own rock where the line crosses its saved rock line, else the
+   * wall line. Cells.
+   */
   gapEdge: number;
   wallLine: number;
+  reach: number;
+  /** The rock's width across as laid, cells. */
+  across: number;
 }
 
 const dot = (p: Vec, q: Vec): number => p[0] * q[0] + p[1] * q[1];
+
+/** The box along a door's line (`at`, `side` across it) from `from` to `to` out from its centre, `across` either side. */
+function band(at: (s: number) => Vec, side: Vec, from: number, to: number, across: number): Polygon {
+  const [a, b] = [at(from), at(to)];
+  const n: Vec = [side[0] * across, side[1] * across];
+  return [
+    [a[0] + n[0], a[1] + n[1]],
+    [b[0] + n[0], b[1] + n[1]],
+    [b[0] - n[0], b[1] - n[1]],
+    [a[0] - n[0], a[1] - n[1]],
+  ];
+}
+
+/**
+ * The floor shadow of `rocks` (`wallShadowRamp`), shown only along what each keeps: from its gap
+ * edge out to its reach, so none falls in the door's gap or past the wall's rock. Null for none.
+ */
+export function closingShadow(rocks: readonly ClosingRock[]): Ramp | null {
+  if (rocks.length === 0) return null;
+  const ramp = wallShadowRamp(rocks.map((r) => ({ placed: r.placed, closed: false, size: r.size })));
+  if (!ramp) return null;
+  const clip = rocks.map((r) => band((s) => [r.centre[0] + r.out[0] * s, r.centre[1] + r.out[1] * s], [-r.out[1], r.out[0]], r.gapEdge, r.reach, 2 * r.across + 1));
+  return { ...ramp, clip };
+}
 
 /** `pl` moved by `d`, its bends with it. */
 function slid(pl: WalkPlacement, d: Vec): WalkPlacement {
@@ -66,10 +100,12 @@ export function ownPieceOf(layer: DungeonLayer, d: ResolvedDoor): WallSegment | 
 /**
  * The rock closing in on each shown door on its own piece (`doors`, as resolved): at each end of
  * its piece that meets a wall (`pieceMeets` on `blockingLinesOf`) whose set is a measured band
- * kit, the wall's rock along the door's line from the wall line to the door's gap edge (half its
- * resolved width plus its frame's post; an Opening has none). Laid ending on the gap edge and
- * starting no nearer than one shortest straight back from it, each side's void as a drawn wall's
- * (`planDrawnBand`). A layer with no door on its own piece does no more than look at its doors.
+ * kit, the wall's rock along the door's line from the door's gap edge (half its resolved width
+ * plus its frame's post; an Opening has none) out to the centre of the wall's own rock where the
+ * line crosses its saved rock line (`rockCrossing`), else to the wall line. Laid from half its
+ * width inside the gap, at least one shortest straight long, each side's void as a drawn wall's
+ * (`planDrawnBand`), and kept from the gap edge out. A layer with no door on its own piece does
+ * no more than look at its doors.
  */
 export function closingRocks(layer: DungeonLayer, doors: readonly ResolvedDoor[]): ClosingRock[] {
   const out: ClosingRock[] = [];
@@ -96,7 +132,11 @@ export function closingRocks(layer: DungeonLayer, doors: readonly ResolvedDoor[]
       if (!M) return;
       const e: Vec = k === 0 ? [-dir[0], -dir[1]] : dir;
       const wallLine = dot([M[0] - c[0], M[1] - c[1]], e);
-      if (wallLine - gapEdge <= 1e-6) return;
+      // Out to the centre of the wall's own rock where the line crosses it, which may lie in from
+      // the wall line or out past it; the wall line where no rock line is crossed.
+      const rock = rockCrossing(layer, c, Math.atan2(e[1], e[0]), wallLine + ROCK_FACE_REACH);
+      const reach = rock ? rock.at : wallLine;
+      if (reach - gapEdge <= 1e-6) return;
       // The wall met: the blocking line through the meeting point, a wall's own and not a door's.
       const seg = lines!.find((s) => s.sourceType === 'wall' && s.sourceId !== piece.id && passesThrough(s.points, M));
       walls ??= resolveWalls(layer);
@@ -110,8 +150,11 @@ export function closingRocks(layer: DungeonLayer, doors: readonly ResolvedDoor[]
       // The shortest straight's art: its chord less the lap its joints share with a neighbour.
       const shortest = (Math.min(...pieces.filter((p) => p.turnDeg === 0).map((p) => p.chordCells)) - kitOverlap(pieces)) * size;
       const at = (s: number): Vec => [c[0] + e[0] * s, c[1] + e[1] * s];
-      const G = at(gapEdge);
-      const S = at(gapEdge + Math.max(wallLine - gapEdge, shortest));
+      const across = kitRockWidth(pieces) * size;
+      // Laid from half its own width inside the gap, so its body, not its end, meets the gap edge.
+      const start = gapEdge - across / 2;
+      const G = at(start);
+      const S = at(start + Math.max(reach - start, shortest));
       // The void on the side a drawn wall along the stretch would put it.
       const onGap = (p: readonly number[]): boolean => Math.hypot(p[0] - G[0], p[1] - G[1]) < 1e-6;
       const run = planDrawnBand([S, G], layer.mergedFloor ?? [], []).runs.find((r) => onGap(r.points[0]) || onGap(r.points[r.points.length - 1]));
@@ -119,21 +162,21 @@ export function closingRocks(layer: DungeonLayer, doors: readonly ResolvedDoor[]
       const laid = layBandChain(toGap ? [S, G] : [G, S], [], pieces, size);
       const seat = seatLine(laid);
       if (seat.length === 0) return;
-      // Slid along the line so the art ends on the gap edge, not overhanging it.
+      // Slid along the line so its rock starts where it was asked to, and across it so the rock's
+      // centre (its seat) runs on the door's line: a kit lays its rock out to the void side of a
+      // drawn line, which would leave only the rock's floor-side edge on the door's line.
+      const side: Vec = [-e[1], e[0]];
       let near = Infinity;
-      for (const p of seat) near = Math.min(near, dot([p[0] - c[0], p[1] - c[1]], e));
-      const shift = gapEdge - near;
-      const placed = laid.map((pl) => slid(pl, [e[0] * shift, e[1] * shift]));
-      const across = kitRockWidth(pieces) * size;
-      const n: Vec = [-e[1] * across, e[0] * across];
-      const [from, to] = [at(gapEdge - across), at(wallLine)];
-      const keep: Polygon = [
-        [from[0] + n[0], from[1] + n[1]],
-        [to[0] + n[0], to[1] + n[1]],
-        [to[0] - n[0], to[1] - n[1]],
-        [from[0] - n[0], from[1] - n[1]],
-      ];
-      out.push({ doorId: d.door.id, setId, tint: look.textureTint, size, placed, keep, centre: [c[0], c[1]], out: e, gapEdge, wallLine });
+      let off = 0;
+      for (const p of seat) {
+        const v: Vec = [p[0] - c[0], p[1] - c[1]];
+        near = Math.min(near, dot(v, e));
+        off += dot(v, side) / seat.length;
+      }
+      const shift = start - near;
+      const placed = laid.map((pl) => slid(pl, [e[0] * shift - side[0] * off, e[1] * shift - side[1] * off]));
+      const keep = band(at, side, gapEdge, reach, 2 * across);
+      out.push({ doorId: d.door.id, setId, tint: look.textureTint, size, placed, keep, centre: [c[0], c[1]], out: e, gapEdge, wallLine, reach, across });
     });
   }
   return out;

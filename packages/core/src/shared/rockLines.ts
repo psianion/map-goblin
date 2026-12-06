@@ -127,15 +127,32 @@ export function clearGap(
   if (lines.length === 0) return NO_FACES;
   const u: Pt = [Math.cos(angle), Math.sin(angle)];
   const [back, ahead] = typeof reach === 'number' ? [reach, reach] : reach;
-  return [back === null ? null : faceAlong(lines, centre, u, -1, back), ahead === null ? null : faceAlong(lines, centre, u, 1, ahead)];
+  const face = (sign: number, far: number | null): number | null => {
+    const hit = far === null ? null : faceAlong(lines, centre, u, sign, far);
+    return hit && hit.at - hit.half;
+  };
+  return [face(-1, back), face(1, ahead)];
 }
 
-/** Along `sign`·u from `c`, out to `far`, the nearest crossing of `lines` less its line's half, past `c`; null for none. */
-function faceAlong(chunks: readonly FaceChunk[], c: Pt, u: Pt, sign: number, far: number): number | null {
+/**
+ * Where the line from `centre` at `angle` (radians) first meets the rock whose face `clearGap`
+ * finds that way, out to `far`: how far along it crosses that rock's line (the rock's centre),
+ * and the line's half. Null where no face is found.
+ */
+export function rockCrossing(layer: { rockLines?: RockLine[] }, centre: Pt, angle: number, far: number): { at: number; half: number } | null {
+  const lines = faceLines(layer.rockLines);
+  return lines.length === 0 ? null : faceAlong(lines, centre, [Math.cos(angle), Math.sin(angle)], 1, far);
+}
+
+/**
+ * Along `sign`·u from `c`, out to `far`, the crossing of `lines` whose face (the crossing less its
+ * line's half) lies nearest past `c`: how far along it crosses, and that half. Null for none.
+ */
+function faceAlong(chunks: readonly FaceChunk[], c: Pt, u: Pt, sign: number, far: number): { at: number; half: number } | null {
   const b: Pt = [c[0] + u[0] * sign * far, c[1] + u[1] * sign * far];
   const [x0, x1] = c[0] < b[0] ? [c[0], b[0]] : [b[0], c[0]];
   const [y0, y1] = c[1] < b[1] ? [c[1], b[1]] : [b[1], c[1]];
-  let best: number | null = null;
+  let best: { at: number; half: number } | null = null;
   for (const { pts, half, box } of chunks) {
     if (box[0] > x1 || box[2] < x0 || box[1] > y1 || box[3] < y0) continue;
     for (let i = 0; i + 1 < pts.length; i++) {
@@ -145,8 +162,8 @@ function faceAlong(chunks: readonly FaceChunk[], c: Pt, u: Pt, sign: number, far
       const t = ((p[0] - c[0]) * (q[1] - p[1]) - (p[1] - c[1]) * (q[0] - p[0])) / d;
       const s = ((p[0] - c[0]) * (b[1] - c[1]) - (p[1] - c[1]) * (b[0] - c[0])) / d;
       if (t <= 0 || t > 1 || s < 0 || s > 1) continue;
-      const at = t * far - half;
-      if (at > 0 && (best === null || at < best)) best = at;
+      const at = t * far;
+      if (at - half > 0 && (best === null || at - half < best.at - best.half)) best = { at, half };
     }
   }
   return best;

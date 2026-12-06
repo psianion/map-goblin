@@ -38,7 +38,7 @@ import type { Ramp } from './rampMask';
 import { wallShadowRamp, type LaidRock } from './wallShadow';
 import { caveRockLines, laidCaves } from './material/materialRenderer';
 import { afterArtSettles } from './lateArt';
-import { clearClosingRocks, closingRocks, drawClosingRocks, ownPieceOf } from './doorRock';
+import { clearClosingRocks, closingRocks, closingShadow, drawClosingRocks, ownPieceOf } from './doorRock';
 
 /** A '#rrggbb' as a number; NaN for anything else, missing included. */
 function parseColor(hex: string | undefined): number {
@@ -819,12 +819,15 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
   // The walls' floor shadow, along all of that rock, over the floor's paint and under the rock.
   // An Opening on cave rock is kept clear of it as a carved mouth is.
   const opened = openingRegions(openingLines(layer, doors));
+  // The rock closing in on doors casts its own, kept to what it keeps (`closingShadow`).
+  let closedShadow: Ramp | null = null;
   const drawWallShadow = (): void => {
     const shadow = wallShadowRamp(rock, opened.length > 0 ? [...(layer.caveOpenings ?? []), ...opened] : layer.caveOpenings);
-    if (!shadow) return;
+    if (!shadow && !closedShadow) return;
     const host = new Container();
     host.label = 'wall-shadow';
-    paintRamp(host, shadow, { color: 0x000000 });
+    if (shadow) paintRamp(host, shadow, { color: 0x000000 });
+    if (closedShadow) paintRamp(host, closedShadow, { color: 0x000000 });
     floor.addChild(host);
   };
   storeRockLines(layer.id, 'floor', rockLines, layer.rockLines?.length ? uninstalledRings(layer.mergedFloor ?? [], rings, edges, drawStyle) : []);
@@ -857,7 +860,7 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
   const closing = closingRocks(layer, shown);
   if (closing.length > 0) {
     drawClosingRocks(walls, closing);
-    for (const c of closing) rock.push({ placed: c.placed, closed: false, size: c.size });
+    closedShadow = closingShadow(closing);
   }
   if (shown.length > 0) {
     const gridCellSize = useStore.getState().grid.snapDivision || 1;

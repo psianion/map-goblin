@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { anchorFor, doorStanding, freePiece, isFreestanding, passageWidth, resizeOwnPiece } from './freestandingDoor';
+import { anchorFor, doorStanding, freePiece, isFreestanding, passageLeast, passageWidth, resizeOwnPiece } from './freestandingDoor';
 import { doorAngleValue, DOOR_ANGLE_STEP } from '../engine/tools/DoorTool';
 import { createDungeonLayer } from '../store/factories';
 import type { DoorChild, DungeonLayer, WallSegment } from '../store/types';
@@ -155,5 +155,32 @@ describe('the width of a door across a passage in rock', () => {
     const l = passage();
     expect(passageWidth(l, l.children[0] as DoorChild)).toBeCloseTo(2, 9);
     expect(resizeOwnPiece(l, 'd', 3)!.door.width).toBeCloseTo(2, 9);
+  });
+});
+
+describe('the width of a door across a passage wider than two reaches', () => {
+  /** A passage from y 0 to y 2.5, no rock faces, a door 1 wide on its own piece from `y0` to `y0 + 1`. */
+  function passage(y0: number): DungeonLayer {
+    const d = door({ position: [5, y0 + 0.5], angle: Math.PI / 2, width: 1, freestanding: true });
+    return layerWith([wall('n', [[0, 0], [10, 0]]), wall('s', [[0, 2.5], [10, 2.5]]), wall('p', [[5, y0], [5, y0 + 1]])], d);
+  }
+
+  it('is narrowed no further than keeps both its ends joined, and the card’s least says so', () => {
+    const l = passage(0.75);
+    expect(passageLeast(l, l.children[0] as DoorChild)).toBeCloseTo(0.5, 6);
+    const seal = resizeOwnPiece(l, 'd', 0.2)!;
+    expect(seal.door.width).toBeCloseTo(0.5, 6);
+    const ys = seal.walls[0].after.map((p) => p[1]).sort((p, q) => p - q);
+    expect(ys[0]).toBeCloseTo(1, 6);
+    expect(ys[1]).toBeCloseTo(1.5, 6);
+  });
+
+  it('moves a door off to one side the least that keeps both ends joined when it is narrowed', () => {
+    const seal = resizeOwnPiece(passage(0.5), 'd', 0.6)!;
+    expect(seal.door.width).toBeCloseTo(0.6, 6);
+    const ys = seal.walls[0].after.map((p) => p[1]).sort((p, q) => p - q);
+    // Narrowed about its centre (1) its far end would stand 1.2 from y = 2.5: moved until it stands a reach off.
+    expect(ys[1]).toBeCloseTo(1.5, 6);
+    expect(ys[0]).toBeCloseTo(0.9, 6);
   });
 });
