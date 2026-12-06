@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '@/store/store';
 import { selectLayerForChild } from '@/store/selectors';
+import { minDoorWidth } from '@dnd/core/src/shared/doorSpan';
 import { isOwnPiece } from '@dnd/core/src/shared/doorwaySeal';
 import { passageLeast, passageWidth } from '@dnd/core/src/shared/freestandingDoor';
 import { DOOR_ANGLE_STEP } from '@dnd/core/src/engine/tools/DoorTool';
@@ -51,8 +52,12 @@ export function WidthField({ def, value, onChange }: SettingProps<number>) {
       // Across a passage it reaches up to the passage, wall line to wall line or rock face to rock face,
       // and down no narrower than keeps both its ends joined to their walls (`resizeOwnPiece`).
       if (!host || !isOwnPiece(host.layer, host.door.id)) return { min: w.min, max: w.max };
-      const min = Math.max(Math.min(w.min, value), passageLeast(host.layer, host.door) ?? 0);
       const passage = passageWidth(host.layer, host.door);
+      // A passage with under a step of room above the style's least (a Double between rock faces
+      // less than two cells apart) takes the narrowest door's least, so the slider still moves
+      // once the door fills the passage.
+      const least = passage !== null && passage - w.min < DOOR_WIDTH_STEP ? minDoorWidth('single') : w.min;
+      const min = Math.max(Math.min(least, value), passageLeast(host.layer, host.door) ?? 0);
       return { min, max: passage === null ? w.max : Math.max(min, passage) };
     }),
   );

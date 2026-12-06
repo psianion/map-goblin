@@ -1097,6 +1097,43 @@ describe('the door card', () => {
     view.unmount();
   });
 
+  /** Walls across d1's line at y `north` and `south`: the passage its own piece stands across. */
+  const passage = (north: number, south: number) =>
+    useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === 'l1') as DungeonLayer;
+      l.standaloneWalls.push(
+        { ...structuredClone(wall), id: 'n', points: [[0, north], [20, north]] },
+        { ...structuredClone(wall), id: 's', points: [[0, south], [20, south]] },
+      );
+    });
+  const widthRange = () => {
+    const view = render(createElement(WidthField, { def: field('door', 'card.door.width') as never, value: read('door', 'card.door.width', d1()) as number, onChange: () => {} }));
+    const input = view.container.querySelector('input[type="range"]') as HTMLInputElement;
+    const range = [Number(input.min), Number(input.max)];
+    view.unmount();
+    return range;
+  };
+
+  it('keeps the Width slider moving once a Double fills a passage under two cells wide', () => {
+    passage(6.25, 7.75);
+    onOwnPiece({ style: 'double' });
+    write('door', 'card.door.width', ['d1'], 1.5);
+    expect(d1().width).toBeCloseTo(1.5, 9);
+    const [min, max] = widthRange();
+    expect(min).toBeCloseTo(1, 9);
+    expect(max).toBeCloseTo(1.5, 9);
+  });
+
+  it('keeps a Double’s least of two cells where its passage has room for it', () => {
+    passage(5.5, 8.5);
+    onOwnPiece({ style: 'double' });
+    write('door', 'card.door.width', ['d1'], 2);
+    expect(d1().width).toBeCloseTo(2, 9);
+    const [min, max] = widthRange();
+    expect(min).toBeCloseTo(2, 9);
+    expect(max).toBeCloseTo(3, 9);
+  });
+
   it('renames a door still under its old style’s automatic name, and leaves a typed name alone', () => {
     useStore.setState((s) => {
       (s.layers.find((x) => x.id === 'l1') as DungeonLayer).children[0].name = 'Single 3';
