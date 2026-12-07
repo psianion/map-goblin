@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Polygon } from '@dnd/core/src/geometry/GeometryEngine';
-import { getCell, regionOf, setCells, type RegionMask } from '@dnd/mechanics/fog';
+import { getCell, regionOf, setCells } from '@dnd/mechanics/fog';
 import {
   BLUR_SIGMA_PER_STRENGTH,
   COVER_MARGIN,
@@ -13,7 +13,6 @@ import {
   FRAME_SHADOW_DEPTH,
   MASK_LIVE,
   OWN_CLEAR_FEATHER,
-  ROCK_FIND,
   WALL_BLUR_CELLS,
   WALL_RAMP_CELLS,
   beyondCells,
@@ -29,10 +28,6 @@ import {
   edgeShown,
   frameShadow,
   insetRing,
-  SHUT_FADE_CELLS,
-  shutRuns,
-  takenBack,
-  type ShutRun,
   onMapSample,
   ownClearAt,
   ownClearing,
@@ -584,6 +579,16 @@ describe('a discovered wall (Part 1)', () => {
     expect(linesOn(tierPlan({ frame: FRAME, walls: [WALL] }), 'scrim')).toEqual([]);
   });
 
+  it('finds a kit’s rock from half a cell further than its half width, and a built wall not', () => {
+    // A line 0.7 of a cell east of the cleared square, whose edge is at x = 7.
+    const line: WallBand = { points: [[7.7, 2], [7.7, 3]], closed: false, half: 0.25 };
+    const cleared = setCells(regionOf(FRAME)!, [[6, 2]]);
+    expect(discoveredWalls([line], cleared)).toEqual([]);
+    expect(discoveredWalls([{ ...line, rock: true }], cleared)).toEqual([{ ...line, rock: true }]);
+    // Past its half width and that reach together, the rock is not found either.
+    expect(discoveredWalls([{ ...line, rock: true, points: [[7.8, 2], [7.8, 3]] }], cleared)).toEqual([]);
+  });
+
   it('keeps a ring whole once every stretch of it is touched, and joins runs across its seam', () => {
     const ring: WallBand = {
       points: [
@@ -611,12 +616,12 @@ describe('a discovered wall (Part 1)', () => {
   // shader does: m = max(edgeShown, wallCut), cover = edgeCover(m, den).
   const FADE = 2;
   const ends = edgeRampEnds(FADE);
-  const wallTexels = (R: number, lo = 8 - WALL.half, hi = 8 + WALL.half, inset = 0.5 / R): ((x: number) => number) => {
+  const wallTexels = (R: number, lo = 8 - WALL.half, hi = 8 + WALL.half): ((x: number) => number) => {
     const n = 16 * R;
     const raw = Array.from({ length: n }, (_, i) => {
       const c = (i + 0.5) / R;
       // Drawn half a texel in, as the compositor draws it, and filled where a texel's centre is inside.
-      return c > lo + inset && c < hi - inset ? 1 : 0;
+      return c > lo + 0.5 / R && c < hi - 0.5 / R ? 1 : 0;
     });
     const sigma = WALL_BLUR_CELLS * BLUR_SIGMA_PER_STRENGTH * R;
     const rad = Math.ceil(4 * sigma) + 1;
@@ -709,341 +714,5 @@ describe('a discovered wall (Part 1)', () => {
       for (let x = 9; x <= lo; x += 0.01) expect(probe(x, den)).toBeCloseTo(before(x, den, 10), 9);
       for (let x = hi; x <= 13; x += 0.01) expect(probe(x, den)).toBeCloseTo(before(x, den, 10), 9);
     }
-  });
-
-  // The players' seat across the wall at x = 8 seen from the west, its east side shut: the strip
-  // from a ramp back into the band (8.15) out to the cell's far edge (9), drawn to its edges, then
-  // the same blur; m = max(min(edgeShown, 1 - shut), wallCut), as the shader takes them.
-  it.each([6, 12, 24])('keeps the cloud whole behind a wall seen from outside, as a gradient, at %i texels a cell', (R) => {
-    const wall = wallTexels(R);
-    const shut = wallTexels(R, 8 + WALL.half - WALL_RAMP_CELLS, 9, 0);
-    const probe = (x: number, den: number): number =>
-      edgeCover(Math.max(Math.min(edgeShown(edgeProfile(8 - x, FADE), ends), 1 - wallCut(shut(x))), wallCut(wall(x))), den);
-    // Today the floor just inside shows through the thinning cloud where it is thin…
-    let thinnest = 1;
-    for (const den of [0, 0.25, 0.5, 0.75, 1]) for (let x = 8 + WALL.half; x <= 8.6; x += 0.01) thinnest = Math.min(thinnest, before(x, den));
-    expect(thinnest).toBeLessThan(0.9);
-    for (const den of [0, 0.25, 0.5, 0.75, 1]) {
-      // …and now the cloud is whole from just past the face through the cell behind it.
-      for (let x = 8 + WALL.half + 0.05; x <= 9 - 1.25 * WALL_RAMP_CELLS; x += 0.01) expect(probe(x, den)).toBeGreaterThan(0.99);
-      // The wall stays clear to about a ramp and a texel in from its faces, as before.
-      for (let x = 8 - WALL.half + 1.25 * WALL_RAMP_CELLS + 1 / R; x <= 8 + WALL.half - 1.25 * WALL_RAMP_CELLS - 1 / R; x += 0.01) {
-        expect(probe(x, den)).toBeLessThan(0.05);
-      }
-      // The seen side, west of the wall, is what it was.
-      for (let x = 6; x <= 8 - WALL.half; x += 0.01) expect(probe(x, den)).toBeCloseTo(after(wall)(x, den), 9);
-    }
-    // No step anywhere across it: every 0.005 of a cell rises less than 0.12.
-    let prev = probe(7, 0.5);
-    for (let x = 7; x <= 10; x += 0.005) {
-      const v = probe(x, 0.5);
-      expect(Math.abs(v - prev)).toBeLessThan(0.12);
-      prev = v;
-    }
-  });
-});
-
-// ── Part 1: rock found from further off, and the sides of walls no one has seen into ─────
-describe('rock reach and shut sides (Part 1)', () => {
-  const ys = (band: WallBand): number[] => band.points.map((p) => p[1]);
-  /** Cleared cells (7, 2) and (7, 3): their squares end at x = 8. */
-  const west = setCells(regionOf(FRAME)!, [
-    [7, 2],
-    [7, 3],
-  ]);
-
-  it('finds a rock stretch 0.7 of a cell from the nearest cleared square, and only the stretches that near', () => {
-    expect(ROCK_FIND).toBe(0.5);
-    const line: [number, number][] = [
-      [8.7, 0],
-      [8.7, 8],
-    ];
-    const rock: WallBand = { points: line, closed: false, half: 0.25, rock: true };
-    const [found, ...rest] = discoveredWalls([rock], west);
-    expect(rest).toEqual([]);
-    // Touched from y = 1.5 to 4.5, within 0.75 of the two squares, and no further along.
-    expect(found).toMatchObject({ closed: false, half: 0.25, rock: true });
-    expect(ys(found!)[0]).toBe(1.5);
-    expect(ys(found!).at(-1)).toBe(4.5);
-    // A built wall as far off is not touched at all.
-    expect(discoveredWalls([{ points: line, closed: false, half: 0.25 }], west)).toEqual([]);
-  });
-
-  /** A wall down x = 8, cleared cells west of it: the east side, inside, no one has seen into. */
-  const WALL: WallBand = {
-    points: [
-      [8, 0],
-      [8, 8],
-    ],
-    closed: false,
-    half: 0.25,
-  };
-  const runsOf = (walls: readonly WallBand[], cleared: RegionMask, far = 1): ShutRun[] => shutRuns(discoveredWalls(walls, cleared), cleared, far);
-  /** Whether a point lies in one of a run's quads, between its face and far lines. */
-  const inTriangle = (p: readonly [number, number], t: readonly (readonly [number, number])[]): boolean => {
-    const s = (k: number): number => {
-      const [a, b] = [t[k]!, t[(k + 1) % 3]!];
-      return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-    };
-    const [s0, s1, s2] = [s(0), s(1), s(2)];
-    return (s0 >= -1e-12 && s1 >= -1e-12 && s2 >= -1e-12) || (s0 <= 1e-12 && s1 <= 1e-12 && s2 <= 1e-12);
-  };
-  const covering = (runs: readonly ShutRun[], p: readonly [number, number]): number => {
-    let best = 0;
-    for (const r of runs) {
-      const n = r.face.length;
-      for (let i = 0; i < (r.closed ? n : n - 1); i++) {
-        const j = (i + 1) % n;
-        if (inTriangle(p, [r.face[i]!, r.face[j]!, r.far[j]!]) || inTriangle(p, [r.face[i]!, r.far[j]!, r.far[i]!])) best = Math.max(best, (r.weight[i]! + r.weight[j]!) / 2);
-      }
-    }
-    return best;
-  };
-
-  it('covers a shut run with one band, from a ramp back into the wall out to the far depth, fading out past the end of the found wall', () => {
-    const east = runsOf([WALL], west).filter((r) => r.face.every((p) => p[0] > 8));
-    expect(east).toHaveLength(1);
-    const [run] = east;
-    expect(run!.closed).toBe(false);
-    for (const p of run!.face) expect(p[0]).toBeCloseTo(8 + 0.25 - WALL_RAMP_CELLS, 9);
-    for (const p of run!.far) expect(p[0]).toBeCloseTo(9, 9);
-    // Whole along the found stretch, y = 1.5 to 4.5; fading out over SHUT_FADE_CELLS past it,
-    // where the found line ends.
-    expect(covering(east, [8.6, 1.6])).toBe(1);
-    expect(covering(east, [8.6, 4.4])).toBe(1);
-    expect(covering(east, [8.6, 1.5 - SHUT_FADE_CELLS / 2])).toBeCloseTo(0.5, 1);
-    expect(covering(east, [8.6, 4.5 + SHUT_FADE_CELLS + 0.05])).toBe(0);
-    const ys = run!.face.map((p) => p[1]);
-    for (let i = 1; i < ys.length; i++) expect(ys[i]).toBeGreaterThan(ys[i - 1]!);
-    const w = run!.weight;
-    // Laid in fine pieces through the fade (the texel model below checks the blur leaves no tread).
-    for (let i = 1; i < w.length; i++) expect(Math.abs(w[i]! - w[i - 1]!)).toBeLessThan(0.04);
-  });
-
-  it('leaves no pocket inside a curved band', () => {
-    // A ring of rock round (12, 4), radius 2.5, seen from all round outside it: its inside is shut.
-    const ring: WallBand = {
-      points: Array.from({ length: 40 }, (_, k): [number, number] => [12 + 2.5 * Math.cos((2 * Math.PI * k) / 40), 4 + 2.5 * Math.sin((2 * Math.PI * k) / 40)]),
-      closed: true,
-      half: 0.25,
-      rock: true,
-    };
-    const around: [number, number][] = [];
-    for (let c = 6; c < 18; c++) for (let r = 0; r < 8; r++) if (Math.hypot(c + 0.5 - 12, r + 0.5 - 4) > 3.1) around.push([c, r]);
-    const cleared = setCells(regionOf(FRAME)!, around);
-    const runs = runsOf([ring], cleared);
-    const inner = runs.filter((r) => r.face.every((p) => Math.hypot(p[0] - 12, p[1] - 4) < 2.5));
-    expect(inner).toHaveLength(1);
-    expect(inner[0]!.closed).toBe(true);
-    for (let k = 0; k < 720; k++) {
-      const a = (2 * Math.PI * k) / 720;
-      for (const r of [2.2, 2.0, 1.8, 1.6]) expect(covering(inner, [12 + r * Math.cos(a), 4 + r * Math.sin(a)])).toBe(1);
-    }
-  });
-
-  it('fades inside the run where it meets a side someone has seen, never over the seen ground', () => {
-    // The east side seen at rows 3 and 4: the runs either side end there, fading inside themselves.
-    const seen = setCells(regionOf(FRAME)!, [
-      [7, 1],
-      [7, 2],
-      [7, 3],
-      [7, 4],
-      [7, 5],
-      [8, 3],
-      [8, 4],
-    ]);
-    const east = runsOf([WALL], seen).filter((r) => r.face.every((p) => p[0] > 8));
-    expect(east).toHaveLength(2);
-    for (let y = 3.01; y <= 4.99; y += 0.02) expect(covering(east, [8.6, y])).toBe(0);
-    expect(covering(east, [8.6, 2.9])).toBeGreaterThan(0);
-    expect(covering(east, [8.6, 2.9])).toBeLessThan(0.2);
-  });
-
-  it('takes the seen ground back out, all but the squares the wall passes through or comes within half of', () => {
-    // A wall through the middle of cell 8 at x = 8.4: cell 8 straddles it; cell 10 was seen deeper in.
-    const wall: WallBand = {
-      points: [
-        [8.4, 0],
-        [8.4, 8],
-      ],
-      closed: false,
-      half: 0.25,
-    };
-    const cleared = setCells(regionOf(FRAME)!, [
-      [8, 2],
-      [10, 2],
-      [7, 6],
-    ]);
-    const back = takenBack(discoveredWalls([wall], cleared), cleared)!;
-    const texel = (c: number, r: number): number => back.data[(r * back.cols + c) * 4 + 3]!;
-    expect(texel(8, 2)).toBe(0);
-    expect(texel(10, 2)).toBe(255);
-    // Cell 7 at row 6 ends at x = 8, 0.4 off the line: more than the half, so it is taken back.
-    expect(texel(7, 6)).toBe(255);
-    // The plan takes it back softly, through the cells' linear upscale, after the cover is drawn.
-    const plan = tierPlan({ frame: FRAME, cleared, band: 0.95, walls: [wall] });
-    const shut = opsOn(plan, 'shut');
-    expect(shut.map((o) => o.kind)).toEqual(['ribbons', 'cells']);
-    expect(shut[1]).toMatchObject({ kind: 'cells', cells: back, blurCells: 0, blend: 'erase' });
-  });
-
-  it('shuts nothing behind a filled prop shape', () => {
-    const prop: WallBand = {
-      points: [
-        [10.2, 2.2],
-        [11.8, 2.2],
-        [11.8, 2.8],
-        [10.2, 2.8],
-      ],
-      closed: true,
-      half: 0,
-      filled: true,
-      reach: [[9, 2]],
-    };
-    const cleared = setCells(regionOf(FRAME)!, [[9, 2]]);
-    expect(discoveredWalls([prop], cleared)).toHaveLength(1);
-    expect(runsOf([prop], cleared)).toEqual([]);
-  });
-
-  it('draws the shut runs blurred on their own target, and closes the scrim over the same runs before the walls are cut out of it', () => {
-    const plan = tierPlan({ frame: FRAME, cleared: west, band: 0.95, walls: [WALL] });
-    const shut = opsOn(plan, 'shut');
-    const runs = runsOf([WALL], west);
-    expect(shut[0]).toEqual({ kind: 'ribbons', target: 'shut', ribbons: runs, blurCells: WALL_BLUR_CELLS, color: MASK_LIVE, blend: 'normal', floor: 0.5 });
-    const back = takenBack(discoveredWalls([WALL], west), west);
-    const scrim = opsOn(plan, 'scrim');
-    const close = scrim.findIndex((o) => o.kind === 'ribbons');
-    expect(scrim[close]).toEqual({ kind: 'ribbons', target: 'scrim', ribbons: runs, blurCells: 0, color: 0x000000, blend: 'normal', floor: 0 });
-    expect(scrim.slice(close + 1)).toEqual([
-      ...(back ? [{ kind: 'cells', target: 'scrim', cells: back, blurCells: 0, color: MASK_LIVE, blend: 'erase' }] : []),
-      expect.objectContaining({ kind: 'lines', blend: 'erase' }),
-    ]);
-  });
-
-  it('shuts the side behind a shut door, and cuts nothing for it', () => {
-    const door: WallBand = {
-      points: [
-        [8, 2],
-        [8, 3],
-      ],
-      closed: false,
-      half: 0.25,
-      doorway: true,
-    };
-    const plan = tierPlan({ frame: FRAME, cleared: west, band: 0.95, walls: [door] });
-    expect(opsOn(plan, 'wall')).toEqual([]);
-    expect(opsOn(plan, 'shut')[0]).toMatchObject({ kind: 'ribbons' });
-  });
-
-  // A texel model of the shut target and the shader's read of it: the runs' quads filled at texel
-  // centres, `R` texels a cell (as opaque as the plan draws them, from the floor at weight 0), a
-  // Gaussian of the wall blur, read through the linear sampler, then the cut.
-  const shutModel = (runs: readonly ShutRun[], R: number, box: { minX: number; minY: number; maxX: number; maxY: number }): ((x: number, y: number) => number) => {
-    const [W, H] = [(box.maxX - box.minX) * R, (box.maxY - box.minY) * R];
-    const a = new Float64Array(W * H);
-    for (const r of runs) {
-      const n = r.face.length;
-      for (let i = 0; i < (r.closed ? n : n - 1); i++) {
-        const j = (i + 1) % n;
-        const alpha = 0.5 + 0.5 * ((r.weight[i]! + r.weight[j]!) / 2);
-        for (const t of [
-          [r.face[i]!, r.face[j]!, r.far[j]!],
-          [r.face[i]!, r.far[j]!, r.far[i]!],
-        ]) {
-          const xs = t.map((p) => p[0]);
-          const ys = t.map((p) => p[1]);
-          for (let py = Math.max(0, Math.floor((Math.min(...ys) - box.minY) * R)); py < Math.min(H, Math.ceil((Math.max(...ys) - box.minY) * R)); py++)
-            for (let px = Math.max(0, Math.floor((Math.min(...xs) - box.minX) * R)); px < Math.min(W, Math.ceil((Math.max(...xs) - box.minX) * R)); px++) {
-              // Nudged off the texel centre, so an edge two triangles share is filled once, as the GPU's fill rule has it.
-              const p: [number, number] = [box.minX + (px + 0.5) / R + 1.3e-7, box.minY + (py + 0.5) / R + 0.7e-7];
-              if (inTriangle(p, t)) a[py * W + px] = a[py * W + px]! + alpha * (1 - a[py * W + px]!);
-            }
-        }
-      }
-    }
-    const sigma = WALL_BLUR_CELLS * BLUR_SIGMA_PER_STRENGTH * R;
-    const rad = Math.ceil(4 * sigma) + 1;
-    const k = Array.from({ length: 2 * rad + 1 }, (_, i) => Math.exp(-((i - rad) ** 2) / (2 * sigma * sigma)));
-    const sum = k.reduce((p, q) => p + q, 0);
-    const at = (src: Float64Array, x: number, y: number): number => src[Math.min(H - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x))]!;
-    const pass = (src: Float64Array, dx: number, dy: number): Float64Array => {
-      const out = new Float64Array(W * H);
-      for (let y = 0; y < H; y++)
-        for (let x = 0; x < W; x++) {
-          let v = 0;
-          for (let i = -rad; i <= rad; i++) v += k[i + rad]! * at(src, x + i * dx, y + i * dy);
-          out[y * W + x] = v / sum;
-        }
-      return out;
-    };
-    const blurred = pass(pass(a, 1, 0), 0, 1);
-    return (x, y) => {
-      const [fx, fy] = [(x - box.minX) * R - 0.5, (y - box.minY) * R - 0.5];
-      const [i, j] = [Math.floor(fx), Math.floor(fy)];
-      const [tx, ty] = [fx - i, fy - j];
-      return wallCut((at(blurred, i, j) * (1 - tx) + at(blurred, i + 1, j) * tx) * (1 - ty) + (at(blurred, i, j + 1) * (1 - tx) + at(blurred, i + 1, j + 1) * tx) * ty);
-    };
-  };
-  /** The biggest change between neighbouring points 0.005 of a cell apart along a path. */
-  const biggestStep = (f: (x: number, y: number) => number, from: readonly [number, number], to: readonly [number, number]): number => {
-    const n = Math.ceil(Math.hypot(to[0] - from[0], to[1] - from[1]) / 0.005);
-    let [prev, worst] = [f(from[0], from[1]), 0];
-    for (let i = 1; i <= n; i++) {
-      const v = f(from[0] + ((to[0] - from[0]) * i) / n, from[1] + ((to[1] - from[1]) * i) / n);
-      worst = Math.max(worst, Math.abs(v - prev));
-      prev = v;
-    }
-    return worst;
-  };
-
-  it.each([6, 12, 24])('fades a run out along the wall, round a curve and across a slanted piece without a step, at %i texels a cell', (R) => {
-    // Along the wall through the run's end: whole along it, out to nothing past its fade.
-    const straight = shutModel(runsOf([WALL], west), R, { minX: 6, minY: -3, maxX: 11, maxY: 8 });
-    expect(straight(8.6, 3)).toBeGreaterThan(0.99);
-    expect(straight(8.6, 4.5 + SHUT_FADE_CELLS + 0.2)).toBe(0);
-    expect(biggestStep(straight, [8.6, 3], [8.6, 7.5])).toBeLessThan(0.02);
-    // The fade spends at least the edge feather's width between 95 % and 5 %.
-    let [hi, lo] = [NaN, NaN];
-    for (let y = 4.5; y <= 7.5; y += 0.005) {
-      const v = straight(8.6, y);
-      if (Number.isNaN(hi) && v < 0.95) hi = y;
-      if (Number.isNaN(lo) && v < 0.05) lo = y;
-    }
-    expect(lo - hi).toBeGreaterThanOrEqual(EDGE_FEATHER_CELLS);
-    // Round the inside of a curved band: whole all the way, no step.
-    const ring: WallBand = {
-      points: Array.from({ length: 40 }, (_, k): [number, number] => [12 + 2.5 * Math.cos((2 * Math.PI * k) / 40), 4 + 2.5 * Math.sin((2 * Math.PI * k) / 40)]),
-      closed: true,
-      half: 0.25,
-      rock: true,
-    };
-    const around: [number, number][] = [];
-    for (let c = 6; c < 18; c++) for (let r = 0; r < 8; r++) if (Math.hypot(c + 0.5 - 12, r + 0.5 - 4) > 3.1) around.push([c, r]);
-    const curved = shutModel(runsOf([ring], setCells(regionOf(FRAME)!, around)), R, { minX: 8, minY: 0, maxX: 16, maxY: 8 });
-    let worst = 0;
-    let [prev, least] = [curved(14, 4), 1];
-    for (let k = 1; k <= 1440; k++) {
-      const a = (2 * Math.PI * k) / 1440;
-      const v = curved(12 + 2 * Math.cos(a), 4 + 2 * Math.sin(a));
-      worst = Math.max(worst, Math.abs(v - prev));
-      least = Math.min(least, v);
-      prev = v;
-    }
-    expect(least).toBeGreaterThan(0.99);
-    expect(worst).toBeLessThan(0.02);
-    // Across a slanted piece, from its face out past its far edge: a gradient both sides.
-    const slant: WallBand = {
-      points: [
-        [6, 1],
-        [14, 6],
-      ],
-      closed: false,
-      half: 0.25,
-    };
-    const below: [number, number][] = [];
-    for (let c = 4; c < 16; c++) for (let r = 0; r < 8; r++) if ((r + 0.5 - 1) * 8 - (c + 0.5 - 6) * 5 < -2) below.push([c, r]);
-    const slanted = shutModel(runsOf([slant], setCells(regionOf(FRAME)!, below)), R, { minX: 4, minY: -1, maxX: 16, maxY: 9 });
-    const [nx, ny] = [-5 / Math.hypot(8, 5), 8 / Math.hypot(8, 5)];
-    expect(biggestStep(slanted, [10 + nx * 0.1, 3.5 + ny * 0.1], [10 + nx * 1.4, 3.5 + ny * 1.4])).toBeLessThan(0.12);
   });
 });

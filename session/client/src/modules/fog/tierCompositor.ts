@@ -77,8 +77,6 @@ export interface TierTextures {
   maskEdge?: RenderTexture;
   /** Part 1 — the discovered walls, blurred for their cut (the plan's `wall` target). */
   maskWall?: RenderTexture;
-  /** …and the sides of them no one has seen into (the plan's `shut` target). */
-  maskShut?: RenderTexture;
 }
 
 /**
@@ -108,9 +106,7 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
             ? shared.maskEdge
             : name === 'wall' && shared?.maskWall
               ? shared.maskWall
-              : name === 'shut' && shared?.maskShut
-                ? shared.maskShut
-                : null;
+              : null;
       return [
         name,
         {
@@ -148,30 +144,14 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
   // …and the feather's (P8), on the same terms.
   const edgeBlur = new BlurFilter({ strength: 0, quality: 3 });
   const edgeCoverage = coverageFilter();
-  // …and the discovered walls' and their shut sides' (Part 1): one filter for both, since the plan
-  // blurs them alike, at the same strength under the same blend.
+  // …and the discovered walls' (Part 1).
   const wallBlur = new BlurFilter({ strength: 0, quality: 1 });
 
-  /** A blurred band's filter, or none: the walls' cut and the shut sides blur alike (Part 1). */
-  const blurWall = (g: Graphics, blurCells: number, blend: DrawOp['blend'], scale: number): void => {
-    if (blurCells > 0) {
-      wallBlur.strength = blurCells * scale;
-      wallBlur.quality = blurPasses(wallBlur.strength);
-      wallBlur.blendMode = blend;
-      if (g.filters?.[0] !== wallBlur) g.filters = [wallBlur];
-    } else if (g.filters) {
-      g.filters = null;
-    }
-  };
+  let cellSource: BufferImageSource | null = null;
+  let cellTex: Texture | null = null;
 
-  /** Each cells op's bytes on the GPU, by the sprite that draws them: the record, and what the shut sides give back. */
-  const cellTextures = new Map<Sprite, { source: BufferImageSource; tex: Texture }>();
-
-  /** One source for the life of the sprite per shape. */
-  const uploadCells = (sprite: Sprite, cells: CellTexture): Texture => {
-    const kept = cellTextures.get(sprite);
-    let cellSource = kept?.source ?? null;
-    let cellTex = kept?.tex ?? null;
+  /** The record's bytes on the GPU. One source for the life of the compositor per shape. */
+  const uploadCells = (cells: CellTexture): Texture => {
     if (!cellSource || cellSource.width !== cells.cols || cellSource.height !== cells.rows) {
       cellTex?.destroy(true);
       cellSource = new BufferImageSource({
@@ -185,22 +165,11 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
         label: 'fog-region-cells',
       });
       cellTex = new Texture({ source: cellSource });
-      cellTextures.set(sprite, { source: cellSource, tex: cellTex });
     } else {
       (cellSource.resource as Uint8Array).set(cells.data);
       cellSource.update();
     }
     return cellTex as Texture;
-  };
-
-  /** A slot's object gone, with the cell texture it drew from. */
-  const drop = (slot: Slot): void => {
-    const kept = cellTextures.get(slot.root as Sprite);
-    if (kept) {
-      cellTextures.delete(slot.root as Sprite);
-      kept.tex.destroy(true);
-    }
-    slot.root.destroy({ children: true });
   };
 
   /** Each target's drawing objects, one per op of the last run, in op order. */
@@ -280,40 +249,19 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
           g.stroke({ width: 2 * (line.half - inset), color: op.color, alpha: 1, alignment: 0.5, join: 'miter', miterLimit: 2, cap: 'butt' });
         }
         g.blendMode = op.blend;
-        blurWall(g, op.blurCells, op.blend, scale);
-        return;
-      }
-      case 'ribbons': {
-        const g = (slot.root as Graphics).clear();
-        // Each run as the quads between its two lines, two triangles a quad: a fold on a tight
-        // inside curve is then only quads drawn twice, never a polygon the fill cannot take.
-        // Quads alike in opacity are filled together.
-        const byAlpha = new Map<number, number[][]>();
-        for (const run of op.ribbons) {
-          const n = run.face.length;
-          const quads = run.closed ? n : n - 1;
-          for (let i = 0; i < quads; i++) {
-            const j = (i + 1) % n;
-            const w = (run.weight[i]! + run.weight[j]!) / 2;
-            const alpha = Math.round((op.floor + (1 - op.floor) * w) * 255) / 255;
-            if (alpha <= 0) continue;
-            const [a, b, c, d] = [run.face[i]!, run.face[j]!, run.far[j]!, run.far[i]!];
-            let list = byAlpha.get(alpha);
-            if (!list) byAlpha.set(alpha, (list = []));
-            list.push([a[0], a[1], b[0], b[1], c[0], c[1]], [a[0], a[1], c[0], c[1], d[0], d[1]]);
-          }
+        if (op.blurCells > 0) {
+          wallBlur.strength = op.blurCells * scale;
+          wallBlur.quality = blurPasses(wallBlur.strength);
+          wallBlur.blendMode = op.blend;
+          if (g.filters?.[0] !== wallBlur) g.filters = [wallBlur];
+        } else if (g.filters) {
+          g.filters = null;
         }
-        for (const [alpha, triangles] of byAlpha) {
-          for (const t of triangles) g.poly(t, true);
-          g.fill({ color: op.color, alpha });
-        }
-        g.blendMode = op.blend;
-        blurWall(g, op.blurCells, op.blend, scale);
         return;
       }
       case 'cells': {
         const sprite = slot.root as Sprite;
-        sprite.texture = uploadCells(sprite, op.cells);
+        sprite.texture = uploadCells(op.cells);
         sprite.position.set(op.cells.minX, op.cells.minY);
         // One texel per cell, so the sprite is `cols × rows` *world units* wide and the
         // scene's own transform does the upscale through the sampler.
@@ -352,7 +300,7 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
 
   /** The kind of object an op draws with: an op of another kind needs another object. */
   const kindOf = (op: DrawOp): Slot['kind'] =>
-    op.kind === 'rect' || op.kind === 'polys' || op.kind === 'lines' || op.kind === 'ribbons' ? 'graphics' : op.kind === 'cells' ? 'cells' : op.featherCells ? 'feather' : 'sprite';
+    op.kind === 'rect' || op.kind === 'polys' || op.kind === 'lines' ? 'graphics' : op.kind === 'cells' ? 'cells' : op.featherCells ? 'feather' : 'sprite';
 
   return {
     mask: rtOf('mask'),
@@ -393,14 +341,14 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
         const at = used.get(op.target) as number;
         used.set(op.target, at + 1);
         if (list[at]?.kind !== kindOf(op)) {
-          if (list[at]) drop(list[at]);
+          list[at]?.root.destroy({ children: true });
           list[at] = make(kindOf(op));
         }
         draw(op, list[at] as Slot, cover, look.scale, beyond);
       }
       for (const name of TARGET_ORDER) {
         const list = slots.get(name) as Slot[];
-        for (const gone of list.splice(used.get(name) as number)) drop(gone);
+        for (const gone of list.splice(used.get(name) as number)) gone.root.destroy({ children: true });
         const scene = sceneOf(name);
         if (scene.children.length !== list.length || list.some((s, i) => scene.children[i] !== s.root)) {
           scene.removeChildren();
@@ -425,7 +373,7 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
     },
     destroy() {
       // Kept objects first: one a coverless run took off its scene is no scene's child.
-      for (const list of slots.values()) for (const slot of list.splice(0)) drop(slot);
+      for (const list of slots.values()) for (const slot of list.splice(0)) slot.root.destroy({ children: true });
       for (const name of TARGET_ORDER) {
         const target = targets.get(name) as { rt: RenderTexture; scene: Container; owned: boolean };
         target.scene.destroy({ children: true });
@@ -439,6 +387,9 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
       edgeCoverage.destroy();
       wallBlur.destroy();
       if (!shared) maskSoft.destroy(true);
+      cellTex?.destroy(true);
+      cellTex = null;
+      cellSource = null;
     },
   };
 }

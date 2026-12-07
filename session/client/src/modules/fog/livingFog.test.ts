@@ -82,8 +82,8 @@ describe('the players’ edge in the shader (pass 2)', () => {
       expect(branch).not.toMatch(/\brim\b|uRim/);
     }
     // The coastline read on the player's seat is the warped one alone; a discovered wall is cut
-    // after it, unwarped, and the sides behind it no one has seen into are kept whole before that (Part 1).
-    expect(branches[0]).toMatch(/m = max\(min\(max\(maskAt\(vWorld \+ w \* uWarp\), ownAt\(vWorld\)\), 1\.0 - shutAt\(vWorld\)\), wallAt\(vWorld\)\) \* inMap;/);
+    // after it, unwarped (Part 1).
+    expect(branches[0]).toMatch(/m = max\(max\(maskAt\(vWorld \+ w \* uWarp\), ownAt\(vWorld\)\), wallAt\(vWorld\)\) \* inMap;/);
     // …and its one-tier mask is the soft copy stretched over the band, nothing inward-only.
     expect(fog.mesh.shader!.glProgram!.fragment).toMatch(/if \(uOneTier > 0\.5\) return edgeShown\(uv\);/);
     fog.destroy();

@@ -1,7 +1,7 @@
 // Part 1 — where each wall and rock band the cloud is cut by comes from: one source a stretch.
 
 import { describe, expect, it } from 'vitest';
-import type { AssetChild, DoorChild, DungeonLayer, RockLine, WallSegment } from '@dnd/core/src/store/types';
+import type { AssetChild, DungeonLayer, RockLine, WallSegment } from '@dnd/core/src/store/types';
 import { propEdges } from '@dnd/core/src/shared/propOcclusion';
 import { NO_WALLS, layerWallBands, levelWallBands } from './wallBands';
 
@@ -96,29 +96,6 @@ describe('the wall bands of a layer', () => {
     expect(blocking.bands.filter((b) => b.filled)).toHaveLength(1);
     const moved = levelWallBands([{ ...layer, children: [prop({ blocksLight: true, position: { x: 13, y: 2.5 } })] }], []);
     expect(moved.key).not.toBe(blocking.key);
-  });
-
-  it('adds a shut door as a doorway along its wall, at the wall’s half width, and nothing for an open door or an archway', () => {
-    const drawn = wall([[10, 0], [10, 6]]);
-    const door = (extra: Partial<DoorChild> = {}): DoorChild =>
-      ({ id: 'd1', childType: 'door', visible: true, wallId: drawn.id, position: [10, 3], angle: Math.PI / 2, width: 1, style: 'single', state: 'closed', isSecret: false, ...extra }) as DoorChild;
-    const base = { mergedFloor: [], standaloneWalls: [drawn] };
-    const shut = layerWallBands(layerOf({ ...base, children: [door()] }), undefined).filter((b) => b.doorway);
-    expect(shut).toHaveLength(1);
-    expect(shut[0]).toMatchObject({ closed: false, half: 0.25, doorway: true });
-    const ys = shut[0]!.points.map((p) => p[1]).sort((a, b) => a - b);
-    expect(shut[0]!.points.every((p) => Math.abs(p[0] - 10) < 1e-9)).toBe(true);
-    expect(ys[0]).toBeCloseTo(2.5, 9);
-    expect(ys[1]).toBeCloseTo(3.5, 9);
-    expect(layerWallBands(layerOf({ ...base, children: [door({ state: 'locked' })] }), undefined).filter((b) => b.doorway)).toHaveLength(1);
-    expect(layerWallBands(layerOf({ ...base, children: [door({ state: 'open' })] }), undefined).filter((b) => b.doorway)).toEqual([]);
-    expect(layerWallBands(layerOf({ ...base, children: [door({ style: 'archway' })] }), undefined).filter((b) => b.doorway)).toEqual([]);
-    // Opening it moves the key; the walls themselves are not worked out again.
-    const layer = layerOf({ ...base, children: [door()] });
-    const closed = levelWallBands([layer], []);
-    const open = levelWallBands([{ ...layer, children: [door({ state: 'open' })] }], []);
-    expect(open.key).not.toBe(closed.key);
-    expect(open.bands.filter((b) => !b.doorway)[0]).toBe(closed.bands.filter((b) => !b.doorway)[0]);
   });
 
   it('is worked out once and kept, until what it is read from is replaced', () => {
