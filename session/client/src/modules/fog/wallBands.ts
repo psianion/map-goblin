@@ -4,7 +4,9 @@
 //
 //   - a pack kit's rock: the layer's saved rock lines (`DungeonLayer.rockLines`), each run with the
 //     half width it was laid at. A plateau cliff's own line is no wall, and a line saved without
-//     its half width has no face to cut along: both are left out;
+//     its half width has no face to cut along: both are left out. A map published before the
+//     half width was recorded gets it back once the table's engine draws it, which lays the kit's
+//     rock again and saves its lines over the map's (wallBands.relaid.test.ts);
 //   - a floor's outline wherever no rock line was laid along it: each edge with the band width of
 //     the style it draws with (`wallWidth`), where that style draws a kit at all;
 //   - a drawn wall: its line with its own `wallWidth`, else the layer's, where it draws a kit.

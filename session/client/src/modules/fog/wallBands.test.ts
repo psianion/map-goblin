@@ -41,6 +41,13 @@ describe('the wall bands of a layer', () => {
     expect(bands).toEqual([{ points: rock.runs[0]!.slice(0, -1), closed: true, half: 0.6 }]);
   });
 
+  it('leaves a rock line saved without its half width uncut, and the outline it was laid along with it', () => {
+    // A map published before the half width was recorded: the table's engine lays it again
+    // (wallBands.relaid.test.ts); no width is guessed here.
+    const old: RockLine = { edge: SQUARE, closed: true, runs: [[[-0.3, -0.3], [6.3, -0.3], [6.3, 4.3], [-0.3, 4.3], [-0.3, -0.3]]] };
+    expect(layerWallBands(layerOf({ rockLines: [old] }), undefined)).toEqual([]);
+  });
+
   it('keeps the outline on the edges no rock was laid along, as runs', () => {
     const top: RockLine = { edge: [[0, 0], [6, 0]], closed: false, runs: [[[0, -0.2], [6, -0.2]]], half: 0.5 };
     const bands = layerWallBands(layerOf({ rockLines: [top] }), undefined);
