@@ -243,9 +243,9 @@ export interface WallBand {
   filled?: boolean;
   /** The world cells, `[col, row]`, whose clearing discovers a filled shape. */
   reach?: readonly (readonly [number, number])[];
-  /** A pack kit's rock: found from further off, and found along its length (`ROCK_FIND`, `ROCK_SPREAD`). */
+  /** A pack kit's rock: found from further off (`ROCK_FIND`). */
   rock?: boolean;
-  /** A shut door's span: it shuts the side behind it as a wall does (`shutSides`), and is never cut. */
+  /** A shut door's span: it shuts the side behind it as a wall does (`shutRuns`), and is never cut. */
   doorway?: boolean;
 }
 
@@ -311,36 +311,6 @@ export const WALL_STRETCH = 0.5;
  */
 export const ROCK_FIND = 0.5;
 
-/** How far along its length, in cells, a rock band found anywhere is found either way. */
-export const ROCK_SPREAD = 1;
-
-/**
- * Each stretch kept when it is touched, or, with `spread`, when it ends within `spread` of band
- * length of a touched one, either way. `s0` and `s1` are where each stretch starts and ends along
- * the band, `total` its whole length (a ring's spread runs on round its seam).
- */
-function spreadAlong(seen: readonly boolean[], s0: readonly number[], s1: readonly number[], total: number, closed: boolean, spread: number): boolean[] {
-  const out = [...seen];
-  const n = seen.length;
-  if (spread <= 0 || !seen.some(Boolean)) return out;
-  const laps = closed ? 2 * n : n;
-  let last = -Infinity;
-  for (let k = 0; k < laps; k++) {
-    const i = k % n;
-    const off = k >= n ? total : 0;
-    if (seen[i]) last = s1[i]! + off;
-    else if (s1[i]! + off - last <= spread + 1e-9) out[i] = true;
-  }
-  let next = Infinity;
-  for (let k = laps - 1; k >= 0; k--) {
-    const i = k % n;
-    const off = k >= n ? total : 0;
-    if (seen[i]) next = s0[i]! + off;
-    else if (next - (s0[i]! + off) <= spread + 1e-9) out[i] = true;
-  }
-  return out;
-}
-
 /** How far the segment `a`→`b` comes to the cell square at (`x`, `y`), one cell a side. */
 function cellDistance(x: number, y: number, a: readonly [number, number], b: readonly [number, number]): number {
   // Clipped against the square (Liang–Barsky): any part inside is no distance at all.
@@ -369,8 +339,7 @@ function cellDistance(x: number, y: number, a: readonly [number, number], b: rea
  * stretches of at most `WALL_STRETCH`, a stretch kept when a cleared cell's square comes within
  * the band's half width of it, and the kept stretches joined back into runs. A ring kept whole
  * stays a ring. A sight-blocking prop's shape is kept whole once a cell of its reach is cleared.
- * A rock band is touched from `ROCK_FIND` further off, and a touched stretch of it keeps the
- * stretches `ROCK_SPREAD` along either way: never a whole outline at once.
+ * A rock band is touched from `ROCK_FIND` further off.
  */
 export function discoveredWalls(walls: readonly WallBand[], cleared: RegionMask | undefined): WallBand[] {
   if (walls.length === 0 || !cleared || cleared.cols <= 0 || cleared.rows <= 0) return [];
@@ -399,28 +368,18 @@ export function discoveredWalls(walls: readonly WallBand[], cleared: RegionMask 
       continue;
     }
     if (n < 2 || !(wall.half > 0)) continue;
-    // The band's stretches in order, each with whether it is touched, and where it lies along the band.
+    // The band's stretches in order, each with whether it is touched.
     const stretches: { a: readonly [number, number]; b: readonly [number, number]; seen: boolean }[] = [];
-    const [s0, s1]: number[][] = [[], []];
     const reach = wall.half + (wall.rock ? ROCK_FIND : 0);
     const edges = wall.closed ? n : n - 1;
-    let along = 0;
     for (let i = 0; i < edges; i++) {
       const [p, q] = [wall.points[i]!, wall.points[(i + 1) % n]!];
-      const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      const k = Math.max(1, Math.ceil(len / WALL_STRETCH));
+      const k = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / WALL_STRETCH));
       for (let j = 0; j < k; j++) {
         const a: [number, number] = j === 0 ? [p[0], p[1]] : [p[0] + ((q[0] - p[0]) * j) / k, p[1] + ((q[1] - p[1]) * j) / k];
         const b: [number, number] = j === k - 1 ? [q[0], q[1]] : [p[0] + ((q[0] - p[0]) * (j + 1)) / k, p[1] + ((q[1] - p[1]) * (j + 1)) / k];
         stretches.push({ a, b, seen: touched(a, b, reach) });
-        s0.push(along + (len * j) / k);
-        s1.push(along + (len * (j + 1)) / k);
       }
-      along += len;
-    }
-    if (wall.rock) {
-      const kept = spreadAlong(stretches.map((s) => s.seen), s0, s1, along, wall.closed, ROCK_SPREAD);
-      stretches.forEach((s, i) => (s.seen = kept[i]!));
     }
     const flags = { ...(wall.rock && { rock: true }), ...(wall.doorway && { doorway: true }) };
     if (stretches.every((s) => s.seen)) {
@@ -446,31 +405,56 @@ export function discoveredWalls(walls: readonly WallBand[], cleared: RegionMask 
   return out;
 }
 
-/** A convex polygon clipped to the cell square at (`x`, `y`) (Sutherland–Hodgman), empty when they do not meet. */
-function clipToCell(poly: readonly (readonly [number, number])[], x: number, y: number): [number, number][] {
-  let out: [number, number][] = poly.map(([px, py]) => [px, py]);
-  const sides: [number, number, number][] = [
-    [0, -1, -x],
-    [0, 1, x + 1],
-    [1, -1, -y],
-    [1, 1, y + 1],
-  ];
-  for (const [axis, sign, bound] of sides) {
-    // Kept where sign * coordinate <= bound.
-    const inside = (p: readonly [number, number]): boolean => sign * p[axis]! <= bound + 1e-12;
-    const next: [number, number][] = [];
-    for (let i = 0; i < out.length; i++) {
-      const [p, q] = [out[i]!, out[(i + 1) % out.length]!];
-      if (inside(p)) next.push(p);
-      if (inside(p) !== inside(q)) {
-        const t = (bound - sign * p[axis]!) / (sign * (q[axis]! - p[axis]!));
-        next.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
-      }
-    }
-    out = next;
-    if (out.length < 3) return [];
-  }
-  return out;
+/**
+ * Part 1 — how far past each end of a shut run its cover goes on along the wall, fading out, in
+ * cells. Through the shader's cut a fade this long takes the cloud from 95 % to 5 % over 0.74 of
+ * it, 1.5 cells: the edge feather's own width (`EDGE_FEATHER_CELLS`, 5 % to 95 % over about 1.5).
+ */
+export const SHUT_FADE_CELLS = 2;
+
+/**
+ * How finely a shut run's fading ends are laid, in cells: each piece a little under the wall
+ * blur's σ, so the blur leaves a gradient and no tread between them.
+ */
+const SHUT_FADE_STEP = 1 / 16;
+
+/**
+ * Part 1 — the cover over one run of a wall's shut side, as one band: the run's line moved out to
+ * the face (`face`, a ramp back into the band, so the cloud is whole right from the face once
+ * blurred) and moved out to the far depth (`far`), point for point, the two joined at the ends.
+ */
+export interface ShutRun {
+  face: [number, number][];
+  far: [number, number][];
+  /** How whole the cover is at each point: 1 along the run, falling to 0 over its fading ends. */
+  weight: number[];
+  closed: boolean;
+}
+
+type Pt = readonly [number, number];
+
+/**
+ * Every point of a line moved `d` out along its left normal (`side` -1: its right), mitred at a
+ * corner and held to three times `d` there, as `insetRing` holds its corners.
+ */
+function offsetLine(pts: readonly Pt[], closed: boolean, side: number, d: number): [number, number][] {
+  const n = pts.length;
+  const normal = (a: Pt, b: Pt): [number, number] => {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [(-(b[1] - a[1]) / len) * side, ((b[0] - a[0]) / len) * side];
+  };
+  return pts.map((p, i) => {
+    const prev = i > 0 ? pts[i - 1]! : closed ? pts[n - 1]! : null;
+    const next = i < n - 1 ? pts[i + 1]! : closed ? pts[0]! : null;
+    const n0 = prev ? normal(prev, p) : normal(p, next!);
+    const n1 = next ? normal(p, next) : n0;
+    const [bx, by] = [n0[0] + n1[0], n0[1] + n1[1]];
+    const len = Math.hypot(bx, by);
+    if (len < 1e-9) return [p[0] + n0[0] * d, p[1] + n0[1] * d];
+    const cos = (bx * n0[0] + by * n0[1]) / len;
+    const reach = Math.min(d / Math.max(cos, 1e-6), 3 * d);
+    return [p[0] + (bx / len) * reach, p[1] + (by / len) * reach];
+  });
 }
 
 /**
@@ -478,14 +462,15 @@ function clipToCell(poly: readonly (readonly [number, number])[], x: number, y: 
  * filled prop shapes are passed over): a room stays shut until a square inside it is seen.
  *
  * Each side of each stretch is looked at through the cell under the point `half + 0.5` out from
- * the stretch's middle along its normal. Where that cell is not cleared the side is shut: a strip
- * from the band's face (`half` out) to `far` from its line, across the stretch, clipped to that
- * cell and to the cell just past the face (when that one is not cleared either), so cleared ground
- * further in keeps its own soft edge. Each strip also runs `WALL_RAMP_CELLS` back into the band,
- * so after the blur the cloud is whole right from the face; the wall cut, drawn after, keeps the
- * wall itself to its face. Where the far cell is cleared nothing is shut.
+ * the stretch's middle along its normal; where that cell is not cleared the side is shut there.
+ * Neighbouring shut stretches on one side make a run, and a run is covered by one band (`ShutRun`)
+ * from the face to `far` from the line, with no corner left open and none overreaching. Its two
+ * ends fade out along the wall over `SHUT_FADE_CELLS`: on past an end of the found line (straight
+ * on past the end of a wall), or inside the run, at most half of it, where it meets a stretch
+ * whose side is open, so a fade never lies over seen ground. A side shut all round a ring is one
+ * closed band with no ends. Seen ground under it is taken back out afterwards (`takenBack`).
  */
-export function shutSides(walls: readonly WallBand[], cleared: RegionMask | undefined, far: number): [number, number][][] {
+export function shutRuns(walls: readonly WallBand[], cleared: RegionMask | undefined, far: number): ShutRun[] {
   if (walls.length === 0 || !cleared || cleared.cols <= 0 || cleared.rows <= 0) return [];
   const bytes = toBytes(cleared.bits);
   const { minX, minY, cols, rows } = cleared;
@@ -495,62 +480,151 @@ export function shutSides(walls: readonly WallBand[], cleared: RegionMask | unde
     const bit = row * cols + col;
     return (bytes[bit >>> 3]! & (1 << (bit & 7))) !== 0;
   };
-  const cellOf = (x: number, y: number): [number, number] => [minX + Math.floor(x - minX), minY + Math.floor(y - minY)];
-  const out: [number, number][][] = [];
+  const out: ShutRun[] = [];
   for (const wall of walls) {
-    const n = wall.points.length;
-    if (wall.filled || n < 2 || !(wall.half > 0)) continue;
-    const edges = wall.closed ? n : n - 1;
+    if (wall.filled || !(wall.half > 0)) continue;
+    const pts: Pt[] = [];
+    for (const p of wall.points) {
+      const last = pts[pts.length - 1];
+      if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > 1e-9) pts.push(p);
+    }
+    if (pts.length > 2 && Math.hypot(pts[0]![0] - pts[pts.length - 1]![0], pts[0]![1] - pts[pts.length - 1]![1]) <= 1e-9) pts.pop();
+    const n = pts.length;
+    if (n < 2) continue;
+    const closed = wall.closed && n > 2;
+    const edges = closed ? n : n - 1;
+    // How far along the line each point lies.
+    const at: number[] = [0];
     for (let i = 0; i < edges; i++) {
-      const [p, q] = [wall.points[i]!, wall.points[(i + 1) % n]!];
-      const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      if (len === 0) continue;
+      const [p, q] = [pts[i]!, pts[(i + 1) % n]!];
+      at.push(at[i]! + Math.hypot(q[0] - p[0], q[1] - p[1]));
+    }
+    const total = at[edges]!;
+    // The point `s` along the line: round a ring, straight on past either end of an open line.
+    const pointAt = (s: number): [number, number] => {
+      if (closed) s = ((s % total) + total) % total;
+      let i = 0;
+      let [lo, hi] = [0, edges - 1];
+      while (lo <= hi) {
+        const m = (lo + hi) >> 1;
+        if (at[m]! <= s) {
+          i = m;
+          lo = m + 1;
+        } else hi = m - 1;
+      }
+      const [p, q] = [pts[i]!, pts[(i + 1) % n]!];
+      const len = at[i + 1]! - at[i]!;
+      const t = len > 0 ? (s - at[i]!) / len : 0;
+      return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+    };
+    // The stretches, where each lies along the line, and its middle and left normal.
+    const stretches: { s0: number; s1: number; mid: [number, number]; nx: number; ny: number }[] = [];
+    for (let i = 0; i < edges; i++) {
+      const [p, q] = [pts[i]!, pts[(i + 1) % n]!];
+      const len = at[i + 1]! - at[i]!;
       const k = Math.max(1, Math.ceil(len / WALL_STRETCH));
-      const [nx, ny] = [-(q[1] - p[1]) / len, (q[0] - p[0]) / len];
-      const along = (t: number): [number, number] => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
-      const from = Math.max(0, wall.half - WALL_RAMP_CELLS);
-      for (const side of [1, -1]) {
-        const [ux, uy] = [nx * side, ny * side];
-        const off = (pt: readonly [number, number], d: number): [number, number] => [pt[0] + ux * d, pt[1] + uy * d];
-        // Each stretch's cells, '' where the side is open: neighbours that shut the same cells
-        // are laid as one strip, which is the same ground in fewer shapes.
-        const keyOf: string[] = [];
-        const cellsOf: [number, number][][] = [];
-        for (let j = 0; j < k; j++) {
-          const mid = along((j + 0.5) / k);
-          const sampled = off(mid, wall.half + 0.5);
-          if (clearAt(sampled[0], sampled[1])) {
-            keyOf.push('');
-            cellsOf.push([]);
-            continue;
-          }
-          const cells = [cellOf(sampled[0], sampled[1])];
-          const past = off(mid, wall.half + 1e-3);
-          const face = cellOf(past[0], past[1]);
-          if (!clearAt(past[0], past[1]) && (face[0] !== cells[0]![0] || face[1] !== cells[0]![1])) cells.push(face);
-          keyOf.push(cells.join(';'));
-          cellsOf.push(cells);
+      for (let j = 0; j < k; j++) {
+        const t = (j + 0.5) / k;
+        stretches.push({
+          s0: at[i]! + (len * j) / k,
+          s1: at[i]! + (len * (j + 1)) / k,
+          mid: [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t],
+          nx: -(q[1] - p[1]) / len,
+          ny: (q[0] - p[0]) / len,
+        });
+      }
+    }
+    const from = Math.max(0, wall.half - WALL_RAMP_CELLS);
+    const reach = wall.half + 0.5;
+    for (const side of [1, -1]) {
+      const shut = stretches.map((st) => !clearAt(st.mid[0] + st.nx * side * reach, st.mid[1] + st.ny * side * reach));
+      const m = shut.length;
+      if (!shut.some(Boolean)) continue;
+      if (closed && shut.every(Boolean)) {
+        out.push({ face: offsetLine(pts, true, side, from), far: offsetLine(pts, true, side, far), weight: pts.map(() => 1), closed: true });
+        continue;
+      }
+      // Walked from a shut stretch that follows an open one, so no run is split at a ring's seam.
+      const start = closed ? shut.findIndex((v, i) => v && !shut[(i + m - 1) % m]) : 0;
+      for (let k = 0; k < m; ) {
+        const first = (start + k) % m;
+        if (!shut[first]) {
+          k++;
+          continue;
         }
-        for (let j = 0; j < k; ) {
-          let end = j + 1;
-          while (end < k && keyOf[end] === keyOf[j]) end++;
-          if (keyOf[j] !== '') {
-            const [a, b] = [along(j / k), along(end / k)];
-            // Back into the band, under the wall's own cut.
-            out.push([off(a, from), off(b, from), off(b, wall.half), off(a, wall.half)]);
-            const strip = [off(a, wall.half), off(b, wall.half), off(b, far), off(a, far)];
-            for (const [x, y] of cellsOf[j]!) {
-              const piece = clipToCell(strip, x, y);
-              if (piece.length >= 3) out.push(piece);
-            }
+        let count = 1;
+        while (k + count < m && shut[(start + k + count) % m]) count++;
+        const last = (start + k + count - 1) % m;
+        const s0 = stretches[first]!.s0;
+        const s1 = stretches[last]!.s1 + (last < first ? total : 0);
+        // Where each end fades: on past the end of the found line, over ground no one has seen;
+        // inside the run where it meets an open stretch, so the fade never lies over seen ground.
+        const outLead = !closed && first === 0;
+        const outTrail = !closed && last === m - 1;
+        const inward = Math.min(SHUT_FADE_CELLS, (s1 - s0) / 2);
+        const [lead0, lead1] = outLead ? [s0 - SHUT_FADE_CELLS, s0] : [s0, s0 + inward];
+        const [trail0, trail1] = outTrail ? [s1, s1 + SHUT_FADE_CELLS] : [s1 - inward, s1];
+        // The run's line: fine through its fading ends, the line's own corners along it.
+        const line: Pt[] = [];
+        const weight: number[] = [];
+        const fade = (a: number, b: number, rising: boolean): void => {
+          const steps = Math.ceil((b - a) / SHUT_FADE_STEP);
+          for (let j = rising ? 0 : 1; rising ? j < steps : j <= steps; j++) {
+            line.push(pointAt(a + ((b - a) * j) / steps));
+            weight.push(rising ? j / steps : 1 - j / steps);
           }
-          j = end;
+        };
+        fade(lead0, lead1, true);
+        const corners = closed ? [...at.slice(0, n), ...at.slice(0, n).map((s) => s + total)] : at.slice(0, n);
+        line.push(pointAt(lead1));
+        weight.push(1);
+        for (const s of corners.filter((s) => s > lead1 + 1e-9 && s < trail0 - 1e-9).sort((p, q) => p - q)) {
+          line.push(pointAt(s));
+          weight.push(1);
         }
+        if (trail0 > lead1 + 1e-9) {
+          line.push(pointAt(trail0));
+          weight.push(1);
+        }
+        fade(trail0, trail1, false);
+        out.push({ face: offsetLine(line, false, side, from), far: offsetLine(line, false, side, far), weight, closed: false });
+        k += count;
       }
     }
   }
   return out;
 }
+
+/**
+ * Part 1 — the cleared cells to take back out of the shut cover, as texture bytes: every cleared
+ * cell but those a discovered band's line passes through or whose square comes within `half` of
+ * it. A cleared square straddling a wall keeps the cover on the wall's far side; a square the
+ * players have truly seen keeps its own soft edge. Null when none is left.
+ */
+export function takenBack(walls: readonly WallBand[], cleared: RegionMask | undefined): CellTexture | null {
+  const tex = cellTexture(cleared);
+  if (!tex) return null;
+  const { minX, minY, cols, rows, data } = tex;
+  for (const wall of walls) {
+    if (wall.filled || !(wall.half > 0)) continue;
+    const n = wall.points.length;
+    const edges = wall.closed ? n : n - 1;
+    for (let i = 0; i < edges; i++) {
+      const [a, b] = [wall.points[i]!, wall.points[(i + 1) % n]!];
+      const [c0, c1] = [Math.floor(Math.min(a[0], b[0]) - wall.half - minX), Math.floor(Math.max(a[0], b[0]) + wall.half - minX)];
+      const [r0, r1] = [Math.floor(Math.min(a[1], b[1]) - wall.half - minY), Math.floor(Math.max(a[1], b[1]) + wall.half - minY)];
+      for (let row = Math.max(0, r0); row <= Math.min(rows - 1, r1); row++) {
+        for (let col = Math.max(0, c0); col <= Math.min(cols - 1, c1); col++) {
+          const at = (row * cols + col) * 4;
+          if (data[at + 3] === 255 && cellDistance(minX + col, minY + row, a, b) <= wall.half) data.fill(0, at, at + 4);
+        }
+      }
+    }
+  }
+  for (let i = 3; i < data.length; i += 4) if (data[i] === 255) return tex;
+  return null;
+}
+
 
 /** The two native blends P0 proved into a RenderTexture on 8.17. Nothing else is allowed. */
 export type Blend = 'normal' | 'erase';
@@ -564,11 +638,12 @@ export type Blend = 'normal' | 'erase';
  * - `edge`: the mask's coverage blurred, for the shader's inward feather.
  * - `wall`: the discovered walls and rock bands, blurred for their cut's ramp (Part 1). The
  *   shader takes them out of the cloud after the feather, where they are, unwarped.
- * - `shut`: the sides of discovered walls no one has seen into (`shutSides`), blurred the same
- *   way. The shader keeps the cloud whole over them after the feather, before the wall cut. Its
- *   own target: the two native blends cannot write one channel of a target and leave another.
+ * - `shut`: the sides of discovered walls no one has seen into (`shutRuns`), blurred the same
+ *   way, with the seen ground taken back out (`takenBack`). The shader keeps the cloud whole over
+ *   them after the feather, before the wall cut. Its own target: the two native blends cannot
+ *   write one channel of a target and leave another.
  * - `scrim`: the flat black backstop, with the cleared cells grown by the band erased out of it,
- *   closed again over the shut sides, and the discovered walls erased.
+ *   closed again over the shut sides less the seen ground, and the discovered walls erased.
  */
 export type TierTarget = 'mask' | 'edge' | 'wall' | 'shut' | 'scrim';
 
@@ -613,10 +688,14 @@ export type DrawOp =
   /**
    * Bands stroked along their lines, each `2 * half` wide with butt ends (a filled one filled
    * instead), and blurred by `blurCells` when it is over 0. The executor draws them half a texel
-   * in from their edges (`insetRing`), so no texel past a band's edge is filled; with `whole`, to
-   * their edges, for shapes laid edge to edge that a gap between them would show through.
+   * in from their edges (`insetRing`), so no texel past a band's edge is filled.
    */
-  | { kind: 'lines'; target: TierTarget; lines: readonly WallBand[]; blurCells: number; color: number; blend: Blend; whole?: boolean }
+  | { kind: 'lines'; target: TierTarget; lines: readonly WallBand[]; blurCells: number; color: number; blend: Blend }
+  /**
+   * Shut runs (`ShutRun`), each filled between its face and far lines, as opaque as its weight
+   * says between `floor` (weight 0) and 1, and blurred by `blurCells` when it is over 0.
+   */
+  | { kind: 'ribbons'; target: TierTarget; ribbons: readonly ShutRun[]; blurCells: number; color: number; blend: Blend; floor: number }
   /** The record's cells, linearly upscaled. */
   | {
       kind: 'cells';
@@ -758,11 +837,14 @@ export function tierPlan(scene: TierScene): DrawPlan {
   const found = discoveredWalls(scene.walls ?? [], scene.cleared);
   const walls = found.filter((w) => !w.doorway);
   if (walls.length > 0) ops.push({ kind: 'lines', target: 'wall', lines: walls, blurCells: WALL_BLUR_CELLS, color: MASK_LIVE, blend: 'normal' });
-  // …and the sides of them no one has seen into, kept whole, drawn together and then blurred. The
-  // strips reach as deep as the cloud thins past a cleared edge (`band`, the wander included).
-  const shut: WallBand[] = shutSides(found, scene.cleared, Math.max(1, scene.band ?? 0)).map((points) => ({ points, closed: true, half: 0, filled: true }));
-  // Drawn to their edges: they only ever add cloud, and they meet edge to edge.
-  if (shut.length > 0) ops.push({ kind: 'lines', target: 'shut', lines: shut, blurCells: WALL_BLUR_CELLS, color: MASK_LIVE, blend: 'normal', whole: true });
+  // …and the sides of them no one has seen into, kept whole: one band a run, blurred, then the
+  // seen ground taken back out of it softly. The bands reach as deep as the cloud thins past a
+  // cleared edge (`band`, the wander included). Drawn from half opaque at a fading end's weight 0,
+  // which the shader's cut reads as none, so the fade spends the whole of its length.
+  const shut = shutRuns(found, scene.cleared, Math.max(1, scene.band ?? 0));
+  const back = shut.length > 0 ? takenBack(found, scene.cleared) : null;
+  if (shut.length > 0) ops.push({ kind: 'ribbons', target: 'shut', ribbons: shut, blurCells: WALL_BLUR_CELLS, color: MASK_LIVE, blend: 'normal', floor: WALL_CUT_FROM });
+  if (back) ops.push({ kind: 'cells', target: 'shut', cells: back, blurCells: 0, color: MASK_LIVE, blend: 'erase' });
   ops.push({ kind: 'rect', target: 'scrim', rect: cover, color: 0x000000, blend: 'normal' });
   if (cleared && scene.cleared) {
     const { minX, minY } = scene.cleared;
@@ -779,8 +861,10 @@ export function tierPlan(scene: TierScene): DrawPlan {
   if (own.length > 0) {
     ops.push({ kind: 'polys', target: 'scrim', polys: own.map((f) => ownDisc(ownClearing(f))), grow: 0, color: MASK_LIVE, blend: 'erase' });
   }
-  // The shut sides closed again, or the map would show through where the cloud is kept whole…
-  if (shut.length > 0) ops.push({ kind: 'lines', target: 'scrim', lines: shut, blurCells: 0, color: 0x000000, blend: 'normal', whole: true });
+  // The shut sides closed again, or the map would show through where the cloud is kept whole, and
+  // the seen ground under them opened as the cover is…
+  if (shut.length > 0) ops.push({ kind: 'ribbons', target: 'scrim', ribbons: shut, blurCells: 0, color: 0x000000, blend: 'normal', floor: 0 });
+  if (back) ops.push({ kind: 'cells', target: 'scrim', cells: back, blurCells: 0, color: MASK_LIVE, blend: 'erase' });
   // …and the discovered walls, to their exact edge: the cloud over that edge is still whole.
   if (walls.length > 0) ops.push({ kind: 'lines', target: 'scrim', lines: walls, blurCells: 0, color: MASK_LIVE, blend: 'erase' });
   return { cover, ops, cells, beyond: beyondCells(cover, scene.cleared) };
