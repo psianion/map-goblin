@@ -82,12 +82,18 @@ describe('useHomeStatus', () => {
             sceneName: 'Hideout',
             mapId: 'm1',
             atTable: ['Bob', 'Ann'],
+            seats: [
+              { name: 'Bob', characterName: 'Rook', atTable: true },
+              { name: 'Cal', atTable: false },
+            ],
           },
         ],
         seats: [{ campaignId: 'c2', state: 'live', campaignName: 'Quiet Hollow', dmName: 'Mira', characterName: 'Rook', started: false }],
       },
     });
     const { result } = renderHook(() => useHomeStatus());
+    // The saved seats are not known until the server says.
+    expect(result.current.campaigns[0]!.seats).toBeUndefined();
     await waitFor(() => expect(result.current.campaigns[0]!.status.kind).toBe('live'));
     expect(result.current.campaigns[0]).toMatchObject({
       name: 'Cragmaw Hideout',
@@ -96,6 +102,10 @@ describe('useHomeStatus', () => {
       inviteCode: 'XYZ789',
       sceneName: 'Hideout',
       mapId: 'm1',
+      seats: [
+        { name: 'Bob', characterName: 'Rook', atTable: true },
+        { name: 'Cal', atTable: false },
+      ],
     });
     expect(result.current.seats[0]).toMatchObject({
       campaignName: 'Quiet Hollow',
@@ -122,8 +132,8 @@ describe('useHomeStatus', () => {
     serve({
       [HERE]: {
         dm: [
-          { campaignId: 'c1', state: 'idle', campaignName: 'Cragmaw', lastPlayedAt: null },
-          { campaignId: 'c2', state: 'idle', campaignName: 'Quiet Hollow', lastPlayedAt: 5000 },
+          { campaignId: 'c1', state: 'idle', campaignName: 'Cragmaw', lastPlayedAt: null, seats: [] },
+          { campaignId: 'c2', state: 'idle', campaignName: 'Quiet Hollow', lastPlayedAt: 5000, seats: [] },
         ],
         seats: [{ campaignId: 'c3', state: 'ended', campaignName: 'Emberhold', dmName: 'Mira' }],
       },
@@ -144,7 +154,7 @@ describe('useHomeStatus', () => {
       [HERE]: {
         dm: [
           { campaignId: 'c1', state: 'expired' },
-          { campaignId: 'c2', state: 'idle', campaignName: 'Quiet Hollow', lastPlayedAt: null },
+          { campaignId: 'c2', state: 'idle', campaignName: 'Quiet Hollow', lastPlayedAt: null, seats: [] },
         ],
         seats: [{ campaignId: 'c3', state: 'expired' }],
       },
@@ -163,7 +173,7 @@ describe('useHomeStatus', () => {
     keepSeat('c3', 'Pim');
     const fetchMock = serve({
       [HERE]: 'down',
-      [OTHER]: { dm: [{ campaignId: 'c2', state: 'idle', campaignName: 'Far Away', lastPlayedAt: null }], seats: [] },
+      [OTHER]: { dm: [{ campaignId: 'c2', state: 'idle', campaignName: 'Far Away', lastPlayedAt: null, seats: [] }], seats: [] },
     });
     const { result } = renderHook(() => useHomeStatus());
     await waitFor(() => expect(result.current.campaigns.find((c) => c.campaignId === 'c1')!.status.kind).toBe('unreachable'));
@@ -181,7 +191,7 @@ describe('useHomeStatus', () => {
     keepSeat('c3', 'Ann');
     const fetchMock = serve({
       [OTHER]: {
-        dm: [{ campaignId: 'c1', state: 'idle', campaignName: 'Cragmaw', lastPlayedAt: null }],
+        dm: [{ campaignId: 'c1', state: 'idle', campaignName: 'Cragmaw', lastPlayedAt: null, seats: [] }],
         seats: [{ campaignId: 'c2', state: 'live', campaignName: 'New Name', started: true, characterName: 'Rook', characterAssetId: 'a1', characterRing: '#aa3311' }],
       },
       [HERE]: { dm: [], seats: [{ campaignId: 'c3', state: 'ended', campaignName: 'Emberhold' }] },

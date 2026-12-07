@@ -22,6 +22,15 @@ export interface HomeExpired {
   state: 'expired';
 }
 
+/** One of a campaign's saved player seats, for its DM. */
+export interface HomeSavedSeat {
+  name: string;
+  /** The character that seat owns, once it has one. */
+  characterName?: string;
+  /** Connected to the live table right now; always false with no table running. */
+  atTable: boolean;
+}
+
 /** A campaign whose DM token holds, with no table running. */
 export interface HomeDmIdle {
   campaignId: string;
@@ -29,6 +38,8 @@ export interface HomeDmIdle {
   campaignName: string;
   /** When its last table was in play, epoch ms; null when it has never been played. */
   lastPlayedAt: number | null;
+  /** Its unbanned player seats (never the DM's own or the bot's), most recently seen first, at most 24. */
+  seats: HomeSavedSeat[];
 }
 
 /** A campaign whose DM token holds, with a table running. */

@@ -9,6 +9,7 @@ import type {
   HomeExpired,
   HomeRequest,
   HomeResponse,
+  HomeSavedSeat,
   HomeSeatAnswer,
 } from '@dnd/core/src/shared/home'
 import { ownPcOf, type TokensState } from '@dnd/mechanics/tokens'
@@ -19,6 +20,9 @@ import type { SessionManager } from './ws/SessionManager'
 // D3: types only from @dnd/core, so the cap is written here too; its type is the shared
 // constant's, so the two cannot drift apart without a type error.
 const HOME_MAX_ENTRIES: typeof SHARED_MAX_ENTRIES = 20
+
+/** The most saved seats one campaign's answer lists; nothing else in the table caps a roster. */
+const HOME_MAX_SEATS = 24
 
 export interface HomeDeps {
   hmacSecret: string
@@ -62,8 +66,14 @@ export function answerHome(deps: HomeDeps, request: HomeRequest): { response: Ho
     if (!held || held.identity.role !== 'dm') return expired(entry.campaignId)
     const campaign = deps.stores.campaigns.get(entry.campaignId)
     if (!campaign) return expired(entry.campaignId)
-    const known = { campaignId: entry.campaignId, campaignName: campaign.name, lastPlayedAt: lastPlayed(deps, entry.campaignId) }
     const session = deps.stores.sessions.getActiveByCampaign(entry.campaignId)
+    const connected = session ? deps.sessionManager.seatsOf(session.id).filter((p) => p.connected && p.role === 'player' && !p.service) : []
+    const known = {
+      campaignId: entry.campaignId,
+      campaignName: campaign.name,
+      lastPlayedAt: lastPlayed(deps, entry.campaignId),
+      seats: savedSeats(deps, entry.campaignId, new Set(connected.map((p) => p.identityId))),
+    }
     if (!session) return { ...known, state: 'idle' }
     const scene = sceneOf(deps, session)
     return {
@@ -73,10 +83,7 @@ export function answerHome(deps: HomeDeps, request: HomeRequest): { response: Ho
       inviteCode: session.invite_code,
       started: session.started === 1,
       ...(scene ? { sceneName: scene.name, mapId: scene.map_id } : {}),
-      atTable: deps.sessionManager
-        .seatsOf(session.id)
-        .filter((p) => p.connected && p.role === 'player' && !p.service)
-        .map((p) => p.name),
+      atTable: connected.map((p) => p.name),
     }
   })
   const seats = request.seats.map((entry): HomeSeatAnswer => {
@@ -125,6 +132,23 @@ function holder(deps: HomeDeps, entry: HomeEntry): { identity: Identity; claims:
   const identity = deps.stores.identities.get(claims.identityId)
   if (!identity || identity.banned === 1 || identity.campaign_id !== entry.campaignId) return null
   return { identity, claims }
+}
+
+/**
+ * The campaign's player seats as its DM's opened campaign lists them: unbanned people only (not
+ * the DM's seat, not the bot's), the most recently seen first, at most `HOME_MAX_SEATS`.
+ */
+function savedSeats(deps: HomeDeps, campaignId: string, connected: Set<string>): HomeSavedSeat[] {
+  const tokens = deps.stores.moduleState.get(campaignId, 'tokens') as TokensState | undefined
+  return deps.stores.identities
+    .listByCampaign(campaignId)
+    .filter((i) => i.role === 'player' && i.banned !== 1 && i.service !== 1)
+    .sort((a, b) => (b.last_seen ?? 0) - (a.last_seen ?? 0))
+    .slice(0, HOME_MAX_SEATS)
+    .map((i) => {
+      const characterName = tokens ? ownPcOf(tokens, i.id)?.name : undefined
+      return { name: i.name, ...(characterName ? { characterName } : {}), atTable: connected.has(i.id) }
+    })
 }
 
 /** The live table's scene: the active one, else the campaign's first, as `resolveCode` picks. */

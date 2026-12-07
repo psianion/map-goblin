@@ -9,6 +9,7 @@ import {
   type HomeDmAnswer,
   type HomeRequest,
   type HomeResponse,
+  type HomeSavedSeat,
   type HomeSeatAnswer,
 } from '@dnd/core/src/shared/home';
 import { endpoints } from '../endpoints';
@@ -53,6 +54,8 @@ export interface CampaignRow {
   sceneName?: string;
   /** While live, for `GET /api/maps/:mapId/thumbnail` (the DM token in the header). */
   mapId?: string;
+  /** The campaign's saved player seats, once its server answers; undefined until then. */
+  seats?: HomeSavedSeat[];
 }
 
 /** A seat this browser remembers. */
@@ -151,7 +154,7 @@ function requestsOf(rows: Rows): Map<string, HomeRequest> {
 }
 
 function campaignFrom(row: CampaignRow, answer: Exclude<HomeDmAnswer, { state: 'expired' }>): CampaignRow {
-  const named = { ...row, name: answer.campaignName };
+  const named = { ...row, name: answer.campaignName, seats: answer.seats };
   if (answer.state === 'idle') {
     return { ...named, status: answer.lastPlayedAt === null ? { kind: 'not-started' } : { kind: 'played', lastPlayedAt: answer.lastPlayedAt } };
   }

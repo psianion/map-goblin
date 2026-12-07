@@ -15,11 +15,7 @@ import { adoptOwnTemplate, receiveMark, useMarks } from '../shell/marks/marks';
 import type { SerializedMapData } from '@dnd/core/src/store/types';
 import { fogOn, toBytes, type FogState, type RegionMask } from '@dnd/mechanics/fog';
 import { applyForward, type JournalChange } from '@dnd/mechanics/record';
-import {
-  mergeMapDelta,
-  invalidateSceneDocs,
-  swapSceneMap,
-} from './loadSceneMap';
+import { heldSceneSwap, mergeMapDelta, invalidateSceneDocs } from './sceneDocs';
 import { renewSeat } from './auth';
 import { tokenSeat } from './dmTokens';
 import { decodePaintedArea } from './paintedArea';
@@ -410,7 +406,13 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
               // seat happens to be looking at it now.
               invalidateSceneDocs(sceneId);
               if (!token || loadedScene?.sceneId !== sceneId) continue;
-              void swapSceneMap(sceneId, loadedScene.mapId, token, true).catch((err: unknown) => {
+              // The loader comes with the table (it reaches the renderer). A scene in hand was put
+              // there by it, so it has already handed over its swap, and the re-cut starts now.
+              const swap = heldSceneSwap();
+              const recut = swap
+                ? swap(sceneId, loadedScene.mapId, token, true)
+                : import('./loadSceneMap').then((m) => m.swapSceneMap(sceneId, loadedScene.mapId, token, true));
+              void recut.catch((err: unknown) => {
                 // The seat keeps the document it has — stale fog beats no map.
                 console.warn('[store] re-cut after a fog change failed:', err);
               });

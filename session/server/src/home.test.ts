@@ -139,7 +139,7 @@ describe('POST /api/home', () => {
           atTable: ['Bob'],
         })
         expect(body.dm.slice(1)).toEqual([
-          { campaignId: quiet.campaignId, state: 'idle', campaignName: 'Quiet Hollow', lastPlayedAt: null },
+          { campaignId: quiet.campaignId, state: 'idle', campaignName: 'Quiet Hollow', lastPlayedAt: null, seats: [] },
           { campaignId: 'nowhere', state: 'expired' },
           { campaignId: 'nowhere', state: 'expired' },
           { campaignId: cragmaw.campaignId, state: 'expired' },
@@ -194,7 +194,19 @@ describe('POST /api/home', () => {
 
       const answer = (await home(base, { dm: [{ campaignId, token: dmToken }], seats: [{ campaignId, token: bob.token }] }))
         .body as unknown as HomeResponse
-      expect(answer.dm).toEqual([{ campaignId, state: 'idle', campaignName: 'Cragmaw', lastPlayedAt: last }])
+      expect(answer.dm).toEqual([
+        {
+          campaignId,
+          state: 'idle',
+          campaignName: 'Cragmaw',
+          lastPlayedAt: last,
+          // No table running: nobody is at it.
+          seats: [
+            { name: 'Bob', characterName: 'Rook', atTable: false },
+            { name: 'Ann', characterName: 'Wren', atTable: false },
+          ],
+        },
+      ])
       expect(answer.seats[0]).toMatchObject({ state: 'ended', characterName: 'Rook', characterAssetId: 'asset-rook', characterRing: '#aa3311' })
 
       // Each seat learns its own character only; a refused token learns nothing.
@@ -260,6 +272,39 @@ describe('POST /api/home', () => {
 
       flags(true, false)
       expect((await ask()).seats[0]).toMatchObject({ started: true, sceneName: 'Hideout', mapId })
+    })
+  })
+
+  it("lists a campaign's saved player seats to its DM, without the bot or a banned seat", async () => {
+    await withServer(async ({ server, base, adminPass }) => {
+      const { campaignId, dmToken } = await campaign(base, adminPass, 'Cragmaw')
+      const table = await open(base, campaignId, dmToken)
+      const bob = await seat(base, table.inviteCode, 'Bob')
+      await seat(base, table.inviteCode, 'Cal')
+      const rex = await seat(base, table.inviteCode, 'Rex')
+      await api(base, 'POST', `/api/identities/${rex.identityId}/ban`, { token: dmToken })
+      const bot = await api(base, 'POST', `/api/campaigns/${campaignId}/service-token`, { token: adminPass, body: { role: 'player' } })
+      expect(bot.status).toBe(200)
+      const socket = await connect(server.port, bob.token)
+      try {
+        const answer = await home(base, {
+          dm: [
+            { campaignId, token: dmToken },
+            { campaignId, token: 'nope' },
+          ],
+        })
+        const body = answer.body as unknown as HomeResponse
+        const live = body.dm[0]!
+        expect(live).toMatchObject({ state: 'live', atTable: ['Bob'] })
+        expect('seats' in live && [...live.seats].sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+          { name: 'Bob', atTable: true },
+          { name: 'Cal', atTable: false },
+        ])
+        // A refused token is still answered with nothing but `expired`.
+        expect(body.dm[1]).toEqual({ campaignId, state: 'expired' })
+      } finally {
+        socket.close()
+      }
     })
   })
 
