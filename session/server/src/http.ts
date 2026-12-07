@@ -405,6 +405,14 @@ function joinPolicy(deps: HttpDeps, campaignId: string) {
   return { mode, link }
 }
 
+/**
+ * Whether a seat may sit down at this campaign's table by name (`POST /api/join`): not while the
+ * table asks for Discord. The home page asks the same question of a returning guest seat.
+ */
+function namesWelcome(deps: HttpDeps, campaignId: string): boolean {
+  return joinPolicy(deps, campaignId).mode !== 'discord'
+}
+
 const NONCE_COOKIE = 'signin_nonce'
 
 function nonceCookie(base: string, nonce: string, maxAgeS: number): string {
@@ -1599,7 +1607,7 @@ async function homeStatus(deps: RouteDeps, req: IncomingMessage, res: ServerResp
   if (!body) return
   const request = parseHomeRequest(body)
   if (typeof request === 'string') return json(res, 400, { error: request })
-  const { response, refused } = answerHome(deps, request)
+  const { response, refused } = answerHome({ ...deps, namesWelcome: (campaignId) => namesWelcome(deps, campaignId) }, request)
   if (refused > 0) miss(deps, req, deps.budgets.invite, 'home')
   json(res, 200, response)
 }
@@ -1649,7 +1657,7 @@ async function joinSession(deps: RouteDeps, req: IncomingMessage, res: ServerRes
     return json(res, 404, { error: 'no active session for that code' })
   }
   // A campaign played in a Discord server is joined by signing in, unless the DM lets guests in.
-  if (joinPolicy(deps, session.campaign_id).mode === 'discord') return json(res, 403, { error: 'discord-required' })
+  if (!namesWelcome(deps, session.campaign_id)) return json(res, 403, { error: 'discord-required' })
 
   // Always a fresh identity, never one named by the caller: identityIds are public roster
   // data (they key players client-side), so honouring a supplied one would let anyone read

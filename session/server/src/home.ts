@@ -28,6 +28,8 @@ export interface HomeDeps {
   hmacSecret: string
   stores: Stores
   sessionManager: Pick<SessionManager, 'seatsOf'>
+  /** Whether `POST /api/join` lets a seat sit at this campaign's table by name (http.ts). */
+  namesWelcome: (campaignId: string) => boolean
 }
 
 /** The request as sent, or a sentence saying what is wrong with it. */
@@ -103,17 +105,25 @@ export function answerHome(deps: HomeDeps, request: HomeRequest): { response: Ho
       ...(character?.imageAssetId ? { characterAssetId: character.imageAssetId } : {}),
       ...(character?.ring ? { characterRing: character.ring } : {}),
     }
-    // The table this token opens, the way the socket finds it: its own session, or for an
-    // unbound token whatever the campaign is running.
-    const session = held.claims.sessionId
-      ? deps.stores.sessions.get(held.claims.sessionId)
-      : deps.stores.sessions.getActiveByCampaign(entry.campaignId)
-    if (!session || session.active !== 1 || session.campaign_id !== entry.campaignId) return { ...known, state: 'ended' }
+    // The table this seat can sit at: its own while it runs, the way the socket finds it.
+    const own = held.claims.sessionId ? deps.stores.sessions.get(held.claims.sessionId) : undefined
+    let session = own && own.active === 1 && own.campaign_id === entry.campaignId ? own : undefined
+    if (!session) {
+      // Over (or an unbound token): whatever the campaign runs now, if this seat could sit down
+      // there the way the join page's Continue as does it. A Discord seat goes back through
+      // Discord sign-in; any other goes back by name, which `POST /api/join` refuses on a table
+      // that asks for Discord.
+      const live = deps.stores.sessions.getActiveByCampaign(entry.campaignId)
+      if (live && (held.identity.discord_id !== null || deps.namesWelcome(entry.campaignId))) session = live
+    }
+    if (!session) return { ...known, state: 'ended' }
     // `resolveCode`'s rule: the scene once the table has started, or while its lobby shows it.
     const scene = session.started === 1 || session.lobby_shows_scene === 1 ? sceneOf(deps, session) : undefined
     return {
       ...known,
       state: 'live',
+      sessionId: session.id,
+      inviteCode: session.invite_code,
       started: session.started === 1,
       ...(scene ? { sceneName: scene.name, mapId: scene.map_id } : {}),
     }

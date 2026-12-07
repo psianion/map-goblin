@@ -216,6 +216,31 @@ describe('useHomeStatus', () => {
     expect(result.current.manyServers).toBe(true);
   });
 
+  it("takes a later hosting's code for a seat, keeps it in memory, and continues with it", async () => {
+    keepSeat('c1', 'Pim', 50);
+    serve({
+      [HERE]: { dm: [], seats: [{ campaignId: 'c1', state: 'live', campaignName: 'Cragmaw', sessionId: 's2', inviteCode: 'NEW234', started: false }] },
+    });
+    const { result } = renderHook(() => useHomeStatus());
+    expect(result.current.seats[0]!.inviteCode).toBe('ABC234');
+    await waitFor(() => expect(result.current.seats[0]!.status.kind).toBe('live'));
+    expect(result.current.seats[0]).toMatchObject({ inviteCode: 'NEW234', sessionId: 's2' });
+    expect(result.current.continueGame).toMatchObject({ kind: 'seat', row: { campaignId: 'c1', inviteCode: 'NEW234' } });
+    expect(rememberedSeat('c1')).toMatchObject({ code: 'NEW234', token: 'seat-c1', sessionId: 's1' });
+  });
+
+  it("leaves memory's code alone when the browser has since kept another seat", async () => {
+    keepSeat('c1', 'Pim');
+    let answer: (value: Response) => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
+    const { result } = renderHook(() => useHomeStatus());
+    rememberSeat('c1', { name: 'Pim', identityId: 'p-9', token: 'newer', sessionId: 's3', code: 'NEWER2' });
+    const body: HomeResponse = { dm: [], seats: [{ campaignId: 'c1', state: 'live', campaignName: 'Cragmaw', sessionId: 's2', inviteCode: 'NEW234', started: false }] };
+    answer({ ok: true, status: 200, json: async () => body } as Response);
+    await waitFor(() => expect(result.current.seats[0]!.status.kind).toBe('live'));
+    expect(rememberedSeat('c1')).toMatchObject({ token: 'newer', code: 'NEWER2' });
+  });
+
   it('asks about at most 20 campaigns per server, newest first', async () => {
     for (let i = 0; i < 21; i++) keepCampaign(`c${i}`, `Campaign ${i}`, HERE, 1000 + i);
     const fetchMock = serve({ [HERE]: { dm: [], seats: [] } });

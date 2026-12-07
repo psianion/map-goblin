@@ -75,8 +75,13 @@ export interface SeatRow {
   characterAssetId?: string;
   /** The character's ring: `#rrggbb`, or `none`; absent draws the default ring. */
   characterRing?: string;
-  /** The code the seat was taken with, for `/join/:code`; seats kept before codes were have none. */
+  /**
+   * The code to sit down with: the live table's once its server answers (a later hosting's
+   * included), else the code the seat was taken with; seats kept before codes were have none.
+   */
   inviteCode?: string;
+  /** While live, the table's session: `seat.sessionId` when it is the seat's own table, else a later one. */
+  sessionId?: string;
   /** While live and only once players may know it. */
   sceneName?: string;
   /** Under the same rule, for `GET /api/maps/:mapId/backdrop` (the seat token in the header). */
@@ -181,6 +186,8 @@ function seatFrom(row: SeatRow, answer: Exclude<HomeSeatAnswer, { state: 'expire
   return {
     ...known,
     status: { kind: 'live', started: answer.started, atTable: [] },
+    ...(answer.sessionId !== undefined ? { sessionId: answer.sessionId } : {}),
+    ...(answer.inviteCode !== undefined ? { inviteCode: answer.inviteCode } : {}),
     ...(answer.sceneName !== undefined ? { sceneName: answer.sceneName } : {}),
     ...(answer.mapId !== undefined ? { mapId: answer.mapId } : {}),
   };
@@ -214,8 +221,8 @@ function unreachable(rows: Rows, server: string): Rows {
 }
 
 /**
- * An expired entry leaves memory, and a seat keeps the campaign name it was answered with;
- * neither when the browser has since kept a different token for it.
+ * An expired entry leaves memory, and a seat keeps the campaign name and live code it was
+ * answered with; none of it when the browser has since kept a different token for it.
  */
 function updateMemory(request: HomeRequest, response: HomeResponse): void {
   const sent = (list: HomeRequest['dm'], campaignId: string) => list.find((e) => e.campaignId === campaignId)?.token;
@@ -225,9 +232,16 @@ function updateMemory(request: HomeRequest, response: HomeResponse): void {
   for (const answer of response.seats) {
     const kept = rememberedSeat(answer.campaignId);
     if (!kept || kept.token !== sent(request.seats, answer.campaignId)) continue;
-    if (answer.state === 'expired') forgetSeat(answer.campaignId);
-    // The name the server gives is the one the next visit paints before it answers.
-    else if (kept.campaignName !== answer.campaignName) rememberSeat(answer.campaignId, { ...kept, campaignName: answer.campaignName });
+    if (answer.state === 'expired') {
+      forgetSeat(answer.campaignId);
+      continue;
+    }
+    // The name the server gives is the one the next visit paints before it answers, and a live
+    // table's code is the one this seat sits down with now.
+    const code = (answer.state === 'live' ? answer.inviteCode : undefined) ?? kept.code;
+    if (kept.campaignName !== answer.campaignName || kept.code !== code) {
+      rememberSeat(answer.campaignId, { ...kept, campaignName: answer.campaignName, ...(code ? { code } : {}) });
+    }
   }
 }
 

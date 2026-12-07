@@ -71,9 +71,17 @@ interface HomeSeatKnown {
   characterRing?: string;
 }
 
-/** A seat whose table is running. */
+/**
+ * A table this seat can sit at: its own while it runs, or a later one of the campaign's when the
+ * seat could sit down there again (a Discord seat through sign-in, any other by name while the
+ * table lets names in).
+ */
 export interface HomeSeatLive extends HomeSeatKnown {
   state: 'live';
+  /** That table's session: the seat's own `sessionId` while it is the same table. Absent from a server before it. */
+  sessionId?: string;
+  /** That table's invite code. Absent from a server before it. */
+  inviteCode?: string;
   started: boolean;
   /** Only once players may know it: the table has started, or its lobby shows the scene. */
   sceneName?: string;
@@ -81,7 +89,7 @@ export interface HomeSeatLive extends HomeSeatKnown {
   mapId?: string;
 }
 
-/** A seat whose table has ended, or was replaced by a newer one. */
+/** A seat whose table has ended, with no table running it could sit at. */
 export interface HomeSeatEnded extends HomeSeatKnown {
   state: 'ended';
 }

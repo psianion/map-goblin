@@ -11,7 +11,7 @@ import type { HomeResponse } from '@dnd/core/src/shared/home'
 import type { ServerMessage } from '@dnd/core/src/shared/protocol'
 import { createAdminPass, issueToken } from './auth'
 import { PROTOCOL_VERSION } from './config'
-import { startServer, type RunningServer } from './index'
+import { startServer, type RunningServer, type StartOptions } from './index'
 
 beforeAll(() => {
   process.env.GAME_SERVER_DATA = mkdtempSync(join(tmpdir(), 'game-server-home-'))
@@ -23,8 +23,8 @@ interface Fixture {
   adminPass: string
 }
 
-async function withServer(body: (fixture: Fixture) => Promise<void>): Promise<void> {
-  const server = await startServer({ port: 0, trustedPort: 0, heartbeatMs: 60_000, dbPath: ':memory:' })
+async function withServer(body: (fixture: Fixture) => Promise<void>, options: StartOptions = {}): Promise<void> {
+  const server = await startServer({ port: 0, trustedPort: 0, heartbeatMs: 60_000, dbPath: ':memory:', ...options })
   try {
     await body({ server, base: `http://127.0.0.1:${server.port}`, adminPass: createAdminPass(server.stores.passes) })
   } finally {
@@ -150,6 +150,8 @@ describe('POST /api/home', () => {
             state: 'live',
             campaignName: 'Cragmaw',
             dmName: 'Mira',
+            sessionId: table.sessionId,
+            inviteCode: table.inviteCode,
             started: false,
             sceneName: 'Hideout',
             mapId,
@@ -224,7 +226,7 @@ describe('POST /api/home', () => {
     })
   })
 
-  it('calls a seat of an ended table ended, and of a replaced one too', async () => {
+  it('calls a seat ended with no table running, and live with the new code once the DM hosts again', async () => {
     await withServer(async ({ base, adminPass }) => {
       const { campaignId, dmToken } = await campaign(base, adminPass, 'Cragmaw')
       await addScene(base, campaignId, dmToken, 'Hideout')
@@ -233,14 +235,89 @@ describe('POST /api/home', () => {
       await api(base, 'POST', `/api/sessions/${first.sessionId}/end`, { token: dmToken })
 
       const ended = (await home(base, { seats: [{ campaignId, token: bob.token }] })).body as unknown as HomeResponse
-      // The campaign and its DM are still named; the scene is not, nor anything of a live table.
+      // The campaign and its DM are still named; no code, no scene, nothing of a live table.
       expect(ended.seats).toEqual([{ campaignId, state: 'ended', campaignName: 'Cragmaw', dmName: 'Mira' }])
       expect(ended.dm).toEqual([])
 
-      // A new table under a new code: the old seat does not follow the campaign into it.
-      await open(base, campaignId, dmToken)
-      const replaced = (await home(base, { seats: [{ campaignId, token: bob.token }] })).body as unknown as HomeResponse
-      expect(replaced.seats[0]).toMatchObject({ state: 'ended' })
+      // A later hosting under a new code: the seat could sit down there by name, so it is told.
+      const second = await open(base, campaignId, dmToken)
+      expect(second.inviteCode).not.toBe(first.inviteCode)
+      const again = (await home(base, { seats: [{ campaignId, token: bob.token }] })).body as unknown as HomeResponse
+      expect(again.seats).toEqual([
+        {
+          campaignId,
+          state: 'live',
+          campaignName: 'Cragmaw',
+          dmName: 'Mira',
+          sessionId: second.sessionId,
+          inviteCode: second.inviteCode,
+          started: false,
+          sceneName: 'Hideout',
+          mapId: expect.any(String),
+        },
+      ])
+    })
+  })
+
+  it('keeps a guest seat ended, with no code, when the later table asks for Discord; a Discord seat is told', async () => {
+    process.env.PUBLIC_TABLE_URL = 'http://table.test'
+    process.env.DISCORD_CLIENT_ID = 'client-1'
+    process.env.DISCORD_CLIENT_SECRET = 'secret-1'
+    const discord = {
+      exchangeCode: async () => 'token',
+      user: async () => ({ id: 'd1', name: 'Aino' }),
+      member: async () => null,
+    }
+    try {
+      await withServer(
+        async ({ server, base, adminPass }) => {
+          const { campaignId, dmToken } = await campaign(base, adminPass, 'Cragmaw')
+          const first = await open(base, campaignId, dmToken)
+          const guest = await seat(base, first.inviteCode, 'Bob')
+          const member = await seat(base, first.inviteCode, 'Aino')
+          server.stores.identities.setDiscord(member.identityId, { discordId: 'd1', name: 'Aino', avatar: null })
+          await api(base, 'POST', `/api/sessions/${first.sessionId}/end`, { token: dmToken })
+          server.stores.campaignDiscord.put(campaignId, { guildId: 'g1', guildName: 'The Warren', dmDiscordId: 'd0' })
+          server.stores.campaignDiscord.setAllowGuests(campaignId, false)
+          const second = await open(base, campaignId, dmToken)
+
+          const answer = await home(base, {
+            seats: [
+              { campaignId, token: guest.token },
+              { campaignId, token: member.token },
+            ],
+          })
+          const seats = (answer.body as unknown as HomeResponse).seats
+          expect(seats[0]).toEqual({ campaignId, state: 'ended', campaignName: 'Cragmaw', dmName: 'Mira' })
+          expect(seats[1]).toMatchObject({ state: 'live', inviteCode: second.inviteCode })
+          // Exactly once: the Discord seat's answer, never the guest's.
+          expect(answer.text.split(second.inviteCode)).toHaveLength(2)
+
+          // Guests let in again: the guest seat is told too.
+          server.stores.campaignDiscord.setAllowGuests(campaignId, true)
+          const opened = (await home(base, { seats: [{ campaignId, token: guest.token }] })).body as unknown as HomeResponse
+          expect(opened.seats[0]).toMatchObject({ state: 'live', inviteCode: second.inviteCode })
+        },
+        { discord },
+      )
+    } finally {
+      delete process.env.PUBLIC_TABLE_URL
+      delete process.env.DISCORD_CLIENT_ID
+      delete process.env.DISCORD_CLIENT_SECRET
+    }
+  })
+
+  it('keeps a banned seat refused, even with a later table running', async () => {
+    await withServer(async ({ base, adminPass }) => {
+      const { campaignId, dmToken } = await campaign(base, adminPass, 'Cragmaw')
+      const first = await open(base, campaignId, dmToken)
+      const rex = await seat(base, first.inviteCode, 'Rex')
+      await api(base, 'POST', `/api/identities/${rex.identityId}/ban`, { token: dmToken })
+      await api(base, 'POST', `/api/sessions/${first.sessionId}/end`, { token: dmToken })
+      const second = await open(base, campaignId, dmToken)
+      const answer = await home(base, { seats: [{ campaignId, token: rex.token }] })
+      expect((answer.body as unknown as HomeResponse).seats).toEqual([{ campaignId, state: 'expired' }])
+      expect(answer.text).not.toContain(second.inviteCode)
     })
   })
 
@@ -263,7 +340,15 @@ describe('POST /api/home', () => {
 
       flags(false, false)
       const hidden = await ask()
-      expect(hidden.seats[0]).toEqual({ campaignId, state: 'live', campaignName: 'Cragmaw', dmName: 'Mira', started: false })
+      expect(hidden.seats[0]).toEqual({
+        campaignId,
+        state: 'live',
+        campaignName: 'Cragmaw',
+        dmName: 'Mira',
+        sessionId: table.sessionId,
+        inviteCode: table.inviteCode,
+        started: false,
+      })
       // The DM always sees their own scene.
       expect(hidden.dm[0]).toMatchObject({ state: 'live', sceneName: 'Hideout', mapId })
 
