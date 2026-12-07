@@ -46,6 +46,7 @@ import { DEFAULT_FOG_LOOK, createLivingFog, fogPalette, type FogLook, type FogPo
 import { effectiveFogLook } from './effectiveFogLook';
 import { EDGE_WANDER, edgeBand, edgeBlurCells, ownClearing, tierPlan } from './tierPlan';
 import { createTierCompositor } from './tierCompositor';
+import { NO_WALLS, levelWallBands, type WallBands } from './wallBands';
 
 /** The door marks' reveal beat, which `DoorRenderer` still plays. A play beat, not decoration. */
 export const REVEAL_MS = 300;
@@ -119,6 +120,8 @@ export interface FogScene {
   look: FogLook;
   /** The lights that warm the cloud, on a dark level: only those this seat may know of. */
   pools: FogPool[];
+  /** Part 1 — the walls and rock bands of the level shown, on a solid seat: compared by their key. */
+  walls: WallBands;
 }
 
 /** The square a token covers, centred on it (tiny counts as one cell, as it snaps). */
@@ -245,6 +248,8 @@ export function fogScene(): FogScene {
     // The DM's own view draws no cloud, so no glow either: left empty, a carried torch walking
     // about the DM's map is not a change to anything this seat draws.
     pools: solid ? glowPools(pools, cleared, own) : [],
+    // Only a solid seat cuts its cloud by them: the DM's own view draws none.
+    walls: solid && bounds ? levelWallBands(levelLayers, core.levels ?? []) : NO_WALLS,
   };
 }
 
@@ -465,8 +470,8 @@ function mountPlayerFog(engine: RenderEngine, sceneGraph: SceneGraph): () => voi
   (window as Window & { __fogProbe?: typeof fogProbe }).__fogProbe = fogProbe;
 
   /**
-   * What the composited mask was last built from — the frame, the record, this seat's own tokens
-   * and the fade — and what that run answered. The mask is the costly part of a rebuild, and a
+   * What the composited mask was last built from — the frame, the record, this seat's own tokens,
+   * the fade and the walls — and what that run answered. The mask is the costly part of a rebuild, and a
    * glow or a palette moving leaves it as it was.
    */
   let maskKey = '';
@@ -481,11 +486,12 @@ function mountPlayerFog(engine: RenderEngine, sceneGraph: SceneGraph): () => voi
     const lit = composite();
     if (lit) lit.alpha = GRADE_STRENGTH;
 
-    const nextMaskKey = JSON.stringify([scene.bounds, scene.cleared, scene.own, scene.look.fade]);
+    // The walls by their key alone (`WallBands.toJSON`).
+    const nextMaskKey = JSON.stringify([scene.bounds, scene.cleared, scene.own, scene.look.fade, scene.walls]);
     if (nextMaskKey !== maskKey) {
       // The scrim opens as far into the fog as the cloud thins, the wander included.
       const band = edgeBand(scene.look.fade) + EDGE_WANDER;
-      const plan = tierPlan({ frame: scene.bounds, cleared: scene.cleared, own: scene.own, band });
+      const plan = tierPlan({ frame: scene.bounds, cleared: scene.cleared, own: scene.own, band, walls: scene.walls.bands });
       cleared = plan.cells;
       planCover = plan.cover;
       fog.setMaskBounds(plan.cover);

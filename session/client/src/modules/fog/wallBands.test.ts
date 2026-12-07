@@ -1,0 +1,78 @@
+// Part 1 — where each wall and rock band the cloud is cut by comes from: one source a stretch.
+
+import { describe, expect, it } from 'vitest';
+import type { DungeonLayer, RockLine, WallSegment } from '@dnd/core/src/store/types';
+import { NO_WALLS, layerWallBands, levelWallBands } from './wallBands';
+
+const SQUARE: [number, number][] = [
+  [0, 0],
+  [6, 0],
+  [6, 4],
+  [0, 4],
+];
+
+let seq = 0;
+const layerOf = (extra: Partial<DungeonLayer> = {}): DungeonLayer =>
+  ({
+    id: `walls-${seq++}`,
+    type: 'dungeon',
+    visible: true,
+    children: [],
+    standaloneWalls: [],
+    mergedFloor: [SQUARE],
+    style: { wallTextureSetId: 'GG_Fieldstone', wallWidth: 0.5 },
+    ...extra,
+  }) as unknown as DungeonLayer;
+
+const wall = (points: [number, number][], extra: Partial<WallSegment> = {}): WallSegment =>
+  ({ id: `w${seq++}`, points, wallType: 'normal', direction: 'both', color: '#000000', roughness: 0, ...extra }) as WallSegment;
+
+describe('the wall bands of a layer', () => {
+  it('lays a floor outline drawn with a kit as a ring at half its wall width', () => {
+    expect(layerWallBands(layerOf(), undefined)).toEqual([{ points: SQUARE, closed: true, half: 0.25 }]);
+    // An outline that draws no kit has no band to cut.
+    expect(layerWallBands(layerOf({ style: { wallTextureSetId: '', wallWidth: 0.5 } as DungeonLayer['style'] }), undefined)).toEqual([]);
+  });
+
+  it('takes a pack kit’s rock from its saved line, at the half it was laid at, and not the outline under it', () => {
+    const rock: RockLine = { edge: SQUARE, closed: true, runs: [[[-0.3, -0.3], [6.3, -0.3], [6.3, 4.3], [-0.3, 4.3], [-0.3, -0.3]]], half: 0.6 };
+    const cliff: RockLine = { kind: 'cliff', edge: [[10, 0], [12, 0]], closed: false, runs: [[[10, 0], [12, 0]]] };
+    const bands = layerWallBands(layerOf({ rockLines: [rock, cliff] }), undefined);
+    expect(bands).toEqual([{ points: rock.runs[0]!.slice(0, -1), closed: true, half: 0.6 }]);
+  });
+
+  it('keeps the outline on the edges no rock was laid along, as runs', () => {
+    const top: RockLine = { edge: [[0, 0], [6, 0]], closed: false, runs: [[[0, -0.2], [6, -0.2]]], half: 0.5 };
+    const bands = layerWallBands(layerOf({ rockLines: [top] }), undefined);
+    expect(bands).toEqual([
+      { points: [[0, -0.2], [6, -0.2]], closed: false, half: 0.5 },
+      { points: [[6, 0], [6, 4], [0, 4], [0, 0]], closed: false, half: 0.25 },
+    ]);
+  });
+
+  it('lays a drawn wall at its own width, else the layer’s, and leaves a hidden one out', () => {
+    const own = wall([[10, 0], [10, 5]], { width: 1 });
+    const layers = wall([[12, 0], [12, 5]]);
+    const hidden = wall([[14, 0], [14, 5]], { visible: false });
+    const bands = layerWallBands(layerOf({ mergedFloor: [], standaloneWalls: [own, layers, hidden] }), undefined);
+    expect(bands).toEqual([
+      { points: own.points, closed: false, half: 0.5 },
+      { points: layers.points, closed: false, half: 0.25 },
+    ]);
+  });
+
+  it('is worked out once and kept, until what it is read from is replaced', () => {
+    const layer = layerOf();
+    const first = levelWallBands([layer], []);
+    expect(first.bands).toHaveLength(1);
+    expect(levelWallBands([layer], [])).toBe(first);
+    // A carried torch rewriting the children is no new wall.
+    expect(levelWallBands([{ ...layer, children: [] }], [])).toBe(first);
+    const moved = levelWallBands([{ ...layer, mergedFloor: [SQUARE.map(([x, y]): [number, number] => [x + 1, y])] }], []);
+    expect(moved).not.toBe(first);
+    expect(moved.key).not.toBe(first.key);
+    // Serialised as its key alone, which is what the mask is rebuilt on.
+    expect(JSON.stringify({ walls: moved })).toBe(`{"walls":${moved.key}}`);
+    expect(levelWallBands([], [])).toBe(NO_WALLS);
+  });
+});

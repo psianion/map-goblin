@@ -228,6 +228,128 @@ export function onMapSample(x: number, y: number, frame: Bounds, inset: number):
   ];
 }
 
+/**
+ * A wall's or a cave's rock band as the engine draws it: its centre line, and how far its face
+ * lies either side of that line, in cells (`wallBands.ts` names where each comes from).
+ */
+export interface WallBand {
+  points: readonly (readonly [number, number])[];
+  closed: boolean;
+  half: number;
+}
+
+/** Part 1 — how far in from a discovered wall's edge the cut runs from none to whole, in cells. */
+export const WALL_RAMP_CELLS = 0.1;
+
+/**
+ * The blur the wall cut is drawn with, a BlurFilter strength in cells: through `wallCut`, a
+ * Gaussian's edge takes the cut from 5 % to 95 % over 1.35 σ, which is `WALL_RAMP_CELLS`.
+ */
+export const WALL_BLUR_CELLS = WALL_RAMP_CELLS / 1.35 / BLUR_SIGMA_PER_STRENGTH;
+
+/** Where the wall cut starts: the blurred band reads half on its own edge. */
+export const WALL_CUT_FROM = 0.5;
+
+/**
+ * Part 1 — how much of the cloud a discovered wall takes away at a point, from the blurred band
+ * there: none on and outside the band's edge, all of it a ramp in. The shader's `wallAt`. Inward
+ * only, so the ground beyond the wall keeps the cloud it has.
+ */
+export function wallCut(coverage: number): number {
+  const t = Math.min(1, Math.max(0, (coverage - WALL_CUT_FROM) / (1 - WALL_CUT_FROM)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Part 1 — how long a stretch of band is when asking whether a cleared cell touches it, in cells. */
+export const WALL_STRETCH = 0.5;
+
+/** How far the segment `a`→`b` comes to the cell square at (`x`, `y`), one cell a side. */
+function cellDistance(x: number, y: number, a: readonly [number, number], b: readonly [number, number]): number {
+  // Clipped against the square (Liang–Barsky): any part inside is no distance at all.
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  let [t0, t1] = [0, 1];
+  const clip = (p: number, q: number): boolean => {
+    if (p === 0) return q >= 0;
+    const r = q / p;
+    if (p < 0) t0 = Math.max(t0, r);
+    else t1 = Math.min(t1, r);
+    return t0 <= t1;
+  };
+  if (clip(-dx, a[0] - x) && clip(dx, x + 1 - a[0]) && clip(-dy, a[1] - y) && clip(dy, y + 1 - a[1])) return 0;
+  const toSquare = (p: readonly [number, number]): number =>
+    Math.hypot(Math.max(x - p[0], 0, p[0] - x - 1), Math.max(y - p[1], 0, p[1] - y - 1));
+  const l2 = dx * dx + dy * dy;
+  const toSegment = (px: number, py: number): number => {
+    const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / l2));
+    return Math.hypot(px - (a[0] + dx * t), py - (a[1] + dy * t));
+  };
+  return Math.min(toSquare(a), toSquare(b), toSegment(x, y), toSegment(x + 1, y), toSegment(x, y + 1), toSegment(x + 1, y + 1));
+}
+
+/**
+ * Part 1 — the stretches of `walls` a cleared cell touches, from either side: each band cut into
+ * stretches of at most `WALL_STRETCH`, a stretch kept when a cleared cell's square comes within
+ * the band's half width of it, and the kept stretches joined back into runs. A ring kept whole
+ * stays a ring.
+ */
+export function discoveredWalls(walls: readonly WallBand[], cleared: RegionMask | undefined): WallBand[] {
+  if (walls.length === 0 || !cleared || cleared.cols <= 0 || cleared.rows <= 0) return [];
+  const bytes = toBytes(cleared.bits);
+  const { minX, minY, cols, rows } = cleared;
+  const clear = (col: number, row: number): boolean => {
+    if (col < 0 || row < 0 || col >= cols || row >= rows) return false;
+    const bit = row * cols + col;
+    return (bytes[bit >>> 3]! & (1 << (bit & 7))) !== 0;
+  };
+  const touched = (a: readonly [number, number], b: readonly [number, number], half: number): boolean => {
+    const [c0, c1] = [Math.floor(Math.min(a[0], b[0]) - half - minX), Math.floor(Math.max(a[0], b[0]) + half - minX)];
+    const [r0, r1] = [Math.floor(Math.min(a[1], b[1]) - half - minY), Math.floor(Math.max(a[1], b[1]) + half - minY)];
+    for (let row = Math.max(0, r0); row <= Math.min(rows - 1, r1); row++) {
+      for (let col = Math.max(0, c0); col <= Math.min(cols - 1, c1); col++) {
+        if (clear(col, row) && cellDistance(minX + col, minY + row, a, b) <= half) return true;
+      }
+    }
+    return false;
+  };
+  const out: WallBand[] = [];
+  for (const wall of walls) {
+    const n = wall.points.length;
+    if (n < 2 || !(wall.half > 0)) continue;
+    // The band's stretches in order, each with whether it is touched.
+    const stretches: { a: readonly [number, number]; b: readonly [number, number]; seen: boolean }[] = [];
+    const edges = wall.closed ? n : n - 1;
+    for (let i = 0; i < edges; i++) {
+      const [p, q] = [wall.points[i]!, wall.points[(i + 1) % n]!];
+      const k = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / WALL_STRETCH));
+      for (let j = 0; j < k; j++) {
+        const a: [number, number] = j === 0 ? [p[0], p[1]] : [p[0] + ((q[0] - p[0]) * j) / k, p[1] + ((q[1] - p[1]) * j) / k];
+        const b: [number, number] = j === k - 1 ? [q[0], q[1]] : [p[0] + ((q[0] - p[0]) * (j + 1)) / k, p[1] + ((q[1] - p[1]) * (j + 1)) / k];
+        stretches.push({ a, b, seen: touched(a, b, wall.half) });
+      }
+    }
+    if (stretches.every((s) => s.seen)) {
+      out.push(wall);
+      continue;
+    }
+    // A ring is walked from a stretch that follows an untouched one, so no run is split at its seam.
+    const from = wall.closed ? stretches.findIndex((s, i) => s.seen && !stretches[(i + stretches.length - 1) % stretches.length]!.seen) : 0;
+    if (from < 0) continue;
+    let run: (readonly [number, number])[] = [];
+    for (let i = 0; i < stretches.length; i++) {
+      const s = stretches[(from + i) % stretches.length]!;
+      if (s.seen) {
+        if (run.length === 0) run.push(s.a);
+        run.push(s.b);
+      } else if (run.length > 0) {
+        out.push({ points: run, closed: false, half: wall.half });
+        run = [];
+      }
+    }
+    if (run.length > 0) out.push({ points: run, closed: false, half: wall.half });
+  }
+  return out;
+}
+
 /** The two native blends P0 proved into a RenderTexture on 8.17. Nothing else is allowed. */
 export type Blend = 'normal' | 'erase';
 
@@ -238,11 +360,14 @@ export type Blend = 'normal' | 'erase';
  * - `mask`: the texture the cloud shader samples, and the stencil the tokens and doors wear.
  *   Clears *transparent*, so alpha carries shown-ness and an erased texel reads 0 in `.r`.
  * - `edge`: the mask's coverage blurred, for the shader's inward feather.
- * - `scrim`: the flat black backstop, with the cleared cells grown by the band erased out of it.
+ * - `wall`: the discovered walls and rock bands, blurred for their cut's ramp (Part 1). The
+ *   shader takes them out of the cloud after the feather, where they are, unwarped.
+ * - `scrim`: the flat black backstop, with the cleared cells grown by the band erased out of it,
+ *   and the discovered walls.
  */
-export type TierTarget = 'mask' | 'edge' | 'scrim';
+export type TierTarget = 'mask' | 'edge' | 'wall' | 'scrim';
 
-export const TARGET_ORDER: readonly TierTarget[] = ['mask', 'edge', 'scrim'];
+export const TARGET_ORDER: readonly TierTarget[] = ['mask', 'edge', 'wall', 'scrim'];
 
 /**
  * The cleared record as texture bytes: one RGBA texel per cell, opaque white where the bit is
@@ -280,6 +405,11 @@ export type DrawOp =
       /** The stroke alone, no fill: the band within `grow` of each ring. */
       outline?: boolean;
     }
+  /**
+   * Bands stroked along their lines, each `2 * half` wide with butt ends, and blurred by
+   * `blurCells` when it is over 0.
+   */
+  | { kind: 'lines'; target: TierTarget; lines: readonly WallBand[]; blurCells: number; color: number; blend: Blend }
   /** The record's cells, linearly upscaled. */
   | {
       kind: 'cells';
@@ -322,6 +452,11 @@ export interface TierScene {
    * this far round the cleared cells, so nothing black shows through the thinning cloud.
    */
   band?: number;
+  /**
+   * Part 1 — every wall and rock band of the level shown (`wallBands.ts`): those a cleared cell
+   * touches are cut out of the cloud and the scrim.
+   */
+  walls?: readonly WallBand[];
 }
 
 /** How far past the frame the targets reach, in cells: room for the feather to run out. */
@@ -391,9 +526,9 @@ export function cellTexture(region: RegionMask | undefined): CellTexture | null 
 
 /**
  * The whole fog mask, as draws: the cleared cells, the seat's own tokens over them, the feather
- * off the finished mask, and the scrim opened over the same cleared cells grown by the band the
- * cloud thins across, so the two cannot disagree about where a hole is. A pass that does not run
- * leaves the scrim opaque: fog fails dark.
+ * off the finished mask, the walls a cleared cell touches, and the scrim opened over the same
+ * cleared cells grown by the band the cloud thins across and over those walls, so the two cannot
+ * disagree about where a hole is. A pass that does not run leaves the scrim opaque: fog fails dark.
  */
 export function tierPlan(scene: TierScene): DrawPlan {
   const cells = regionCells(scene.cleared);
@@ -411,6 +546,9 @@ export function tierPlan(scene: TierScene): DrawPlan {
   if (cleared) ops.push({ kind: 'cells', target: 'mask', cells: cleared, blurCells: 0, color: MASK_LIVE, blend: 'normal' });
   if (own.length > 0) ops.push({ kind: 'polys', target: 'mask', polys: own, grow: 0, color: MASK_LIVE, blend: 'normal' });
   ops.push({ kind: 'sprite', target: 'edge', source: 'mask', blend: 'normal', featherCells: EDGE_FEATHER_CELLS });
+  // Part 1 — the walls a cleared cell touches, on their own, for the cut after the feather.
+  const walls = discoveredWalls(scene.walls ?? [], scene.cleared);
+  if (walls.length > 0) ops.push({ kind: 'lines', target: 'wall', lines: walls, blurCells: WALL_BLUR_CELLS, color: MASK_LIVE, blend: 'normal' });
   ops.push({ kind: 'rect', target: 'scrim', rect: cover, color: 0x000000, blend: 'normal' });
   if (cleared && scene.cleared) {
     const { minX, minY } = scene.cleared;
@@ -427,5 +565,7 @@ export function tierPlan(scene: TierScene): DrawPlan {
   if (own.length > 0) {
     ops.push({ kind: 'polys', target: 'scrim', polys: own.map((f) => ownDisc(ownClearing(f))), grow: 0, color: MASK_LIVE, blend: 'erase' });
   }
+  // …and the discovered walls, to their exact edge: the cloud over that edge is still whole.
+  if (walls.length > 0) ops.push({ kind: 'lines', target: 'scrim', lines: walls, blurCells: 0, color: MASK_LIVE, blend: 'erase' });
   return { cover, ops, cells, beyond: beyondCells(cover, scene.cleared) };
 }
