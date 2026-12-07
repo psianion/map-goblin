@@ -26,8 +26,10 @@ import { levelOf } from '@dnd/core/src/shared/lookScope'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the doorway joins the occlusion adds
 import { layerJoins } from '@dnd/core/src/engine/lighting/raycaster'
 import type { Environment } from '@dnd/core/src/shared/world'
+import { NO_GROUND as NO_GROUND_CELL, type WalkGrid } from '@dnd/mechanics/tokens'
 import type {
   AnyChild,
+  AssetChild,
   DoorChild,
   Room,
   RoomArea,
@@ -46,7 +48,8 @@ import {
   wallsOf,
   type SceneMap,
 } from './sceneMap'
-import { enclosedOn, hasHiddenGround } from './outdoorGround'
+import { enclosedOn, enclosureRings, hasHiddenGround } from './outdoorGround'
+import { createWalkGrids } from './walk'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the Lighting pass's level rules
 import { firstLevelId, levelIdOf } from '@dnd/core/src/shared/visionGate'
 
@@ -429,6 +432,9 @@ function childShips(
 function childKept(child: AnyChild, scene: SceneMap, cut: Cut, levelId: string): boolean {
   const enclosed = enclosedOn(scene, levelId)
   const [x, y] = centreOf(child)
+  // Furniture is earned by its own cells alone, and none of the rules below ship it.
+  const cells = child.childType === 'asset' ? furnitureCells(child, scene, levelId, cut.pad) : null
+  if (cells) return cells.some(([col, row]) => cut.ground(col + 0.5, row + 0.5, 0, levelId))
   const room = scene.roomAtOn(levelId, x, y)
   if (room !== null && cut.kept.has(room)) return true
   // Cheapest first, and by a wide margin: the ground lookup is nine bit tests against the
@@ -439,6 +445,94 @@ function childKept(child: AnyChild, scene: SceneMap, cut: Cut, levelId: string):
   if ((enclosed(x, y) ? cut.inside : cut.ground)(x, y, cut.pad, levelId)) return true
   if (nearKeptRoom(cut, x, y, levelId)) return true
   return child.childType === 'shape' && (coversKeptRoom(child, cut, levelId) || outlineNearGround(child, cut, levelId))
+}
+
+/**
+ * Walk grids read for which cells are ground and nothing else. Doors and crossings change which
+ * cells are solid, never which are ground, so the doors as saved and no crossings serve, and the
+ * grid is built once per parsed map and level.
+ */
+const furnitureWalks = createWalkGrids()
+const SAVED_DOORS: Doors = {}
+
+const furnitureCache = new WeakMap<AnyChild, readonly [number, number][] | null>()
+
+/**
+ * Fog walls and prop shapes, Pass A — a prop is furniture when its centre is inside a room face,
+ * or inside a walled floor or cave deeper than the band pad from its outline, and furniture is
+ * sent only once a cleared cell lies under it: one cell seen through a doorway no longer hands
+ * over everything standing in the room. These are the cells its rotated box overlaps, its centre
+ * cell first, as `[col, row]` of the world grid; null when the prop is not furniture.
+ *
+ * A prop none of whose cells sight can ever clear (one standing in rock, a statue set into a
+ * wall) is not furniture either, or it would stay hidden for ever. Clearable is what the sweep
+ * and the brush both clear (`clearedBy`, `floorOnOf` in vision.ts): a cell on or beside the walk
+ * grid's ground. Both answers are fixed for the map, so they are worked out once per child.
+ */
+function furnitureCells(prop: AssetChild, scene: SceneMap, levelId: string, pad: number): readonly [number, number][] | null {
+  const hit = furnitureCache.get(prop)
+  if (hit !== undefined) return hit
+  const { x, y } = prop.position
+  const furniture = scene.roomAtOn(levelId, x, y) !== null || deepInside(scene, levelId, x, y, pad)
+  const cells = furniture ? footprintCells(prop) : []
+  const grid = cells.length ? furnitureWalks.gridFor(scene, SAVED_DOORS, undefined, '', levelId) : null
+  const out = grid && cells.some(([col, row]) => groundNear(grid, col + 0.5, row + 0.5)) ? cells : null
+  furnitureCache.set(prop, out)
+  return out
+}
+
+/** Whether a point lies inside a walled floor or cave of the level, zoned or not, further than `pad` from every ring of it. */
+function deepInside(scene: SceneMap, levelId: string, x: number, y: number, pad: number): boolean {
+  return enclosureRings(scene, levelId).some(
+    (rings) =>
+      rings.filter((ring) => pointInPoly(ring, x, y)).length % 2 === 1 &&
+      rings.every((ring) => distanceToPoly(ring, x, y) > pad),
+  )
+}
+
+/** How far into a cell a prop's box must reach for the cell to count as under it. */
+const OVERLAP_EPS = 1e-6
+
+/**
+ * The cells a prop's rotated box (`width × scale` by `height × scale` about its centre, as
+ * `propEdges` draws it) overlaps, its centre cell first. A cell is under the box when the two
+ * squares' shadows overlap on all four axes, the cell's own two and the box's two.
+ */
+function footprintCells(prop: AssetChild): [number, number][] {
+  const { x, y } = prop.position
+  const own: [number, number] = [Math.floor(x), Math.floor(y)]
+  const hw = Math.abs(prop.width * prop.scale) / 2
+  const hh = Math.abs(prop.height * prop.scale) / 2
+  const [cos, sin] = [Math.cos(prop.rotation), Math.sin(prop.rotation)]
+  const [ac, as] = [Math.abs(cos), Math.abs(sin)]
+  // The box's half extents along the grid, and a cell's half extent along the box's axes.
+  const [ex, ey] = [hw * ac + hh * as, hw * as + hh * ac]
+  const half = (ac + as) / 2
+  const cells: [number, number][] = [own]
+  for (let col = Math.floor(x - ex); col < x + ex; col++) {
+    for (let row = Math.floor(y - ey); row < y + ey; row++) {
+      if (col === own[0] && row === own[1]) continue
+      const [dx, dy] = [col + 0.5 - x, row + 0.5 - y]
+      if (Math.abs(dx) >= 0.5 + ex - OVERLAP_EPS || Math.abs(dy) >= 0.5 + ey - OVERLAP_EPS) continue
+      if (Math.abs(dx * cos + dy * sin) >= hw + half - OVERLAP_EPS) continue
+      if (Math.abs(dy * cos - dx * sin) >= hh + half - OVERLAP_EPS) continue
+      cells.push([col, row])
+    }
+  }
+  return cells
+}
+
+/** Whether a point's cell, or one of the eight round it, is ground on this grid (vision.ts's own test). */
+function groundNear(grid: WalkGrid, x: number, y: number): boolean {
+  const col = Math.floor(x - grid.minX)
+  const row = Math.floor(y - grid.minY)
+  for (let r = row - 1; r <= row + 1; r++) {
+    for (let c = col - 1; c <= col + 1; c++) {
+      if (c < 0 || r < 0 || c >= grid.cols || r >= grid.rows) continue
+      if (grid.cell[r * grid.cols + c] !== NO_GROUND_CELL) return true
+    }
+  }
+  return false
 }
 
 /**
