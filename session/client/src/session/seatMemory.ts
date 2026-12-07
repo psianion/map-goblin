@@ -11,9 +11,16 @@ export interface RememberedSeat {
   code?: string;
   /** A seat taken by signing in with Discord: the name and picture it signed in with. */
   discord?: { name: string; avatar?: string };
+  /** When this browser last entered the table with this seat, epoch ms; seats kept before it have none. */
+  lastOpenedAt?: number;
+  /** The campaign's name, so the home page can show it before its server answers; older seats have none. */
+  campaignName?: string;
+  /** The game server the seat was taken on; older seats have none and are asked about on the page's own. */
+  server?: string;
 }
 
-const keyOf = (campaignId: string): string => `gg.table.seat.${campaignId}`;
+const PREFIX = 'gg.table.seat.';
+const keyOf = (campaignId: string): string => `${PREFIX}${campaignId}`;
 
 /** The seat last taken at this campaign's table in this browser, or null. */
 export function rememberedSeat(campaignId: string): RememberedSeat | null {
@@ -29,10 +36,36 @@ export function rememberedSeat(campaignId: string): RememberedSeat | null {
       ...(raw.discord && typeof raw.discord.name === 'string'
         ? { discord: { name: raw.discord.name, ...(typeof raw.discord.avatar === 'string' ? { avatar: raw.discord.avatar } : {}) } }
         : {}),
+      ...(typeof raw.lastOpenedAt === 'number' ? { lastOpenedAt: raw.lastOpenedAt } : {}),
+      ...(typeof raw.campaignName === 'string' ? { campaignName: raw.campaignName } : {}),
+      ...(typeof raw.server === 'string' ? { server: raw.server } : {}),
     };
   } catch {
     return null;
   }
+}
+
+/** Every seat this browser remembers, one per campaign, in no particular order. */
+export function rememberedSeats(): (RememberedSeat & { campaignId: string })[] {
+  const seats: (RememberedSeat & { campaignId: string })[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(PREFIX)) continue;
+      const campaignId = key.slice(PREFIX.length);
+      const seat = rememberedSeat(campaignId);
+      if (seat) seats.push({ ...seat, campaignId });
+    }
+  } catch {
+    /* storage unavailable: nothing was kept */
+  }
+  return seats;
+}
+
+/** Entering the table with this campaign's seat: the home page offers the latest first. */
+export function stampSeatOpened(campaignId: string, now = Date.now()): void {
+  const seat = rememberedSeat(campaignId);
+  if (seat) rememberSeat(campaignId, { ...seat, lastOpenedAt: now });
 }
 
 /** "Not you? Sign out": this browser stops offering the seat. */

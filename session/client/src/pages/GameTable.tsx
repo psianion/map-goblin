@@ -37,7 +37,8 @@ import { TitleCard } from '../shell/top/TitleCard';
 import { TopRight } from '../shell/top/TopRight';
 import { WaitingCard } from '../shell/WaitingCard';
 import { ZoomPill } from '../shell/ZoomPill';
-import { resumeSeat, useRole } from '../session/store';
+import { stampTableOpened } from '../session/dmTokens';
+import { resumeSeat, useRole, useSessionStore } from '../session/store';
 import { useRefusalToasts } from '../session/useRefusalToasts';
 import { useTriggerToasts } from '../session/useTriggerToasts';
 
@@ -63,6 +64,8 @@ export default function GameTable() {
   // A refresh unmounts everything but the seat is in sessionStorage: take it back.
   useEffect(() => {
     resumeSeat();
+    // The home page's continue card offers the game this browser entered last.
+    stampTableOpened(useSessionStore.getState().token);
   }, []);
 
   // Trigger narration and refused commands have to be heard whatever is open.

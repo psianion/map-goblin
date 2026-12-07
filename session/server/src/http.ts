@@ -21,6 +21,7 @@ import {
 } from './auth'
 import { DISCORD_AUTHORIZE_URL, DISCORD_SCOPES, type DiscordApi } from './discord'
 import { createHandoffStore, type HandoffStore } from './handoff'
+import { answerHome, parseHomeRequest } from './home'
 import {
   DM_LINK_TTL_MS,
   SIGNIN_TTL_MS,
@@ -205,6 +206,7 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
     return getBackdrop(deps, req, res, id)
   if (method === 'GET' && resource === 'assets' && id && !sub) return getAsset(deps, req, res, id)
   if (method === 'GET' && resource === 'resolve' && id) return resolveCode(deps, req, res, id)
+  if (method === 'POST' && resource === 'home' && !id) return homeStatus(deps, req, res)
   if (method === 'POST' && resource === 'waitlist' && !id) return joinWaitlist(deps, req, res)
   if (method === 'POST' && resource === 'join' && !id) return joinSession(deps, req, res)
   if (method === 'POST' && resource === 'sessions' && !id) return openSession(deps, req, res)
@@ -1583,6 +1585,23 @@ function resolveCode(deps: RouteDeps, req: IncomingMessage, res: ServerResponse,
     ...(link ? { guildName: link.guild_name } : {}),
     ...(sceneName ? { sceneName } : {}),
   })
+}
+
+/**
+ * POST /api/home — public; the table's home page sends every DM token and seat this browser
+ * holds for this server, in the body and never in the address, and learns how each is doing
+ * (home.ts). A refused token is answered `expired` and nothing more. On the invite budget: a
+ * call with any refused token spends one miss, a call whose tokens all hold spends nothing.
+ */
+async function homeStatus(deps: RouteDeps, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (overBudget(deps, req, res, deps.budgets.invite, 'home')) return
+  const body = await readJson(req, res)
+  if (!body) return
+  const request = parseHomeRequest(body)
+  if (typeof request === 'string') return json(res, 400, { error: request })
+  const { response, refused } = answerHome(deps, request)
+  if (refused > 0) miss(deps, req, deps.budgets.invite, 'home')
+  json(res, 200, response)
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/

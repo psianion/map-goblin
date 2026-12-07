@@ -3,6 +3,7 @@
 // so the host flow can offer them without asking for the admin pass again.
 
 import { refreshDmToken } from './auth';
+import { stampSeatOpened } from './seatMemory';
 
 const tokenKey = (campaignId: string): string => `gg.table.dm.${campaignId}`;
 const INDEX_KEY = 'gg.table.dm.campaigns';
@@ -15,6 +16,8 @@ export interface StoredCampaign {
   name: string;
   /** The game server the token was minted by. */
   server: string;
+  /** When this browser last entered the table as this campaign's DM, epoch ms; entries kept before it have none. */
+  lastOpenedAt?: number;
 }
 
 /** When a token runs out, ms since epoch, read off its JSON half; null if it does not read as one. */
@@ -70,7 +73,26 @@ export function saveDmToken(campaign: StoredCampaign, token: string): void {
   } catch {
     /* ditto */
   }
-  writeIndex([campaign, ...readIndex().filter((c) => c.campaignId !== campaign.campaignId)]);
+  const index = readIndex();
+  // A save names the campaign afresh; when it was last opened is kept, not forgotten.
+  const opened = campaign.lastOpenedAt ?? index.find((c) => c.campaignId === campaign.campaignId)?.lastOpenedAt;
+  const saved = opened === undefined ? campaign : { ...campaign, lastOpenedAt: opened };
+  writeIndex([saved, ...index.filter((c) => c.campaignId !== campaign.campaignId)]);
+}
+
+/** Entering the table as this campaign's DM: the home page offers the latest first. */
+export function stampCampaignOpened(campaignId: string, now = Date.now()): void {
+  const index = readIndex();
+  if (!index.some((c) => c.campaignId === campaignId)) return;
+  writeIndex(index.map((c) => (c.campaignId === campaignId ? { ...c, lastOpenedAt: now } : c)));
+}
+
+/** Entering the table with `token`: stamps the DM campaign or the remembered seat it is for. */
+export function stampTableOpened(token: string | null, now = Date.now()): void {
+  const seat = token ? tokenSeat(token) : null;
+  if (!seat) return;
+  if (seat.role === 'dm') stampCampaignOpened(seat.campaignId, now);
+  else stampSeatOpened(seat.campaignId, now);
 }
 
 export function forgetDmToken(campaignId: string): void {

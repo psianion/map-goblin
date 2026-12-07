@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { endpoints } from '../endpoints';
 import { useSessionStore } from '../session/store';
 import JoinSession from './JoinSession';
 import { prepareTableForJoin } from '../session/prepareTableForJoin';
@@ -152,6 +153,7 @@ describe('JoinSession, Continue as', () => {
       token: 'fresh-token',
       sessionId: 's1',
       code: 'ABC234',
+      server: endpoints.httpBase,
     });
   });
 
@@ -228,6 +230,8 @@ describe('JoinSession, Discord', () => {
     await waitFor(() => expect(connect).toHaveBeenCalledWith('guest-token'));
     expect(joinAsPlayer).toHaveBeenCalledWith('ABC234', 'Borin');
     expect(JSON.parse(localStorage.getItem('gg.table.seat.c1')!).discord).toBeUndefined();
+    // The home page names the campaign, and asks the right server, from memory.
+    expect(JSON.parse(localStorage.getItem('gg.table.seat.c1')!)).toMatchObject({ campaignName: 'Testing 01', server: endpoints.httpBase });
     expect(window.location.pathname).toBe('/table');
   });
 
@@ -282,6 +286,7 @@ describe('JoinSession, Discord', () => {
       sessionId: 's1',
       code: 'ABC234',
       discord: { name: 'Aino', avatar: AVATAR },
+      server: endpoints.httpBase,
     });
   });
 

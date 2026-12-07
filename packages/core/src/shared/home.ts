@@ -1,0 +1,84 @@
+// src/shared/home.ts
+// `POST /api/home` — the table's home page asks one game server, in one call, how every
+// campaign this browser runs and every seat it holds is doing. Tokens ride in the body,
+// never in the address.
+
+/** The most DM entries, and separately the most seats, one call may carry. */
+export const HOME_MAX_ENTRIES = 20;
+
+export interface HomeEntry {
+  campaignId: string;
+  token: string;
+}
+
+export interface HomeRequest {
+  dm: HomeEntry[];
+  seats: HomeEntry[];
+}
+
+/** A token the server would not take, for whatever reason: nothing else is said about it. */
+export interface HomeExpired {
+  campaignId: string;
+  state: 'expired';
+}
+
+/** A campaign whose DM token holds, with no table running. */
+export interface HomeDmIdle {
+  campaignId: string;
+  state: 'idle';
+  campaignName: string;
+  /** When its last table was in play, epoch ms; null when it has never been played. */
+  lastPlayedAt: number | null;
+}
+
+/** A campaign whose DM token holds, with a table running. */
+export interface HomeDmLive extends Omit<HomeDmIdle, 'state'> {
+  state: 'live';
+  sessionId: string;
+  inviteCode: string;
+  /** False while the table is still in its lobby. */
+  started: boolean;
+  sceneName?: string;
+  /** The scene's map, for `GET /api/maps/:mapId/thumbnail`. */
+  mapId?: string;
+  /** The names of the player seats connected right now. */
+  atTable: string[];
+}
+
+export type HomeDmAnswer = HomeDmIdle | HomeDmLive | HomeExpired;
+
+interface HomeSeatKnown {
+  campaignId: string;
+  campaignName: string;
+  /** The campaign's DM seat's name. */
+  dmName?: string;
+  /** The character this seat holds, once it has one. */
+  characterName?: string;
+  /** Its uploaded picture, for `GET /api/assets/:assetId` with the seat's token. */
+  characterAssetId?: string;
+  /** Its ring: `#rrggbb`, or `none`; absent draws the default ring. */
+  characterRing?: string;
+}
+
+/** A seat whose table is running. */
+export interface HomeSeatLive extends HomeSeatKnown {
+  state: 'live';
+  started: boolean;
+  /** Only once players may know it: the table has started, or its lobby shows the scene. */
+  sceneName?: string;
+  /** Under the same rule, for `GET /api/maps/:mapId/backdrop`. */
+  mapId?: string;
+}
+
+/** A seat whose table has ended, or was replaced by a newer one. */
+export interface HomeSeatEnded extends HomeSeatKnown {
+  state: 'ended';
+}
+
+export type HomeSeatAnswer = HomeSeatLive | HomeSeatEnded | HomeExpired;
+
+/** One answer per entry sent, in the order sent. */
+export interface HomeResponse {
+  dm: HomeDmAnswer[];
+  seats: HomeSeatAnswer[];
+}

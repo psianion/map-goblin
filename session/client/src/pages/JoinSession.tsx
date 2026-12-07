@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, FloatBox, Input, PrimaryButton, SecondaryButton } from '@dnd/ui';
 import { BadgeCheck } from '@dnd/ui/icons';
+import { endpoints } from '../endpoints';
 import { mixer } from '../modules/sound/mixer';
 import { navigate } from '../router';
 import {
@@ -84,6 +85,9 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
 
   /** A seat in hand: remembered, connected, the table made ready, and in. Every way in ends here. */
   const sit = async (player: PlayerSession, kept: Pick<RememberedSeat, 'name' | 'discord'>): Promise<void> => {
+    // The home page names the campaign from memory before its server answers.
+    const campaignName =
+      (table?.campaignId === player.campaignId ? table.campaignName : undefined) ?? rememberedSeat(player.campaignId)?.campaignName;
     rememberSeat(player.campaignId, {
       name: kept.name,
       identityId: player.identityId,
@@ -91,6 +95,8 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
       sessionId: player.sessionId,
       code: code.trim(),
       ...(kept.discord ? { discord: kept.discord } : {}),
+      ...(campaignName ? { campaignName } : {}),
+      server: endpoints.httpBase,
     });
     useSessionStore.getState().connect(player.token);
     // "Preparing map" only while a started table's map downloads; a lobby loads its own.
