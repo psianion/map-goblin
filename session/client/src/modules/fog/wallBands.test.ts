@@ -1,7 +1,8 @@
 // Part 1 — where each wall and rock band the cloud is cut by comes from: one source a stretch.
 
 import { describe, expect, it } from 'vitest';
-import type { DungeonLayer, RockLine, WallSegment } from '@dnd/core/src/store/types';
+import type { AssetChild, DungeonLayer, RockLine, WallSegment } from '@dnd/core/src/store/types';
+import { propEdges } from '@dnd/core/src/shared/propOcclusion';
 import { NO_WALLS, layerWallBands, levelWallBands } from './wallBands';
 
 const SQUARE: [number, number][] = [
@@ -66,6 +67,35 @@ describe('the wall bands of a layer', () => {
       { points: own.points, closed: false, half: 0.5 },
       { points: layers.points, closed: false, half: 0.25 },
     ]);
+  });
+
+  const prop = (extra: Partial<AssetChild> = {}): AssetChild =>
+    ({ id: 'throne', childType: 'asset', visible: true, position: { x: 11, y: 2.5 }, width: 2, height: 1, scale: 1, rotation: 0, ...extra }) as AssetChild;
+
+  it('adds a prop that blocks light and sight as its filled ring, reached from the cells under it and round them, and nothing for one that does not', () => {
+    const none = { mergedFloor: [], style: { wallTextureSetId: '', wallWidth: 0.5 } as DungeonLayer['style'] };
+    expect(layerWallBands(layerOf({ ...none, children: [prop()] }), undefined)).toEqual([]);
+    const throne = prop({ blocksLight: true });
+    const [band, ...rest] = layerWallBands(layerOf({ ...none, children: [throne] }), undefined);
+    expect(rest).toEqual([]);
+    expect(band).toMatchObject({ points: propEdges(throne).map((e) => [e.x1, e.y1]), closed: true, filled: true });
+    // Under its box: cells (10, 2) and (11, 2); the reach is those and the eight round each.
+    const reach = new Set(band!.reach!.map(([c, r]) => `${c},${r}`));
+    const expected = new Set<string>();
+    for (let c = 9; c <= 12; c++) for (let r = 1; r <= 3; r++) expected.add(`${c},${r}`);
+    expect(reach).toEqual(expected);
+  });
+
+  it('picks a blocking prop up as it arrives, moves or is switched to block, and nothing else in the children', () => {
+    const layer = layerOf({ children: [] });
+    const first = levelWallBands([layer], []);
+    const plain = levelWallBands([{ ...layer, children: [prop()] }], []);
+    expect(plain).toBe(first);
+    const blocking = levelWallBands([{ ...layer, children: [prop({ blocksLight: true })] }], []);
+    expect(blocking.key).not.toBe(first.key);
+    expect(blocking.bands.filter((b) => b.filled)).toHaveLength(1);
+    const moved = levelWallBands([{ ...layer, children: [prop({ blocksLight: true, position: { x: 13, y: 2.5 } })] }], []);
+    expect(moved.key).not.toBe(blocking.key);
   });
 
   it('is worked out once and kept, until what it is read from is replaced', () => {

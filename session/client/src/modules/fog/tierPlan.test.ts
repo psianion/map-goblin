@@ -27,6 +27,7 @@ import {
   edgeRampEnds,
   edgeShown,
   frameShadow,
+  insetRing,
   onMapSample,
   ownClearAt,
   ownClearing,
@@ -605,11 +606,12 @@ describe('a discovered wall (Part 1)', () => {
   // shader does: m = max(edgeShown, wallCut), cover = edgeCover(m, den).
   const FADE = 2;
   const ends = edgeRampEnds(FADE);
-  const wallTexels = (R: number): ((x: number) => number) => {
+  const wallTexels = (R: number, lo = 8 - WALL.half, hi = 8 + WALL.half): ((x: number) => number) => {
     const n = 16 * R;
     const raw = Array.from({ length: n }, (_, i) => {
       const c = (i + 0.5) / R;
-      return c >= 8 - WALL.half && c <= 8 + WALL.half ? 1 : 0;
+      // Drawn half a texel in, as the compositor draws it, and filled where a texel's centre is inside.
+      return c > lo + 0.5 / R && c < hi - 0.5 / R ? 1 : 0;
     });
     const sigma = WALL_BLUR_CELLS * BLUR_SIGMA_PER_STRENGTH * R;
     const rad = Math.ceil(4 * sigma) + 1;
@@ -624,9 +626,10 @@ describe('a discovered wall (Part 1)', () => {
       return at(i) * (1 - t) + at(i + 1) * t;
     };
   };
-  const before = (x: number, den: number): number => edgeCover(edgeShown(edgeProfile(8 - x, FADE), ends), den);
-  const after = (wall: (x: number) => number) => (x: number, den: number): number =>
-    edgeCover(Math.max(edgeShown(edgeProfile(8 - x, FADE), ends), wallCut(wall(x))), den);
+  /** The players' cover today, with the record cleared west of `line`. */
+  const before = (x: number, den: number, line = 8): number => edgeCover(edgeShown(edgeProfile(line - x, FADE), ends), den);
+  const after = (wall: (x: number) => number, line = 8) => (x: number, den: number): number =>
+    edgeCover(Math.max(edgeShown(edgeProfile(line - x, FADE), ends), wallCut(wall(x))), den);
 
   it.each([12, 24])('reads the wall clear to a ramp from its outer edge, and the cell beyond it as before, at %i texels a cell', (R) => {
     const probe = after(wallTexels(R));
@@ -634,8 +637,8 @@ describe('a discovered wall (Part 1)', () => {
     for (const den of [0, 0.25, 0.5, 0.75, 1]) {
       // Today the wall's outer half is under the cloud: more than half cover at its outer edge.
       expect(before(outer - 0.01, den)).toBeGreaterThan(0.5);
-      // Clear from about a ramp in to the wall's line…
-      for (let x = 8; x <= outer - 1.25 * WALL_RAMP_CELLS; x += 0.01) expect(probe(x, den)).toBeLessThan(0.05);
+      // Clear from about a ramp and a texel in to the wall's line…
+      for (let x = 8; x <= outer - 1.25 * WALL_RAMP_CELLS - 1 / R; x += 0.01) expect(probe(x, den)).toBeLessThan(0.05);
       // …and on and past its outer edge, the cell beyond included, exactly what it was.
       for (let x = outer; x <= 9.5; x += 0.01) expect(probe(x, den)).toBeCloseTo(before(x, den), 9);
     }
@@ -650,5 +653,56 @@ describe('a discovered wall (Part 1)', () => {
     }
     expect(probe(outer - WALL_RAMP_CELLS / 2, 0.5)).toBeGreaterThan(0.05);
     expect(probe(outer - WALL_RAMP_CELLS / 2, 0.5)).toBeLessThan(before(outer, 0.5) - 0.05);
+  });
+
+  // A prop that blocks light and sight: a ring inset a fifth of a cell in the two cells (10, 2)
+  // and (11, 2), which sight never clears, reached from those cells and the ring round them.
+  const PROP_RING: [number, number][] = [
+    [10.2, 2.2],
+    [11.8, 2.2],
+    [11.8, 2.8],
+    [10.2, 2.8],
+  ];
+  const reach: [number, number][] = [];
+  for (let col = 9; col <= 12; col++) for (let row = 1; row <= 3; row++) reach.push([col, row]);
+  const PROP: WallBand = { points: PROP_RING, closed: true, half: 0, filled: true, reach };
+
+  it('draws a shape half a texel in from every edge, whichever way it is wound', () => {
+    for (const ring of [PROP_RING, [...PROP_RING].reverse()]) {
+      const inset = insetRing(ring, 0.05);
+      const xs = inset.map((p) => p[0]);
+      const ys = inset.map((p) => p[1]);
+      expect(Math.min(...xs)).toBeCloseTo(10.25, 9);
+      expect(Math.max(...xs)).toBeCloseTo(11.75, 9);
+      expect(Math.min(...ys)).toBeCloseTo(2.25, 9);
+      expect(Math.max(...ys)).toBeCloseTo(2.75, 9);
+    }
+  });
+
+  it('cuts a discovered blocking prop’s whole shape, filled, and nothing of one not yet discovered', () => {
+    // A cleared cell beside the prop, not touching its ring: it is in the prop's reach.
+    const beside = setCells(regionOf(FRAME)!, [[9, 2]]);
+    const plan = tierPlan({ frame: FRAME, cleared: beside, walls: [PROP] });
+    expect(linesOn(plan, 'wall')).toEqual([{ kind: 'lines', target: 'wall', lines: [PROP], blurCells: WALL_BLUR_CELLS, color: MASK_LIVE, blend: 'normal' }]);
+    expect(opsOn(plan, 'scrim').at(-1)).toEqual({ kind: 'lines', target: 'scrim', lines: [PROP], blurCells: 0, color: MASK_LIVE, blend: 'erase' });
+    // Two cells off: not discovered, nothing cut.
+    const far = setCells(regionOf(FRAME)!, [[7, 2]]);
+    expect(linesOn(tierPlan({ frame: FRAME, cleared: far, walls: [PROP] }), 'wall')).toEqual([]);
+    expect(linesOn(tierPlan({ frame: FRAME, cleared: far, walls: [PROP] }), 'scrim')).toEqual([]);
+  });
+
+  // A pixel probe along y = 2.5 across the prop: the record cleared west of x = 10, the prop's
+  // shape filled from x = 10.2 to 11.8 on the wall target.
+  it.each([6, 12, 24])('reads a discovered prop clear through its middle, and the cells beyond its edge as before, at %i texels a cell', (R) => {
+    const [lo, hi] = [10.2, 11.8];
+    const probe = after(wallTexels(R, lo, hi), 10);
+    for (const den of [0, 0.25, 0.5, 0.75, 1]) {
+      // Today its middle is under the whole cloud: a cell and more into the fog.
+      expect(before(11, den, 10)).toBe(1);
+      for (let x = lo + 1.25 * WALL_RAMP_CELLS + 1 / R; x <= hi - 1.25 * WALL_RAMP_CELLS - 1 / R; x += 0.01) expect(probe(x, den)).toBeLessThan(0.05);
+      // Off the shape on both sides, the cleared ground and the fogged cell beyond, as before.
+      for (let x = 9; x <= lo; x += 0.01) expect(probe(x, den)).toBeCloseTo(before(x, den, 10), 9);
+      for (let x = hi; x <= 13; x += 0.01) expect(probe(x, den)).toBeCloseTo(before(x, den, 10), 9);
+    }
   });
 });

@@ -154,6 +154,19 @@ describe('furniture on the player’s copy of the map', () => {
     expect(none.children).not.toContain('chest-lamp')
   })
 
+  it('a prop that blocks sight is sent once a cell beside it clears, as a wall is seen from outside', () => {
+    // A throne that blocks light and sight over cell (2, 7), and a plain chest over cell (4, 7):
+    // cell (3, 7) lies between them, under neither.
+    const throne = { ...prop('throne', 2.5, 7.5), blocksLight: true } as AnyChild
+    const s = sceneOf([rect(0, 0, 10, 10)], [throne, prop('side-chest', 4.5, 7.5)])
+    const before = sent(s, cleared(s, [5, 5]))
+    expect(before.rooms).toEqual(['hall'])
+    expect(before.children).not.toContain('throne')
+    const after = sent(s, cleared(s, [5, 5], [3, 7]))
+    expect(after.children).toContain('throne')
+    expect(after.children).not.toContain('side-chest')
+  })
+
   it('keeps the room rules for a prop no cell of which sight can ever clear', () => {
     // A pillar of rock in the middle of the hall: its floor has a hole from (3, 3) to (7, 7), and
     // the statue standing on it is more than a cell from any floor.

@@ -9,14 +9,19 @@
 //     rock again and saves its lines over the map's (wallBands.relaid.test.ts);
 //   - a floor's outline wherever no rock line was laid along it: each edge with the band width of
 //     the style it draws with (`wallWidth`), where that style draws a kit at all;
-//   - a drawn wall: its line with its own `wallWidth`, else the layer's, where it draws a kit.
+//   - a drawn wall: its line with its own `wallWidth`, else the layer's, where it draws a kit;
+//   - a prop with "Blocks light and sight" in this seat's copy of the map: the ring it blocks
+//     along (`propEdges`), filled. Sight stops at that ring, so no cell under it is ever cleared:
+//     it is discovered as the server sends it, once a cleared cell lies under its box or in the
+//     ring of cells round those (`propReach`).
 //
 // Worked out once per map and kept: a layer's bands are worked out again only when one of what
-// they are read from is replaced, which on the table is a new map, a reveal, or the engine saving
-// the rock lines it laid.
+// they are read from is replaced, which on the table is a new map, a reveal, the engine saving
+// the rock lines it laid, or a blocking prop arriving, moving or switched to block.
 
-import type { DungeonLayer, Level, RockLine, RoomLook } from '@dnd/core/src/store/types';
+import type { AssetChild, DungeonLayer, Level, RockLine, RoomLook } from '@dnd/core/src/store/types';
 import { levelOf } from '@dnd/core/src/shared/lookScope';
+import { blocksLightProp, propEdges, propOccluderKey } from '@dnd/core/src/shared/propOcclusion';
 import { onRockEdge } from '@dnd/core/src/shared/rockLines';
 import { edgeStyles, levelStyle, ringStyles, standaloneWallLook } from '@dnd/core/src/shared/wallLook';
 import type { WallBand } from './tierPlan';
@@ -121,20 +126,76 @@ function drawnBands(layer: DungeonLayer, look: RoomLook | undefined): WallBand[]
   return out;
 }
 
+/** How far into a cell a prop's box must reach for the cell to count as under it. */
+const OVERLAP_EPS = 1e-6;
+
+/**
+ * The world cells whose clearing discovers a blocking prop: those its rotated box overlaps, and
+ * every cell of the eight round each of them. The reach the server sends such a prop by
+ * (`footprintCells` and `withRing` in session/server/src/fog/redactMap.ts), so a prop a seat
+ * holds is cut as soon as it arrives.
+ */
+export function propReach(prop: AssetChild): [number, number][] {
+  const { x, y } = prop.position;
+  const hw = Math.abs(prop.width * prop.scale) / 2;
+  const hh = Math.abs(prop.height * prop.scale) / 2;
+  const [cos, sin] = [Math.cos(prop.rotation), Math.sin(prop.rotation)];
+  const [ac, as] = [Math.abs(cos), Math.abs(sin)];
+  // The box's half extents along the grid, and a cell's half extent along the box's axes.
+  const [ex, ey] = [hw * ac + hh * as, hw * as + hh * ac];
+  const half = (ac + as) / 2;
+  const under: [number, number][] = [[Math.floor(x), Math.floor(y)]];
+  for (let col = Math.floor(x - ex); col < x + ex; col++) {
+    for (let row = Math.floor(y - ey); row < y + ey; row++) {
+      if (col === under[0]![0] && row === under[0]![1]) continue;
+      const [dx, dy] = [col + 0.5 - x, row + 0.5 - y];
+      if (Math.abs(dx) >= 0.5 + ex - OVERLAP_EPS || Math.abs(dy) >= 0.5 + ey - OVERLAP_EPS) continue;
+      if (Math.abs(dx * cos + dy * sin) >= hw + half - OVERLAP_EPS) continue;
+      if (Math.abs(dy * cos - dx * sin) >= hh + half - OVERLAP_EPS) continue;
+      under.push([col, row]);
+    }
+  }
+  const seen = new Set<string>();
+  const out: [number, number][] = [];
+  for (const [col, row] of under) {
+    for (let dc = -1; dc <= 1; dc++) {
+      for (let dr = -1; dr <= 1; dr++) {
+        const key = `${col + dc},${row + dr}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push([col + dc, row + dr]);
+      }
+    }
+  }
+  return out;
+}
+
+/** The props among a layer's children that block light and sight, each its filled ring. */
+function propBands(layer: DungeonLayer): WallBand[] {
+  return layer.children.filter(blocksLightProp).map((prop) => ({
+    points: propEdges(prop).map((e): [number, number] => [e.x1, e.y1]),
+    closed: true,
+    half: 0,
+    filled: true,
+    reach: propReach(prop),
+  }));
+}
+
 /** What a layer's bands are read from, by identity, and the bands they gave. */
 const kept = new Map<string, { keys: readonly unknown[]; bands: WallBand[] }>();
 
 /** One layer's bands, worked out again only when something they are read from is replaced. */
 export function layerWallBands(layer: DungeonLayer, look: RoomLook | undefined): WallBand[] {
-  // The floors' own pins (`children`) are left out on purpose: the table never edits them in
-  // place, and a carried torch rewrites the children on every step.
-  const keys = [layer.visible, layer.mergedFloor, layer.standaloneWalls, layer.rockLines, layer.style, layer.rooms, layer.areas, look];
+  // The children by their blocking props alone (`propOccluderKey`: one arriving, moving or
+  // switched to block). The floors' own pins are left out on purpose: the table never edits them
+  // in place, and a carried torch rewrites the children on every step.
+  const keys = [layer.visible, layer.mergedFloor, layer.standaloneWalls, layer.rockLines, layer.style, layer.rooms, layer.areas, look, propOccluderKey(layer.children)];
   const hit = kept.get(layer.id);
   if (hit && hit.keys.every((k, i) => k === keys[i])) return hit.bands;
   let bands: WallBand[] = [];
   if (layer.visible !== false) {
     const rock = (layer.rockLines ?? []).filter((line) => line.kind !== 'cliff');
-    bands = [...rockBands(rock), ...outlineBands(layer, look, rock), ...drawnBands(layer, look)];
+    bands = [...rockBands(rock), ...outlineBands(layer, look, rock), ...drawnBands(layer, look), ...propBands(layer)];
   }
   kept.set(layer.id, { keys, bands });
   return bands;

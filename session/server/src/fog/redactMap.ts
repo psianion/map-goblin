@@ -26,6 +26,8 @@ import { levelOf } from '@dnd/core/src/shared/lookScope'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the doorway joins the occlusion adds
 import { layerJoins } from '@dnd/core/src/engine/lighting/raycaster'
 import type { Environment } from '@dnd/core/src/shared/world'
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the prop occluder rule the sweep uses
+import { blocksLightProp } from '@dnd/core/src/shared/propOcclusion'
 import { NO_GROUND as NO_GROUND_CELL, type WalkGrid } from '@dnd/mechanics/tokens'
 import type {
   AnyChild,
@@ -468,6 +470,10 @@ const furnitureCache = new WeakMap<AnyChild, readonly [number, number][] | null>
  * wall) is not furniture either, or it would stay hidden for ever. Clearable is what the sweep
  * and the brush both clear (`clearedBy`, `floorOnOf` in vision.ts): a cell on or beside the walk
  * grid's ground. Both answers are fixed for the map, so they are worked out once per child.
+ *
+ * A prop that blocks light and sight stops the sweep at its own outline, so no cell under it is
+ * ever cleared by sight: it is seen from outside, like a wall, and the cells round its footprint
+ * count too.
  */
 function furnitureCells(prop: AssetChild, scene: SceneMap, levelId: string, pad: number): readonly [number, number][] | null {
   const hit = furnitureCache.get(prop)
@@ -476,8 +482,26 @@ function furnitureCells(prop: AssetChild, scene: SceneMap, levelId: string, pad:
   const furniture = scene.roomAtOn(levelId, x, y) !== null || deepInside(scene, levelId, x, y, pad)
   const cells = furniture ? footprintCells(prop) : []
   const grid = cells.length ? furnitureWalks.gridFor(scene, SAVED_DOORS, undefined, '', levelId) : null
-  const out = grid && cells.some(([col, row]) => groundNear(grid, col + 0.5, row + 0.5)) ? cells : null
+  const clearable = !!grid && cells.some(([col, row]) => groundNear(grid, col + 0.5, row + 0.5))
+  const out = clearable ? (blocksLightProp(prop) ? withRing(cells) : cells) : null
   furnitureCache.set(prop, out)
+  return out
+}
+
+/** The cells, then every cell of the eight round each of them that is not one of them. */
+function withRing(cells: readonly [number, number][]): [number, number][] {
+  const seen = new Set(cells.map(([col, row]) => `${col},${row}`))
+  const out = [...cells]
+  for (const [col, row] of cells) {
+    for (let dc = -1; dc <= 1; dc++) {
+      for (let dr = -1; dr <= 1; dr++) {
+        const key = `${col + dc},${row + dr}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        out.push([col + dc, row + dr])
+      }
+    }
+  }
   return out
 }
 

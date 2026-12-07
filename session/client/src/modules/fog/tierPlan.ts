@@ -236,6 +236,13 @@ export interface WallBand {
   points: readonly (readonly [number, number])[];
   closed: boolean;
   half: number;
+  /**
+   * A prop that blocks light and sight: `points` is the ring it blocks along, cut filled and whole
+   * once one of the `reach` cells is cleared, and `half` is unused.
+   */
+  filled?: boolean;
+  /** The world cells, `[col, row]`, whose clearing discovers a filled shape. */
+  reach?: readonly (readonly [number, number])[];
 }
 
 /** Part 1 — how far in from a discovered wall's edge the cut runs from none to whole, in cells. */
@@ -258,6 +265,35 @@ export const WALL_CUT_FROM = 0.5;
 export function wallCut(coverage: number): number {
   const t = Math.min(1, Math.max(0, (coverage - WALL_CUT_FROM) / (1 - WALL_CUT_FROM)));
   return t * t * (3 - 2 * t);
+}
+
+/**
+ * A closed ring moved `d` in from every edge (its vertices where the moved edges meet, held to
+ * three times `d` from the vertex at a sharp corner). A target fills the texels whose centres are
+ * inside what it is drawn, so a shape drawn half a texel in never fills past its own edge.
+ */
+export function insetRing(ring: readonly (readonly [number, number])[], d: number): [number, number][] {
+  const n = ring.length;
+  let area = 0;
+  for (let i = 0; i < n; i++) {
+    const [a, b] = [ring[i]!, ring[(i + 1) % n]!];
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  // The inward normal of the edge from `a` to `b`: left of travel on a ring wound with positive area.
+  const side = area > 0 ? 1 : -1;
+  const normal = (a: readonly [number, number], b: readonly [number, number]): [number, number] => {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [(-(b[1] - a[1]) / len) * side, ((b[0] - a[0]) / len) * side];
+  };
+  return ring.map((p, i) => {
+    const [n0, n1] = [normal(ring[(i + n - 1) % n]!, p), normal(p, ring[(i + 1) % n]!)];
+    const [bx, by] = [n0[0] + n1[0], n0[1] + n1[1]];
+    const cos = (bx * n0[0] + by * n0[1]) / (Math.hypot(bx, by) || 1);
+    // Along the two normals' bisector, as far as puts both moved edges through the point.
+    const reach = Math.min(d / Math.max(cos, 1e-6), 3 * d);
+    const len = Math.hypot(bx, by) || 1;
+    return [p[0] + (bx / len) * reach, p[1] + (by / len) * reach];
+  });
 }
 
 /** Part 1 — how long a stretch of band is when asking whether a cleared cell touches it, in cells. */
@@ -290,7 +326,7 @@ function cellDistance(x: number, y: number, a: readonly [number, number], b: rea
  * Part 1 — the stretches of `walls` a cleared cell touches, from either side: each band cut into
  * stretches of at most `WALL_STRETCH`, a stretch kept when a cleared cell's square comes within
  * the band's half width of it, and the kept stretches joined back into runs. A ring kept whole
- * stays a ring.
+ * stays a ring. A sight-blocking prop's shape is kept whole once a cell of its reach is cleared.
  */
 export function discoveredWalls(walls: readonly WallBand[], cleared: RegionMask | undefined): WallBand[] {
   if (walls.length === 0 || !cleared || cleared.cols <= 0 || cleared.rows <= 0) return [];
@@ -314,6 +350,10 @@ export function discoveredWalls(walls: readonly WallBand[], cleared: RegionMask 
   const out: WallBand[] = [];
   for (const wall of walls) {
     const n = wall.points.length;
+    if (wall.filled) {
+      if (n >= 3 && wall.reach?.some(([col, row]) => clear(Math.floor(col + 0.5 - minX), Math.floor(row + 0.5 - minY)))) out.push(wall);
+      continue;
+    }
     if (n < 2 || !(wall.half > 0)) continue;
     // The band's stretches in order, each with whether it is touched.
     const stretches: { a: readonly [number, number]; b: readonly [number, number]; seen: boolean }[] = [];
@@ -406,8 +446,9 @@ export type DrawOp =
       outline?: boolean;
     }
   /**
-   * Bands stroked along their lines, each `2 * half` wide with butt ends, and blurred by
-   * `blurCells` when it is over 0.
+   * Bands stroked along their lines, each `2 * half` wide with butt ends (a filled one filled
+   * instead), and blurred by `blurCells` when it is over 0. The executor draws them half a texel
+   * in from their edges (`insetRing`), so no texel past a band's edge is filled.
    */
   | { kind: 'lines'; target: TierTarget; lines: readonly WallBand[]; blurCells: number; color: number; blend: Blend }
   /** The record's cells, linearly upscaled. */

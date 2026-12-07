@@ -31,7 +31,7 @@ import {
   Texture,
 } from 'pixi.js';
 import type { Bounds } from './FogRenderer';
-import { TARGET_ORDER, blurPasses, type CellTexture, type DrawOp, type DrawPlan, type TierTarget } from './tierPlan';
+import { TARGET_ORDER, blurPasses, insetRing, type CellTexture, type DrawOp, type DrawPlan, type TierTarget } from './tierPlan';
 
 /** All this needs of the engine — `RenderEngine` satisfies it structurally. */
 export interface TierRenderer {
@@ -230,14 +230,23 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
       }
       case 'lines': {
         const g = (slot.root as Graphics).clear();
+        // Drawn half a texel in from their edges: a texel is filled when its centre is inside, so
+        // nothing is ever filled past the shape, and the ground beyond keeps its cloud.
+        const inset = 0.5 / scale;
         for (const line of op.lines) {
           if (line.points.length < 2) continue;
+          // A sight-blocking prop: its whole shape.
+          if (line.filled) {
+            if (line.points.length >= 3) g.poly(insetRing(line.points, inset).flat(), true).fill({ color: op.color, alpha: 1 });
+            continue;
+          }
+          if (line.half <= inset) continue;
           g.moveTo(line.points[0]![0], line.points[0]![1]);
           for (let i = 1; i < line.points.length; i++) g.lineTo(line.points[i]![0], line.points[i]![1]);
           if (line.closed) g.closePath();
           // Square at a wall's corners, bevelled where a turn is sharper than 60°, so no spike of
           // the cut reaches past the band.
-          g.stroke({ width: 2 * line.half, color: op.color, alpha: 1, alignment: 0.5, join: 'miter', miterLimit: 2, cap: 'butt' });
+          g.stroke({ width: 2 * (line.half - inset), color: op.color, alpha: 1, alignment: 0.5, join: 'miter', miterLimit: 2, cap: 'butt' });
         }
         g.blendMode = op.blend;
         if (op.blurCells > 0) {
