@@ -31,6 +31,17 @@ export { buildPack } from './build/pipeline.js';
 export { integrateSets, type IntegrateOptions, type IntegrateResult } from './build/integrate.js';
 export { deriveFamily, addFamilies, rewriteManifest } from './build/families.js';
 export { addLights, LIGHT_PROPS, type LightPropRow } from './build/lights.js';
+export {
+  traceOutline,
+  traceFootprints,
+  withFootprints,
+  propEntryKeys,
+  outlineInCells,
+  MAX_OUTLINE_POINTS,
+  OUTLINE_TOLERANCE_CELLS,
+  type RgbaImage,
+  type TraceReport,
+} from './build/footprints.js';
 
 // Composition engine
 export { analyzeSprite, computeTileableEdges } from './compose/analyze.js';

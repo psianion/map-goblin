@@ -23,6 +23,7 @@ import {
 } from './commands';
 import { followAsset, followCommands, lightsOn } from './attachedLights';
 import { familyKeyOf, getCatalogEntry, GRID_CELL_PX, lightPropOf, nextAssetName, siblingOf } from '../assets/packCatalog';
+import { footprintPolyOf } from '../assets/propFootprint';
 import { lightPreset, presetDefaults } from './lightPresets';
 import { lightStatePatch, startStateOf } from '../shared/propLights';
 import {
@@ -471,7 +472,8 @@ export function createSwapPropCommand(
       w = nat.w * factor;
       h = nat.h * factor;
     }
-    const after: Partial<AssetChild> = { assetId: nextId, objectType: 'asset', width: w, height: h, scale: 1 };
+    // The new art blocks along its own outline, or along none.
+    const after: Partial<AssetChild> = { assetId: nextId, objectType: 'asset', width: w, height: h, scale: 1, footprintPoly: footprintPolyOf(nextId) };
     // Another family is another thing: it takes the name a placement of it would get. A
     // variant of the same family keeps the name the DM knows it by.
     if (child.objectType !== 'asset' || familyKeyOf(child.assetId) !== familyKeyOf(nextId)) {

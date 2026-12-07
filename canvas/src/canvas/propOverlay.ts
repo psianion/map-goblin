@@ -6,6 +6,7 @@ import { groupMembers } from '@/store/selectors';
 import { getEditorDesk } from '@dnd/core/src/engine/editorDesk';
 import { getChildBounds, unionChildBounds } from '@dnd/core/src/engine/hitTest';
 import { dashSpine } from '@dnd/core/src/engine/wallNodeRenderer';
+import { blocksLightProp, propEdges } from '@dnd/core/src/shared/propOcclusion';
 import { overlayLayers } from './roomOverlay';
 
 /*
@@ -18,6 +19,8 @@ import { overlayLayers } from './roomOverlay';
  *  - A dashed outline around the hovered prop when it is locked. An unlocked one is the
  *    Select tool's to outline (solid); a locked one says "you cannot take this" instead.
  *  - A dashed outline around each group selected whole, just outside the gizmo's box.
+ *  - A thin solid line along the painted outline or round footprint of each selected prop
+ *    with Blocks light and sight on: where light, sight and movement stop.
  *
  * Built like the room overlay (roomOverlay.ts): one root in the engine's screen-space
  * overlay with the world camera copied onto it every frame, drawn in world units, and
@@ -33,6 +36,9 @@ const HALO_COLOR = 0xffffff;
 const HALO_ALPHA = 0.45;
 const DASH_PX = 5;
 const GAP_PX = 4;
+/** The line a selected blocking prop blocks along: thinner and softer than the selection's own. */
+const BLOCK_PX = 1.25;
+const BLOCK_ALPHA = 0.8;
 /** The group outline sits this far outside the selection box, clear of the gizmo's line. */
 const GROUP_PAD_PX = 6;
 /** Half the lock glyph's tile, px. */
@@ -51,6 +57,12 @@ export interface PropOverlayModel {
   hover: AssetChild | null;
   /** Union boxes of the groups whose every member is selected, world units. */
   groups: Box[];
+  /**
+   * The line each selected prop with Blocks light and sight on blocks along, where that is its
+   * painted outline or round footprint rather than the box the selection already draws. Closed
+   * rings, world units.
+   */
+  blocks: [number, number][][];
 }
 
 const isLocked = (c: { childType: string; locked?: boolean }): boolean => c.childType === 'asset' && !!c.locked;
@@ -63,8 +75,13 @@ export function propOverlayModel(state: MapBuilderStore): PropOverlayModel {
   const locks: AssetChild[] = [];
   let hover: AssetChild | null = null;
   const groups: Box[] = [];
+  const blocks: [number, number][][] = [];
   for (const layer of overlayLayers(state)) {
     for (const c of layer.children) {
+      if (selected.has(c.id) && blocksLightProp(c) && (c.footprintRadius || c.footprintPoly)) {
+        const edges = propEdges(c);
+        blocks.push([...edges.map((e): [number, number] => [e.x1, e.y1]), [edges[0]!.x1, edges[0]!.y1]]);
+      }
       if (c.childType !== 'asset' || !c.locked || !c.visible) continue;
       if (c.id === hoveredId) hover = c;
       if (propsTool || c.id === hoveredId) locks.push(c);
@@ -76,7 +93,7 @@ export function propOverlayModel(state: MapBuilderStore): PropOverlayModel {
       if (box) groups.push(box);
     }
   }
-  return { locks, hover, groups };
+  return { locks, hover, groups, blocks };
 }
 
 /**
@@ -101,7 +118,11 @@ function overlayKeys(s: MapBuilderStore): unknown[] {
       if (isLocked(c) || c.id === s.selection.hoveredId || (c.groupId && selected.has(c.id))) out.push(c);
       // A selected prop moved from outside the canvas (card fields, Align, a nudge): its
       // geometry, not its identity, so a tint or a rename redraws nothing.
-      else if (c.childType === 'asset' && selected.has(c.id)) out.push(c.position, c.rotation, c.width, c.height, c.scale);
+      else if (c.childType === 'asset' && selected.has(c.id)) {
+        out.push(c.position, c.rotation, c.width, c.height, c.scale);
+        // And what its blocking line is drawn from, for the card's switch and flips.
+        out.push(c.blocksLight, c.flipX, c.flipY, c.footprintRadius, c.footprintPoly, c.visible);
+      }
     }
   }
   return out;
@@ -220,6 +241,11 @@ export function mountPropOverlay(engine: RenderEngine): PropOverlayHandle {
     const model = propOverlayModel(useStore.getState());
 
     lines.clear();
+    // One quiet solid line where a selected prop blocks, inside the selection's own box.
+    for (const ring of model.blocks) {
+      lines.poly(ring.flat(), true).stroke({ color: HALO_COLOR, width: (BLOCK_PX + 2 * HALO_PX) / zoom, alpha: HALO_ALPHA, join: 'round' });
+      lines.poly(ring.flat(), true).stroke({ color: pal.ink, width: BLOCK_PX / zoom, alpha: BLOCK_ALPHA, join: 'round' });
+    }
     if (model.hover) strokeDashed(footprint(model.hover), zoom);
     for (const b of model.groups) {
       const p = GROUP_PAD_PX / zoom;

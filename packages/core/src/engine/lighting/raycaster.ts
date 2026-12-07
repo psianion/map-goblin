@@ -3,7 +3,7 @@ import type { DoorChild, WallDirection, WallSegment } from '../../shared/types'
 import { buildOcclusionSegments, getDoorOcclusion, WALL_TYPE_OCCLUSION, type OcclusionSegment } from '../../shared/occlusion'
 import { doorwayJoins } from '../../shared/doorwayJoins'
 import { connectorChildren } from '../../shared/authoredRooms'
-import { propSegments, roundPropSegments } from '../../shared/propOcclusion'
+import { propSegments, shapedPropSegments } from '../../shared/propOcclusion'
 import { cliffOccluders } from '../../shared/plateaus'
 import { stairOpenings } from '../../shared/stairOpenings'
 import { caveEdges } from '../../shared/caveFloor'
@@ -114,7 +114,7 @@ export function extractWallSegments(
         segments.push({ ...c, blocksLight: true, blocksSight: true })
       }
     }
-    // Props with "Blocks light and sight": four edges of the footprint, both ways, both kinds.
+    // Props with "Blocks light and sight": the edges of the footprint, both ways, both kinds.
     if (options.props === false) continue
     for (const e of propSegments(layer.children ?? [])) {
       segments.push({ ...e, direction: 'both', blocksLight: true, blocksSight: true })
@@ -174,8 +174,8 @@ export function extractMoveSegments(dungeonLayers: DungeonLayer[]): MoveSegment[
         out.push({ x1: pts[i][0], y1: pts[i][1], x2: pts[i + 1][0], y2: pts[i + 1][1], ...extra })
       }
     }
-    // A blocking prop with a round footprint (a rock pillar) stops walking round its ring.
-    for (const e of roundPropSegments(layer.children ?? [])) out.push({ ...e })
+    // A blocking prop with a round footprint (a rock pillar) or a painted outline stops walking round its ring.
+    for (const e of shapedPropSegments(layer.children ?? [])) out.push({ ...e })
   }
   return out
 }

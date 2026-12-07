@@ -67,8 +67,17 @@ const BandSchema = z.object({
   faces: z.enum(['void', 'floor']).optional(),
 });
 
-/** A prop's footprint for blocking: a disc about its centre, radius in cells. */
-const FootprintSchema = z.object({ radius: z.number().positive().finite() });
+/**
+ * A prop's footprint for blocking: a disc about its centre, radius in cells, or its painted
+ * outline, one ring of at most 12 points in cells from the entry's centre (x right, y down, at
+ * scale 1 and no rotation). `vault-cli footprints` traces the outline from the art.
+ */
+const FootprintSchema = z
+  .object({
+    radius: z.number().positive().finite().optional(),
+    poly: z.array(z.tuple([z.number().finite(), z.number().finite()])).min(3).max(12).optional(),
+  })
+  .refine((f) => f.radius !== undefined || f.poly !== undefined, 'A footprint needs a radius or a poly');
 
 const ManifestEntrySchema = z.object({
   type: AssetTypeEnum,
@@ -86,7 +95,7 @@ const ManifestEntrySchema = z.object({
   tags: z.array(z.string()),
   // A band kit piece's own measurements, so a set can carry its kit (see core's caveWallKit).
   band: BandSchema.optional(),
-  // A prop that blocks on a round footprint rather than its square frame.
+  // A prop that blocks on a round footprint or its painted outline rather than its square frame.
   footprint: FootprintSchema.optional(),
   // Variant family within its set (vault-cli `families` writes it on object entries).
   // Last so a re-parse keeps the key order and the manifest hash stable.

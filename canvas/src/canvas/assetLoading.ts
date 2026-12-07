@@ -9,6 +9,7 @@ import type { DownloadPillPack, LoadProgress } from '@dnd/ui';
 import { dropPlacedCaveBand } from '@dnd/core/src/store/migration';
 import { isBandSet } from '@dnd/core/src/assets/packCatalog';
 import { isCaveBandAsset } from '@dnd/core/src/assets/caveWallKit';
+import { withFootprintPolys } from '@dnd/core/src/assets/propFootprint';
 import { materialFillId, pieceNameOf } from '@dnd/core/src/assets/materialKit';
 import { wallPatchesToFloors } from '@dnd/core/src/shared/caveFloor';
 import { patchesToPieces } from '@dnd/core/src/shared/legacyPaint';
@@ -101,6 +102,7 @@ export function startAssetBoot(): Promise<void> {
         { fillOf: materialFillId, nameOf: pieceNameOf },
       );
       if (kept !== layers) useStore.setState({ layers: kept });
+      fillFootprintPolys();
       pm.checkForUpdates()
         .then((updates) => {
           if (updates.length > 0) useStore.getState().setAvailableUpdates(updates);
@@ -115,6 +117,17 @@ export function startAssetBoot(): Promise<void> {
   return boot;
 }
 
+/**
+ * Props placed before their pack entry had a painted outline get it from the catalogue, so a
+ * map drawn before outlines blocks along them too. A read-boundary fill, like the name shim:
+ * not an undoable edit. Runs once the catalogue is live and on every open after.
+ */
+export function fillFootprintPolys(): void {
+  const { layers } = useStore.getState();
+  const filled = withFootprintPolys(layers);
+  if (filled !== layers) useStore.setState({ layers: filled });
+}
+
 const OFFLINE = "Some map art couldn't be downloaded. It draws as placeholders until you're back online.";
 
 let mapRun: { key: string; promise: Promise<void> } | null = null;
@@ -127,6 +140,8 @@ let mapSeq = 0;
  * ones show the pill. A failure toasts and the map keeps its fallbacks.
  */
 export function loadMapAssets(map: MapTextureSource): Promise<void> {
+  // The map just opened is in the store: its props take their outlines once the catalogue is.
+  void startAssetBoot().then(fillFootprintPolys);
   let ids: string[];
   try {
     ids = collectMapTextureIds(map);

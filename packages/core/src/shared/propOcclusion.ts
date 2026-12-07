@@ -1,5 +1,6 @@
 // Props that block light and sight ("Blocks light and sight" on the prop card) occlude as the
-// four edges of their rotated footprint, both directions. One flag, for light and sight alike.
+// four edges of their rotated footprint, or round their round footprint or painted outline, both
+// directions. One flag, for light and sight alike.
 
 import type { AnyChild, AssetChild, PathwayChild } from './types';
 import { pathwayLine } from './pathway';
@@ -22,9 +23,17 @@ const ROUND_SIDES = 12;
 
 /**
  * The edges of one prop's footprint: the four of its rotated rectangle (`width × scale` by
- * `height × scale` about its centre), or a ring of ROUND_SIDES round a round one (`footprintRadius`).
+ * `height × scale` about its centre), a ring of ROUND_SIDES round a round one (`footprintRadius`),
+ * or the ring of its painted outline (`footprintPoly`), flipped, sized and turned with it.
  */
 export function propEdges(prop: AssetChild): PropEdge[] {
+  if (!prop.footprintRadius && prop.footprintPoly) {
+    const ring = outlineRing(prop);
+    return ring.map(([x1, y1], i) => {
+      const [x2, y2] = ring[(i + 1) % ring.length]!;
+      return { x1, y1, x2, y2 };
+    });
+  }
   if (prop.footprintRadius) {
     const r = prop.footprintRadius * prop.scale;
     const { x, y } = prop.position;
@@ -51,6 +60,42 @@ export function propEdges(prop: AssetChild): PropEdge[] {
   return edges;
 }
 
+/**
+ * The ring a prop blocks along, as shares of its width and height from its centre, before flips
+ * and turning: its painted outline, its round footprint, or its whole box.
+ */
+export function propOutlineShares(prop: AssetChild): [number, number][] {
+  if (prop.footprintRadius) {
+    const rx = prop.footprintRadius / prop.width;
+    const ry = prop.footprintRadius / prop.height;
+    return Array.from({ length: ROUND_SIDES }, (_, k) => [rx * Math.cos((2 * Math.PI * k) / ROUND_SIDES), ry * Math.sin((2 * Math.PI * k) / ROUND_SIDES)]);
+  }
+  if (prop.footprintPoly) return prop.footprintPoly;
+  return [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+}
+
+/** A prop's painted outline in world units: its shares of the prop's size, flipped, sized, turned and moved. */
+function outlineRing(prop: AssetChild): [number, number][] {
+  const w = prop.width * prop.scale * (prop.flipX ? -1 : 1);
+  const h = prop.height * prop.scale * (prop.flipY ? -1 : 1);
+  const c = Math.cos(prop.rotation);
+  const s = Math.sin(prop.rotation);
+  const { x, y } = prop.position;
+  return (prop.footprintPoly ?? []).map(([u, v]) => {
+    const px = u * w;
+    const py = v * h;
+    return [x + px * c - py * s, y + px * s + py * c];
+  });
+}
+
+/**
+ * The painted outlines, in world units, of every blocking prop among `children` that blocks on
+ * one (a round footprint wins over an outline): a walk-grid cell whose centre is inside is solid.
+ */
+export function propOutlineRings(children: readonly AnyChild[]): [number, number][][] {
+  return children.filter((c): c is AssetChild => blocksLightProp(c) && !c.footprintRadius && !!c.footprintPoly).map(outlineRing);
+}
+
 /** Whether a child is a visible path with Block light on: its line occludes, like a wall. */
 function blocksLightPath(child: AnyChild): child is PathwayChild {
   return child.childType === 'pathway' && child.visible !== false && child.blocksLight === true;
@@ -64,9 +109,12 @@ function pathEdges(path: PathwayChild): PropEdge[] {
   return edges;
 }
 
-/** The edges of every blocking prop among `children` with a round footprint: those stop movement too. */
-export function roundPropSegments(children: readonly AnyChild[]): PropEdge[] {
-  return children.filter((c): c is AssetChild => blocksLightProp(c) && !!c.footprintRadius).flatMap(propEdges);
+/**
+ * The edges of every blocking prop among `children` with a round footprint or a painted outline:
+ * those stop movement too. A prop with neither blocks light and sight only.
+ */
+export function shapedPropSegments(children: readonly AnyChild[]): PropEdge[] {
+  return children.filter((c): c is AssetChild => blocksLightProp(c) && (!!c.footprintRadius || !!c.footprintPoly)).flatMap(propEdges);
 }
 
 /** Every blocking prop's edges among `children`, and every blocking path's line. */
@@ -91,7 +139,9 @@ export function propOccluderKey(children: readonly AnyChild[]): string {
       continue;
     }
     if (!blocksLightProp(c)) continue;
-    parts.push(`${c.id}|${c.position.x}|${c.position.y}|${c.width * c.scale}|${c.height * c.scale}|${c.rotation}|${c.flipX}|${c.flipY}|${c.footprintRadius ?? ''}`);
+    parts.push(
+      `${c.id}|${c.position.x}|${c.position.y}|${c.width * c.scale}|${c.height * c.scale}|${c.rotation}|${c.flipX}|${c.flipY}|${c.footprintRadius ?? ''}|${c.footprintPoly ? c.footprintPoly.join(';') : ''}`,
+    );
   }
   return parts.join(',');
 }

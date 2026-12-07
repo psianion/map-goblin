@@ -1,6 +1,7 @@
 // The prop card: Transform, Look (Tint, Opacity), Layering (the four order steps, Overhead,
 // Below water, Lock), Variant with Replace, Image for an imported picture (Line up grid, Use
-// as), Light (a light prop's state as its pictures), Behaviour (Casts shadow with the Height its shadow is cast from, Blocks light and sight). Glows and
+// as), Light (a light prop's state as its pictures), Behaviour (Casts shadow with the Height its shadow is cast from, Blocks light and sight with the
+// outline it blocks along). Glows and
 // Blocks movement are gone from it: an attached light glows better, and nothing reads
 // movement yet. Old maps that carry either still load; the map format drops them in step 13.
 
@@ -15,7 +16,7 @@ import { SELECTION_VERBS } from '@/editor/families/select';
 import { editKey, runEdit } from '@/editor/families/design/cardWrites';
 import { propBoxModel } from '@/editor/models/selectionModel';
 import { boxOf, pickedProps, type BoxValue } from './propModel';
-import { ImageField, OrderField, TransformField, VariantField } from './PropFields';
+import { BlockOutlineField, ImageField, OrderField, TransformField, VariantField } from './PropFields';
 import { PropLightField } from './PropLightField';
 import { showsLight } from './propLightModel';
 import { shownAssetOf } from '@dnd/core/src/engine/subscribeToAssets';
@@ -171,6 +172,21 @@ const standHeight = defineCardField<'asset', number>({
   write: (_store, ids, h) => setFields(ids, { standHeight: h > 0 ? h : undefined }),
 });
 
+/** The line a blocking prop stops light, sight and movement at, shown under its switch while it is on. */
+const blockOutline = defineCardField<'asset', string>({
+  id: 'card.prop.blockOutline',
+  label: 'Blocks along',
+  schema: z.string(),
+  default: '',
+  home: 'card',
+  control: 'custom',
+  section: 'Behaviour',
+  render: BlockOutlineField,
+  visibleWhen: (o) => propField(o, 'blocksLight'),
+  read: (o) => o.id,
+  write: () => {},
+});
+
 export const propCard = defineCard<'asset'>({
   kind: 'asset',
   title: (o) => o.name || getCatalogEntry(o.assetId)?.label || 'Prop',
@@ -189,5 +205,6 @@ export const propCard = defineCard<'asset'>({
     sw('card.prop.castsShadow', 'Casts shadow', 'castsShadow', 'Behaviour'),
     standHeight,
     sw('card.prop.blocksLight', 'Blocks light and sight', 'blocksLight', 'Behaviour'),
+    blockOutline,
   ],
 });

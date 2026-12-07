@@ -72,6 +72,20 @@ describe('propOverlayModel', () => {
     useStore.getState().setSelectedIds(['crate']);
     expect(propOverlayModel(useStore.getState()).groups).toEqual([]);
   });
+
+  it('draws the painted outline a selected blocking prop blocks along, and nothing for a plain box', () => {
+    const outline: [number, number][] = [[-0.25, -0.5], [0.25, -0.5], [0.25, 0.5], [-0.25, 0.5]];
+    useStore.getState().addChild(layer().id, prop('post', { position: { x: 1, y: 1 }, footprintPoly: outline }));
+    useStore.getState().setSelectedIds(['post', 'crate']);
+    // Not blocking: nothing drawn.
+    expect(propOverlayModel(useStore.getState()).blocks).toEqual([]);
+    useStore.getState().updateChild(layer().id, 'post', { blocksLight: true });
+    useStore.getState().updateChild(layer().id, 'crate', { blocksLight: true });
+    // The post's ring, closed; the crate blocks along its box, which the selection already draws.
+    expect(propOverlayModel(useStore.getState()).blocks).toEqual([[[0.75, 0.5], [1.25, 0.5], [1.25, 1.5], [0.75, 1.5], [0.75, 0.5]]]);
+    useStore.getState().setSelectedIds([]);
+    expect(propOverlayModel(useStore.getState()).blocks).toEqual([]);
+  });
 });
 
 describe('mountPropOverlay', () => {

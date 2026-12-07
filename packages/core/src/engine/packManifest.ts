@@ -32,8 +32,12 @@ export interface ManifestEntry {
   tags: string[]
   /** A band kit piece's own measurements (see caveWallKit's bandPiecesFor). */
   band?: BandMeasure
-  /** A prop that blocks on a round footprint rather than its square frame. */
-  footprint?: { radius: number }
+  /**
+   * A prop that blocks on a round footprint (`radius`, cells) or its painted outline (`poly`: one
+   * ring of at most 12 points, cells from the entry's centre, at scale 1 and no rotation) rather
+   * than its square frame.
+   */
+  footprint?: Footprint
   /** One piece of a door kit the pack declares (see doorKits' `packDoorKits`). */
   door?: DoorMeasure
   /** One straight piece of a stair kit the pack declares (see stairKits' `packStairKits`). */
@@ -46,6 +50,12 @@ export interface ManifestEntry {
     preset: 'torch' | 'lantern' | 'candle' | 'brazier' | 'magical' | 'darkness'
     states?: { off?: string; embers?: string; on?: string }
   }
+}
+
+/** What a prop blocks along: a disc, its painted outline, or both (the disc wins). */
+export interface Footprint {
+  radius?: number
+  poly?: [number, number][]
 }
 
 /**

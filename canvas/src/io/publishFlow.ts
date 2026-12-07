@@ -5,6 +5,7 @@ import type { MapIndexDB, PublishRecord, PublishState } from '@/io/mapIndexDB';
 import { serializeToBytes } from '@/io/saveLoad';
 import { getTerrainRenderer } from '@dnd/core/src/engine/terrain/TerrainRenderer';
 import { withoutTraceLayers } from '@dnd/core/src/shared/traceLayer';
+import { withFootprintPolys } from '@dnd/core/src/assets/propFootprint';
 import {
   hashMapForPublish,
   hashPrep,
@@ -61,7 +62,9 @@ export function decidePublish(
 
 /** The map as it would be published now (never its trace layers), with its two hashes. */
 export async function currentHashes() {
-  const data = withoutTraceLayers(useStore.getState().getSerializableState());
+  const kept = withoutTraceLayers(useStore.getState().getSerializableState());
+  // Props placed before their pack entry had a painted outline go to the table with it.
+  const data = { ...kept, layers: withFootprintPolys(kept.layers) };
   // Match serializeToBytes: a stroke still sitting in the terrain worker's buffer
   // must land in the store before pngs is read, or it silently misses the hash.
   await getTerrainRenderer()?.flushPersistNow();

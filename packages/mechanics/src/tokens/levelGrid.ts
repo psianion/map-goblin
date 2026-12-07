@@ -18,10 +18,12 @@ import { defaultCrossingKinds } from '@dnd/core/src/shared/crossingKinds'
 import { caveEdges } from '@dnd/core/src/shared/caveFloor'
 // Pixi-free: the WASM Clipper the caller has already booted.
 import { clipper2Engine } from '@dnd/core/src/geometry/Clipper2Engine'
+// Pixi-free: prop footprints, pure.
+import { propOutlineRings } from '@dnd/core/src/shared/propOcclusion'
 import type { Level, ShapeChild } from '@dnd/core/src/shared/types'
 import type { DungeonLayer, MapSettings, SerializedMapData } from '@dnd/core/src/store/types'
 import { crossingRefusalMessage, type SceneCrossings } from '../crossings/module'
-import { buildWalkGrid, type WalkBlocker, type WalkGrid } from './walk'
+import { buildWalkGrid, SOLID, STANDABLE, type WalkBlocker, type WalkGrid } from './walk'
 
 type Ring = [number, number][]
 
@@ -46,7 +48,33 @@ const rockReach = (width: number): number => Math.max(width, 0.15) / 2
 
 /** The walk grid of one level. */
 export function levelWalkGrid(map: LevelWalkMap): WalkGrid {
-  return buildWalkGrid(map.frame, groundOf(map), [...wallBlockers(map.layers), ...crossingBlockers(map)])
+  const grid = buildWalkGrid(map.frame, groundOf(map), [...wallBlockers(map.layers), ...crossingBlockers(map)])
+  closeOutlines(grid, map.layers)
+  return grid
+}
+
+/**
+ * A blocking prop's painted outline closes the cells whose centre is inside it. Its edges, laid
+ * as wall spans, already close those within a wall's reach of them, so a cell is closed when
+ * its centre is inside the outline or within that reach of its edge.
+ */
+function closeOutlines(grid: WalkGrid, layers: readonly DungeonLayer[]): void {
+  const { minX, minY, cols, rows, cell } = grid
+  for (const layer of layers) {
+    for (const ring of propOutlineRings(layer.children ?? [])) {
+      const box = boxOf([ring])
+      const c0 = Math.max(0, Math.floor(box.minX - minX))
+      const c1 = Math.min(cols - 1, Math.floor(box.maxX - minX))
+      const r0 = Math.max(0, Math.floor(box.minY - minY))
+      const r1 = Math.min(rows - 1, Math.floor(box.maxY - minY))
+      for (let row = r0; row <= r1; row++) {
+        for (let col = c0; col <= c1; col++) {
+          const i = row * cols + col
+          if (cell[i] === STANDABLE && inRingsEvenOdd(minX + col + 0.5, minY + row + 0.5, [ring])) cell[i] = SOLID
+        }
+      }
+    }
+  }
 }
 
 /**

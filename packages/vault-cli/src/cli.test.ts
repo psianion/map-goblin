@@ -8,6 +8,7 @@ import { composeCommand } from './commands/compose.js';
 import { indexCommand } from './commands/index-cmd.js';
 import { integrateCommand } from './commands/integrate.js';
 import { familiesCommand } from './commands/families.js';
+import { footprintsCommand } from './commands/footprints.js';
 
 function makeProgram(): Command {
   const program = new Command();
@@ -23,6 +24,7 @@ function makeProgram(): Command {
   program.addCommand(indexCommand());
   program.addCommand(integrateCommand());
   program.addCommand(familiesCommand());
+  program.addCommand(footprintsCommand());
 
   return program;
 }
@@ -73,6 +75,14 @@ describe('CLI', () => {
   it('registers families command with --pack-version and a required pack dir', () => {
     const program = makeProgram();
     const cmd = program.commands.find((c) => c.name() === 'families')!;
+    expect(cmd).toBeDefined();
+    expect(cmd.options.find((o) => o.long === '--pack-version')?.mandatory).toBe(true);
+    expect(cmd.options.find((o) => o.long === '--pack')?.short).toBe('-p');
+  });
+
+  it('registers footprints command with --pack-version and a required pack dir', () => {
+    const program = makeProgram();
+    const cmd = program.commands.find((c) => c.name() === 'footprints')!;
     expect(cmd).toBeDefined();
     expect(cmd.options.find((o) => o.long === '--pack-version')?.mandatory).toBe(true);
     expect(cmd.options.find((o) => o.long === '--pack')?.short).toBe('-p');
