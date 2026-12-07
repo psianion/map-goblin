@@ -136,6 +136,11 @@ export interface MoveSegment {
   wallKind?: 'standalone' | 'floor' | 'cave'
   /** Wall spans: the drawn width, cells. */
   width?: number
+  /**
+   * Cave wall spans laid along a saved rock line that records its half width (`RockLine.half`):
+   * that half, cells, how far the painted rock reaches either side of the span. Absent elsewhere.
+   */
+  rockHalf?: number
 }
 
 /**
@@ -154,9 +159,14 @@ export function extractMoveSegments(dungeonLayers: DungeonLayer[]): MoveSegment[
     const doors = resolveDoors(layer, walls).filter((d) => d.door.visible && !jointIds.has(d.door.id))
     const segs = layerOcclusion(layer, walls, doors)
     const layerWidth = layer.style?.wallWidth ?? 0.5
+    // The rock lines standing in for walls, as `splitWalls` read them (memoised there).
+    const lines = wallLines(layer.rockLines)
+    const carrier = lines?.length ? carriersOf(layer, lines, walls) : null
     for (const seg of segs) {
       if (!seg.blocksMovement) continue
       const wall = seg.sourceType === 'wall' ? byId.get(seg.sourceId) : undefined
+      // A carried wall is never split as drawn, so a span named after it is its line's run or jamb.
+      const line = wall?.kind === 'cave' && carrier?.has(wall.id) ? lines![carrier.get(wall.id)!] : undefined
       const extra: Partial<MoveSegment> =
         seg.sourceType === 'door'
           ? { doorId: seg.sourceId }
@@ -168,6 +178,7 @@ export function extractMoveSegments(dungeonLayers: DungeonLayer[]): MoveSegment[
                   : wall?.kind === 'standalone'
                     ? (wall.width ?? layerWidth)
                     : layerWidth,
+              ...(line?.half !== undefined ? { rockHalf: line.half } : {}),
             }
       const pts = seg.points
       for (let i = 0; i < pts.length - 1; i++) {

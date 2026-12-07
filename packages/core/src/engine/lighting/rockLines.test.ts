@@ -90,6 +90,47 @@ describe('a rock line in place of the drawn edge', () => {
   });
 });
 
+describe('a cave’s rock line that records its half width', () => {
+  const cave: Pt[] = [[2, 2], [8, 2], [8, 6], [2, 6]];
+  const caveLayer = (line?: RockLine): DungeonLayer =>
+    layerOf([], {
+      mergedFloor: null,
+      children: [
+        {
+          id: 'cave',
+          name: 'Cave',
+          childType: 'shape',
+          visible: true,
+          shapeType: 'polygon',
+          contours: [cave],
+          textureScale: 1,
+          textureOffsetX: 0,
+          textureOffsetY: 0,
+          textureFillRotation: 0,
+          textureTint: '#ffffff',
+          edgeMaterial: 'GG_Cave_Ink',
+        },
+      ],
+      ...(line && { rockLines: [line] }),
+    } as unknown as Partial<DungeonLayer>);
+  const line = (half?: number): RockLine => ({ edge: cave, closed: true, runs: [[...cave, cave[0]]], ...(half !== undefined && { half }) });
+
+  it('gives its moves the half, and nothing else changes', () => {
+    const moves = extractMoveSegments([caveLayer(line(0.1))]);
+    expect(moves).toHaveLength(4);
+    expect(moves.every((m) => m.wallKind === 'cave' && m.width === 0.5 && m.rockHalf === 0.1)).toBe(true);
+    for (const kind of ['light', 'sight'] as const) {
+      expect(extractWallSegments([caveLayer(line(0.1))], kind)).toEqual(extractWallSegments([caveLayer(line())], kind));
+    }
+  });
+
+  it('gives no half where the line has none, as with no line at all', () => {
+    const moves = extractMoveSegments([caveLayer(line())]);
+    expect(moves.some((m) => 'rockHalf' in m)).toBe(false);
+    expect(moves).toEqual(extractMoveSegments([caveLayer()]));
+  });
+});
+
 describe('a door on a rock line', () => {
   const jambs = [
     [4, 0, 3.8, -0.25],

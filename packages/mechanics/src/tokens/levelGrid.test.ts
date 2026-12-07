@@ -265,6 +265,42 @@ describe('a door on its own piece across a corridor (Double 5 on Rooms repro)', 
   })
 })
 
+describe('a cave’s rock along a saved rock line', () => {
+  // A cave x 2 to 8, y 2 to 5.35: row 5's centres lie 0.15 outside its bottom edge.
+  const ring: [number, number][] = [[2, 2], [8, 2], [8, 5.35], [2, 5.35]]
+  const cave = (line?: { half?: number }) =>
+    levelWalkGrid({
+      frame: { minX: 0, minY: 0, maxX: 10, maxY: 8 },
+      settings: { name: 'Cave' } as SerializedMapData['mapSettings'],
+      level: null,
+      layers: [{
+        id: 'l', type: 'dungeon', levelId: '', standaloneWalls: [], rooms: [], mergedFloor: null, style: { wallWidth: 0.5 },
+        children: [{
+          id: 'cave', name: 'Cave', childType: 'shape', visible: true, shapeType: 'polygon', contours: [ring],
+          textureScale: 1, textureOffsetX: 0, textureOffsetY: 0, textureFillRotation: 0, textureTint: '#ffffff', edgeMaterial: 'GG_Cave_Ink',
+        }],
+        ...(line && { rockLines: [{ edge: ring, closed: true, runs: [[...ring, ring[0]]], ...line }] }),
+      } as unknown as DungeonLayer],
+      hiddenGround: false,
+      crossings: sceneCrossings(undefined, null),
+    })
+  /** Whether the cell holding (x, y) stands at its own centre. */
+  const atCentre = (grid: ReturnType<typeof cave>, x: number, y: number) =>
+    grid.cell[cellAt(grid, x, y)] === STANDABLE && grid.offCentre[cellAt(grid, x, y)] === 0
+
+  it('reaches as far as the line’s half and no further', () => {
+    expect(atCentre(cave({ half: 0.2 }), 4.5, 5.5)).toBe(false)
+    expect(atCentre(cave({ half: 0.1 }), 4.5, 5.5)).toBe(true)
+  })
+
+  it('reaches its drawn half width along a line with no half, as with no line', () => {
+    expect(atCentre(cave(), 4.5, 5.5)).toBe(false)
+    const [lined, bare] = [cave({}), cave()]
+    expect([...lined.cell]).toEqual([...bare.cell])
+    expect([...lined.edge]).toEqual([...bare.edge])
+  })
+})
+
 describe('a picture-only map with rooms (rooms plan §5)', () => {
   const picture = (rooms: unknown[], children: unknown[] = []): ReturnType<typeof levelWalkGrid> =>
     levelWalkGrid({
