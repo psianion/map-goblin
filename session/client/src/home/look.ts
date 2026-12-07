@@ -144,6 +144,12 @@ export function pickedPendingScene(): void {
 /** "1 campaign", "3 seats". */
 export const counted = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
+/** The DM's name worth saying: none when it is missing or only the default "DM". */
+export function namedDm(name: string | undefined): string | null {
+  const trimmed = name?.trim();
+  return trimmed && trimmed.toLowerCase() !== 'dm' ? trimmed : null;
+}
+
 /** "Pim", "Pim and Ana", "Pim, Ana and Kit". */
 export function namesList(names: string[]): string {
   if (names.length <= 1) return names[0] ?? '';

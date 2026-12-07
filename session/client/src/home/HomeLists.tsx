@@ -20,6 +20,7 @@ import {
   counted,
   morphName,
   moveInPlace,
+  namedDm,
   namesList,
   onAppLink,
   thumbnailSrc,
@@ -162,6 +163,7 @@ function DmContinue({ row }: { row: CampaignRow }) {
 function SeatContinue({ row }: { row: SeatRow }) {
   const { busy, error, rejoin } = useRejoin(row);
   const character = row.characterName ?? row.seat.name;
+  const dm = namedDm(row.dmName);
   return (
     <ContinueFrame testId="home-continue" kind="seat" picture={<AuthedPicture src={backdropSrc(row.server, row.mapId)} token={row.seat.token} className={CONTINUE_PICTURE} />}>
       <div className="flex items-center gap-2.5">
@@ -172,7 +174,7 @@ function SeatContinue({ row }: { row: SeatRow }) {
       <div className="flex items-center gap-3">
         <SeatRing row={row} size="sm" />
         <p className="m-0 text-[14px] leading-[1.55] text-text-2">
-          You play {character}.{row.dmName ? ` ${row.dmName} is the DM.` : ''}
+          You play {character}.{dm ? ` ${dm} is the DM.` : ''}
           {row.sceneName ? ` Scene: ${row.sceneName}.` : ''}
         </p>
       </div>
@@ -288,8 +290,10 @@ function seatStatusText(row: SeatRow): string | null {
   switch (row.status.kind) {
     case 'checking':
       return null;
-    case 'live':
-      return `Live now. ${plays}${row.dmName ? `, ${row.dmName} is the DM` : ''}.`;
+    case 'live': {
+      const dm = namedDm(row.dmName);
+      return `Live now. ${plays}${dm ? `, ${dm} is the DM` : ''}.`;
+    }
     case 'unreachable':
       return `${plays}. Could not check right now.`;
     case 'unchecked':

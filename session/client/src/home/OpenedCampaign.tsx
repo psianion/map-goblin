@@ -18,7 +18,7 @@ import { readMapFile } from '../session/mapFile';
 import { useSessionStore } from '../session/store';
 import { passRanOut } from './actions';
 import { BIG_INK, BIG_OUTLINE, FOCUS, WARM, campaignStatusText, counted, morphName, onAppLink, pendingScene, pickedPendingScene, settleIn, thumbnailSrc } from './look';
-import { AuthedPicture, CopyLink, StateChip, StatusSkeleton } from './parts';
+import { AuthedPicture, CopyLink, StateChip, StatusSkeleton, Tip } from './parts';
 import type { HomeSavedSeat } from '@dnd/core/src/shared/home';
 import type { CampaignRow } from './useHomeStatus';
 
@@ -60,28 +60,33 @@ const DASHED_TILE = cn(
   FOCUS,
 );
 
+/** A scene to open on: its picture and its name, over two lines at most; the whole name on hover and focus. */
 function SceneTile({ scene, server, token, picked, disabled, onPick }: { scene: SceneMeta; server: string; token: string; picked: boolean; disabled: boolean; onPick: () => void }) {
   return (
-    <button
-      type="button"
-      data-testid="library-card"
-      aria-pressed={picked}
-      disabled={disabled}
-      onClick={onPick}
-      className={cn(
-        'relative flex flex-col overflow-hidden rounded-float border bg-panel p-0 text-left text-text transition-[border-color,box-shadow] duration-150',
-        picked ? 'border-ink shadow-[0_0_0_1px_var(--ink)]' : 'border-line hover:border-line-strong',
-        FOCUS,
-      )}
-    >
-      <AuthedPicture src={scene.thumbnail ? thumbnailSrc(server, scene.mapId) : null} token={token} className="aspect-[4/3] w-full border-b border-line" />
-      <span className="truncate px-2.5 pt-2 pb-2.5 text-[12px] font-medium">{scene.name}</span>
-      {picked && (
-        <span aria-hidden className="absolute top-1.5 right-1.5 flex size-5 items-center justify-center rounded-pill bg-ink text-on-ink">
-          <Check strokeWidth={2.5} className="size-3" />
+    <Tip label={scene.name}>
+      <button
+        type="button"
+        data-testid="library-card"
+        aria-pressed={picked}
+        disabled={disabled}
+        onClick={onPick}
+        className={cn(
+          'relative flex flex-col overflow-hidden rounded-float border bg-panel p-0 text-left text-text transition-[border-color,box-shadow] duration-150',
+          picked ? 'border-ink shadow-[0_0_0_1px_var(--ink)]' : 'border-line hover:border-line-strong',
+          FOCUS,
+        )}
+      >
+        <AuthedPicture src={scene.thumbnail ? thumbnailSrc(server, scene.mapId) : null} token={token} className="aspect-[4/3] w-full border-b border-line" />
+        <span data-testid="scene-name" className="line-clamp-2 px-2.5 pt-2 pb-2.5 text-[12px] leading-[1.35] font-medium break-words">
+          {scene.name}
         </span>
-      )}
-    </button>
+        {picked && (
+          <span aria-hidden className="absolute top-1.5 right-1.5 flex size-5 items-center justify-center rounded-pill bg-ink text-on-ink">
+            <Check strokeWidth={2.5} className="size-3" />
+          </span>
+        )}
+      </button>
+    </Tip>
   );
 }
 

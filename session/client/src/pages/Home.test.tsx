@@ -286,6 +286,7 @@ describe('Home, games you play in', () => {
     });
     expect(row.textContent).toContain('Wrack and Ruin');
     expect(row.textContent).toContain('Live now. You play Rook, Dara is the DM.');
+    expect(screen.getByTestId('home-continue').textContent).toContain('You play Rook. Dara is the DM.');
     const ring = within(row).getByTestId('seat-ring');
     expect(ring.getAttribute('data-ring')).toBe('#3366aa');
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url) === `${HERE}/api/assets/a1`)).toBe(true));
@@ -300,6 +301,22 @@ describe('Home, games you play in', () => {
     expect(auth.renewSeat).toHaveBeenCalledWith('seat-c3');
     expect(rememberedSeat('c3')).toMatchObject({ name: 'Pim', token: 'fresh-seat', code: 'ABC234' });
     expect(window.location.pathname).toBe('/table');
+  });
+
+  it('leaves the DM out when their seat only carries the default name', async () => {
+    for (const dmName of ['DM', ' dm ', undefined]) {
+      cleanup();
+      localStorage.clear();
+      keepSeat('c3', 'Pim', { lastOpenedAt: 50 });
+      serve({ [HERE]: { dm: [], seats: [{ campaignId: 'c3', state: 'live', started: true, campaignName: 'Wrack and Ruin', characterName: 'Fern (tester)', ...(dmName === undefined ? {} : { dmName }) }] } });
+      render(<Routed />);
+      await waitFor(() => expect(rowOf('seat-row', 'c3').getAttribute('data-status')).toBe('live'));
+      expect(rowOf('seat-row', 'c3').textContent).toContain('Live now. You play Fern (tester).');
+      expect(rowOf('seat-row', 'c3').textContent).not.toContain('is the DM');
+      const card = screen.getByTestId('home-continue');
+      expect(card.textContent).toContain('You play Fern (tester).');
+      expect(card.textContent).not.toContain('is the DM');
+    }
   });
 
   it('Rejoin on a seat the server refuses goes to the join page for its code', async () => {
@@ -401,6 +418,22 @@ describe('Home, a campaign opened in place', () => {
     expect(await screen.findByTestId('home-campaigns')).toBeTruthy();
     // One page throughout: the home call was not made again.
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/api/home')).length).toBe(fetches);
+  });
+
+  it('a long scene name wraps to two lines, and the tile names the whole scene on focus', async () => {
+    const long = 'Rooms repro (safe copy, second floor, west wing)';
+    vi.mocked(auth.listScenes).mockResolvedValue({ scenes: [{ ...SCENES[0]!, name: long }, { ...SCENES[1]!, name: `${long} again` }] });
+    keepCampaign('c1', 'Barrow');
+    serve({ [HERE]: { dm: [{ campaignId: 'c1', state: 'idle', campaignName: 'Barrow', lastPlayedAt: null, seats: [] }], seats: [] } });
+    window.history.replaceState(null, '', '/campaign/c1');
+    render(<Routed />);
+    const [first] = await screen.findAllByTestId('library-card');
+    const name = within(first!).getByTestId('scene-name');
+    expect(name.textContent).toBe(long);
+    expect(name.className).toContain('line-clamp-2');
+    expect(name.className).not.toContain('truncate');
+    fireEvent.focus(first!);
+    await waitFor(() => expect(screen.getAllByText(long)).toHaveLength(2));
   });
 
   it('scenes are picture tiles; a picked one offers its starts and Open the table opens it', async () => {
