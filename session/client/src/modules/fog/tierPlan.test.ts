@@ -13,6 +13,8 @@ import {
   FRAME_SHADOW_DEPTH,
   MASK_LIVE,
   OWN_CLEAR_FEATHER,
+  ROCK_FIND,
+  ROCK_SPREAD,
   WALL_BLUR_CELLS,
   WALL_RAMP_CELLS,
   beyondCells,
@@ -28,6 +30,7 @@ import {
   edgeShown,
   frameShadow,
   insetRing,
+  shutSides,
   onMapSample,
   ownClearAt,
   ownClearing,
@@ -606,12 +609,12 @@ describe('a discovered wall (Part 1)', () => {
   // shader does: m = max(edgeShown, wallCut), cover = edgeCover(m, den).
   const FADE = 2;
   const ends = edgeRampEnds(FADE);
-  const wallTexels = (R: number, lo = 8 - WALL.half, hi = 8 + WALL.half): ((x: number) => number) => {
+  const wallTexels = (R: number, lo = 8 - WALL.half, hi = 8 + WALL.half, inset = 0.5 / R): ((x: number) => number) => {
     const n = 16 * R;
     const raw = Array.from({ length: n }, (_, i) => {
       const c = (i + 0.5) / R;
       // Drawn half a texel in, as the compositor draws it, and filled where a texel's centre is inside.
-      return c > lo + 0.5 / R && c < hi - 0.5 / R ? 1 : 0;
+      return c > lo + inset && c < hi - inset ? 1 : 0;
     });
     const sigma = WALL_BLUR_CELLS * BLUR_SIGMA_PER_STRENGTH * R;
     const rad = Math.ceil(4 * sigma) + 1;
@@ -704,5 +707,229 @@ describe('a discovered wall (Part 1)', () => {
       for (let x = 9; x <= lo; x += 0.01) expect(probe(x, den)).toBeCloseTo(before(x, den, 10), 9);
       for (let x = hi; x <= 13; x += 0.01) expect(probe(x, den)).toBeCloseTo(before(x, den, 10), 9);
     }
+  });
+
+  // The players' seat across the wall at x = 8 seen from the west, its east side shut: the strip
+  // from a ramp back into the band (8.15) out to the cell's far edge (9), drawn to its edges, then
+  // the same blur; m = max(min(edgeShown, 1 - shut), wallCut), as the shader takes them.
+  it.each([6, 12, 24])('keeps the cloud whole behind a wall seen from outside, as a gradient, at %i texels a cell', (R) => {
+    const wall = wallTexels(R);
+    const shut = wallTexels(R, 8 + WALL.half - WALL_RAMP_CELLS, 9, 0);
+    const probe = (x: number, den: number): number =>
+      edgeCover(Math.max(Math.min(edgeShown(edgeProfile(8 - x, FADE), ends), 1 - wallCut(shut(x))), wallCut(wall(x))), den);
+    // Today the floor just inside shows through the thinning cloud where it is thin…
+    let thinnest = 1;
+    for (const den of [0, 0.25, 0.5, 0.75, 1]) for (let x = 8 + WALL.half; x <= 8.6; x += 0.01) thinnest = Math.min(thinnest, before(x, den));
+    expect(thinnest).toBeLessThan(0.9);
+    for (const den of [0, 0.25, 0.5, 0.75, 1]) {
+      // …and now the cloud is whole from just past the face through the cell behind it.
+      for (let x = 8 + WALL.half + 0.05; x <= 9 - 1.25 * WALL_RAMP_CELLS; x += 0.01) expect(probe(x, den)).toBeGreaterThan(0.99);
+      // The wall stays clear to about a ramp and a texel in from its faces, as before.
+      for (let x = 8 - WALL.half + 1.25 * WALL_RAMP_CELLS + 1 / R; x <= 8 + WALL.half - 1.25 * WALL_RAMP_CELLS - 1 / R; x += 0.01) {
+        expect(probe(x, den)).toBeLessThan(0.05);
+      }
+      // The seen side, west of the wall, is what it was.
+      for (let x = 6; x <= 8 - WALL.half; x += 0.01) expect(probe(x, den)).toBeCloseTo(after(wall)(x, den), 9);
+    }
+    // No step anywhere across it: every 0.005 of a cell rises less than 0.12.
+    let prev = probe(7, 0.5);
+    for (let x = 7; x <= 10; x += 0.005) {
+      const v = probe(x, 0.5);
+      expect(Math.abs(v - prev)).toBeLessThan(0.12);
+      prev = v;
+    }
+  });
+});
+
+// ── Part 1: rock found from further off, and the sides of walls no one has seen into ─────
+describe('rock reach and shut sides (Part 1)', () => {
+  const ys = (band: WallBand): number[] => band.points.map((p) => p[1]);
+  /** Cleared cells (7, 2) and (7, 3): their squares end at x = 8. */
+  const west = setCells(regionOf(FRAME)!, [
+    [7, 2],
+    [7, 3],
+  ]);
+
+  it('finds a rock stretch 0.7 of a cell from the nearest cleared square, and spreads one cell along it either way and no further', () => {
+    expect(ROCK_FIND).toBe(0.5);
+    expect(ROCK_SPREAD).toBe(1);
+    const line: [number, number][] = [
+      [8.7, 0],
+      [8.7, 8],
+    ];
+    const rock: WallBand = { points: line, closed: false, half: 0.25, rock: true };
+    const [found, ...rest] = discoveredWalls([rock], west);
+    expect(rest).toEqual([]);
+    // Touched from y = 1.5 to 4.5 (within 0.75 of the two squares), then a cell more each way.
+    expect(found).toMatchObject({ closed: false, half: 0.25, rock: true });
+    expect(ys(found!)[0]).toBe(0.5);
+    expect(ys(found!).at(-1)).toBe(5.5);
+    // A built wall as far off is not touched at all.
+    expect(discoveredWalls([{ points: line, closed: false, half: 0.25 }], west)).toEqual([]);
+  });
+
+  it('spreads round a ring’s seam, and never takes in a whole outline from one touch', () => {
+    // Its seam at (8.7, 2.5), in the middle of the touched stretch.
+    const ring: WallBand = {
+      points: [
+        [8.7, 2.5],
+        [8.7, 7.5],
+        [20, 7.5],
+        [20, 0.5],
+        [8.7, 0.5],
+      ],
+      closed: true,
+      half: 0.25,
+      rock: true,
+    };
+    const found = discoveredWalls([ring], west);
+    expect(found).toHaveLength(1);
+    expect(found[0]!.closed).toBe(false);
+    const length = found[0]!.points.reduce((s, p, i, all) => (i === 0 ? 0 : s + Math.hypot(p[0] - all[i - 1]![0], p[1] - all[i - 1]![1])), 0);
+    // Three cells touched, one more each way: five of the ring's thirty-six and more, in one run.
+    expect(length).toBeCloseTo(5, 9);
+    expect(ys(found[0]!)[0]).toBe(0.5);
+    expect(ys(found[0]!).at(-1)).toBe(5.5);
+  });
+
+  /** A wall down x = 8, cleared cells west of it: the east side, inside, no one has seen into. */
+  const WALL: WallBand = {
+    points: [
+      [8, 0],
+      [8, 8],
+    ],
+    closed: false,
+    half: 0.25,
+  };
+  const xsOf = (shapes: readonly (readonly (readonly [number, number])[])[]): number[] => shapes.flatMap((s) => s.map((p) => p[0]));
+
+  it('shuts the side no one has seen into, from the band a ramp back into it, and leaves the seen side alone', () => {
+    const shut = shutSides(discoveredWalls([WALL], west), west, 1);
+    expect(shut.length).toBeGreaterThan(0);
+    // East, inside: from a ramp back into the band out to `far` from the line, in the one
+    // uncleared cell past the face.
+    const east = shut.filter((s) => s.every((p) => p[0] >= 8 - 1e-9));
+    expect(Math.min(...xsOf(east))).toBeCloseTo(8 + 0.25 - WALL_RAMP_CELLS, 9);
+    expect(Math.max(...xsOf(east))).toBeCloseTo(9, 9);
+    // West, nothing over the two cleared squares; only where the stretch runs on past them, beside
+    // cells (7, 1) and (7, 4) no one has seen, is that side shut too.
+    for (const shape of shut.filter((s) => !east.includes(s))) {
+      const [cx, cy] = [shape.reduce((s, p) => s + p[0], 0) / shape.length, shape.reduce((s, p) => s + p[1], 0) / shape.length];
+      expect(cx).toBeLessThan(8);
+      expect(cy < 2 || cy > 4).toBe(true);
+    }
+    // Along the discovered stretch only.
+    const yAll = shut.flatMap((s) => s.map((p) => p[1]));
+    expect(Math.min(...yAll)).toBeCloseTo(1.5, 9);
+    expect(Math.max(...yAll)).toBeCloseTo(4.5, 9);
+  });
+
+  it('opens a side again once the cell behind the wall is cleared', () => {
+    const both = setCells(regionOf(FRAME)!, [
+      [7, 1],
+      [7, 2],
+      [7, 3],
+      [7, 4],
+      [8, 1],
+      [8, 2],
+      [8, 3],
+      [8, 4],
+    ]);
+    const found = discoveredWalls([WALL], both);
+    expect(found.length).toBeGreaterThan(0);
+    // Only the stretches past the cleared rows' reach are still shut; none beside a cleared cell.
+    for (const shape of shutSides(found, both, 1)) {
+      for (const [, y] of shape) expect(y <= 1 + 1e-9 || y >= 5 - 1e-9).toBe(true);
+    }
+  });
+
+  it('clips each strip to the cell just past the face and the uncleared cell it looked through', () => {
+    // Rock down x = 8.6: found from the cleared squares 0.6 off; its east face at 8.85 is in
+    // cell 8, and the cell it looks through, 0.75 out, is cell 9.
+    const rock: WallBand = {
+      points: [
+        [8.6, 2],
+        [8.6, 4],
+      ],
+      closed: false,
+      half: 0.25,
+      rock: true,
+    };
+    const shut = shutSides(discoveredWalls([rock], west), west, 1);
+    const xs = xsOf(shut);
+    expect(Math.min(...xs)).toBeCloseTo(8.85 - WALL_RAMP_CELLS, 9);
+    expect(Math.max(...xs)).toBeCloseTo(9.6, 9);
+    // Every piece past the face lies inside one cell: none crosses x = 9.
+    for (const shape of shut) {
+      const [lo, hi] = [Math.min(...shape.map((p) => p[0])), Math.max(...shape.map((p) => p[0]))];
+      expect(hi <= 9 + 1e-9 || lo >= 9 - 1e-9).toBe(true);
+    }
+    // The cleared west side, looked through at x = 7.85, is not shut.
+    expect(Math.min(...xs)).toBeGreaterThan(8.6);
+  });
+
+  it('leaves a cleared cell just past the face out of the strip', () => {
+    // The wall stands in cell 7 at x = 7.4: the cleared cell 7 is just past its east face, and
+    // the cell it looks through is cell 8, which no one has seen.
+    const wall: WallBand = {
+      points: [
+        [7.4, 2],
+        [7.4, 4],
+      ],
+      closed: false,
+      half: 0.25,
+    };
+    const shut = shutSides(discoveredWalls([wall], west), west, 1);
+    const past = shut.filter((s) => s.some((p) => p[0] > 7.65 + 1e-9));
+    expect(past.length).toBeGreaterThan(0);
+    for (const shape of past) for (const [x] of shape) expect(x).toBeGreaterThanOrEqual(8 - 1e-9);
+  });
+
+  it('shuts nothing behind a filled prop shape', () => {
+    const prop: WallBand = {
+      points: [
+        [10.2, 2.2],
+        [11.8, 2.2],
+        [11.8, 2.8],
+        [10.2, 2.8],
+      ],
+      closed: true,
+      half: 0,
+      filled: true,
+      reach: [[9, 2]],
+    };
+    const cleared = setCells(regionOf(FRAME)!, [[9, 2]]);
+    expect(discoveredWalls([prop], cleared)).toHaveLength(1);
+    expect(shutSides(discoveredWalls([prop], cleared), cleared, 1)).toEqual([]);
+  });
+
+  it('draws the shut sides blurred on their own target, and closes the scrim over them before the walls are cut out of it', () => {
+    const plan = tierPlan({ frame: FRAME, cleared: west, band: 0.95, walls: [WALL] });
+    const [shut, ...more] = opsOn(plan, 'shut');
+    expect(more).toEqual([]);
+    // Drawn to their edges, not half a texel in, so no seam opens between two that meet.
+    expect(shut).toMatchObject({ kind: 'lines', blurCells: WALL_BLUR_CELLS, color: MASK_LIVE, blend: 'normal', whole: true });
+    const lines = (shut as Extract<DrawOp, { kind: 'lines' }>).lines;
+    expect(lines.every((l) => l.filled && l.closed)).toBe(true);
+    expect(lines.map((l) => l.points)).toEqual(shutSides(discoveredWalls([WALL], west), west, 1));
+    const scrim = opsOn(plan, 'scrim');
+    const close = scrim.findIndex((o) => o.kind === 'lines' && o.blend === 'normal');
+    expect(scrim[close]).toEqual({ kind: 'lines', target: 'scrim', lines, blurCells: 0, color: 0x000000, blend: 'normal', whole: true });
+    expect(scrim.slice(close + 1)).toEqual([expect.objectContaining({ kind: 'lines', blend: 'erase' })]);
+  });
+
+  it('shuts the side behind a shut door, and cuts nothing for it', () => {
+    const door: WallBand = {
+      points: [
+        [8, 2],
+        [8, 3],
+      ],
+      closed: false,
+      half: 0.25,
+      doorway: true,
+    };
+    const plan = tierPlan({ frame: FRAME, cleared: west, band: 0.95, walls: [door] });
+    expect(opsOn(plan, 'wall')).toEqual([]);
+    expect(opsOn(plan, 'shut')).toHaveLength(1);
   });
 });

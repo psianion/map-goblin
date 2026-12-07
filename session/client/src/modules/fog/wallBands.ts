@@ -13,17 +13,22 @@
 //   - a prop with "Blocks light and sight" in this seat's copy of the map: the ring it blocks
 //     along (`propEdges`), filled. Sight stops at that ring, so no cell under it is ever cleared:
 //     it is discovered as the server sends it, once a cleared cell lies under its box or in the
-//     ring of cells round those (`propReach`).
+//     ring of cells round those (`propReach`);
+//   - a door standing shut: its span, at its wall's half width, marked a doorway. It shuts the
+//     side behind it as a wall does, and is never cut (`shutSides` in tierPlan).
+//
+// Rock is marked as rock: it is found from further off and along its length (`ROCK_FIND`).
 //
 // Worked out once per map and kept: a layer's bands are worked out again only when one of what
 // they are read from is replaced, which on the table is a new map, a reveal, the engine saving
 // the rock lines it laid, or a blocking prop arriving, moving or switched to block.
 
-import type { AssetChild, DungeonLayer, Level, RockLine, RoomLook } from '@dnd/core/src/store/types';
+import type { AssetChild, DoorChild, DungeonLayer, Level, RockLine, RoomLook } from '@dnd/core/src/store/types';
 import { levelOf } from '@dnd/core/src/shared/lookScope';
 import { blocksLightProp, propEdges, propOccluderKey } from '@dnd/core/src/shared/propOcclusion';
 import { onRockEdge } from '@dnd/core/src/shared/rockLines';
-import { edgeStyles, levelStyle, ringStyles, standaloneWallLook } from '@dnd/core/src/shared/wallLook';
+import { resolveDoors, resolveWalls } from '@dnd/core/src/shared/wallResolve';
+import { doorWallLook, edgeStyles, levelStyle, ringStyles, standaloneWallLook } from '@dnd/core/src/shared/wallLook';
 import type { WallBand } from './tierPlan';
 
 type Pt = readonly [number, number];
@@ -57,7 +62,7 @@ function rockBands(rock: readonly RockLine[]): WallBand[] {
     if (line.half === undefined) continue;
     for (const run of line.runs) {
       const band = bandOf(run, false, line.half);
-      if (band) out.push(band);
+      if (band) out.push({ ...band, rock: true });
     }
   }
   return out;
@@ -186,6 +191,68 @@ const kept = new Map<string, { keys: readonly unknown[]; bands: WallBand[] }>();
 
 /** One layer's bands, worked out again only when something they are read from is replaced. */
 export function layerWallBands(layer: DungeonLayer, look: RoomLook | undefined): WallBand[] {
+  const walls = wallsOf(layer, look);
+  const doors = shutDoorsOf(layer, look);
+  if (doors.length === 0) return walls;
+  const hit = keptBoth.get(layer.id);
+  if (hit && hit.walls === walls && hit.doors === doors) return hit.bands;
+  const bands = [...walls, ...doors];
+  keptBoth.set(layer.id, { walls, doors, bands });
+  return bands;
+}
+
+/** A layer's walls and its shut doors, put together. */
+const keptBoth = new Map<string, { walls: WallBand[]; doors: WallBand[]; bands: WallBand[] }>();
+
+/** The doors as they stand, by what a shut doorway is read from: a door opening or shutting moves it. */
+const doorKeyOf = (layer: DungeonLayer): string =>
+  layer.children
+    .filter((c): c is DoorChild => c.childType === 'door')
+    .map((d) => `${d.id}|${d.state}|${d.style}|${d.visible}|${d.position.join(';')}|${d.width}|${d.angle}|${d.placed ? JSON.stringify(d.placed) : ''}`)
+    .join(',');
+
+/**
+ * Every door that stands shut, as a doorway: its span on the wall it resolves onto, at that
+ * wall's half width. An open door, an archway or opening, a hidden or a detached door is none.
+ */
+function doorBands(layer: DungeonLayer, look: RoomLook | undefined): WallBand[] {
+  const base = levelStyle(layer.style, look);
+  const byRing = ringStyles(layer, look);
+  const byEdge = edgeStyles(layer, look);
+  const out: WallBand[] = [];
+  for (const d of resolveDoors(layer, resolveWalls(layer))) {
+    if (d.detached || d.door.visible === false || d.door.style === 'archway' || d.door.state === 'open') continue;
+    const half = doorWallLook(d, base, byRing, byEdge).width / 2;
+    const span = d.blocks ?? { position: d.position, width: d.door.width };
+    const [ux, uy] = [(Math.cos(d.angle) * span.width) / 2, (Math.sin(d.angle) * span.width) / 2];
+    const [x, y] = span.position;
+    const band = bandOf(
+      [
+        [x - ux, y - uy],
+        [x + ux, y + uy],
+      ],
+      false,
+      half,
+    );
+    if (band) out.push({ ...band, doorway: true });
+  }
+  return out;
+}
+
+/** What a layer's shut doorways are read from, and the doorways they gave. */
+const keptDoors = new Map<string, { keys: readonly unknown[]; bands: WallBand[] }>();
+
+function shutDoorsOf(layer: DungeonLayer, look: RoomLook | undefined): WallBand[] {
+  const keys = [layer.visible, layer.mergedFloor, layer.standaloneWalls, layer.rockLines, layer.style, layer.rooms, layer.areas, look, doorKeyOf(layer)];
+  const hit = keptDoors.get(layer.id);
+  if (hit && hit.keys.every((k, i) => k === keys[i])) return hit.bands;
+  const bands = layer.visible === false ? [] : doorBands(layer, look);
+  keptDoors.set(layer.id, { keys, bands });
+  return bands;
+}
+
+/** A layer's walls, rock and blocking props, worked out again only when one of what they are read from is replaced. */
+function wallsOf(layer: DungeonLayer, look: RoomLook | undefined): WallBand[] {
   // The children by their blocking props alone (`propOccluderKey`: one arriving, moving or
   // switched to block). The floors' own pins are left out on purpose: the table never edits them
   // in place, and a carried torch rewrites the children on every step.

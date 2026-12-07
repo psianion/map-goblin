@@ -77,6 +77,8 @@ export interface TierTextures {
   maskEdge?: RenderTexture;
   /** Part 1 — the discovered walls, blurred for their cut (the plan's `wall` target). */
   maskWall?: RenderTexture;
+  /** …and the sides of them no one has seen into (the plan's `shut` target). */
+  maskShut?: RenderTexture;
 }
 
 /**
@@ -106,7 +108,9 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
             ? shared.maskEdge
             : name === 'wall' && shared?.maskWall
               ? shared.maskWall
-              : null;
+              : name === 'shut' && shared?.maskShut
+                ? shared.maskShut
+                : null;
       return [
         name,
         {
@@ -144,7 +148,8 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
   // …and the feather's (P8), on the same terms.
   const edgeBlur = new BlurFilter({ strength: 0, quality: 3 });
   const edgeCoverage = coverageFilter();
-  // …and the discovered walls' (Part 1).
+  // …and the discovered walls' and their shut sides' (Part 1): one filter for both, since the plan
+  // blurs them alike, at the same strength under the same blend.
   const wallBlur = new BlurFilter({ strength: 0, quality: 1 });
 
   let cellSource: BufferImageSource | null = null;
@@ -231,13 +236,14 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
       case 'lines': {
         const g = (slot.root as Graphics).clear();
         // Drawn half a texel in from their edges: a texel is filled when its centre is inside, so
-        // nothing is ever filled past the shape, and the ground beyond keeps its cloud.
-        const inset = 0.5 / scale;
+        // nothing is ever filled past the shape, and the ground beyond keeps its cloud. Shapes laid
+        // edge to edge are drawn to their edges (`whole`), so no gap opens between them.
+        const inset = op.whole ? 0 : 0.5 / scale;
         for (const line of op.lines) {
           if (line.points.length < 2) continue;
-          // A sight-blocking prop: its whole shape.
+          // A filled shape: a sight-blocking prop, or a shut side.
           if (line.filled) {
-            if (line.points.length >= 3) g.poly(insetRing(line.points, inset).flat(), true).fill({ color: op.color, alpha: 1 });
+            if (line.points.length >= 3) g.poly((inset > 0 ? insetRing(line.points, inset) : line.points).flat(), true).fill({ color: op.color, alpha: 1 });
             continue;
           }
           if (line.half <= inset) continue;
