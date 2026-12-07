@@ -5,6 +5,7 @@ import type { AssetChild, DungeonLayer, ScatterBrushSettings } from '../../store
 import { useStore } from '../../store/store';
 import { familyVariants, getCatalogEntry, GRID_CELL_PX, lightPropOf, nextAssetName, siblingOf } from '../../assets/packCatalog';
 import { resolveTexture } from '../../assets/textureLoader';
+import { footprintPolyOf } from '../../assets/propFootprint';
 import { mulberry32 } from '../../geometry/seededRng';
 import { CompositeCommand, createChildRemovalCommand } from '../../store/commands';
 import { createPlacePropsCommand } from '../../store/propEdits';
@@ -629,14 +630,20 @@ export class StampScatterTool implements DrawingTool {
 }
 
 /**
- * What a prop the pack marks as blocking (tagged `blocking`, with a round `footprint`) is placed
- * with: Blocks light and sight on, and its footprint's radius at the width it is placed at, cells.
- * Nothing for any other prop.
+ * What a prop is placed with for blocking. Any prop whose entry has a painted outline carries it
+ * (`footprintPoly`), so switching Blocks light and sight on later blocks along it. One the pack
+ * marks as blocking (tagged `blocking`, with a `footprint`) is placed with Blocks light and sight
+ * on, and a round one with its footprint's radius at the width it is placed at, cells.
  */
-export function blockingFields(assetId: string, width: number): Pick<AssetChild, 'blocksLight' | 'footprintRadius'> {
+export function blockingFields(assetId: string, width: number): Pick<AssetChild, 'blocksLight' | 'footprintRadius' | 'footprintPoly'> {
   const e = getCatalogEntry(assetId);
-  if (!e?.footprint || !e.tags.includes('blocking')) return {};
-  return { blocksLight: true, footprintRadius: +((e.footprint.radius * width) / (e.naturalWidth / GRID_CELL_PX)).toFixed(3) };
+  if (!e?.footprint) return {};
+  const footprintPoly = footprintPolyOf(assetId);
+  const out: Pick<AssetChild, 'blocksLight' | 'footprintRadius' | 'footprintPoly'> = footprintPoly ? { footprintPoly } : {};
+  if (!e.tags.includes('blocking')) return out;
+  out.blocksLight = true;
+  if (e.footprint.radius) out.footprintRadius = +((e.footprint.radius * width) / (e.naturalWidth / GRID_CELL_PX)).toFixed(3);
+  return out;
 }
 
 /** A new prop child: size in width/height, `scale` 1. */

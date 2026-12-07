@@ -37,6 +37,7 @@ import {
 import {
   NO_GROUND as NO_GROUND_CELL,
   SIZE_CELLS,
+  cellAt,
   cellCentre,
   eyes,
   walkRefusal,
@@ -209,7 +210,7 @@ export function createVision(stores: Stores): Vision {
     const clearSightOn = (levelId: string): PartyVision => {
       let own = clearing.get(levelId)
       if (!own) {
-        own = sweeps.partyVision(map, tokens, doors, levelId)
+        own = sweeps.partyVision(map, lookingFrom(map, tokens, gridOn(levelId), levelId), doors, levelId)
         clearing.set(levelId, own)
       }
       return own
@@ -388,7 +389,7 @@ export function createVision(stores: Stores): Vision {
         const mask = rebaseRegion(clearedOn(fog, levelId), frame)
         if (!mask) continue
         const grid = walks.gridFor(map, computed.doors, crossings, sceneId, levelId)
-        const cells = clearedBy(sight, frame, computed.locks, (x, y) => !!grid && groundNear(grid, x, y))
+        const cells = clearedBy(sight, frame, computed.locks, (x, y) => !!grid && groundNear(grid, x, y), grid)
         // The cheap diff: OR the sweep in and see whether a single byte moved.
         if (setCells(mask, cells).bits !== mask.bits) byLevel[levelId] = cells
       }
@@ -431,9 +432,19 @@ function clearedBy(
   frame: NonNullable<SceneMap['frame']>,
   locks: ReturnType<typeof exploreLocks>,
   floor: (x: number, y: number) => boolean,
+  grid: WalkGrid | null,
 ): Cell[] {
   const cells: Cell[] = []
   const counted = new Set<string>()
+  const pushed = new Set<string>()
+  const cols = Math.max(0, Math.round(frame.maxX - frame.minX))
+  const rows = Math.max(0, Math.round(frame.maxY - frame.minY))
+  const push = (col: number, row: number): void => {
+    const key = `${col},${row}`
+    if (pushed.has(key)) return
+    pushed.add(key)
+    cells.push([col, row])
+  }
   for (const eye of sight.eyes) {
     for (const [col, row] of cellsCoveredByPolygon(eye.polygon, frame)) {
       const key = `${col},${row}`
@@ -441,10 +452,37 @@ function clearedBy(
       counted.add(key)
       const [x, y] = [frame.minX + col + 0.5, frame.minY + row + 0.5]
       if (!seen(sight, x, y) || inAnyLock(locks, x, y) || !floor(x, y)) continue
-      cells.push([col, row])
+      push(col, row)
     }
   }
+  // A square that stands on its free side clears where it stands: its centre lies past the
+  // wall line the sweep stops at, so the players would otherwise never have it to stand on.
+  for (const [i, at] of grid?.spots ?? []) {
+    const { x, y } = cellCentre(grid!, i)
+    const [col, row] = [Math.floor(x - frame.minX), Math.floor(y - frame.minY)]
+    if (col < 0 || row < 0 || col >= cols || row >= rows) continue
+    if (!seen(sight, at.x, at.y) || inAnyLock(locks, x, y) || inAnyLock(locks, at.x, at.y) || !floor(x, y)) continue
+    push(col, row)
+  }
   return cells
+}
+
+/**
+ * The tokens as the sweep looks from them: a one-cell token on a square that stands on its free
+ * side (`offCentre`) looks from where it stands (`spots`), not from the square's centre past the
+ * wall line. Everything else about the token is as it is.
+ */
+function lookingFrom(map: SceneMap, tokens: Record<string, Token>, grid: WalkGrid | null, levelId: string): Record<string, Token> {
+  if (!grid || grid.spots.size === 0) return tokens
+  let out: Record<string, Token> | null = null
+  for (const [id, token] of Object.entries(tokens)) {
+    if (levelOfToken(map, token) !== levelId || Math.max(1, Math.round(SIZE_CELLS[token.size] ?? 1)) !== 1) continue
+    const at = grid.spots.get(cellAt(grid, token.x, token.y))
+    if (!at) continue
+    if (!out) out = { ...tokens }
+    out[id] = { ...token, x: at.x, y: at.y }
+  }
+  return out ?? tokens
 }
 
 /** Fog off: every point is cleared. */

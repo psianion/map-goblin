@@ -9,4 +9,13 @@ pnpm --filter @dnd/vault-cli cli families -p ../../canvas/public/packs/gg-demo -
 pnpm --filter @dnd/vault-cli cli index -d ../../canvas/public/packs
 ```
 
+Painted outlines: every prop entry without a round footprint carries `footprint.poly`, the outline it blocks light, sight and movement along once Blocks light and sight is on, traced from its picture. To trace a pack's props again after its art changes, run `footprints` with the next version, then `index`:
+
+```
+pnpm --filter @dnd/vault-cli cli footprints -p ../../canvas/public/packs/gg-demo --pack-version 0.1.5
+pnpm --filter @dnd/vault-cli cli index -d ../../canvas/public/packs
+```
+
+It writes nothing if a prop's picture is missing from the folder.
+
 The version bump is what makes returning browsers reinstall the pack. `gg-forge` has no families: its object entries are the cave band kit, not props.

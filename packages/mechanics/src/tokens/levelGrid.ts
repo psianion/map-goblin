@@ -18,10 +18,12 @@ import { defaultCrossingKinds } from '@dnd/core/src/shared/crossingKinds'
 import { caveEdges } from '@dnd/core/src/shared/caveFloor'
 // Pixi-free: the WASM Clipper the caller has already booted.
 import { clipper2Engine } from '@dnd/core/src/geometry/Clipper2Engine'
+// Pixi-free: prop footprints, pure.
+import { propOutlineRings } from '@dnd/core/src/shared/propOcclusion'
 import type { Level, ShapeChild } from '@dnd/core/src/shared/types'
 import type { DungeonLayer, MapSettings, SerializedMapData } from '@dnd/core/src/store/types'
 import { crossingRefusalMessage, type SceneCrossings } from '../crossings/module'
-import { buildWalkGrid, type WalkBlocker, type WalkGrid } from './walk'
+import { buildWalkGrid, SOLID, STANDABLE, type WalkBlocker, type WalkGrid } from './walk'
 
 type Ring = [number, number][]
 
@@ -46,7 +48,42 @@ const rockReach = (width: number): number => Math.max(width, 0.15) / 2
 
 /** The walk grid of one level. */
 export function levelWalkGrid(map: LevelWalkMap): WalkGrid {
-  return buildWalkGrid(map.frame, groundOf(map), [...wallBlockers(map.layers), ...crossingBlockers(map)])
+  const outlines = map.layers.flatMap((layer) => propOutlineRings(layer.children ?? []).map((ring) => ({ ring, box: boxOf([ring]) })))
+  // Inside a blocking prop is never free floor, however much of a square it leaves.
+  const covered = outlines.length
+    ? (x: number, y: number) => outlines.some((o) => inBox(o.box, x, y) && inRingsEvenOdd(x, y, [o.ring]))
+    : undefined
+  const grid = buildWalkGrid(map.frame, groundOf(map), [...wallBlockers(map.layers), ...crossingBlockers(map)], covered)
+  closeOutlines(grid, map.layers)
+  return grid
+}
+
+/**
+ * A blocking prop's painted outline closes the cells whose centre is inside it. Its edges, laid
+ * as wall spans, already close those within a wall's reach of them, so a cell is closed when
+ * its centre is inside the outline or within that reach of its edge.
+ */
+function closeOutlines(grid: WalkGrid, layers: readonly DungeonLayer[]): void {
+  const { minX, minY, cols, rows, cell } = grid
+  for (const layer of layers) {
+    for (const ring of propOutlineRings(layer.children ?? [])) {
+      const box = boxOf([ring])
+      const c0 = Math.max(0, Math.floor(box.minX - minX))
+      const c1 = Math.min(cols - 1, Math.floor(box.maxX - minX))
+      const r0 = Math.max(0, Math.floor(box.minY - minY))
+      const r1 = Math.min(rows - 1, Math.floor(box.maxY - minY))
+      for (let row = r0; row <= r1; row++) {
+        for (let col = c0; col <= c1; col++) {
+          const i = row * cols + col
+          if (cell[i] === STANDABLE && inRingsEvenOdd(minX + col + 0.5, minY + row + 0.5, [ring])) {
+            cell[i] = SOLID
+            grid.offCentre[i] = 0
+            grid.spots.delete(i)
+          }
+        }
+      }
+    }
+  }
 }
 
 /**
@@ -70,25 +107,66 @@ export function mapHasHiddenGround(data: Pick<SerializedMapData, 'mapSettings' |
 function groundOf(map: LevelWalkMap): (x: number, y: number) => boolean {
   const { layers } = map
   if (baseGroundOf(map.settings, map.level)) return () => true
+  // One even-odd test per ring list, so a layer's floor kept to by many pieces is read once.
+  const tests = new Map<readonly Ring[], (x: number, y: number) => boolean>()
+  const testOf = (rings: readonly Ring[]) => {
+    let test = tests.get(rings)
+    if (!test) tests.set(rings, (test = evenOddOf(rings)))
+    return test
+  }
   const pieces = layers.flatMap((layer) =>
     (layer.children ?? [])
       .filter((c): c is ShapeChild => isGroundPiece(c) && c.visible !== false)
-      .map((shape) => ({ rings: pieceRings(shape), box: boxOf(pieceRings(shape)), kept: shape.keptToFloors ? layer.mergedFloor : null })),
+      .map((shape) => {
+        const kept = shape.keptToFloors ? layer.mergedFloor : null
+        return { inside: testOf(pieceRings(shape)), box: boxOf(pieceRings(shape)), kept: kept && kept.length > 0 ? testOf(kept) : null }
+      }),
   )
   const floors = layers
     .map((layer) => layer.mergedFloor ?? [])
     .filter((rings) => rings.length > 0)
-    .map((rings) => ({ rings, box: boxOf(rings) }))
+    .map((rings) => ({ inside: testOf(rings), box: boxOf(rings) }))
   // Nothing authored to stand on: a picture, walked anywhere on the frame.
   if (floors.length === 0 && !map.hiddenGround) return () => true
   return (x, y) =>
-    floors.some((f) => inBox(f.box, x, y) && inRingsEvenOdd(x, y, f.rings)) ||
-    pieces.some(
-      (p) =>
-        inBox(p.box, x, y) &&
-        inRingsEvenOdd(x, y, p.rings) &&
-        (!p.kept || p.kept.length === 0 || inRingsEvenOdd(x, y, p.kept)),
-    )
+    floors.some((f) => inBox(f.box, x, y) && f.inside(x, y)) ||
+    pieces.some((p) => inBox(p.box, x, y) && p.inside(x, y) && (!p.kept || p.kept(x, y)))
+}
+
+/**
+ * `inRingsEvenOdd` over fixed rings, for many points: the crossings along each row a point is
+ * asked on are worked out once and kept sorted, so a point costs a search, not a pass over every
+ * edge. The walk grid asks at every centre and again at samples inside some cells. The same sums
+ * as the edge test, so the same answers.
+ */
+function evenOddOf(rings: readonly Ring[]): (x: number, y: number) => boolean {
+  const edges: number[] = []
+  for (const ring of rings) {
+    if (ring.length < 3) continue
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) edges.push(ring[i][0], ring[i][1], ring[j][0], ring[j][1])
+  }
+  const byRow = new Map<number, Float64Array>()
+  return (x, y) => {
+    let xs = byRow.get(y)
+    if (!xs) {
+      const hits: number[] = []
+      for (let k = 0; k < edges.length; k += 4) {
+        const yi = edges[k + 1]
+        const yj = edges[k + 3]
+        if (yi > y !== yj > y) hits.push(((edges[k + 2] - edges[k]) * (y - yi)) / (yj - yi) + edges[k])
+      }
+      byRow.set(y, (xs = Float64Array.from(hits).sort()))
+    }
+    // The crossings past x: the point is inside when there is an odd number of them.
+    let lo = 0
+    let hi = xs.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (xs[mid] > x) hi = mid
+      else lo = mid + 1
+    }
+    return ((xs.length - lo) & 1) === 1
+  }
 }
 
 /** §2.1 rules 2 and 3 — wall spans (solid reach) and shut doors (named, no reach). */
@@ -119,8 +197,9 @@ function wallBlockers(layers: readonly DungeonLayer[]): WalkBlocker[] {
       // S4: the rock is drawn this deep into the floor too, so a token stops at its face. A
       // cell is solid when its centre lies in the drawn band, except on the floor side where
       // the floor between the rock is too narrow for the grid (`narrowFloor`) or the cell is
-      // the only way between two stretches of floor (the walk grid's `settleRock`).
-      const reach = rockReach(width)
+      // the only way between two stretches of floor (the walk grid's `settleRock`). Along a saved
+      // rock line the rock reaches only as far as it was painted.
+      const reach = Math.min(rockReach(width), seg.rockHalf ?? Infinity)
       out.push({ ...line, reach, outerReach: reach, outside, open: openFor(reach) })
     }
   }

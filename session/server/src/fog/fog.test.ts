@@ -531,7 +531,8 @@ describe('mapDeltaFor (D5)', () => {
     expect(delta.layers).toHaveLength(1)
     expect(delta.layers[0].id).toBe('layer-1')
     expect(delta.layers[0].rooms.map((r) => r.id)).toEqual(['vault'])
-    expect(delta.layers[0].children.map((c) => c.id)).toEqual(['floor-vault', 'prop-vault'])
+    // The vault's prop is furniture: it comes with its own cleared cells (`keptChildIds`), not the room.
+    expect(delta.layers[0].children.map((c) => c.id)).toEqual(['floor-vault'])
     expect(delta.layers[0].standaloneWalls.map((w) => w.id)).toEqual(['wall-vault'])
   })
 

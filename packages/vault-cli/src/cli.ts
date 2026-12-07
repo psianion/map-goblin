@@ -8,6 +8,7 @@ import { deployCommand, rollbackCommand } from './commands/deploy.js';
 import { integrateCommand } from './commands/integrate.js';
 import { familiesCommand } from './commands/families.js';
 import { lightsCommand } from './commands/lights.js';
+import { footprintsCommand } from './commands/footprints.js';
 
 const program = new Command();
 
@@ -25,5 +26,6 @@ program.addCommand(rollbackCommand());
 program.addCommand(integrateCommand());
 program.addCommand(familiesCommand());
 program.addCommand(lightsCommand());
+program.addCommand(footprintsCommand());
 
 program.parse();

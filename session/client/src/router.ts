@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
-// ponytail: ~20 lines of History API instead of react-router. Five flat routes,
-// two params, no loaders/nested layouts/blockers. Swap in react-router
+// ponytail: ~20 lines of History API instead of react-router. Seven flat routes,
+// three params, no loaders/nested layouts/blockers. Swap in react-router
 // the day any of those appear.
 
 function subscribe(onChange: () => void): () => void {
@@ -25,7 +25,9 @@ export function navigate(to: string): void {
 }
 
 export type Route =
-  | { name: 'landing' }
+  | { name: 'home' }
+  /** A campaign opened in place on the home page. */
+  | { name: 'campaign'; campaignId: string }
   | { name: 'host' }
   | { name: 'join'; code?: string }
   | { name: 'table' }
@@ -36,7 +38,9 @@ export function matchRoute(pathname: string): Route {
   if (join) return { name: 'join', code: join[1] };
   const replay = /^\/replay\/([^/]+)\/?$/.exec(pathname);
   if (replay) return { name: 'replay', sessionId: decodeURIComponent(replay[1]!) };
+  const campaign = /^\/campaign\/([^/]+)\/?$/.exec(pathname);
+  if (campaign) return { name: 'campaign', campaignId: decodeURIComponent(campaign[1]!) };
   if (/^\/host\/?$/.test(pathname)) return { name: 'host' };
   if (/^\/table\/?$/.test(pathname)) return { name: 'table' };
-  return { name: 'landing' };
+  return { name: 'home' };
 }

@@ -113,7 +113,8 @@ beforeAll(() => {
       crate_1: entry('crate_1', '1x1', 200, 200, 'crate'),
       crate_2: entry('crate_2', '1x1', 200, 200, 'crate'),
       crate_long: entry('crate_3', '2x1', 400, 200, 'crate'),
-      bench: entry('bench', '2x1', 400, 200),
+      // A bench painted across the middle half of its tile.
+      bench: { ...entry('bench', '2x1', 400, 200), footprint: { poly: [[-1, -0.25], [1, -0.25], [1, 0.25], [-1, 0.25]] } },
     },
   };
   (manager as unknown as { manifestCache: Map<string, PackManifest> }).manifestCache.set('p', manifest);
@@ -374,6 +375,16 @@ describe('createSwapPropCommand', () => {
     expect(child('a').name).toBe('crate 1');
     run(createSwapPropCommand(['a'], 'p:crate_2', 'footprint'));
     expect(child('a').name).toBe('crate 1');
+  });
+
+  it('the new art brings its own painted outline, or none', () => {
+    add(main, prop('a'));
+    run(createSwapPropCommand(['a'], 'p:bench', 'natural'));
+    expect(child('a').footprintPoly).toEqual([[-0.5, -0.25], [0.5, -0.25], [0.5, 0.25], [-0.5, 0.25]]);
+    run(createSwapPropCommand(['a'], 'p:crate_1', 'natural'));
+    expect(child('a').footprintPoly).toBeUndefined();
+    undoManager.undo();
+    expect(child('a').footprintPoly).toHaveLength(4);
   });
 
   it('an imported image takes a library pick at natural size', () => {

@@ -50,6 +50,7 @@ import {
   EDGE_WISP,
   FRAME_SHADOW_CELLS,
   FRAME_SHADOW_DEPTH,
+  WALL_CUT_FROM,
   blurPasses,
   edgeRampEnds,
   outsideFrame,
@@ -272,6 +273,8 @@ const FRAGMENT = /* glsl */ `
   uniform sampler2D uMaskSoft;
   // P8 — the mask's coverage, blurred by EDGE_FEATHER_CELLS: the inward feather at hidden ground.
   uniform sampler2D uMaskEdge;
+  // Part 1 — the discovered walls and rock bands, blurred for their cut (tierPlan's wall target).
+  uniform sampler2D uMaskWall;
   uniform float uWarp;
   uniform float uDense;
   uniform float uMist;
@@ -383,6 +386,14 @@ const FRAGMENT = /* glsl */ `
     }
     return best;
   }
+  // Part 1 — tierPlan's wallCut: a discovered wall's own shape, read where it is (no warp), so the
+  // cut keeps to its drawn edge. None on and past that edge, all of it a ramp in.
+  float wallAt(vec2 world) {
+    vec2 uv = (world - uMaskRect.xy) * uMaskRect.zw;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
+    float t = clamp((texture(uMaskWall, uv).a - ${WALL_CUT_FROM.toFixed(3)}) / ${(1 - WALL_CUT_FROM).toFixed(3)}, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+  }
   float maskAt(vec2 world) {
     world = onMapSample(world);
     vec2 uv = (world - uMaskRect.xy) * uMaskRect.zw;
@@ -468,7 +479,8 @@ const FRAGMENT = /* glsl */ `
     float m;
     if (uOneTier > 0.5) {
       // Pass 2 — the warped read alone, so the cut wanders both ways about the painted line.
-      m = max(maskAt(vWorld + w * uWarp), ownAt(vWorld)) * inMap;
+      // Part 1 — and a discovered wall taken out after it all, on its own shape.
+      m = max(max(maskAt(vWorld + w * uWarp), ownAt(vWorld)), wallAt(vWorld)) * inMap;
     } else {
       // min() is the security half — lobes eat inward, bays never open outward.
       m = max(min(here, maskAt(vWorld + w * uWarp)), ownAt(vWorld)) * inMap;
@@ -659,7 +671,7 @@ export interface LivingFog {
    * These are the same two objects for the life of this fog: the shader's bind group holds
    * their *sources*, so a caller may resize them in place but must never swap them.
    */
-  readonly maskTextures: { mask: RenderTexture; maskSoft: RenderTexture; maskEdge: RenderTexture };
+  readonly maskTextures: { mask: RenderTexture; maskSoft: RenderTexture; maskEdge: RenderTexture; maskWall: RenderTexture };
   /**
    * Where the mask textures currently sit and what they are sized at, or null when the last
    * `setMaskBounds` found nothing coverable — which is "hidden everywhere", and wants no
@@ -727,6 +739,8 @@ export function createLivingFog(engine: RenderEngine, initialLook: LivingFogLook
   softScene.addChild(softGroup);
   // P8 — and the feather copy, which the tier compositor paints.
   const maskEdgeRT = RenderTexture.create({ width: 4, height: 4 });
+  // Part 1 — and the discovered walls, which it paints too.
+  const maskWallRT = RenderTexture.create({ width: 4, height: 4 });
   const maskScene = new Container();
 
   // The cloud buffer, half the screen each way (`cloudBufferSize`): the warp and glow in one
@@ -784,6 +798,7 @@ export function createLivingFog(engine: RenderEngine, initialLook: LivingFogLook
       uMask: maskRT.source,
       uMaskSoft: maskSoftRT.source,
       uMaskEdge: maskEdgeRT.source,
+      uMaskWall: maskWallRT.source,
       uCloudWarp: cloudWarpRT.source,
       uCloudStrata: cloudStrataRT.source,
       fogUniforms,
@@ -920,6 +935,7 @@ export function createLivingFog(engine: RenderEngine, initialLook: LivingFogLook
         maskRT.resize(tw, th);
         maskSoftRT.resize(tw, th);
         maskEdgeRT.resize(tw, th);
+        maskWallRT.resize(tw, th);
       }
       soften.strength = fadeCells * s;
       soften.quality = blurPasses(soften.strength);
@@ -934,7 +950,7 @@ export function createLivingFog(engine: RenderEngine, initialLook: LivingFogLook
       setVec(uniforms.uFrame, next ? [next.minX, next.minY, next.maxX, next.maxY] : [0, 0, 0, 0]);
       drawBeyond();
     },
-    maskTextures: { mask: maskRT, maskSoft: maskSoftRT, maskEdge: maskEdgeRT },
+    maskTextures: { mask: maskRT, maskSoft: maskSoftRT, maskEdge: maskEdgeRT, maskWall: maskWallRT },
     maskFit() {
       return rect
         ? {
@@ -1053,6 +1069,7 @@ export function createLivingFog(engine: RenderEngine, initialLook: LivingFogLook
       softScene.destroy({ children: true });
       soften.destroy();
       maskEdgeRT.destroy(true);
+      maskWallRT.destroy(true);
       maskRT.destroy(true);
       maskSoftRT.destroy(true);
       geometry.destroy();

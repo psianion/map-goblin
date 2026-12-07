@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { endpoints } from '../endpoints';
 import { useSessionStore } from '../session/store';
 import JoinSession from './JoinSession';
 import { prepareTableForJoin } from '../session/prepareTableForJoin';
@@ -40,6 +41,8 @@ beforeEach(() => {
 });
 
 describe('JoinSession', () => {
+  beforeEach(() => localStorage.clear());
+
   it('takes a linked code and a name to the table', async () => {
     vi.mocked(joinAsPlayer).mockResolvedValue({
       identityId: 'p-1',
@@ -51,10 +54,10 @@ describe('JoinSession', () => {
 
     // The link's code is pre-filled, upper-cased, and checked against the server.
     expect(screen.getByLabelText<HTMLInputElement>('Invite code').value).toBe('ABC234');
-    await screen.findByText(/Table found/);
+    expect((await screen.findByTestId('state-chip')).textContent).toBe('Live now');
 
     fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'Borin' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Take a seat' }));
 
     await waitFor(() => expect(connect).toHaveBeenCalledWith('player-token'));
     expect(joinAsPlayer).toHaveBeenCalledWith('ABC234', 'Borin');
@@ -65,13 +68,55 @@ describe('JoinSession', () => {
     vi.mocked(joinAsPlayer).mockRejectedValue(new Error('No active game for that code.'));
     render(<JoinSession code="ABC234" />);
 
-    await screen.findByText(/Table found/);
+    await screen.findByTestId('state-chip');
     fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'Borin' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Take a seat' }));
 
     expect((await screen.findByRole('alert')).textContent).toBe('No active game for that code.');
     expect(connect).not.toHaveBeenCalled();
     expect(window.location.pathname).toBe('/join/ABC234');
+  });
+});
+
+// The "take your seat" board: Continue as the remembered seat, or a name box for a new one.
+describe('JoinSession, take your seat', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('names the table found and asks a new seat for its name only', async () => {
+    vi.mocked(resolveInviteCode).mockResolvedValue({ campaignId: 'c1', sessionId: 's1', campaignName: 'Wrack and Ruin', sceneName: 'Goblin Warren' });
+    render(<JoinSession code="abc234" />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Wrack and Ruin' })).toBeTruthy();
+    expect(screen.getByText('Scene: Goblin Warren')).toBeTruthy();
+    // Found by its link: the code box has done its job.
+    expect(screen.queryByLabelText('Invite code')).toBeNull();
+    expect(screen.queryByTestId('join-continue')).toBeNull();
+    expect(screen.getByLabelText('Your name')).toBeTruthy();
+    expect(screen.getByText('You pick or make your character in the lobby.')).toBeTruthy();
+  });
+
+  it('offers the remembered seat first, and a new name under it', async () => {
+    localStorage.setItem('gg.table.seat.c1', JSON.stringify({ name: 'Rook', identityId: 'p-1', token: 'old-token', sessionId: 's1' }));
+    render(<JoinSession code="abc234" />);
+    const again = await screen.findByTestId('join-continue');
+    expect(again.textContent).toContain('Continue as Rook');
+    expect(again.textContent).toContain('Your seat from last time');
+    expect(screen.getByLabelText('Not Rook? Sit down under a new name')).toBeTruthy();
+    vi.mocked(joinAsPlayer).mockResolvedValue({ identityId: 'p-2', campaignId: 'c1', sessionId: 's1', token: 'new-token' });
+    fireEvent.change(screen.getByLabelText('Not Rook? Sit down under a new name'), { target: { value: 'Mira' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Take a seat' }));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith('new-token'));
+    expect(joinAsPlayer).toHaveBeenCalledWith('ABC234', 'Mira');
+    expect(JSON.parse(localStorage.getItem('gg.table.seat.c1')!)).toMatchObject({ name: 'Mira', token: 'new-token' });
+  });
+
+  it('keeps the code box on /join, where the code is typed', async () => {
+    window.history.pushState(null, '', '/join');
+    render(<JoinSession />);
+    const box = screen.getByLabelText<HTMLInputElement>('Invite code');
+    fireEvent.change(box, { target: { value: 'abc234' } });
+    await waitFor(() => expect(resolveInviteCode).toHaveBeenCalledWith('ABC234'));
+    expect(await screen.findByTestId('state-chip')).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Invite code').value).toBe('ABC234');
   });
 });
 
@@ -152,6 +197,7 @@ describe('JoinSession, Continue as', () => {
       token: 'fresh-token',
       sessionId: 's1',
       code: 'ABC234',
+      server: endpoints.httpBase,
     });
   });
 
@@ -228,6 +274,8 @@ describe('JoinSession, Discord', () => {
     await waitFor(() => expect(connect).toHaveBeenCalledWith('guest-token'));
     expect(joinAsPlayer).toHaveBeenCalledWith('ABC234', 'Borin');
     expect(JSON.parse(localStorage.getItem('gg.table.seat.c1')!).discord).toBeUndefined();
+    // The home page names the campaign, and asks the right server, from memory.
+    expect(JSON.parse(localStorage.getItem('gg.table.seat.c1')!)).toMatchObject({ campaignName: 'Testing 01', server: endpoints.httpBase });
     expect(window.location.pathname).toBe('/table');
   });
 
@@ -282,6 +330,7 @@ describe('JoinSession, Discord', () => {
       sessionId: 's1',
       code: 'ABC234',
       discord: { name: 'Aino', avatar: AVATAR },
+      server: endpoints.httpBase,
     });
   });
 

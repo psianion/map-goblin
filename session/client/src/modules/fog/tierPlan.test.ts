@@ -13,9 +13,12 @@ import {
   FRAME_SHADOW_DEPTH,
   MASK_LIVE,
   OWN_CLEAR_FEATHER,
+  WALL_BLUR_CELLS,
+  WALL_RAMP_CELLS,
   beyondCells,
   blurPasses,
   cellTexture,
+  discoveredWalls,
   edgeBand,
   edgeBlurCells,
   edgeCover,
@@ -24,14 +27,17 @@ import {
   edgeRampEnds,
   edgeShown,
   frameShadow,
+  insetRing,
   onMapSample,
   ownClearAt,
   ownClearing,
   ownDisc,
   tierPlan,
+  wallCut,
   type DrawOp,
   type DrawPlan,
   type TierTarget,
+  type WallBand,
 } from './tierPlan';
 
 const FRAME = { minX: 0, minY: 0, maxX: 24, maxY: 8 };
@@ -519,5 +525,194 @@ describe('the map edge, crisp (T6)', () => {
   it('replaces a staircase: three passes at 24 texels a cell stepped every five texels', () => {
     expect(blurPasses(24)).toBe(6);
     expect(biggestStep(modelRow(24, memory, true, 3))).toBeGreaterThan(2 * smooth);
+  });
+});
+
+// ── Part 1: a discovered wall, clear of the cloud ───────────────────────────
+describe('a discovered wall (Part 1)', () => {
+  /** A wall down the line x = 8, half a cell thick, drawn across the whole frame. */
+  const WALL: WallBand = {
+    points: [
+      [8, 0],
+      [8, 8],
+    ],
+    closed: false,
+    half: 0.25,
+  };
+  /** Two cleared cells west of the wall, against it. */
+  const west = setCells(regionOf(FRAME)!, [
+    [7, 2],
+    [7, 3],
+  ]);
+  type LinesOp = Extract<DrawOp, { kind: 'lines' }>;
+  const linesOn = (plan: DrawPlan, target: TierTarget): LinesOp[] =>
+    opsOn(plan, target).filter((o): o is LinesOp => o.kind === 'lines');
+
+  it('cuts the stretch a cleared cell touches out of the cloud, blurred for its ramp, and out of the scrim to its edge', () => {
+    const plan = tierPlan({ frame: FRAME, cleared: west, band: 0.95, walls: [WALL] });
+    const [wall] = linesOn(plan, 'wall');
+    // The stretches from y = 1.5 to 4.5 come within the wall's half width of the two cells' squares.
+    const seen: WallBand = {
+      points: [1.5, 2, 2.5, 3, 3.5, 4, 4.5].map((y): [number, number] => [8, y]),
+      closed: false,
+      half: 0.25,
+    };
+    expect(wall).toEqual({ kind: 'lines', target: 'wall', lines: [seen], blurCells: WALL_BLUR_CELLS, color: MASK_LIVE, blend: 'normal' });
+    // Through the scrim exactly as drawn, after the cleared cells' own hole: no blur, so no wider.
+    const scrim = opsOn(plan, 'scrim');
+    expect(scrim.at(-1)).toEqual({ kind: 'lines', target: 'scrim', lines: [seen], blurCells: 0, color: MASK_LIVE, blend: 'erase' });
+    // …and after the feather: the mask and its blurs never see it.
+    expect(opsOn(plan, 'mask').some((o) => o.kind === 'lines')).toBe(false);
+    expect(opsOn(plan, 'edge')).toHaveLength(1);
+  });
+
+  it('is discovered from either side, and not at all with no cleared cell touching it', () => {
+    const east = setCells(regionOf(FRAME)!, [
+      [8, 2],
+      [8, 3],
+    ]);
+    expect(discoveredWalls([WALL], east)).toEqual(discoveredWalls([WALL], west));
+    // A cell a whole cell off the wall does not touch it.
+    const off = setCells(regionOf(FRAME)!, [[6, 2]]);
+    expect(discoveredWalls([WALL], off)).toEqual([]);
+    expect(linesOn(tierPlan({ frame: FRAME, cleared: off, walls: [WALL] }), 'wall')).toEqual([]);
+    expect(linesOn(tierPlan({ frame: FRAME, walls: [WALL] }), 'scrim')).toEqual([]);
+  });
+
+  it('finds a kit’s rock from half a cell further than its half width, and a built wall not', () => {
+    // A line 0.7 of a cell east of the cleared square, whose edge is at x = 7.
+    const line: WallBand = { points: [[7.7, 2], [7.7, 3]], closed: false, half: 0.25 };
+    const cleared = setCells(regionOf(FRAME)!, [[6, 2]]);
+    expect(discoveredWalls([line], cleared)).toEqual([]);
+    expect(discoveredWalls([{ ...line, rock: true }], cleared)).toEqual([{ ...line, rock: true }]);
+    // Past its half width and that reach together, the rock is not found either.
+    expect(discoveredWalls([{ ...line, rock: true, points: [[7.8, 2], [7.8, 3]] }], cleared)).toEqual([]);
+  });
+
+  it('keeps a ring whole once every stretch of it is touched, and joins runs across its seam', () => {
+    const ring: WallBand = {
+      points: [
+        [2, 2],
+        [5, 2],
+        [5, 5],
+        [2, 5],
+      ],
+      closed: true,
+      half: 0.25,
+    };
+    const inside: [number, number][] = [];
+    for (let c = 2; c < 5; c++) for (let r = 2; r < 5; r++) inside.push([c, r]);
+    expect(discoveredWalls([ring], setCells(regionOf(FRAME)!, inside))).toEqual([ring]);
+    // The corner cell at the seam: one run round the corner, not two.
+    const corner = discoveredWalls([ring], setCells(regionOf(FRAME)!, [[2, 2]]));
+    expect(corner).toHaveLength(1);
+    expect(corner[0]!.closed).toBe(false);
+    expect(corner[0]!.points).toContainEqual([2, 2]);
+  });
+
+  // A pixel probe of the players' seat across the wall: the soft copy of the record (cleared west of
+  // x = 8, as `edgeProfile`), and the wall target as texels `R` a cell (the stroke filled at texel
+  // centres, then the wall blur's Gaussian, read through the linear sampler), put together as the
+  // shader does: m = max(edgeShown, wallCut), cover = edgeCover(m, den).
+  const FADE = 2;
+  const ends = edgeRampEnds(FADE);
+  const wallTexels = (R: number, lo = 8 - WALL.half, hi = 8 + WALL.half): ((x: number) => number) => {
+    const n = 16 * R;
+    const raw = Array.from({ length: n }, (_, i) => {
+      const c = (i + 0.5) / R;
+      // Drawn half a texel in, as the compositor draws it, and filled where a texel's centre is inside.
+      return c > lo + 0.5 / R && c < hi - 0.5 / R ? 1 : 0;
+    });
+    const sigma = WALL_BLUR_CELLS * BLUR_SIGMA_PER_STRENGTH * R;
+    const rad = Math.ceil(4 * sigma) + 1;
+    const k = Array.from({ length: 2 * rad + 1 }, (_, i) => Math.exp(-((i - rad) ** 2) / (2 * sigma * sigma)));
+    const sum = k.reduce((p, q) => p + q, 0);
+    const blurred = raw.map((_, i) => k.reduce((v, w, j) => v + w * (raw[Math.min(n - 1, Math.max(0, i + j - rad))] ?? 0), 0) / sum);
+    return (x) => {
+      const f = x * R - 0.5;
+      const i = Math.floor(f);
+      const t = f - i;
+      const at = (j: number): number => blurred[Math.min(n - 1, Math.max(0, j))]!;
+      return at(i) * (1 - t) + at(i + 1) * t;
+    };
+  };
+  /** The players' cover today, with the record cleared west of `line`. */
+  const before = (x: number, den: number, line = 8): number => edgeCover(edgeShown(edgeProfile(line - x, FADE), ends), den);
+  const after = (wall: (x: number) => number, line = 8) => (x: number, den: number): number =>
+    edgeCover(Math.max(edgeShown(edgeProfile(line - x, FADE), ends), wallCut(wall(x))), den);
+
+  it.each([12, 24])('reads the wall clear to a ramp from its outer edge, and the cell beyond it as before, at %i texels a cell', (R) => {
+    const probe = after(wallTexels(R));
+    const outer = 8 + WALL.half;
+    for (const den of [0, 0.25, 0.5, 0.75, 1]) {
+      // Today the wall's outer half is under the cloud: more than half cover at its outer edge.
+      expect(before(outer - 0.01, den)).toBeGreaterThan(0.5);
+      // Clear from about a ramp and a texel in to the wall's line…
+      for (let x = 8; x <= outer - 1.25 * WALL_RAMP_CELLS - 1 / R; x += 0.01) expect(probe(x, den)).toBeLessThan(0.05);
+      // …and on and past its outer edge, the cell beyond included, exactly what it was.
+      for (let x = outer; x <= 9.5; x += 0.01) expect(probe(x, den)).toBeCloseTo(before(x, den), 9);
+    }
+    // The ramp is a gradient, not a step: monotone, most of it spent over the ramp's width, and
+    // no rise in it over 0.005 of a cell more than 0.12 (a straight ramp over 0.1 rises 0.04).
+    let prev = probe(outer - 2 * WALL_RAMP_CELLS, 0.5);
+    for (let x = outer - 2 * WALL_RAMP_CELLS; x <= outer + 0.05; x += 0.005) {
+      const v = probe(x, 0.5);
+      expect(v).toBeGreaterThanOrEqual(prev - 1e-12);
+      expect(v - prev).toBeLessThan(0.12);
+      prev = v;
+    }
+    expect(probe(outer - WALL_RAMP_CELLS / 2, 0.5)).toBeGreaterThan(0.05);
+    expect(probe(outer - WALL_RAMP_CELLS / 2, 0.5)).toBeLessThan(before(outer, 0.5) - 0.05);
+  });
+
+  // A prop that blocks light and sight: a ring inset a fifth of a cell in the two cells (10, 2)
+  // and (11, 2), which sight never clears, reached from those cells and the ring round them.
+  const PROP_RING: [number, number][] = [
+    [10.2, 2.2],
+    [11.8, 2.2],
+    [11.8, 2.8],
+    [10.2, 2.8],
+  ];
+  const reach: [number, number][] = [];
+  for (let col = 9; col <= 12; col++) for (let row = 1; row <= 3; row++) reach.push([col, row]);
+  const PROP: WallBand = { points: PROP_RING, closed: true, half: 0, filled: true, reach };
+
+  it('draws a shape half a texel in from every edge, whichever way it is wound', () => {
+    for (const ring of [PROP_RING, [...PROP_RING].reverse()]) {
+      const inset = insetRing(ring, 0.05);
+      const xs = inset.map((p) => p[0]);
+      const ys = inset.map((p) => p[1]);
+      expect(Math.min(...xs)).toBeCloseTo(10.25, 9);
+      expect(Math.max(...xs)).toBeCloseTo(11.75, 9);
+      expect(Math.min(...ys)).toBeCloseTo(2.25, 9);
+      expect(Math.max(...ys)).toBeCloseTo(2.75, 9);
+    }
+  });
+
+  it('cuts a discovered blocking prop’s whole shape, filled, and nothing of one not yet discovered', () => {
+    // A cleared cell beside the prop, not touching its ring: it is in the prop's reach.
+    const beside = setCells(regionOf(FRAME)!, [[9, 2]]);
+    const plan = tierPlan({ frame: FRAME, cleared: beside, walls: [PROP] });
+    expect(linesOn(plan, 'wall')).toEqual([{ kind: 'lines', target: 'wall', lines: [PROP], blurCells: WALL_BLUR_CELLS, color: MASK_LIVE, blend: 'normal' }]);
+    expect(opsOn(plan, 'scrim').at(-1)).toEqual({ kind: 'lines', target: 'scrim', lines: [PROP], blurCells: 0, color: MASK_LIVE, blend: 'erase' });
+    // Two cells off: not discovered, nothing cut.
+    const far = setCells(regionOf(FRAME)!, [[7, 2]]);
+    expect(linesOn(tierPlan({ frame: FRAME, cleared: far, walls: [PROP] }), 'wall')).toEqual([]);
+    expect(linesOn(tierPlan({ frame: FRAME, cleared: far, walls: [PROP] }), 'scrim')).toEqual([]);
+  });
+
+  // A pixel probe along y = 2.5 across the prop: the record cleared west of x = 10, the prop's
+  // shape filled from x = 10.2 to 11.8 on the wall target.
+  it.each([6, 12, 24])('reads a discovered prop clear through its middle, and the cells beyond its edge as before, at %i texels a cell', (R) => {
+    const [lo, hi] = [10.2, 11.8];
+    const probe = after(wallTexels(R, lo, hi), 10);
+    for (const den of [0, 0.25, 0.5, 0.75, 1]) {
+      // Today its middle is under the whole cloud: a cell and more into the fog.
+      expect(before(11, den, 10)).toBe(1);
+      for (let x = lo + 1.25 * WALL_RAMP_CELLS + 1 / R; x <= hi - 1.25 * WALL_RAMP_CELLS - 1 / R; x += 0.01) expect(probe(x, den)).toBeLessThan(0.05);
+      // Off the shape on both sides, the cleared ground and the fogged cell beyond, as before.
+      for (let x = 9; x <= lo; x += 0.01) expect(probe(x, den)).toBeCloseTo(before(x, den, 10), 9);
+      for (let x = hi; x <= 13; x += 0.01) expect(probe(x, den)).toBeCloseTo(before(x, den, 10), 9);
+    }
   });
 });

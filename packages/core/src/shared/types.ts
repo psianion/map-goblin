@@ -417,6 +417,13 @@ export interface AssetChild extends LayerChild {
    * instead of its four edges, and blocks movement too. Absent = the square footprint.
    */
   footprintRadius?: number;
+  /**
+   * The painted outline it blocks along, from its pack entry's `footprint.poly`: one ring of at
+   * most 12 points as shares of its width and height from its centre (x right, y down, before
+   * flips and turning), so it follows any resize. It blocks light, sight and movement round
+   * that ring instead of its four edges. A round footprint wins over it. Absent = no outline.
+   */
+  footprintPoly?: [number, number][];
   /** Stored for table movement, not read yet. Absent = false. */
   blocksMovement?: boolean;
   /** Its own sprite reads lit in the dark, never the cells around it. Absent = false. */

@@ -31,7 +31,7 @@ import {
   Texture,
 } from 'pixi.js';
 import type { Bounds } from './FogRenderer';
-import { TARGET_ORDER, blurPasses, type CellTexture, type DrawOp, type DrawPlan, type TierTarget } from './tierPlan';
+import { TARGET_ORDER, blurPasses, insetRing, type CellTexture, type DrawOp, type DrawPlan, type TierTarget } from './tierPlan';
 
 /** All this needs of the engine — `RenderEngine` satisfies it structurally. */
 export interface TierRenderer {
@@ -75,6 +75,8 @@ export interface TierTextures {
   maskSoft: RenderTexture;
   /** P8 — the mask's coverage blurred for the inward feather (the plan's `edge` target). */
   maskEdge?: RenderTexture;
+  /** Part 1 — the discovered walls, blurred for their cut (the plan's `wall` target). */
+  maskWall?: RenderTexture;
 }
 
 /**
@@ -98,7 +100,13 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
   const targets = new Map<TierTarget, { rt: RenderTexture; scene: Container; owned: boolean }>(
     TARGET_ORDER.map((name) => {
       const borrowed =
-        name === 'mask' && shared ? shared.mask : name === 'edge' && shared?.maskEdge ? shared.maskEdge : null;
+        name === 'mask' && shared
+          ? shared.mask
+          : name === 'edge' && shared?.maskEdge
+            ? shared.maskEdge
+            : name === 'wall' && shared?.maskWall
+              ? shared.maskWall
+              : null;
       return [
         name,
         {
@@ -136,6 +144,8 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
   // …and the feather's (P8), on the same terms.
   const edgeBlur = new BlurFilter({ strength: 0, quality: 3 });
   const edgeCoverage = coverageFilter();
+  // …and the discovered walls' (Part 1).
+  const wallBlur = new BlurFilter({ strength: 0, quality: 1 });
 
   let cellSource: BufferImageSource | null = null;
   let cellTex: Texture | null = null;
@@ -218,6 +228,37 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
         g.blendMode = op.blend;
         return;
       }
+      case 'lines': {
+        const g = (slot.root as Graphics).clear();
+        // Drawn half a texel in from their edges: a texel is filled when its centre is inside, so
+        // nothing is ever filled past the shape, and the ground beyond keeps its cloud.
+        const inset = 0.5 / scale;
+        for (const line of op.lines) {
+          if (line.points.length < 2) continue;
+          // A sight-blocking prop: its whole shape.
+          if (line.filled) {
+            if (line.points.length >= 3) g.poly(insetRing(line.points, inset).flat(), true).fill({ color: op.color, alpha: 1 });
+            continue;
+          }
+          if (line.half <= inset) continue;
+          g.moveTo(line.points[0]![0], line.points[0]![1]);
+          for (let i = 1; i < line.points.length; i++) g.lineTo(line.points[i]![0], line.points[i]![1]);
+          if (line.closed) g.closePath();
+          // Square at a wall's corners, bevelled where a turn is sharper than 60°, so no spike of
+          // the cut reaches past the band.
+          g.stroke({ width: 2 * (line.half - inset), color: op.color, alpha: 1, alignment: 0.5, join: 'miter', miterLimit: 2, cap: 'butt' });
+        }
+        g.blendMode = op.blend;
+        if (op.blurCells > 0) {
+          wallBlur.strength = op.blurCells * scale;
+          wallBlur.quality = blurPasses(wallBlur.strength);
+          wallBlur.blendMode = op.blend;
+          if (g.filters?.[0] !== wallBlur) g.filters = [wallBlur];
+        } else if (g.filters) {
+          g.filters = null;
+        }
+        return;
+      }
       case 'cells': {
         const sprite = slot.root as Sprite;
         sprite.texture = uploadCells(op.cells);
@@ -259,7 +300,7 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
 
   /** The kind of object an op draws with: an op of another kind needs another object. */
   const kindOf = (op: DrawOp): Slot['kind'] =>
-    op.kind === 'rect' || op.kind === 'polys' ? 'graphics' : op.kind === 'cells' ? 'cells' : op.featherCells ? 'feather' : 'sprite';
+    op.kind === 'rect' || op.kind === 'polys' || op.kind === 'lines' ? 'graphics' : op.kind === 'cells' ? 'cells' : op.featherCells ? 'feather' : 'sprite';
 
   return {
     mask: rtOf('mask'),
@@ -344,6 +385,7 @@ export function createTierCompositor(engine: TierRenderer, shared?: TierTextures
       memoryBlur.destroy();
       edgeBlur.destroy();
       edgeCoverage.destroy();
+      wallBlur.destroy();
       if (!shared) maskSoft.destroy(true);
       cellTex?.destroy(true);
       cellTex = null;

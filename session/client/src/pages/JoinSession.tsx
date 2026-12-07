@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, FloatBox, Input, PrimaryButton, SecondaryButton } from '@dnd/ui';
-import { BadgeCheck } from '@dnd/ui/icons';
+import { Button, Input, cn } from '@dnd/ui';
+import { ArrowRight, BadgeCheck } from '@dnd/ui/icons';
+import { endpoints } from '../endpoints';
+import { BIG_INK, BIG_OUTLINE, DOTS, FOCUS } from '../home/look';
+import { BackHome, StateChip, ThemeToggle } from '../home/parts';
 import { mixer } from '../modules/sound/mixer';
 import { navigate } from '../router';
 import {
@@ -23,19 +26,27 @@ import { DiscordAvatar } from '../shell/top/DiscordAvatar';
 import { initials } from '../shell/top/roster';
 import { playerRefusal } from './SignInRefusal';
 
-function Heading({ kicker, title, sub }: { kicker?: string; title: string; sub?: ReactNode }) {
+/** "Live now" once the code has found its table, the campaign over the title, one line under it. */
+function Heading({ live, kicker, title, sub }: { live?: boolean; kicker?: string; title: string; sub?: ReactNode }) {
   return (
-    <header className="flex flex-col gap-1">
+    <header className="flex flex-col">
+      {live && <StateChip live>Live now</StateChip>}
       {kicker && (
-        <p className="text-xs text-text-2" data-testid="join-campaign">
+        <p className="mt-3 mb-0 text-[13px] text-text-2" data-testid="join-campaign">
           {kicker}
         </p>
       )}
-      <h1 className="text-xl font-medium">{title}</h1>
-      {sub && <p className="text-sm text-text-2">{sub}</p>}
+      <h1 id="join-title" className={cn('mb-0 text-[32px] leading-[1.15] font-medium tracking-[-0.015em] break-words max-sm:text-[26px]', kicker ? 'mt-1' : 'mt-3')}>
+        {title}
+      </h1>
+      {sub && <p className="mt-1.5 mb-0 text-[14px] leading-[1.55] text-text-2">{sub}</p>}
     </header>
   );
 }
+
+const LABEL = 'flex flex-col gap-1.5 text-[12px] text-text-2';
+const FIELD = cn('h-11 rounded-control border-line-strong px-3 text-[14px]', FOCUS);
+const scene = (name?: string): string | undefined => (name ? `Scene: ${name}` : undefined);
 
 /**
  * §2.6: code and name in, a seat at the table out. A code arriving on `/join/:code` is checked
@@ -84,6 +95,9 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
 
   /** A seat in hand: remembered, connected, the table made ready, and in. Every way in ends here. */
   const sit = async (player: PlayerSession, kept: Pick<RememberedSeat, 'name' | 'discord'>): Promise<void> => {
+    // The home page names the campaign from memory before its server answers.
+    const campaignName =
+      (table?.campaignId === player.campaignId ? table.campaignName : undefined) ?? rememberedSeat(player.campaignId)?.campaignName;
     rememberSeat(player.campaignId, {
       name: kept.name,
       identityId: player.identityId,
@@ -91,6 +105,8 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
       sessionId: player.sessionId,
       code: code.trim(),
       ...(kept.discord ? { discord: kept.discord } : {}),
+      ...(campaignName ? { campaignName } : {}),
+      server: endpoints.httpBase,
     });
     useSessionStore.getState().connect(player.token);
     // "Preparing map" only while a started table's map downloads; a lobby loads its own.
@@ -169,16 +185,16 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
   };
 
   const alert = error && (
-    <p role="alert" className="text-sm text-danger">
+    <p role="alert" className="m-0 text-[13px] text-danger">
       {error}
     </p>
   );
   const codeField = (
-    <label className="flex flex-col gap-1 text-xs text-text-2" htmlFor="invite-code">
+    <label className={LABEL} htmlFor="invite-code">
       Invite code
       <Input
         id="invite-code"
-        className="font-mono tracking-widest"
+        className={cn(FIELD, 'font-mono text-[15px] tracking-[0.14em] uppercase')}
         value={code}
         maxLength={6}
         autoFocus={!found}
@@ -191,10 +207,13 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
       />
     </label>
   );
+  const nameInput = (
+    <Input id="player-name" className={cn(FIELD, 'min-w-0 flex-1')} value={name} maxLength={64} autoFocus={found} placeholder="Borin" onChange={(e) => setName(e.target.value)} />
+  );
   const nameField = (
-    <label className="flex flex-col gap-1 text-xs text-text-2" htmlFor="player-name">
+    <label className={LABEL} htmlFor="player-name">
       Your name
-      <Input id="player-name" value={name} maxLength={64} autoFocus={found} placeholder="Borin" onChange={(e) => setName(e.target.value)} />
+      {nameInput}
     </label>
   );
   const going = preparing ? 'Preparing map…' : busy ? 'Joining…' : null;
@@ -202,9 +221,9 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
   let body: ReactNode;
   if (signingIn) {
     body = (
-      <div className="flex flex-col gap-4" data-testid="join-signing-in">
-        <Heading kicker={table?.campaignName} title="Join the table" />
-        <p role="status" className="text-sm text-text-2">
+      <div className="flex flex-col gap-6" data-testid="join-signing-in">
+        <Heading live={found} kicker={table?.campaignName} title="Join the table" />
+        <p role="status" className="m-0 text-[14px] text-text-2">
           {preparing ? 'Preparing map…' : 'Signing you in…'}
         </p>
       </div>
@@ -213,19 +232,19 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
     // 2c: who is signed in, why in one sentence, and two ways forward.
     const words = playerRefusal(refusal.reason, refusal.who, table?.guildName);
     body = (
-      <div className="flex flex-col gap-4" data-testid="join-refused" data-reason={refusal.reason}>
+      <div className="flex flex-col gap-6" data-testid="join-refused" data-reason={refusal.reason}>
         <Heading kicker={table?.campaignName} title={words.title} />
-        <div className="flex flex-col gap-2 text-sm text-text-2">
-          <p>{words.why}</p>
-          <p>{words.next}</p>
+        <div className="flex flex-col gap-2 text-[14px] leading-[1.55] text-text-2">
+          <p className="m-0">{words.why}</p>
+          <p className="m-0">{words.next}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <PrimaryButton data-testid="join-try-again" disabled={!code.trim()} onClick={toDiscord}>
+          <Button data-testid="join-try-again" className={BIG_INK} disabled={!code.trim()} onClick={toDiscord}>
             Try again
-          </PrimaryButton>
-          <SecondaryButton className="h-7" data-testid="join-other-account" disabled={!code.trim()} onClick={toAnotherAccount}>
+          </Button>
+          <Button data-testid="join-other-account" className={BIG_OUTLINE} disabled={!code.trim()} onClick={toAnotherAccount}>
             Use another account
-          </SecondaryButton>
+          </Button>
         </div>
         {alert}
       </div>
@@ -234,41 +253,41 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
     // 2b: a returning visit with a Discord seat remembered. "Go to the table" is Continue as.
     const me = seat.discord;
     body = (
-      <div className="flex flex-col gap-4" data-testid="join-seated">
-        <Heading kicker={table?.campaignName} title="You're at the table" />
+      <div className="flex flex-col gap-6" data-testid="join-seated">
+        <Heading live={found} kicker={table?.campaignName} title="You're at the table" />
         <div className="flex items-center gap-3">
           <DiscordAvatar
             src={me.avatar}
-            className="size-10"
+            className="size-12"
             fallback={
               <span
                 aria-hidden
-                className="flex size-10 shrink-0 items-center justify-center rounded-pill text-sm font-medium text-white"
+                className="flex size-12 shrink-0 items-center justify-center rounded-pill text-[17px] font-medium text-white"
                 style={{ backgroundColor: seatColour(seat.identityId) }}
               >
                 {initials(me.name)}
               </span>
             }
           />
-          <div className="flex min-w-0 flex-col">
-            <span className="flex items-center gap-1 text-sm font-medium text-text" data-testid="join-seated-name">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="flex items-center gap-1 text-[15px] font-medium text-text" data-testid="join-seated-name">
               <span className="truncate">{me.name}</span>
               <BadgeCheck role="img" aria-label="Discord membership checked" strokeWidth={1.75} className="size-4 shrink-0 text-text-2" />
             </span>
-            <span className="truncate text-xs text-text-2">
+            <span className="truncate text-[12px] text-text-2">
               {table?.guildName ? `Signed in with Discord · member of ${table.guildName}` : 'Signed in with Discord'}
             </span>
           </div>
         </div>
-        <PrimaryButton data-testid="join-continue" disabled={busy} onClick={() => void join(seat)}>
+        <Button data-testid="join-continue" className={cn(BIG_INK, 'w-full')} disabled={busy} onClick={() => void join(seat)}>
           {going ?? 'Go to the table'}
-        </PrimaryButton>
-        <p className="text-xs text-text-2">
+        </Button>
+        <p className="m-0 text-[12px] text-text-2">
           Not you?{' '}
           <Button
             variant="link"
             size="xs"
-            className="h-auto px-0 text-xs"
+            className="h-auto px-0 text-[12px]"
             data-testid="join-sign-out"
             onClick={() => {
               forgetSeat(table!.campaignId);
@@ -285,40 +304,40 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
     // 2a: one decision, Discord, and the line under it says what is shared.
     body = (
       <form
-        className="flex flex-col gap-4"
+        className="flex flex-col gap-6"
         data-testid="join-discord"
         onSubmit={(e) => {
           e.preventDefault();
           void join();
         }}
       >
-        <Heading kicker={table?.campaignName} title="Join the table" sub={table?.sceneName} />
+        <Heading live={found} kicker={table?.campaignName} title="Join the table" sub={scene(table?.sceneName)} />
         {!linkCode && codeField}
         <div className="flex flex-col gap-2">
-          <PrimaryButton type="button" data-testid="join-with-discord" disabled={busy} onClick={toDiscord}>
+          <Button type="button" data-testid="join-with-discord" className={cn(BIG_INK, 'w-full')} disabled={busy} onClick={toDiscord}>
             Continue with Discord
-          </PrimaryButton>
-          <p className="text-xs text-text-2">
+          </Button>
+          <p className="m-0 text-[12px] leading-[1.5] text-text-2">
             Shares your Discord name and avatar, and that you're a member of{' '}
             {table?.guildName ? `the ${table.guildName} server` : "this campaign's Discord server"}.
           </p>
         </div>
         {/* A name seat goes back in by name, which only a table that lets guests in takes. */}
         {seat && signIn === 'optional' && (
-          <SecondaryButton type="button" disabled={busy} data-testid="join-continue" onClick={() => void join(seat)}>
+          <Button type="button" className={cn(BIG_OUTLINE, 'w-full')} disabled={busy} data-testid="join-continue" onClick={() => void join(seat)}>
             Continue as {seat.name}
-          </SecondaryButton>
+          </Button>
         )}
         {signIn === 'optional' &&
           (guest ? (
-            <div className="flex flex-col gap-2 border-t border-line pt-4" data-testid="join-guest">
+            <div className="flex flex-col gap-3 border-t border-line pt-5" data-testid="join-guest">
               {nameField}
-              <SecondaryButton type="submit" className="h-7" disabled={busy || name.trim().length === 0}>
+              <Button type="submit" className={cn(BIG_OUTLINE, 'self-start')} disabled={busy || name.trim().length === 0}>
                 {going ?? 'Join as a guest'}
-              </SecondaryButton>
+              </Button>
             </div>
           ) : (
-            <Button variant="link" size="sm" className="self-start px-0 text-text-2" data-testid="join-as-guest" onClick={() => setGuest(true)}>
+            <Button variant="link" className="h-auto self-start px-0 text-[13px] text-text-2" data-testid="join-as-guest" onClick={() => setGuest(true)}>
               Join as a guest
             </Button>
           ))}
@@ -330,29 +349,51 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
     const waiting = !!linkCode && code === linkCode.toUpperCase() && !found && !error;
     body = (
       <form
-        className="flex flex-col gap-4"
+        className="flex flex-col gap-6"
+        data-testid="join-name"
         onSubmit={(e) => {
           e.preventDefault();
           void join();
         }}
       >
-        <header>
-          <h1 className="text-xl font-medium">Join a game</h1>
-          {found && <p className="mt-1 text-sm text-text-2">Table found. Who are you?</p>}
-        </header>
+        <Heading
+          live={found}
+          title={(found && table?.campaignName) || 'Join a game'}
+          sub={found ? scene(table?.sceneName) : waiting ? 'Finding the table…' : 'Type the six-character code your DM shared.'}
+        />
+        {/* The board's "Continue as Rook": the seat this browser last held at this table. */}
         {seat && (
-          <SecondaryButton type="button" disabled={busy} data-testid="join-continue" onClick={() => void join(seat)}>
-            Continue as {seat.name}
-          </SecondaryButton>
+          <Button
+            type="button"
+            disabled={busy}
+            data-testid="join-continue"
+            onClick={() => void join(seat)}
+            className={cn('h-auto w-full justify-start gap-3.5 rounded-float border-0 bg-ink py-3 pr-4 pl-3 text-left text-on-ink hover:bg-ink-hover active:scale-[0.99] motion-reduce:active:scale-100', FOCUS)}
+          >
+            <span aria-hidden className="flex size-12 shrink-0 items-center justify-center rounded-pill border-2 border-on-ink text-[17px] font-medium">
+              {initials(seat.name)}
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <strong className="truncate text-[15px] font-medium">Continue as {seat.name}</strong>
+              <span className="text-[12px] opacity-80">Your seat from last time</span>
+            </span>
+            <ArrowRight aria-hidden strokeWidth={1.75} className="size-[18px]" />
+          </Button>
         )}
-        {codeField}
+        {(!linkCode || !found) && codeField}
         {!waiting && (
-          <>
-            {nameField}
-            <PrimaryButton type="submit" disabled={busy || code.trim().length === 0 || name.trim().length === 0}>
-              {going ?? 'Join'}
-            </PrimaryButton>
-          </>
+          <div className={cn('flex flex-col gap-1.5', seat && 'border-t border-line pt-5')}>
+            <label htmlFor="player-name" className="text-[12px] text-text-2">
+              {seat ? `Not ${seat.name}? Sit down under a new name` : 'Your name'}
+            </label>
+            <span className="flex gap-2">
+              {nameInput}
+              <Button type="submit" className={seat ? BIG_OUTLINE : BIG_INK} disabled={busy || code.trim().length === 0 || name.trim().length === 0}>
+                {going ?? 'Take a seat'}
+              </Button>
+            </span>
+            <span className="text-[12px] leading-[1.5] text-text-3">You pick or make your character in the lobby.</span>
+          </div>
         )}
         {alert}
       </form>
@@ -360,8 +401,17 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
   }
 
   return (
-    <div data-page="join" className="flex h-full items-center justify-center bg-bg p-6 text-text">
-      <FloatBox className="w-full max-w-sm p-5">{body}</FloatBox>
+    <div data-page="join" className={cn('h-full overflow-y-auto font-sans text-text antialiased', DOTS)}>
+      <div className="mx-auto flex max-w-[520px] flex-col gap-5 px-8 pt-12 pb-[72px] max-sm:px-4 max-sm:pt-6 max-sm:pb-12">
+        <div className="flex items-center justify-between gap-4">
+          <BackHome />
+          <ThemeToggle />
+        </div>
+        <section aria-labelledby="join-title" className="rounded-float border border-line bg-panel p-8 shadow max-sm:p-5">
+          {body}
+        </section>
+        <p className="m-0 text-[12px] leading-[1.5] text-text-3">A seat stays on this browser for 30 days after you last sat in it.</p>
+      </div>
     </div>
   );
 }

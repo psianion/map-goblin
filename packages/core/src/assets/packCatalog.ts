@@ -10,7 +10,7 @@
 import { getAssetPackManager } from '../engine/assetPackInstance';
 import { setBandSetTest } from '../shared/wallLook';
 import type { EntryRect } from '../engine/assetPackManager';
-import type { BandMeasure, DoorMeasure, StairsMeasure } from '../engine/packManifest';
+import type { BandMeasure, DoorMeasure, Footprint, StairsMeasure } from '../engine/packManifest';
 import type { LightPresetId } from '../store/lightPresets';
 import type { LightStates } from '../shared/propLights';
 
@@ -41,8 +41,8 @@ export interface CatalogEntry {
   family?: string;
   /** A band kit piece's own measurements, when its set carries its kit (see `isMeasuredBandSet`). */
   band?: BandMeasure;
-  /** A prop that blocks on a round footprint rather than its square frame. */
-  footprint?: { radius: number };
+  /** A prop that blocks on a round footprint or its painted outline rather than its square frame. */
+  footprint?: Footprint;
   /** A piece of a door kit the pack declares. */
   door?: DoorMeasure;
   /** A straight piece of a stair kit the pack declares. */

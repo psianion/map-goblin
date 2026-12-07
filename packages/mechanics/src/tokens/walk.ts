@@ -4,7 +4,8 @@
 //
 // One cell per grid square of the scene's frame. A cell is no ground, solid (ground with rock or
 // a wall through its centre) or standable. Each cell has a pass bit toward each of its eight
-// neighbours: set when the straight step between the two centres touches no blocker. A blocker
+// neighbours: set when the straight step between the two centres touches no blocker. A cell whose
+// centre is cut off stands all the same when at least half of it is clear (`halfSquares`). A blocker
 // is a wall span, a shut door span (carrying its door id) or a raised edge whose crossing kind
 // refuses (carrying its refusal), so a re-flood can open doors or crossings and name what stood
 // in the way.
@@ -71,16 +72,31 @@ export interface WalkGrid {
   doors: Map<number, string>
   /** Edge index → the refusal of the first refusing crossing on it. */
   crossings: Map<number, string>
+  /**
+   * Per cell: 1 where the cell stands on its free side, its centre not on walkable floor (a
+   * square at least half clear of the walls, or the free side of one a passage needs).
+   */
+  offCentre: Uint8Array
+  /**
+   * Per `offCentre` cell: where it stands, on its free side. A sample of its standing part, the
+   * one nearest that part's middle: where sight finds the square, and where a token on it looks
+   * from.
+   */
+  spots: Map<number, { x: number; y: number }>
 }
 
 /**
- * Builds a grid over the frame. `ground(x, y)` is asked once per cell centre. Blockers are
- * rasterised over their own box, so the cost follows the walls drawn, not the frame's area.
+ * Builds a grid over the frame. `ground(x, y)` is asked once per cell centre, and again at the
+ * samples of a cell by walls or ground whose centre does not stand (`halfSquares`); `covered(x, y)`,
+ * asked only there, holds where a sample is not floor all the same (inside a blocking prop).
+ * Blockers are rasterised over their own box, so the cost follows the walls drawn, not the
+ * frame's area.
  */
 export function buildWalkGrid(
   frame: { minX: number; minY: number; maxX: number; maxY: number },
   ground: (x: number, y: number) => boolean,
   blockers: readonly WalkBlocker[],
+  covered?: (x: number, y: number) => boolean,
 ): WalkGrid {
   const minX = Math.floor(frame.minX)
   const minY = Math.floor(frame.minY)
@@ -92,13 +108,59 @@ export function buildWalkGrid(
       if (ground(minX + col + 0.5, minY + row + 0.5)) cell[row * cols + col] = STANDABLE
     }
   }
-  const grid: WalkGrid = { minX, minY, cols, rows, cell, edge: new Uint8Array(cols * rows * 4), doors: new Map(), crossings: new Map() }
-  for (const b of blockers) addBlocker(grid, b)
+  const grid: WalkGrid = {
+    minX,
+    minY,
+    cols,
+    rows,
+    cell,
+    edge: new Uint8Array(cols * rows * 4),
+    doors: new Map(),
+    crossings: new Map(),
+    offCentre: new Uint8Array(cols * rows),
+    spots: new Map(),
+  }
+  // Per cell: the blockers whose box (padded as `addBlocker` pads it) covers it, by index.
+  const near: (number[] | undefined)[] = new Array(cols * rows)
+  blockers.forEach((b, k) => addBlocker(grid, b, k, near))
+  const half = halfSquares(grid, ground, blockers, near, covered)
   settleRock(grid)
+  for (const i of half.changed) {
+    if (cell[i] !== STANDABLE) {
+      half.restore(i)
+      continue
+    }
+    grid.offCentre[i] = 1
+    grid.spots.set(i, spotOf(grid, i, half.parts.get(i)!))
+  }
   return grid
 }
 
-function addBlocker(grid: WalkGrid, b: WalkBlocker): void {
+/** The sample of a standing part nearest the part's middle. */
+function spotOf(grid: WalkGrid, i: number, part: Uint8Array): { x: number; y: number } {
+  let [sx, sy, n] = [0, 0, 0]
+  for (let s = 0; s < SAMPLES; s++) {
+    if (!part[s]) continue
+    sx += sampleX(grid, i, s)
+    sy += sampleY(grid, i, s)
+    n++
+  }
+  const [mx, my] = [sx / n, sy / n]
+  let best = { x: mx, y: my }
+  let bestD = Infinity
+  for (let s = 0; s < SAMPLES; s++) {
+    if (!part[s]) continue
+    const [x, y] = [sampleX(grid, i, s), sampleY(grid, i, s)]
+    const d = (x - mx) ** 2 + (y - my) ** 2
+    if (d < bestD) {
+      best = { x, y }
+      bestD = d
+    }
+  }
+  return best
+}
+
+function addBlocker(grid: WalkGrid, b: WalkBlocker, k: number, near: (number[] | undefined)[]): void {
   const { minX, minY, cols, rows, cell, edge } = grid
   const pad = Math.max(1, b.reach ?? 0, b.outerReach ?? 0) + 0.5
   const c0 = Math.max(0, Math.floor(Math.min(b.x1, b.x2) - pad - minX))
@@ -111,6 +173,9 @@ function addBlocker(grid: WalkGrid, b: WalkBlocker): void {
       const i = row * cols + col
       const x = minX + col + 0.5
       const y = minY + row + 0.5
+      const list = near[i]
+      if (list) list.push(k)
+      else near[i] = [k]
       if (bit === BY_WALL && (cell[i] === STANDABLE || cell[i] === UNDER_ROCK)) {
         const outer = b.outerReach !== undefined && !!b.outside?.(x, y)
         const reach = (outer ? b.outerReach : b.reach) ?? 0
@@ -133,6 +198,328 @@ function addBlocker(grid: WalkGrid, b: WalkBlocker): void {
     }
   }
 }
+
+/** A cell whose centre does not stand is read again on a SIDE × SIDE lattice of samples. */
+const SIDE = 8
+const SAMPLES = SIDE * SIDE
+/** Half the spacing between samples. */
+const HALF_STEP = 0.5 / SIDE
+const NONE: readonly number[] = []
+
+/**
+ * A square at least half clear of the walls stands, though its centre does not. A cave corridor
+ * drawn across a grid line covers half of each square it runs through, and the rock along it
+ * reaches every centre in it: read by the centres alone, nobody walks there.
+ *
+ * Every cell whose centre does not stand (solid, under the rock, or no ground but beside ground,
+ * or beside such a square with free floor in it) is read again on a lattice of samples. A sample
+ * is free on ground, not `covered`, and out of every wall's reach (read as `addBlocker` reads
+ * it, `open` asked once at the cell's centre).
+ * Free samples join where the short line between them touches no blocker at all, and the cell's
+ * standing part is its largest part. Half the samples or more: the cell stands. An eighth or
+ * more: it is floor under the rock, for `settleRock` to open as the only way between two areas.
+ * A cell already under the rock that stays short of half is left as it is, steps and all.
+ *
+ * The steps of each cell changed here are worked out again from the parts (`restep`). Returns
+ * the cells changed, and how to put back as it was one that `settleRock` left closed (no ground
+ * stays no ground, steps and all).
+ */
+function halfSquares(
+  grid: WalkGrid,
+  ground: (x: number, y: number) => boolean,
+  blockers: readonly WalkBlocker[],
+  near: readonly (number[] | undefined)[],
+  covered: ((x: number, y: number) => boolean) | undefined,
+): { changed: number[]; parts: ReadonlyMap<number, Uint8Array>; restore: (i: number) => void } {
+  const { cols, rows, cell, edge } = grid
+  const before = cell.slice()
+  const parts = new Map<number, Uint8Array>()
+  const looked = new Uint8Array(cols * rows)
+  const queue: number[] = []
+  for (let i = 0; i < cols * rows; i++) {
+    const was = before[i]
+    if (was === STANDABLE || (was === NO_GROUND && !groundBeside(grid, before, i))) continue
+    looked[i] = 1
+    queue.push(i)
+  }
+  for (let q = 0; q < queue.length; q++) {
+    const i = queue[q]
+    const was = before[i]
+    const { part, size, free } = standingPart(grid, i, ground, blockers, near[i] ?? NONE, covered)
+    // Floor no centre stands on runs on into the squares beside: a corridor drawn across a grid
+    // line has no centre on it along its whole length.
+    if (free > 0) {
+      eachStep(grid, i, (j) => {
+        if (looked[j] || before[j] !== NO_GROUND) return
+        looked[j] = 1
+        queue.push(j)
+      })
+    }
+    if (size * 2 >= SAMPLES) cell[i] = STANDABLE
+    else if (size * 8 >= SAMPLES && was !== UNDER_ROCK) cell[i] = UNDER_ROCK
+    else continue
+    parts.set(i, part)
+  }
+  if (parts.size === 0) return { changed: [], parts, restore: () => {} }
+  const edgeBefore = edge.slice()
+  const doorsBefore = new Map(grid.doors)
+  const crossingsBefore = new Map(grid.crossings)
+  // Floor under the rock whose centre has a clear line to its part: the centre is on the part's
+  // side, so the steps its centre had open still lead to the part.
+  const kept = new Set<number>()
+  for (const [i, part] of parts) {
+    if (before[i] !== UNDER_ROCK) continue
+    const list = near[i] ?? NONE
+    const cx = grid.minX + (i % cols) + 0.5
+    const cy = grid.minY + Math.floor(i / cols) + 0.5
+    for (let s = 0; s < SAMPLES; s++) {
+      if (!part[s]) continue
+      const sx = sampleX(grid, i, s)
+      const sy = sampleY(grid, i, s)
+      if (list.some((n) => touches(cx, cy, sx, sy, blockers[n]))) continue
+      kept.add(i)
+      break
+    }
+  }
+  for (const [i, part] of parts) restep(grid, i, part, parts, kept, before, ground, blockers, near[i] ?? NONE)
+  const restore = (i: number): void => {
+    cell[i] = before[i]
+    eachStep(grid, i, (_j, e) => {
+      edge[e] = edgeBefore[e]
+      const door = doorsBefore.get(e)
+      if (door === undefined) grid.doors.delete(e)
+      else grid.doors.set(e, door)
+      const crossing = crossingsBefore.get(e)
+      if (crossing === undefined) grid.crossings.delete(e)
+      else grid.crossings.set(e, crossing)
+    })
+  }
+  return { changed: [...parts.keys()], parts, restore }
+}
+
+/** Whether any of a cell's eight neighbours has ground. */
+function groundBeside(grid: WalkGrid, cell: Uint8Array, i: number): boolean {
+  const { cols, rows } = grid
+  const col = i % cols
+  const row = (i - col) / cols
+  for (let r = row - 1; r <= row + 1; r++) {
+    for (let c = col - 1; c <= col + 1; c++) {
+      if (c < 0 || r < 0 || c >= cols || r >= rows || (c === col && r === row)) continue
+      if (cell[r * cols + c] !== NO_GROUND) return true
+    }
+  }
+  return false
+}
+
+/** Sample `s` of cell `i`. */
+const sampleX = (grid: WalkGrid, i: number, s: number): number => grid.minX + (i % grid.cols) + ((s % SIDE) + 0.5) / SIDE
+const sampleY = (grid: WalkGrid, i: number, s: number): number => grid.minY + Math.floor(i / grid.cols) + (Math.floor(s / SIDE) + 0.5) / SIDE
+
+/** How many of a cell's samples are free, and, marked in `part`, its largest part (the first on a tie). */
+function standingPart(
+  grid: WalkGrid,
+  i: number,
+  ground: (x: number, y: number) => boolean,
+  blockers: readonly WalkBlocker[],
+  list: readonly number[],
+  covered: ((x: number, y: number) => boolean) | undefined,
+): { part: Uint8Array; size: number; free: number } {
+  const x0 = grid.minX + (i % grid.cols)
+  const y0 = grid.minY + Math.floor(i / grid.cols)
+  // The lines through the cell, and the walls whose reach comes into it.
+  const lines: WalkBlocker[] = []
+  const walls: WalkBlocker[] = []
+  for (const k of list) {
+    const b = blockers[k]
+    if (boxMeets(b, x0, y0, 0)) lines.push(b)
+    if (b.doorId || b.crossing) continue
+    const far = Math.max(b.reach ?? 0, b.outerReach ?? 0)
+    if (far > 0 && boxMeets(b, x0, y0, far + HALF_STEP)) walls.push(b)
+  }
+  const opens = new Map<(x: number, y: number) => boolean, boolean>()
+  const openHere = (open: (x: number, y: number) => boolean): boolean => {
+    let v = opens.get(open)
+    if (v === undefined) opens.set(open, (v = open(x0 + 0.5, y0 + 0.5)))
+    return v
+  }
+  const free = new Uint8Array(SAMPLES)
+  let freeCount = 0
+  for (let s = 0; s < SAMPLES; s++) {
+    const x = sampleX(grid, i, s)
+    const y = sampleY(grid, i, s)
+    if (inReach(x, y, walls, openHere) || !ground(x, y) || covered?.(x, y)) continue
+    free[s] = 1
+    freeCount++
+  }
+  const label = new Int8Array(SAMPLES).fill(-1)
+  const stack = new Int32Array(SAMPLES)
+  let best = -1
+  let bestSize = 0
+  let next = 0
+  for (let s = 0; s < SAMPLES; s++) {
+    if (!free[s] || label[s] !== -1) continue
+    const id = next++
+    label[s] = id
+    let size = 0
+    let top = 0
+    stack[top++] = s
+    while (top > 0) {
+      const t = stack[--top]
+      size++
+      const tc = t % SIDE
+      const tr = (t - tc) / SIDE
+      for (const [dc, dr] of SIDES) {
+        const uc = tc + dc
+        const ur = tr + dr
+        if (uc < 0 || ur < 0 || uc >= SIDE || ur >= SIDE) continue
+        const u = ur * SIDE + uc
+        if (!free[u] || label[u] !== -1) continue
+        const ax = sampleX(grid, i, t)
+        const ay = sampleY(grid, i, t)
+        if (lines.some((b) => touches(ax, ay, sampleX(grid, i, u), sampleY(grid, i, u), b))) continue
+        label[u] = id
+        stack[top++] = u
+      }
+    }
+    if (size > bestSize) {
+      best = id
+      bestSize = size
+    }
+  }
+  const part = new Uint8Array(SAMPLES)
+  if (best >= 0) for (let s = 0; s < SAMPLES; s++) if (label[s] === best) part[s] = 1
+  return { part, size: bestSize, free: freeCount }
+}
+
+const SIDES: readonly [number, number][] = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+]
+
+/**
+ * Whether a sample lies within a wall's reach, read as `addBlocker` reads a centre. A sample
+ * stands for its own small square: it is clear only when that square is, so it must lie half a
+ * sample's spacing further off than the reach itself. A square a wall covers more than half of
+ * never counts as half free by rounding.
+ */
+function inReach(
+  x: number,
+  y: number,
+  walls: readonly WalkBlocker[],
+  openHere: (open: (x: number, y: number) => boolean) => boolean,
+): boolean {
+  for (const b of walls) {
+    const reach = b.reach ?? 0
+    const d = distanceToSegment(x, y, b) - HALF_STEP
+    if (d >= Math.max(reach, b.outerReach ?? 0)) continue
+    if (b.outerReach !== undefined && b.outside?.(x, y)) {
+      if (b.outerReach > 0 && d < b.outerReach) return true
+      continue
+    }
+    if (reach > 0 && d < reach && !(b.open && openHere(b.open))) return true
+  }
+  return false
+}
+
+/** Whether a blocker's box, grown by `pad`, meets the unit cell at (x0, y0). */
+function boxMeets(b: WalkBlocker, x0: number, y0: number, pad: number): boolean {
+  return (
+    Math.max(b.x1, b.x2) + pad >= x0 - EPS &&
+    Math.min(b.x1, b.x2) - pad <= x0 + 1 + EPS &&
+    Math.max(b.y1, b.y2) + pad >= y0 - EPS &&
+    Math.min(b.y1, b.y2) - pad <= y0 + 1 + EPS
+  )
+}
+
+/**
+ * The eight steps of a cell `halfSquares` changed, worked out from the parts: a step is open
+ * when a sample of this cell's part and the facing sample of the neighbour's (across the shared
+ * side, or the one corner pair for a diagonal) are joined by a line that touches no blocker.
+ * Else it is stopped by doors or crossings when some pair is stopped by nothing else (naming
+ * them as the centre line would), else by a wall. A neighbour whose centre is floor stands at
+ * its centre: its part is the samples on ground its centre has a clear line to. A step that was
+ * open between two centres on their parts' side (`kept`, or a neighbour standing at its centre)
+ * stays open; a step to a solid or groundless neighbour is left as it is.
+ */
+function restep(
+  grid: WalkGrid,
+  i: number,
+  part: Uint8Array,
+  parts: ReadonlyMap<number, Uint8Array>,
+  kept: ReadonlySet<number>,
+  before: Uint8Array,
+  ground: (x: number, y: number) => boolean,
+  blockers: readonly WalkBlocker[],
+  list: readonly number[],
+): void {
+  const { cols, rows, edge } = grid
+  const col = i % cols
+  const row = (i - col) / cols
+  for (let k = 0; k < 8; k++) {
+    const forward = k < 4
+    const [fx, fy] = forward ? FORWARD[k] : FORWARD[k - 4]
+    const dx = forward ? fx : -fx
+    const dy = forward ? fy : -fy
+    const nc = col + dx
+    const nr = row + dy
+    if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue
+    const j = nr * cols + nc
+    const other = parts.get(j)
+    // Between two changed cells the step is worked out once, from the lower index.
+    if (other && j < i) continue
+    const centred = before[j] === STANDABLE || before[j] === UNDER_ROCK
+    if (!other && !centred) continue
+    const e = forward ? i * 4 + k : j * 4 + (k - 4)
+    if (edge[e] === 0 && kept.has(i) && (other ? kept.has(j) : centred)) continue
+    const jx = grid.minX + nc + 0.5
+    const jy = grid.minY + nr + 0.5
+    let open = false
+    let bits = 0
+    let door: string | undefined
+    let crossing: string | undefined
+    const pairs = dx !== 0 && dy !== 0 ? 1 : SIDE
+    for (let p = 0; p < pairs && !open; p++) {
+      const a = facing(dy, p) * SIDE + facing(dx, p)
+      const b = facing(-dy, p) * SIDE + facing(-dx, p)
+      if (!part[a]) continue
+      const ax = sampleX(grid, i, a)
+      const ay = sampleY(grid, i, a)
+      const bx = sampleX(grid, j, b)
+      const by = sampleY(grid, j, b)
+      if (other ? !other[b] : !ground(bx, by) || list.some((n) => touches(jx, jy, bx, by, blockers[n]))) continue
+      let hit = 0
+      let pairDoor: string | undefined
+      let pairCrossing: string | undefined
+      for (const n of list) {
+        const bl = blockers[n]
+        if (!touches(ax, ay, bx, by, bl)) continue
+        const bit = bl.doorId ? BY_DOOR : bl.crossing ? BY_CROSSING : BY_WALL
+        hit |= bit
+        if (bit === BY_DOOR && pairDoor === undefined) pairDoor = bl.doorId
+        if (bit === BY_CROSSING && pairCrossing === undefined) pairCrossing = bl.crossing
+      }
+      if (hit === 0) open = true
+      else if ((hit & BY_WALL) === 0 && (bits === 0 || hit < bits)) {
+        bits = hit
+        door = pairDoor
+        crossing = pairCrossing
+      }
+    }
+    grid.doors.delete(e)
+    grid.crossings.delete(e)
+    if (open) edge[e] = 0
+    else if (bits !== 0) {
+      edge[e] = bits
+      if (door !== undefined) grid.doors.set(e, door)
+      if (crossing !== undefined) grid.crossings.set(e, crossing)
+    } else edge[e] = BY_WALL
+  }
+}
+
+/** The lattice column (or row) of pair `p` on the side a step leaves by: `d` its sign that way. */
+const facing = (d: number, p: number): number => (d > 0 ? SIDE - 1 : d < 0 ? 0 : p)
 
 /**
  * Floor under a cave's rock (`UNDER_ROCK`) is solid, except where it is the only way between

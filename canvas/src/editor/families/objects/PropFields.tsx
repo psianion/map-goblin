@@ -1,11 +1,13 @@
 // The prop card's custom rows: Transform (X, Y, W, H with the ratio lock, Angle, the two
-// flips), the four Order buttons, Variant with Replace, and an imported picture's Image rows.
+// flips), the four Order buttons, Variant with Replace, an imported picture's Image rows, and
+// the outline a blocking prop blocks along.
 
 import { useState } from 'react';
 import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, FlipHorizontal2, FlipVertical2, Link2, Unlink2, type LucideIcon } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '@/store/store';
 import type { ZOrderOp } from '@dnd/core/src/store/propEdits';
+import { propOutlineShares } from '@dnd/core/src/shared/propOcclusion';
 import { variantTiles } from './propLightModel';
 import { IconKeyButton, SecondaryButton, Seg, SettingRow, Tile, Input } from '@dnd/ui';
 import { isBattlemapLayer } from '@/editor/models/layerSheetModel';
@@ -135,6 +137,46 @@ export function VariantField({ value, onChange }: SettingProps<string>) {
         Replace…
       </SecondaryButton>
     </div>
+  );
+}
+
+/** The longer side of the outline preview, px. */
+const OUTLINE_PREVIEW_PX = 96;
+
+/**
+ * Blocks along: the prop's picture as it sits on the map (flips, its own proportions), with the
+ * line light, sight and movement stop at drawn over it: its painted outline, its round
+ * footprint, or its whole box. `value` is the prop's id.
+ */
+export function BlockOutlineField({ value }: SettingProps<string>) {
+  const prop = useStore((s) => {
+    for (const l of s.layers) {
+      if (l.type !== 'dungeon') continue;
+      const c = l.children.find((ch) => ch.id === value);
+      if (c?.childType === 'asset') return c;
+    }
+    return null;
+  });
+  if (!prop) return null;
+  const aspect = prop.width / prop.height;
+  const w = aspect >= 1 ? OUTLINE_PREVIEW_PX : Math.round(OUTLINE_PREVIEW_PX * aspect);
+  const h = aspect >= 1 ? Math.round(OUTLINE_PREVIEW_PX / aspect) : OUTLINE_PREVIEW_PX;
+  const points = propOutlineShares(prop)
+    .map(([x, y]) => `${x},${y}`)
+    .join(' ');
+  return (
+    <SettingRow label="Blocks along">
+      <div
+        data-testid="card-prop-outline"
+        className="relative overflow-hidden rounded-control border border-line bg-panel-2 [&>canvas]:object-fill"
+        style={{ width: w, height: h, transform: `scale(${prop.flipX ? -1 : 1}, ${prop.flipY ? -1 : 1})` }}
+      >
+        <PackThumbnailCanvas textureId={prop.assetId} />
+        <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" viewBox="-0.5 -0.5 1 1" preserveAspectRatio="none" aria-hidden>
+          <polygon points={points} className="fill-none stroke-ink" strokeWidth={1.25} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+        </svg>
+      </div>
+    </SettingRow>
   );
 }
 

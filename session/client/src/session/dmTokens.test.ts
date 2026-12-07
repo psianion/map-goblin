@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./auth', () => ({ refreshDmToken: vi.fn() }));
 const { refreshDmToken } = await import('./auth');
-const { forgetDmToken, freshDmToken, getDmToken, saveDmToken, storedCampaigns, tokenExp } = await import('./dmTokens');
+const { forgetDmToken, freshDmToken, getDmToken, saveDmToken, stampCampaignOpened, stampTableOpened, storedCampaigns, tokenExp } =
+  await import('./dmTokens');
+const { rememberSeat, rememberedSeat } = await import('./seatMemory');
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = 1_800_000_000_000;
@@ -44,5 +46,29 @@ describe('DM tokens', () => {
     saveDmToken(camp('c1'), tokenFor(NOW + 20 * DAY));
     expect(await freshDmToken('c1', NOW)).toBe(tokenFor(NOW + 20 * DAY));
     expect(refreshDmToken).not.toHaveBeenCalled();
+  });
+
+  it('stamps when the table was entered, keeps the stamp through a save, and reads entries kept before it', () => {
+    localStorage.setItem('gg.table.dm.campaigns', JSON.stringify([camp('c1')]));
+    localStorage.setItem('gg.table.dm.c1', tokenFor(Date.now() + DAY));
+    expect(storedCampaigns()).toEqual([camp('c1')]);
+    stampCampaignOpened('c1', 1234);
+    expect(storedCampaigns()).toEqual([{ ...camp('c1'), lastOpenedAt: 1234 }]);
+    saveDmToken(camp('c1'), tokenFor(Date.now() + 2 * DAY));
+    expect(storedCampaigns()).toEqual([{ ...camp('c1'), lastOpenedAt: 1234 }]);
+    stampCampaignOpened('unknown', 1234);
+    expect(storedCampaigns()).toHaveLength(1);
+  });
+
+  it('stamps the DM campaign or the seat the entering token is for', () => {
+    const token = (role: string, campaignId: string) => `${btoa(JSON.stringify({ role, campaignId, exp: NOW }))}.sig`;
+    saveDmToken(camp('c1'), tokenFor(NOW + DAY));
+    rememberSeat('c2', { name: 'Pim', identityId: 'p1', token: 'seat', sessionId: 's1' });
+    stampTableOpened(token('dm', 'c1'), 10);
+    stampTableOpened(token('player', 'c2'), 20);
+    stampTableOpened(null, 30);
+    stampTableOpened('nonsense', 30);
+    expect(storedCampaigns(NOW).map((c) => c.lastOpenedAt)).toEqual([10]);
+    expect(rememberedSeat('c2')?.lastOpenedAt).toBe(20);
   });
 });

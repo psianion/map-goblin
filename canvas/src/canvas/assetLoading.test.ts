@@ -62,6 +62,27 @@ describe('asset boot', () => {
 });
 
 describe('opening a map', () => {
+  it('gives the props of a map drawn before outlines the outline their entry has', async () => {
+    const { useStore } = await import('@/store/store');
+    const { seedPack, resetAssetPackManager } = await import('@dnd/core/src/testing/seedCatalog');
+    seedPack('test-pack', {
+      post_1x1_A: { type: 'object', material: 'post', gridSize: '1x1', pieceType: 'object', variant: 'A', tags: [], footprint: { poly: [[-0.1, -0.4], [0.1, -0.4], [0.1, 0.4], [-0.1, 0.4]] } },
+    });
+    try {
+      useStore.getState().resetToDefault();
+      const layer = useStore.getState().layers.find((l) => l.type === 'dungeon')!;
+      useStore.getState().addChild(layer.id, {
+        id: 'post', name: 'post', childType: 'asset', visible: true, objectType: 'asset', assetId: 'test-pack:post_1x1_A',
+        position: { x: 1, y: 1 }, rotation: 0, scale: 1, width: 1, height: 1, tint: '#ffffff', flipX: false, flipY: false,
+      });
+      await loadMapAssets(MAP);
+      const post = useStore.getState().layers.flatMap((l) => (l.type === 'dungeon' ? l.children : [])).find((c) => c.id === 'post');
+      expect(post).toMatchObject({ footprintPoly: [[-0.1, -0.4], [0.1, -0.4], [0.1, 0.4], [-0.1, 0.4]] });
+    } finally {
+      resetAssetPackManager();
+    }
+  });
+
   it('first open is the screen with progress, after boot, then the library starts on idle', async () => {
     let release!: () => void;
     boot.ensureMapAssets.mockImplementationOnce(async (_pm, ids, cb) => {

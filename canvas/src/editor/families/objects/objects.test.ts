@@ -196,4 +196,14 @@ describe('the prop card', () => {
       expect(field(id).read(child())).toBe(was);
     }
   });
+
+  it('shows the outline a prop blocks along under its switch, only while it blocks', () => {
+    seed([prop()]);
+    const outline = field('card.prop.blockOutline');
+    expect(outline.section).toBe('Behaviour');
+    expect(outline.visibleWhen!(child())).toBe(false);
+    field('card.prop.blocksLight').write(useStore, ['p1'], true);
+    expect(outline.visibleWhen!(child())).toBe(true);
+    expect(outline.read(child())).toBe('p1');
+  });
 });
