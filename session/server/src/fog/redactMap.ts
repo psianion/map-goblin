@@ -23,8 +23,8 @@ import { resolveDoors, resolveWalls } from '@dnd/core/src/shared/wallResolve'
 import { doorWallLook, edgeStyles, levelStyle, ringStyles } from '@dnd/core/src/shared/wallLook'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the look chain
 import { levelOf } from '@dnd/core/src/shared/lookScope'
-// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the doorway joins the occlusion adds
-import { layerJoins } from '@dnd/core/src/engine/lighting/raycaster'
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the doorway joins the occlusion adds, and the spans that stop walking
+import { extractMoveSegments, layerJoins } from '@dnd/core/src/engine/lighting/raycaster'
 import type { Environment } from '@dnd/core/src/shared/world'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the prop occluder rule the sweep uses
 import { blocksLightProp } from '@dnd/core/src/shared/propOcclusion'
@@ -52,6 +52,7 @@ import {
 } from './sceneMap'
 import { enclosedOn, enclosureRings, hasHiddenGround } from './outdoorGround'
 import { createWalkGrids } from './walk'
+import { liveLayers } from './sweep'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the Lighting pass's level rules
 import { firstLevelId, levelIdOf } from '@dnd/core/src/shared/visionGate'
 
@@ -474,6 +475,10 @@ const furnitureCache = new WeakMap<AnyChild, readonly [number, number][] | null>
  * A prop that blocks light and sight stops the sweep at its own outline, so no cell under it is
  * ever cleared by sight: it is seen from outside, like a wall, and the cells round its footprint
  * count too.
+ *
+ * A box against a wall pokes over the wall line, and a cell past the wall is no part of the
+ * room's furniture: a cell counts only when the line from the prop's centre to the cell's centre
+ * crosses no wall and no shut door (`ownSide`). Its centre cell always counts.
  */
 function furnitureCells(prop: AssetChild, scene: SceneMap, levelId: string, pad: number): readonly [number, number][] | null {
   const hit = furnitureCache.get(prop)
@@ -483,9 +488,70 @@ function furnitureCells(prop: AssetChild, scene: SceneMap, levelId: string, pad:
   const cells = furniture ? footprintCells(prop) : []
   const grid = cells.length ? furnitureWalks.gridFor(scene, SAVED_DOORS, undefined, '', levelId) : null
   const clearable = !!grid && cells.some(([col, row]) => groundNear(grid, col + 0.5, row + 0.5))
-  const out = clearable ? (blocksLightProp(prop) ? withRing(cells) : cells) : null
+  const out = clearable ? ownSide(x, y, blocksLightProp(prop) ? withRing(cells) : cells, spansOn(scene, levelId)) : null
   furnitureCache.set(prop, out)
   return out
+}
+
+interface Span {
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+}
+
+const spanCache = new WeakMap<SceneMap, Map<string, Span[]>>()
+
+/**
+ * The walls and shut-door spans of a level, the doors as saved: the spans that stop walking, less
+ * the props' own edges (which carry neither a wall kind nor a door id). Once per parsed map and level.
+ */
+function spansOn(scene: SceneMap, levelId: string): Span[] {
+  let byLevel = spanCache.get(scene)
+  if (!byLevel) spanCache.set(scene, (byLevel = new Map()))
+  let spans = byLevel.get(levelId)
+  if (!spans) {
+    spans = extractMoveSegments(liveLayers(scene, SAVED_DOORS, levelId))
+      .filter((s) => s.wallKind !== undefined || s.doorId !== undefined)
+      .map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 }))
+    byLevel.set(levelId, spans)
+  }
+  return spans
+}
+
+/** The cells (the first always) whose centre the prop's centre reaches without crossing a span. */
+function ownSide(x: number, y: number, cells: readonly [number, number][], spans: readonly Span[]): [number, number][] {
+  // Only the spans whose box meets the box round the prop's cells are ever crossed.
+  let [minX, minY, maxX, maxY] = [x, y, x, y]
+  for (const [col, row] of cells) {
+    minX = Math.min(minX, col + 0.5)
+    minY = Math.min(minY, row + 0.5)
+    maxX = Math.max(maxX, col + 0.5)
+    maxY = Math.max(maxY, row + 0.5)
+  }
+  const near = spans.filter(
+    (s) =>
+      Math.max(s.x1, s.x2) >= minX && Math.min(s.x1, s.x2) <= maxX && Math.max(s.y1, s.y2) >= minY && Math.min(s.y1, s.y2) <= maxY,
+  )
+  return cells.filter(([col, row], i) => i === 0 || !near.some((s) => crosses(x, y, col + 0.5, row + 0.5, s)))
+}
+
+const SIDE_EPS = 1e-9
+
+/**
+ * Whether the line p→q crosses a span: p strictly on one side of it, q on the other or on it, and
+ * the span's ends either side of the line or on it. A line that only touches the span at p does
+ * not cross it; one through a span's end does, so no line slips through where two walls meet.
+ */
+function crosses(px: number, py: number, qx: number, qy: number, s: Span): boolean {
+  const side = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) =>
+    (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+  const d1 = side(s.x1, s.y1, s.x2, s.y2, px, py)
+  const d2 = side(s.x1, s.y1, s.x2, s.y2, qx, qy)
+  if (Math.abs(d1) <= SIDE_EPS || (d1 > 0 ? d2 > SIDE_EPS : d2 < -SIDE_EPS)) return false
+  const d3 = side(px, py, qx, qy, s.x1, s.y1)
+  const d4 = side(px, py, qx, qy, s.x2, s.y2)
+  return d3 * d4 <= 0
 }
 
 /** The cells, then every cell of the eight round each of them that is not one of them. */

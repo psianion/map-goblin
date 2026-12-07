@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { rebaseRegion, setCells, type SceneFog } from '@dnd/mechanics/fog'
-import type { AnyChild, Room } from '@dnd/core/src/shared/types'
+import type { AnyChild, DoorChild, Room, WallSegment } from '@dnd/core/src/shared/types'
 import type { DungeonLayer, SerializedMapData } from '@dnd/core/src/store/types'
 import { openDb } from '../db/db'
 import { createStores } from '../db/stores'
@@ -67,7 +67,7 @@ const lamp = {
 
 const SCENE = 'scene-furniture'
 
-function sceneOf(floor: Ring[], children: AnyChild[]): SceneMap {
+function sceneOf(floor: Ring[], children: AnyChild[], walls: WallSegment[] = []): SceneMap {
   const layer = {
     id: 'layer-1',
     name: 'Hall',
@@ -77,7 +77,7 @@ function sceneOf(floor: Ring[], children: AnyChild[]): SceneMap {
     locked: false,
     opacity: 1,
     children,
-    standaloneWalls: [],
+    standaloneWalls: walls,
     mergedFloor: floor,
     style: { wallWidth: 0.5 },
     sublayerVisibility: { floor: true, grid: true, walls: true },
@@ -175,5 +175,79 @@ describe('furniture on the player’s copy of the map', () => {
     expect(out.children).toContain('statue')
     expect(out.children).not.toContain('chest')
     expect(sent(s, { on: true }).children).not.toContain('statue')
+  })
+
+  it('a two-by-two table in the middle of a room counts each of its four cells', () => {
+    const s = scene()
+    for (const cell of [[2, 2], [3, 2], [2, 3], [3, 3]] as [number, number][]) {
+      expect(sent(s, cleared(s, cell)).children).toContain('table')
+    }
+  })
+
+  it('a prop with a traced outline that blocks sight is sent from a cell beside it in an open room', () => {
+    // Its outline stops walking round it, which must not cut it off from the cells round it.
+    const throne = {
+      ...prop('throne', 2.5, 7.5),
+      blocksLight: true,
+      footprintPoly: [[-0.4, -0.4], [0.4, -0.4], [0.4, 0.4], [-0.4, 0.4]],
+    } as AnyChild
+    const s = sceneOf([rect(0, 0, 10, 10)], [throne])
+    expect(sent(s, cleared(s, [5, 5])).children).not.toContain('throne')
+    expect(sent(s, cleared(s, [5, 5], [3, 7])).children).toContain('throne')
+  })
+})
+
+describe('furniture against a wall', () => {
+  /** The hall's east wall, x = 10, with the yard beyond it on the same floor. */
+  const east: WallSegment = {
+    id: 'w-east',
+    points: [
+      [10, 0],
+      [10, 10],
+    ],
+    wallType: 'normal',
+    direction: 'both',
+    color: '#000',
+    width: 0.5,
+    roughness: 0,
+  }
+  /** A door two cells wide across the east wall at y 4 to 6. */
+  const door = (state: 'open' | 'closed'): AnyChild =>
+    ({
+      id: 'door-east',
+      name: 'door-east',
+      childType: 'door',
+      visible: true,
+      wallId: 'w-east',
+      position: [10, 5],
+      angle: Math.PI / 2,
+      width: 2,
+      style: 'single',
+      state,
+      roomA: 'hall',
+      roomB: null,
+    }) as DoorChild
+  const room = (children: AnyChild[]) => sceneOf([rect(0, 0, 20, 10)], children, [east])
+
+  it('is not sent from a cleared cell past the wall its box pokes over, and is from one inside', () => {
+    // Pinned inside the hall, its box reaches over the wall line into cell (10, 2).
+    const s = room([prop('armour', 9.6, 2.5)])
+    expect(sent(s, cleared(s, [10, 2])).children).not.toContain('armour')
+    expect(sent(s, cleared(s, [9, 2])).children).toContain('armour')
+  })
+
+  it('is not sent from a cleared cell past a door saved shut, and is through one saved open', () => {
+    const shut = room([prop('chest', 9.6, 5.5), door('closed')])
+    expect(sent(shut, cleared(shut, [10, 5])).children).not.toContain('chest')
+    expect(sent(shut, cleared(shut, [9, 5])).children).toContain('chest')
+    const open = room([prop('chest', 9.6, 5.5), door('open')])
+    expect(sent(open, cleared(open, [10, 5])).children).toContain('chest')
+  })
+
+  it('a prop that blocks sight is not sent from a cell round it past the wall, and is from one on its side', () => {
+    const throne = { ...prop('throne', 9.5, 7.5), blocksLight: true } as AnyChild
+    const s = room([throne])
+    expect(sent(s, cleared(s, [10, 7])).children).not.toContain('throne')
+    expect(sent(s, cleared(s, [8, 7])).children).toContain('throne')
   })
 })
