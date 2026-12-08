@@ -59,11 +59,13 @@ import type { ScenePrep, StoredScenePrep, SerializedMapData } from '@dnd/core/sr
 import { journalOf, normalizePrep, roomKeysOf, type TriggersState } from '@dnd/mechanics/triggers'
 import { reauthoredDoors, type DoorsState } from '@dnd/mechanics/doors'
 import { carryDismissals, type StoryState } from '@dnd/mechanics/story'
+import type { TokensState } from '@dnd/mechanics/tokens'
 import type { DoorChild } from '@dnd/core/src/shared/types'
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol'
 import { takeLineage } from './fog/roomLineage'
 import { playedMs, type Journal } from './modules/journal'
 import type { ModuleRegistry } from './modules/registry'
+import { scenesNamed, startStates } from './modules/sessionReset'
 import type { SessionManager, ViewPicture } from './ws/SessionManager'
 import { VIEW_TOKEN_TTL_MS, createViewDesk, type ViewDesk } from './view'
 
@@ -224,12 +226,15 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
     return getViewState(deps, req, res, id)
   if (method === 'POST' && resource === 'identities' && id && sub === 'ban')
     return banIdentity(deps, req, res, id)
+  if (method === 'POST' && resource === 'sessions' && id && sub === 'reset' && !sub2)
+    return resetSession(deps, req, res, id)
   if (resource === 'sessions' && id && (method === 'DELETE' || (method === 'POST' && sub === 'end')))
     return closeSession(deps, req, res, id)
   if (method === 'PUT' && resource === 'scenes' && id && sub === 'publish')
     return publishScene(deps, req, res, id)
   if (method === 'PATCH' && resource === 'scenes' && id && !sub) return patchScene(deps, req, res, id)
   if (method === 'DELETE' && resource === 'scenes' && id && !sub) return deleteScene(deps, req, res, id)
+  if (method === 'POST' && resource === 'scenes' && id && sub === 'reset' && !sub2) return resetScene(deps, req, res, id)
   if (method === 'GET' && resource === 'scenes' && id && sub === 'prep') return getScenePrep(deps, req, res, id)
   if (method === 'PUT' && resource === 'scenes' && id && sub === 'prep')
     return putScenePrep(deps, req, res, id)
@@ -1130,6 +1135,28 @@ function deleteScene(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, 
 }
 
 /**
+ * POST /api/scenes/:id/reset — DM only. Table reset: the scene back to its map as published
+ * (explored fog, door, light and room changes, fired triggers, every token, shared pins, the
+ * Journal, a fight on it), the party start area, placed sounds, DM pins and fog settings kept,
+ * and the table back in the lobby. The map stays loaded, so nothing is unmirrored or
+ * invalidated: the fog cache keys on module state's revision and recomputes on its own.
+ */
+function resetScene(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, sceneId: string): void {
+  const identity = requireSession(deps, req, res)
+  if (!identity) return
+  const scene = deps.stores.scenes.get(sceneId)
+  if (!scene || scene.campaign_id !== identity.campaign_id) {
+    return json(res, 404, { error: 'no such scene' })
+  }
+  if (identity.role !== 'dm') return json(res, 403, { error: 'dm only' })
+  const live = deps.stores.sessions.getActiveByCampaign(scene.campaign_id)
+  if (!live) return json(res, 409, { error: 'no live table' })
+
+  deps.sessionManager.resetScene(live.id, scene.campaign_id, sceneId, identity.id)
+  json(res, 200, { sceneId })
+}
+
+/**
  * GET /api/scenes/:id/prep — DM only, campaign-scoped (M3). `prep` is the raw authored
  * document, untouched (M3 clients still read it that way); `resolved` (M4/F3) is what the
  * same trigger runtime actually makes of it — one entry per authored trigger, `inert` set
@@ -1851,6 +1878,40 @@ function closeSession(
   deps.stores.sessions.endSession(sessionId)
   deps.sessionManager.endSession(sessionId)
   json(res, 200, { sessionId, active: false })
+}
+
+/**
+ * POST /api/sessions/:id/reset — DM only. Table reset: every module back to the session's Start
+ * snapshot, PCs off the maps, then this session ends and a new one opens in the lobby under a
+ * new invite code, on the scene Start was on. 409 when the table never started. The states, the
+ * end and the new session land in one transaction; the sockets are told after it.
+ */
+function resetSession(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): void {
+  const identity = requireSession(deps, req, res)
+  if (!identity) return
+  const session = deps.stores.sessions.get(sessionId)
+  if (!session || session.campaign_id !== identity.campaign_id || session.active !== 1) {
+    return json(res, 404, { error: 'no such session' })
+  }
+  if (identity.role !== 'dm') return json(res, 403, { error: 'dm only' })
+  const start = deps.stores.sessionStart.get(sessionId)
+  if (!start) return json(res, 409, { error: 'not started' })
+
+  const campaignId = session.campaign_id
+  // Scenes deleted since Start are skipped; a republished one needs nothing, since the overlays
+  // are read by the map's own ids and an id the map no longer has is ignored.
+  const live = new Set(deps.stores.scenes.listByCampaign(campaignId).map((scene) => scene.id))
+  const states = startStates(start, deps.modules.readState(campaignId, 'tokens') as TokensState | undefined)
+  const gone = scenesNamed(states).filter((sceneId) => !live.has(sceneId))
+  const next = deps.stores.transaction(() => {
+    deps.modules.restore({ campaignId, sessionId, sender: { role: 'dm', identityId: identity.id } }, states, gone)
+    deps.stores.sessions.endSession(sessionId)
+    const opened = startSession(deps.stores.sessions, campaignId)
+    if (start.activeSceneId && live.has(start.activeSceneId)) deps.stores.sessions.setActiveScene(opened.id, start.activeSceneId)
+    return opened
+  })
+  deps.sessionManager.endSession(sessionId, { sessionId: next.id, inviteCode: next.invite_code })
+  json(res, 200, { sessionId: next.id, inviteCode: next.invite_code, previousSessionId: sessionId })
 }
 
 // ─── Players' view (bot step B) ───────────────────────────

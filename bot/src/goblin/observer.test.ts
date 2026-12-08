@@ -129,6 +129,19 @@ describe('observer', () => {
     ])
   })
 
+  it('carries the next session on a session-ended from a table reset, and only a well-formed one', () => {
+    const { events, latest } = harness()
+    latest().open()
+    latest().deliver({ type: 'session-ended', next: { sessionId: 'sess-2', inviteCode: 'NE2W3X' } })
+    latest().deliver({ type: 'session-ended', next: { sessionId: 'sess-3' } })
+    latest().deliver({ type: 'session-ended' })
+    expect(events).toEqual([
+      { type: 'session-ended', next: { sessionId: 'sess-2', inviteCode: 'NE2W3X' } },
+      { type: 'session-ended' },
+      { type: 'session-ended' },
+    ])
+  })
+
   it('reconnects with a capped exponential backoff', () => {
     const { sockets, latest } = harness()
     latest().open()

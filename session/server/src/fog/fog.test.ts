@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import { fogModule, setCells, type Cell, type FogState, type SceneFog } from '@dnd/mechanics/fog'
 import { doorsModule, type DoorsState } from '@dnd/mechanics/doors'
+import { triggersModule, type TriggersState } from '@dnd/mechanics/triggers'
 import type { Viewer } from '@dnd/mechanics/contract'
 import type { AnyChild, DoorChild, Room, WallSegment, ZoneShape } from '@dnd/core/src/shared/types'
 import type { ScenePrep } from '@dnd/core/src/shared/prep'
@@ -20,6 +21,7 @@ import { fogOnWith, roomCells } from './fogOn.fixture'
 import { mapDeltaFor, redactMapForViewer } from './redactMap'
 import { ONLY_LEVEL_ID, centreOf, createSceneMaps } from './sceneMap'
 import { createVision } from './vision'
+import { createTriggerDeps } from '../triggers/prepResolver'
 
 /** The fog module wired as index.ts wires it, cleared-record lookups included. */
 const fogModuleOf = (vision: ReturnType<typeof createVision>) =>
@@ -849,6 +851,54 @@ describe('the doors slice on the wire (D4/D4c)', () => {
     run('fog', 'region-set', { sceneId: SCENE, levelId: LEVEL, op: 'clear', cells: roomCells(sceneMap(), 'corr') })
     // The corridor's own door into the dark arrives; the secret one behind it still does not.
     expect(doorsFor(P1)).toEqual(['door-corr-inner', 'door-hall-corr'])
+  })
+})
+
+describe('the triggers slice on the wire', () => {
+  it('re-sends the triggers slice when the fog moves, so a light switched before the party got there reaches them', () => {
+    const map = mapFile()
+    const lamp = { id: 'lamp-inner', name: 'Lamp', childType: 'light', visible: true, color: '#ffb561', radius: 4, featherRadius: 2, intensity: 0.9, falloff: 'quadratic', position: { x: 19, y: 3 } }
+    ;(map.layers[0] as DungeonLayer).children.push(lamp as AnyChild)
+    const { stores, campaignId, vision } = table(map)
+    const registry = new ModuleRegistry(stores.moduleState)
+    registry.register(fogModuleOf(vision))
+    registry.register(
+      triggersModule({
+        ...createTriggerDeps(stores, vision.sceneMapOf),
+        lightIdsOf: (_campaignId, sceneId) => vision.sceneMapOf(sceneId)?.lights.map((l) => l.id) ?? [],
+        keptLightsOf: (id) => vision.keptLightsOf(id),
+        keptRoomsOf: (id) => vision.keptRoomsOf(id),
+      }),
+    )
+    const sent: ServerMessage[] = []
+    const run = (module: string, action: string, payload: unknown) =>
+      registry.dispatch(module, action, payload, {
+        campaignId,
+        sessionId: 's-1',
+        activeSceneId: SCENE,
+        sender: DM,
+        players: [],
+        broadcast: (msg) => {
+          sent.push(msg)
+        },
+      })
+    /** The lamp's live edit as the last triggers frame hands it to a player, if it does. */
+    const playerLamp = () => {
+      const frame = [...sent].reverse().find((msg) => msg.type === 'state-update' && msg.module === 'triggers')
+      const state = frame?.type === 'state-update' ? (registry.redactModule('triggers', frame.state, P1) as TriggersState) : undefined
+      return state?.byScene[SCENE]?.lightEdits?.['lamp-inner']
+    }
+
+    expect(run('fog', 'set-on', { sceneId: SCENE, on: true })).toBeNull()
+    // The DM puts the lamp out while nobody has seen its room: a player is owed none of it yet.
+    expect(run('triggers', 'set-lights', { sceneId: SCENE, ids: ['lamp-inner'], on: false })).toBeNull()
+    expect(playerLamp()).toBeUndefined()
+
+    sent.length = 0
+    expect(run('fog', 'region-set', { sceneId: SCENE, levelId: LEVEL, op: 'clear', cells: roomCells(sceneMap(), 'inner') })).toBeNull()
+    // Nothing about the triggers state changed; what changed is that the room is explored, so
+    // without this frame the player's map keeps the lamp lit until a reload.
+    expect(playerLamp()).toMatchObject({ visible: false })
   })
 })
 

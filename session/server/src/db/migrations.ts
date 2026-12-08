@@ -225,4 +225,15 @@ export const MIGRATIONS: readonly string[] = [
     created_at INTEGER NOT NULL
   );
   `,
+
+  // 014 — table reset: every module's state as the table stood at a session's first Start, with
+  // the scene it started on, so Reset session can put the campaign back to it. One row per
+  // session, written once; `body` is JSON.
+  `
+  CREATE TABLE session_start_state (
+    session_id TEXT    PRIMARY KEY,
+    at         INTEGER NOT NULL,
+    body       TEXT    NOT NULL
+  );
+  `,
 ]

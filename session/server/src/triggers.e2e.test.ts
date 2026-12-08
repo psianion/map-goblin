@@ -198,8 +198,14 @@ function next<T extends ServerMessage['type']>(socket: WebSocket, type: T): Prom
 }
 
 /** Same wait, narrowed to a `state-update` for one module — several modules can update from
- *  one command (retracts, the triggers cascade), and each test cares about exactly one. */
-function nextModule(socket: WebSocket, module: string): Promise<Extract<ServerMessage, { type: 'state-update' }>> {
+ *  one command (retracts, the triggers cascade), and each test cares about exactly one. `where`
+ *  skips the frames before the one wanted: a fog write re-sends the triggers slice ahead of its
+ *  own cascade's frame. */
+function nextModule(
+  socket: WebSocket,
+  module: string,
+  where: (msg: Extract<ServerMessage, { type: 'state-update' }>) => boolean = () => true,
+): Promise<Extract<ServerMessage, { type: 'state-update' }>> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       socket.off('message', onMessage)
@@ -207,7 +213,7 @@ function nextModule(socket: WebSocket, module: string): Promise<Extract<ServerMe
     }, 2000)
     const onMessage = (raw: Buffer | ArrayBuffer | Buffer[]) => {
       const msg = JSON.parse(raw.toString()) as ServerMessage
-      if (msg.type !== 'state-update' || msg.module !== module) return
+      if (msg.type !== 'state-update' || msg.module !== module || !where(msg)) return
       clearTimeout(timer)
       socket.off('message', onMessage)
       resolve(msg)
@@ -274,7 +280,7 @@ describe('room-revealed on the first cleared cell, and Fog all re-arming it (row
       const fired = (state: TriggersState) => state.byScene[SCENE]?.log.filter((e) => e.triggerId === 'trg-room') ?? []
       expect(fired(triggersOf({ state: snapshot.state.modules.triggers }))).toHaveLength(0)
 
-      const first = nextModule(dm, 'triggers')
+      const first = nextModule(dm, 'triggers', (msg) => fired(triggersOf(msg)).length > 0)
       sendCommand(dm, 'fog', 'region-set', clearRoom(server))
       const once = triggersOf(await first)
       expect(fired(once)).toHaveLength(1)
@@ -286,7 +292,7 @@ describe('room-revealed on the first cleared cell, and Fog all re-arming it (row
 
       // Fog all re-arms room-revealed triggers (module.ts) — clear it again and it fires a second time.
       await runDrained([dm], ['fog', 'triggers'], () => sendCommand(dm, 'fog', 'fog-all', { sceneId: SCENE }))
-      const second = nextModule(dm, 'triggers')
+      const second = nextModule(dm, 'triggers', (msg) => fired(triggersOf(msg)).length > 1)
       sendCommand(dm, 'fog', 'region-set', clearRoom(server))
       expect(fired(triggersOf(await second))).toHaveLength(2)
     })
@@ -554,17 +560,19 @@ describe('a reveal note (prep v2)', () => {
       await next(player, 'session-state')
       await next(dm, 'player-joined')
 
-      const frames = await runDrained([dm, player], ['fog', 'triggers'], () =>
-        sendCommand(dm, 'fog', 'region-set', clearRoom(server)),
-      )
+      // The cascade's frame is the first to name the scene; the re-send ahead of it does not.
+      const cascaded = (msg: Extract<ServerMessage, { type: 'state-update' }>) => triggersOf(msg).byScene[SCENE] !== undefined
+      const dmFrame = nextModule(dm, 'triggers', cascaded)
+      const playerFrame = nextModule(player, 'triggers', cascaded)
+      await runDrained([dm, player], ['fog'], () => sendCommand(dm, 'fog', 'region-set', clearRoom(server)))
 
-      const dmLog = triggersOf(frames.get(dm)!.get('triggers')!).byScene[SCENE]!.log
+      const dmLog = triggersOf(await dmFrame).byScene[SCENE]!.log
       const noteLine = dmLog.find((l) => l.kind === 'note')
       expect(noteLine).toBeDefined()
       expect(noteLine!.text).toBe('Kitchens — The cook is a spy.')
       expect(noteLine!.toPlayers).toBe(false)
 
-      const playerLog = triggersOf(frames.get(player)!.get('triggers')!).byScene[SCENE]?.log ?? []
+      const playerLog = triggersOf(await playerFrame).byScene[SCENE]?.log ?? []
       expect(playerLog.some((l) => l.kind === 'note')).toBe(false)
 
       // A second clear changes nothing — the note is spent, and a no-op cascade skips its

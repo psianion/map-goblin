@@ -21,6 +21,7 @@ import {
   sceneChangeCard,
   sessionClosedBoard,
   sessionReplayCard,
+  sessionResetCard,
 } from '../features/session'
 import { assetFileName, handoutPost, isImage } from '../features/handout'
 import { userInput } from '../lib/errors'
@@ -392,8 +393,15 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
         logBuffer.push(...lines)
         logFlush.call()
       }
-      if (event.type === 'session-ended') void finalize(campaign, row.goblinSessionId)
-      else refresh.call()
+      if (event.type === 'session-ended') {
+        const next = event.next
+        const closed = finalize(campaign, row.goblinSessionId)
+        // A table reset: the recap first, then the runner follows the session that replaced it.
+        if (next)
+          void closed
+            .then(() => followReset(campaign, next))
+            .catch((error: unknown) => logger.warn('follow reset failed', { error: String(error) }))
+      } else refresh.call()
     })
 
     return entry
@@ -632,35 +640,53 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     return recap
   }
 
+  /** A session the server opened: watched, its board in the player channel, its log thread. */
+  async function open(campaign: Campaign, row: BotSession): Promise<void> {
+    const entry = attach(campaign, row, false)
+    const sent = await deps.announce(campaign.channelId, boardFor(campaign, row, entry.stats))
+    if (sent) {
+      deps.sessions.setLiveMessageId(row.goblinSessionId, sent.messageId)
+      entry.flushIfMissed()
+      // A picture that beat the board's message id still belongs on it.
+      if (entry.picture)
+        void entry
+          .showOnBoard(entry.picture)
+          .catch((error: unknown) => logger.warn('live board picture failed', { error: String(error) }))
+    }
+    // The session thread, under the DM channel: every table log line lands in it, private
+    // rolls and secret doors included, which is exactly why it is not in the player channel.
+    const thread = await deps
+      .createThread(campaign.dmChannelId, threadName(row))
+      .catch((error: unknown) => {
+        logger.warn('log thread creation failed', { error: String(error) })
+        return undefined
+      })
+    if (thread) {
+      deps.sessions.setLogThreadId(row.goblinSessionId, thread.threadId)
+      entry.flushLogIfMissed()
+    }
+    logger.info('session opened', { campaign: campaign.goblinCampaignId, session: row.goblinSessionId })
+  }
+
+  /**
+   * The DM reset the table: the server ended this session and opened the next one itself. The
+   * old one is finalized by now; the runner watches the new one, which opens like `/session
+   * start` does, after a card in the player channel saying why the board changed.
+   */
+  async function followReset(campaign: Campaign, next: { sessionId: string; inviteCode: string }): Promise<void> {
+    if (running.has(next.sessionId)) return
+    const row = deps.sessions.start(next.sessionId, campaign.goblinCampaignId, next.inviteCode)
+    await deps
+      .announce(campaign.channelId, sessionResetCard(campaign.name, joinUrl(deps.publicTableUrl, next.inviteCode)))
+      .catch((error: unknown) => logger.warn('reset card post failed', { error: String(error) }))
+    await open(campaign, row)
+  }
+
   return {
     start: async (campaign, sceneId) => {
       const opened = await deps.rest.openSession(tokenOf(campaign), campaign.goblinCampaignId, sceneId)
       const row = deps.sessions.start(opened.sessionId, campaign.goblinCampaignId, opened.inviteCode)
-
-      const entry = attach(campaign, row, false)
-      const sent = await deps.announce(campaign.channelId, boardFor(campaign, row, entry.stats))
-      if (sent) {
-        deps.sessions.setLiveMessageId(row.goblinSessionId, sent.messageId)
-        entry.flushIfMissed()
-        // A picture that beat the board's message id still belongs on it.
-        if (entry.picture)
-          void entry
-            .showOnBoard(entry.picture)
-            .catch((error: unknown) => logger.warn('live board picture failed', { error: String(error) }))
-      }
-      // The session thread, under the DM channel: every table log line lands in it, private
-      // rolls and secret doors included, which is exactly why it is not in the player channel.
-      const thread = await deps
-        .createThread(campaign.dmChannelId, threadName(row))
-        .catch((error: unknown) => {
-          logger.warn('log thread creation failed', { error: String(error) })
-          return undefined
-        })
-      if (thread) {
-        deps.sessions.setLogThreadId(row.goblinSessionId, thread.threadId)
-        entry.flushLogIfMissed()
-      }
-      logger.info('session opened', { campaign: campaign.goblinCampaignId, session: row.goblinSessionId })
+      await open(campaign, row)
       return { session: row, joinLink: joinUrl(deps.publicTableUrl, opened.inviteCode) }
     },
 

@@ -189,7 +189,8 @@ export type GoblinEvent =
   | { type: 'player-joined'; player: PlayerInfo }
   | { type: 'player-left'; player: PlayerInfo }
   | { type: 'scene-changed'; sceneId: string }
-  | { type: 'session-ended' }
+  /** `next`: the DM reset the table, and this session is the one that replaces it. */
+  | { type: 'session-ended'; next?: { sessionId: string; inviteCode: string } }
   | { type: 'dm-disconnected' }
   | { type: 'dm-reconnected' }
   | { type: 'doors'; state: DoorsState }
@@ -432,8 +433,13 @@ function toEvent(message: Record<string, unknown>): GoblinEvent | null {
       return { type: 'player-left', player: message.player as PlayerInfo }
     case 'scene-changed':
       return { type: 'scene-changed', sceneId: String(message.sceneId) }
-    case 'session-ended':
-      return { type: 'session-ended' }
+    case 'session-ended': {
+      // A table reset names the session that replaces this one (DM seats only, the bot's included).
+      const next = message.next as { sessionId?: unknown; inviteCode?: unknown } | undefined
+      return typeof next?.sessionId === 'string' && typeof next.inviteCode === 'string'
+        ? { type: 'session-ended', next: { sessionId: next.sessionId, inviteCode: next.inviteCode } }
+        : { type: 'session-ended' }
+    }
     case 'dm-disconnected':
       return { type: 'dm-disconnected' }
     case 'dm-reconnected':

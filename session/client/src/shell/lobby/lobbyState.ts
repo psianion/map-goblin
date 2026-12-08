@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import type { PlayerInfo, SessionState } from '@dnd/core/src/shared/protocol';
 import { TABLE_INITIAL, type TableState } from '@dnd/mechanics/table';
 import type { PartyStartArea, TokenDef, TokensState } from '@dnd/mechanics/tokens';
-import { useSessionStore } from '../../session/store';
+import { seatRole, useSessionStore } from '../../session/store';
 import { useActiveTool } from '../../session/tools';
 import { sceneTokens } from '../../modules/tokens/play';
 
@@ -41,6 +41,17 @@ export function isInLobby(s: SessionSlice): boolean {
 }
 
 export const useInLobby = (): boolean => useSessionStore(isInLobby);
+
+/**
+ * A player's seat that has not yet heard the `table` slice, so cannot tell the lobby from a
+ * started table: a refresh before the snapshot, say. It shows nothing of the map until it can;
+ * `tableOf` reading such a table as running is for the DM's seat and replays.
+ */
+export function awaitsTable(s: Pick<ReturnType<typeof useSessionStore.getState>, 'you' | 'session' | 'token'>): boolean {
+  return seatRole(s) === 'player' && !s.session?.modules.table;
+}
+
+export const useAwaitsTable = (): boolean => useSessionStore(awaitsTable);
 
 /** The human DM the table waits for: never the bot's service seat, a connected seat first. */
 export function useDmName(): string | undefined {

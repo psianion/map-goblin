@@ -33,7 +33,7 @@ import { Journal } from './modules/journal'
 import { pingModule } from './modules/ping'
 import { ModuleRegistry } from './modules/registry'
 import { scenesModule } from './modules/scenes'
-import { backToLobby, sessionTable } from './modules/table'
+import { backToLobby, sessionTable, startSnapshot } from './modules/table'
 import { createTriggerDeps } from './triggers/prepResolver'
 import { ClientConnection, type Identity } from './ws/ClientConnection'
 import { SessionManager, type SessionManagerOptions } from './ws/SessionManager'
@@ -158,6 +158,8 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       hiddenCombatants,
       partyPlacement(vision, table.flagsOf),
       partyStartOnSwitch(vision, table.flagsOf),
+      // After the party is placed, so the Start snapshot is the table as Start left it.
+      startSnapshot(table.flagsOf, stores),
       backToLobby(table.flagsOf),
     ),
     table.seatGate,
@@ -273,6 +275,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     sessionActive: (id) => stores.sessions.get(id)?.active === 1,
     isBanned: (identityId) => stores.identities.isBanned(identityId),
     tableFlags: table.flagsOf,
+    startedOnce: (sessionId) => stores.sessionStart.has(sessionId),
     // A table opened again in this process (a restart, or the first join) gets the live scene's
     // party start area if it has none; a scene switch gets it through `partyStartOnSwitch`.
     sceneLive: (at) => ensurePartyStart(modules, vision, at),

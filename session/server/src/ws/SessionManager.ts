@@ -1,6 +1,6 @@
 // Sessions, presence, heartbeat — the behaviour contracts in spec §2.5.
 
-import type { ClientMessage, MarkEvent, PlayerInfo, SessionState } from '@dnd/core/src/shared/protocol'
+import type { ClientMessage, MarkEvent, PlayerInfo, ServerMessage, SessionState } from '@dnd/core/src/shared/protocol'
 import type { CommandError, Viewer } from '@dnd/mechanics/contract'
 import { TABLE_NOT_STARTED_ERROR, TABLE_PAUSED_ERROR } from '@dnd/mechanics/table'
 import type { TableFlags } from '@dnd/mechanics/tokens'
@@ -71,6 +71,8 @@ export interface SessionManagerOptions {
    * seats are shown the row.
    */
   tableFlags?: (sessionId: string) => TableFlags | null
+  /** Table reset — whether the session holds a Start snapshot; synced into the `table` slice beside the row's flags. */
+  startedOnce?: (sessionId: string) => boolean
   /** Called with the live scene when a session opens in this process, before anyone is sent a snapshot. */
   sceneLive?: (at: { campaignId: string; sessionId: string; sceneId: string }) => void
   /** The campaign's own name, for the lobby header (`SessionState.campaignName`). */
@@ -90,6 +92,7 @@ export class SessionManager {
   private readonly sessionActive: (sessionId: string) => boolean
   private readonly isBanned: (identityId: string) => boolean
   private readonly tableFlags: NonNullable<SessionManagerOptions['tableFlags']>
+  private readonly startedOnce: NonNullable<SessionManagerOptions['startedOnce']>
   private readonly sceneLive: NonNullable<SessionManagerOptions['sceneLive']>
   private readonly campaignName: NonNullable<SessionManagerOptions['campaignName']>
   private readonly journal: SessionManagerOptions['journal']
@@ -106,6 +109,7 @@ export class SessionManager {
       sessionActive = () => true,
       isBanned = () => false,
       tableFlags = () => null,
+      startedOnce = () => false,
       sceneLive = () => {},
       campaignName = () => null,
       journal,
@@ -117,6 +121,7 @@ export class SessionManager {
     this.sessionActive = sessionActive
     this.isBanned = isBanned
     this.tableFlags = tableFlags
+    this.startedOnce = startedOnce
     this.sceneLive = sceneLive
     this.campaignName = campaignName
     this.timer = setInterval(() => this.heartbeat(), heartbeatMs)
@@ -153,14 +158,23 @@ export class SessionManager {
    * HTTP ended the session (§2.3). Tell the table before dropping it — the sockets close
    * next, and `leave()` finds nothing left to announce, which is the point: a session that
    * ended is not a table full of people who all disconnected.
+   *
+   * Table reset: `next` is the session opened in its place. Only DM seats are told it (the
+   * bot's DM socket is one); a player gets the plain end, so the old group never sees the link.
    */
-  endSession(sessionId: string): void {
+  endSession(sessionId: string, next?: { sessionId: string; inviteCode: string }): void {
     this.modules.forgetHistory(sessionId)
     const session = this.sessions.get(sessionId)
     this.journal?.close(sessionId, session?.campaignId)
     if (!session) return
     this.modules.flushSaves(session.campaignId)
-    this.broadcaster.broadcast(sessionId, { type: 'session-ended' })
+    if (next) {
+      for (const client of session.clients) {
+        this.broadcaster.sendTo(client, client.identity.role === 'dm' ? { type: 'session-ended', next } : { type: 'session-ended' })
+      }
+    } else {
+      this.broadcaster.broadcast(sessionId, { type: 'session-ended' })
+    }
     this.sessions.delete(sessionId)
     for (const client of session.clients) client.close()
   }
@@ -208,6 +222,26 @@ export class SessionManager {
       players: this.seatsOf(sessionId),
       broadcast: (msg) => this.broadcaster.broadcast(sessionId, msg),
     })
+  }
+
+  /**
+   * Table reset — Reset map: the scene's play cleared out of every module, each change said to
+   * every seat like a write, then Back to lobby as the DM, so the existing rule takes down any
+   * handout and title card. The map stays loaded. The DM's undo buttons hear the cleared history.
+   */
+  resetScene(sessionId: string, campaignId: string, sceneId: string, dmId: string): void {
+    const ctx = {
+      campaignId,
+      sessionId,
+      activeSceneId: this.scenes({ id: sessionId, campaignId }).activeSceneId,
+      sender: { role: 'dm' as const, identityId: dmId },
+      players: this.seatsOf(sessionId),
+      broadcast: (msg: ServerMessage) => this.broadcaster.broadcast(sessionId, msg),
+    }
+    this.modules.resetScene(sceneId, ctx)
+    const refused = this.modules.dispatch('table', 'start', { on: false }, ctx)
+    if (refused) console.warn(`[table] back to lobby after a map reset refused: ${refused.message}`)
+    this.router.sayHistory(sessionId)
   }
 
   /**
@@ -468,7 +502,7 @@ export class SessionManager {
   private syncTable(session: Session): void {
     const flags = this.tableFlags(session.id)
     if (!flags) return
-    const error = this.modules.dispatchInternal('table', 'sync', flags, {
+    const error = this.modules.dispatchInternal('table', 'sync', { ...flags, startedOnce: this.startedOnce(session.id) }, {
       campaignId: session.campaignId,
       sessionId: session.id,
       activeSceneId: null,

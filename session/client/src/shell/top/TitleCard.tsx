@@ -3,6 +3,7 @@ import { Button, FloatBox, Popover, PopoverContent, PopoverTrigger } from '@dnd/
 import { ChevronDown } from '@dnd/ui/icons';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { useTableShell } from '../tableShell';
+import { ResetMapDialog } from './ResetDialogs';
 import { SceneSwitcher } from './SceneSwitcher';
 import { setTableSwitch, type TableSwitches } from './sessionActions';
 import { useLevelLabel, useWorldChip } from './titleData';
@@ -28,6 +29,7 @@ export function TitleCard() {
   const paused = table?.paused === true;
   const locked = table?.movementLocked === true;
   const [open, setOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const dm = role === 'dm';
   return (
     <FloatBox
@@ -53,10 +55,17 @@ export function TitleCard() {
             }
           />
           <PopoverContent align="start" className="w-96 p-2">
-            <SceneSwitcher onDone={() => setOpen(false)} />
+            <SceneSwitcher
+              onDone={() => setOpen(false)}
+              onReset={() => {
+                setOpen(false);
+                setResetting(true);
+              }}
+            />
           </PopoverContent>
         </Popover>
       )}
+      {dm && <ResetMapDialog open={resetting} onOpenChange={setResetting} />}
       {dm ? (
         <Button
           variant="outline"

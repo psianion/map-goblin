@@ -53,6 +53,11 @@ export interface GameModule<S = unknown> {
    * same object back when the scene left nothing behind. Absent = nothing scene-scoped.
    */
   forgetScene?(state: S, sceneId: string): S
+  /**
+   * Table reset: the state with one scene's play cleared and its setup kept, so the map stands
+   * as published again. Pure. Absent = nothing on a scene is play (placed sounds are setup).
+   */
+  resetScene?(state: S, sceneId: string): S
 }
 
 export const ANY_ROLE: readonly Role[] = ['dm', 'player']

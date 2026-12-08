@@ -363,6 +363,27 @@ export function endSession(sessionId: string, token: string): Promise<{ sessionI
   return request(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }, token);
 }
 
+/** POST /api/scenes/:id/reset — the live map back to the map as published (table reset, Part A).
+ *  The new state reaches every seat as ordinary module broadcasts, and the table goes to the lobby. */
+export function resetScene(sceneId: string, token: string): Promise<{ sceneId: string }> {
+  return request(`/api/scenes/${encodeURIComponent(sceneId)}/reset`, { method: 'POST' }, token);
+}
+
+/** POST /api/sessions/:id/reset — every map back to Start, this session ended and a fresh one
+ *  opened in the lobby (table reset, Part B). Answers the new session and its invite code. */
+export async function resetSession(
+  sessionId: string,
+  token: string,
+): Promise<{ sessionId: string; inviteCode: string; previousSessionId: string }> {
+  try {
+    return await request(`/api/sessions/${encodeURIComponent(sessionId)}/reset`, { method: 'POST' }, token);
+  } catch (e) {
+    // 409: the session has no Start snapshot.
+    if (e instanceof Error && e.message === 'not started') throw new Error('The table has not started yet.');
+    throw e;
+  }
+}
+
 /** PUT /api/campaigns/:id/scenes/order — every scene id, in the new order (D4). */
 export function reorderScenes(
   campaignId: string,

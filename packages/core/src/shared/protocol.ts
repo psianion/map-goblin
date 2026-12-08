@@ -179,7 +179,9 @@ export type ServerMessage =
   | { type: 'player-joined' | 'player-left'; player: PlayerInfo }
   | { type: 'dm-disconnected' }
   | { type: 'dm-reconnected' }
-  | { type: 'session-ended' }
+  // `next`: the session a table reset opened in place of this one. DM seats only (the bot's DM
+  // socket is one), so the old group never sees the new link. Additive, like `prep-changed`.
+  | { type: 'session-ended'; next?: { sessionId: string; inviteCode: string } }
   | {
       type: 'error';
       code: 'protocol-mismatch' | 'unauthorized' | 'invalid-command' | 'banned';

@@ -200,6 +200,14 @@ export function tokensModule(
       return { ...state, byScene, partyStart }
     },
 
+    // Every token on the scene goes, PCs included; the library and the party start area stay.
+    resetScene(state, sceneId) {
+      if (!(sceneId in state.byScene)) return state
+      const byScene = { ...state.byScene }
+      delete byScene[sceneId]
+      return { ...state, byScene }
+    },
+
     // D4: a hidden token is dropped whole for non-DMs — its position is exactly what must
     // not leak, so filtering fields would not be enough. S3 stacks the fog rule on top:
     // a token in a room the party cannot currently see goes the same way. Pure and

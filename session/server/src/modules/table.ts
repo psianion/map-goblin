@@ -59,6 +59,20 @@ export function sessionTable(stores: Stores): {
 }
 
 /**
+ * Table reset — the session's first Start saves every module's state and the scene it started
+ * on, which is what Reset session goes back to. Back to lobby and Start again keeps the first.
+ * Speed: Start gains one key lookup, and the first Start alone one read of every module and one
+ * insert; nothing else runs this rule's body.
+ */
+export function startSnapshot(flagsOf: (sessionId: string) => TableFlags | null, stores: Pick<Stores, 'sessionStart'>): AfterWrite {
+  return ({ module, action }, ctx, registry) => {
+    if (module !== 'table' || action !== 'start' || !flagsOf(ctx.sessionId)?.started) return
+    if (stores.sessionStart.has(ctx.sessionId)) return
+    stores.sessionStart.save(ctx.sessionId, { activeSceneId: ctx.activeSceneId, modules: registry.readAll(ctx.campaignId) })
+  }
+}
+
+/**
  * "Back to lobby" (`table.start` off) ends what is on show: the handout and the title card go
  * down through the DM's own commands, so every seat hears it the way it hears the DM's Hide.
  */

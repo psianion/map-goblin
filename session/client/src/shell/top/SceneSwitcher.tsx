@@ -12,8 +12,10 @@ const NO_SCENES: SessionState['scenes'] = [];
 /**
  * The title card's scene switcher (DM): search, every scene as a thumbnail row, Switch now
  * and Prepare. The library comes over REST; the wire's own list stands in until it lands.
+ * With `onReset`, the live scene's row offers Reset this map (table reset); the confirm box
+ * is the caller's, outside this popover.
  */
-export function SceneSwitcher({ onDone }: { onDone?: () => void }) {
+export function SceneSwitcher({ onDone, onReset }: { onDone?: () => void; onReset?: () => void }) {
   const library = useSceneLibrary((s) => s.scenes);
   const wire = useSessionStore((s) => s.session?.scenes ?? NO_SCENES);
   const activeId = useSessionStore((s) => s.session?.activeSceneId ?? null);
@@ -46,9 +48,16 @@ export function SceneSwitcher({ onDone }: { onDone?: () => void }) {
               <SceneThumb scene={s} className="flex h-9 w-12 shrink-0 items-center justify-center rounded-key border border-line bg-panel-2 text-xs text-text-3" />
               <span className="min-w-0 flex-1 truncate text-xs text-text">{s.name}</span>
               {live ? (
-                <span className="rounded-pill border border-ink px-2 text-xs text-text" data-testid="scene-live">
-                  Live
-                </span>
+                <>
+                  <span className="rounded-pill border border-ink px-2 text-xs text-text" data-testid="scene-live">
+                    Live
+                  </span>
+                  {onReset && (
+                    <Button variant="outline" size="sm" data-testid="scene-reset" onClick={onReset}>
+                      Reset this map…
+                    </Button>
+                  )}
+                </>
               ) : (
                 <>
                   {isReady && (

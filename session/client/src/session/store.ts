@@ -473,6 +473,8 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
         }
 
         case 'session-ended':
+          // Table reset: a DM seat is told the session that replaces this one, and follows it.
+          if (msg.next && followNewSession(msg.next.inviteCode)) break;
           // Terminal. Retrying is pointless — the session is gone, so the upgrade
           // would 401 forever and the UI would sit on "reconnecting" for good.
           get().client?.close();
@@ -671,4 +673,27 @@ export function resumeSeat(): void {
   } catch {
     /* corrupted or unavailable seat: land on the lobby instead of crashing */
   }
+}
+
+/**
+ * Table reset: the DM's seat moves to the session that replaced this one, on the same server.
+ * A DM token names the campaign, not the session, so the same token opens the new table, and
+ * the new code is the one the Invite card shows. Whichever arrives first moves the seat (the
+ * reset's own answer or `session-ended` with `next`); the other then finds it already there.
+ * False when this seat has no token to move with.
+ */
+export function followNewSession(inviteCode: string): boolean {
+  const store = useSessionStore.getState();
+  if (!store.token) return false;
+  if (store.client && store.inviteCode === inviteCode) return true;
+  let url: string | undefined;
+  try {
+    const raw = sessionStorage.getItem(SEAT_KEY);
+    url = raw ? (JSON.parse(raw) as SavedSeat).url : undefined;
+  } catch {
+    /* no saved seat: the default server, as the first connect had */
+  }
+  store.setInviteCode(inviteCode);
+  store.connect(store.token, url);
+  return true;
 }

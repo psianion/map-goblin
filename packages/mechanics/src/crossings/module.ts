@@ -37,6 +37,8 @@ export const crossingsModule: GameModule<CrossingsState> = {
   },
   initialState: { byScene: {} },
   forgetScene: dropScene,
+  // The DM's live crossing changes go; the map's own kinds stand again.
+  resetScene: dropScene,
 
   handler(action, payload, ctx) {
     try {

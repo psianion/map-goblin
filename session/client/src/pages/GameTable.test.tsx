@@ -10,7 +10,8 @@ import { BRAM, DM, seat, tokensState } from '../modules/tokens/playTestSeat';
 import GameTable from './GameTable';
 
 // The renderer is the one part a DOM without WebGL cannot mount; the chrome around it is the test.
-vi.mock('../renderer/GameRenderer', () => ({ GameRenderer: () => null }));
+const renderer = vi.hoisted(() => vi.fn(() => null));
+vi.mock('../renderer/GameRenderer', () => ({ GameRenderer: renderer }));
 
 const LOOP = /getSnapshot should be cached|Maximum update depth|infinite loop/i;
 
@@ -56,6 +57,42 @@ describe('the table page before its session arrives', () => {
     const { loops } = mountBeforeSession(BRAM, { ...TABLE_INITIAL });
     expect(loops).toEqual([]);
     expect(screen.getByTestId('top-right')).toBeTruthy();
+  });
+});
+
+describe('a player’s page before the table slice arrives', () => {
+  // A player's pass, readable the way `seatRole` reads one before any snapshot names the seat.
+  const PLAYER_PASS = `${btoa(JSON.stringify({ role: 'player', campaignId: 'c1' }))}.sig`;
+
+  it('draws no map until it knows the table has not started, then shows the lobby card', () => {
+    renderer.mockClear();
+    seat({ table: { ...TABLE_INITIAL, started: false }, tokens: tokensState([]) }, BRAM, [DM, BRAM]);
+    const arriving = useSessionStore.getState().session!;
+    // A refresh: the pass is in hand, the snapshot is not.
+    useSessionStore.setState({ session: null, you: null, token: PLAYER_PASS });
+    render(<GameTable />);
+    expect(screen.getByTestId('table-waiting')).toBeTruthy();
+    expect(screen.queryByTestId('top-right')).toBeNull();
+    // A session with no `table` slice yet is no better: TABLE_INITIAL would read it as running.
+    act(() => useSessionStore.setState({ session: { ...arriving, modules: { tokens: arriving.modules.tokens } }, you: BRAM }));
+    expect(screen.getByTestId('table-waiting')).toBeTruthy();
+    act(() => useSessionStore.setState({ session: arriving }));
+    expect(screen.getByTestId('lobby')).toBeTruthy();
+    expect(screen.queryByTestId('table-waiting')).toBeNull();
+    expect(renderer).not.toHaveBeenCalled();
+  });
+
+  it('mounts the map at once when the snapshot says the table has started', () => {
+    renderer.mockClear();
+    seat({ table: { ...TABLE_INITIAL }, tokens: tokensState([]) }, BRAM, [DM, BRAM]);
+    const arriving = useSessionStore.getState().session!;
+    useSessionStore.setState({ session: null, you: null, token: PLAYER_PASS });
+    render(<GameTable />);
+    expect(renderer).not.toHaveBeenCalled();
+    act(() => useSessionStore.setState({ session: arriving, you: BRAM }));
+    expect(screen.queryByTestId('lobby')).toBeNull();
+    expect(screen.getByTestId('top-right')).toBeTruthy();
+    expect(renderer).toHaveBeenCalled();
   });
 });
 
