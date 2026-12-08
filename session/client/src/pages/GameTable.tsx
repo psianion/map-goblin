@@ -27,7 +27,7 @@ import { TabColumn } from '../shell/sheets/TabColumn';
 import { TableToaster } from '../shell/TableToaster';
 import { Lobby } from '../shell/lobby/Lobby';
 import { LobbyStrip } from '../shell/lobby/LobbyStrip';
-import { useInLobby } from '../shell/lobby/lobbyState';
+import { useAwaitsTable, useInLobby } from '../shell/lobby/lobbyState';
 import { useSayReady } from '../shell/lobby/loading';
 import { PartyStartLayer } from '../shell/lobby/PartyStartLayer';
 import { PickCharacterCard } from '../shell/lobby/PickCharacterCard';
@@ -85,6 +85,9 @@ export default function GameTable() {
   // Table lobby pass: a player waits in the lobby, with no map, until the DM starts the table;
   // then the camera goes to their token.
   const lobby = useInLobby();
+  // Until the snapshot says which, a player's seat draws neither: no map before the lobby,
+  // only the connection notice in case the seat never gets that far.
+  const waiting = useAwaitsTable();
   useFrameMyToken(role === 'player' && !lobby);
   // The DM's Party panel shows each seat Ready once its map is on screen.
   useSayReady(role === 'player' && !lobby);
@@ -108,7 +111,13 @@ export default function GameTable() {
 
   return (
     <>
-      {!lobby && <Table frozen={frozen} role={role} />}
+      {waiting ? (
+        <div data-page="table" data-testid="table-waiting" className="relative h-full bg-bg text-text">
+          <ConnectionNotice />
+        </div>
+      ) : (
+        !lobby && <Table frozen={frozen} role={role} />
+      )}
       {(lobby || fading) && (
         <div ref={fade} inert={fading} className={fading ? 'pointer-events-none fixed inset-0 z-[60] overflow-hidden' : 'contents'}>
           <Lobby fading={fading} />

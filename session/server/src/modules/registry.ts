@@ -33,7 +33,9 @@ export type DispatchContext = Omit<ModuleContext<unknown>, 'state' | 'setState'>
  *
  * Fog moves the doors slice the same way, in the other direction: a player is only told
  * about the doors of rooms they have explored, so without this re-send the door state of
- * the room they just walked into never arrives at all.
+ * the room they just walked into never arrives at all. The triggers slice likewise: a player
+ * holds the live light edits of explored rooms only, so a light the DM switched before the
+ * party got there (in the lobby, say) stays as authored on their map until it is re-sent.
  *
  * Doors move the *fog* slice for the same reason a reveal moves it: `reveal-secret` hands a
  * player geometry they did not hold a moment ago (D2), and the fog frame is the one that
@@ -42,7 +44,7 @@ export type DispatchContext = Omit<ModuleContext<unknown>, 'state' | 'setState'>
  * waiting for a reload.
  */
 const RETRACTS: Record<string, readonly string[]> = {
-  fog: ['tokens', 'doors'],
+  fog: ['tokens', 'doors', 'triggers'],
   doors: ['tokens', 'fog'],
 }
 
