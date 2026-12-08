@@ -5,6 +5,7 @@ RUN corepack enable && corepack prepare pnpm@10.7.0 --activate
 
 # Manifests first for layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY patches ./patches
 COPY canvas/package.json ./canvas/package.json
 COPY packages/core/package.json ./packages/core/package.json
 COPY packages/mechanics/package.json ./packages/mechanics/package.json

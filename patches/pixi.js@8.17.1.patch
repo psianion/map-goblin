@@ -1,0 +1,52 @@
+diff --git a/lib/rendering/mask/alpha/AlphaMaskPipe.js b/lib/rendering/mask/alpha/AlphaMaskPipe.js
+index befaef65c9f90c647be4284c9c77793add2a54b5..0dba65c975b1693c8dde5b28f6ace30f57b98a96 100644
+--- a/lib/rendering/mask/alpha/AlphaMaskPipe.js
++++ b/lib/rendering/mask/alpha/AlphaMaskPipe.js
+@@ -16,13 +16,20 @@ const tempBounds = new Bounds.Bounds();
+ class AlphaMaskEffect extends FilterEffect.FilterEffect {
+   constructor() {
+     super();
++    this._emptySprite = new Sprite.Sprite(Texture.Texture.EMPTY);
+     this.filters = [new MaskFilter.MaskFilter({
+-      sprite: new Sprite.Sprite(Texture.Texture.EMPTY),
++      sprite: this._emptySprite,
+       inverse: false,
+       resolution: "inherit",
+       antialias: "inherit"
+     })];
+   }
++  // Called by BigPool.return. Drops the last mask texture so a pooled effect never
++  // keeps a bind group on a texture that is destroyed before the effect is reused.
++  reset() {
++    this.filters[0].sprite = this._emptySprite;
++    this.filters[0].resources.uMaskTexture = Texture.Texture.EMPTY.source;
++  }
+   get sprite() {
+     return this.filters[0].sprite;
+   }
+diff --git a/lib/rendering/mask/alpha/AlphaMaskPipe.mjs b/lib/rendering/mask/alpha/AlphaMaskPipe.mjs
+index 3f275a6fd3c05f31f4b8d898860902e305e046ca..1950bace20d24335dfda5062d1886b0ab9644314 100644
+--- a/lib/rendering/mask/alpha/AlphaMaskPipe.mjs
++++ b/lib/rendering/mask/alpha/AlphaMaskPipe.mjs
+@@ -14,13 +14,20 @@ const tempBounds = new Bounds();
+ class AlphaMaskEffect extends FilterEffect {
+   constructor() {
+     super();
++    this._emptySprite = new Sprite(Texture.EMPTY);
+     this.filters = [new MaskFilter({
+-      sprite: new Sprite(Texture.EMPTY),
++      sprite: this._emptySprite,
+       inverse: false,
+       resolution: "inherit",
+       antialias: "inherit"
+     })];
+   }
++  // Called by BigPool.return. Drops the last mask texture so a pooled effect never
++  // keeps a bind group on a texture that is destroyed before the effect is reused.
++  reset() {
++    this.filters[0].sprite = this._emptySprite;
++    this.filters[0].resources.uMaskTexture = Texture.EMPTY.source;
++  }
+   get sprite() {
+     return this.filters[0].sprite;
+   }

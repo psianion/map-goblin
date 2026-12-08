@@ -11,6 +11,7 @@ RUN corepack enable && corepack prepare pnpm@10.7.0 --activate
 # not just the bot's: `--frozen-lockfile` checks the lockfile against the workspace it can
 # see, and a half-visible workspace reads as an outdated lockfile.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY patches ./patches
 COPY packages/core/package.json ./packages/core/
 COPY packages/mechanics/package.json ./packages/mechanics/
 COPY packages/ui/package.json ./packages/ui/
