@@ -76,8 +76,10 @@ export function InviteBody({ large }: { large?: boolean }) {
 export function InviteCard() {
   const role = useSessionStore((s) => s.you?.role);
   const joined = usePlayersJoined();
-  const [dismissed, setDismissed] = useState(false);
-  if (role !== 'dm' || joined || dismissed) return null;
+  // Hidden for one code: a table reset brings a new code, and the card back with it.
+  const code = useSessionStore((s) => s.inviteCode);
+  const [hiddenFor, setHiddenFor] = useState<string | null | undefined>(undefined);
+  if (role !== 'dm' || joined || hiddenFor === code) return null;
   return (
     <FloatBox
       className="absolute top-1/2 left-1/2 z-30 flex w-full max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col gap-4 p-5"
@@ -89,7 +91,7 @@ export function InviteCard() {
       <h2 className="text-base font-medium text-text">Invite your players</h2>
       <InviteBody large />
       <div className="flex justify-end">
-        <Button variant="ghost" size="sm" onClick={() => setDismissed(true)} data-testid="invite-card-hide">
+        <Button variant="ghost" size="sm" onClick={() => setHiddenFor(code)} data-testid="invite-card-hide">
           Hide
         </Button>
       </div>

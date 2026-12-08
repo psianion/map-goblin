@@ -440,6 +440,23 @@ describe('seat persistence (reload survival)', () => {
     expect(useSessionStore.getState().client).toBeNull();
   });
 
+  it('moves a DM seat to the session a table reset opened, on the same token and server', async () => {
+    server = startServer();
+    const url = await server.ready;
+
+    useSessionStore.getState().setInviteCode('OLD111');
+    useSessionStore.getState().connect('tok-dm', url);
+    const conn = await server.nth(1);
+    conn.socket.send(JSON.stringify({ type: 'session-ended', next: { sessionId: 's2', inviteCode: 'NEW222' } }));
+
+    const second = await server.nth(2);
+    expect(second.token).toBe('tok-dm');
+    const state = useSessionStore.getState();
+    expect(state.sessionEnded).toBe(false);
+    expect(state.inviteCode).toBe('NEW222');
+    expect(JSON.parse(backing.get('mg-seat')!)).toMatchObject({ token: 'tok-dm', url, inviteCode: 'NEW222' });
+  });
+
   it('gives up a seat the server refuses, clears it, and does not resume it', async () => {
     server = startServer();
     server.refuse(true);

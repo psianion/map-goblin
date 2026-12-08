@@ -448,9 +448,7 @@ export class ModuleRegistry {
    */
   forgetScene(campaignId: string, sceneId: string): void {
     // A step may name the scene that just went; the campaign's sessions start their undo over.
-    for (const [sessionId, entry] of this.histories) {
-      if (entry.campaignId === campaignId) this.histories.delete(sessionId)
-    }
+    this.forgetHistories(campaignId)
     const record = new Map<string, Written>()
     for (const module of this.modules.values()) {
       const forget = (module as { forgetScene?: (state: unknown, sceneId: string) => unknown }).forgetScene
@@ -462,6 +460,60 @@ export class ModuleRegistry {
       record.set(module.name, { before: state, now: next })
     }
     if (record.size > 0) this.report({ module: 'scenes', action: 'forget', sceneId }, { campaignId, sessionId: null }, record)
+  }
+
+  /**
+   * Table reset — one scene's play out of every module that keeps any (`resetScene`), built like
+   * `forgetScene`: only stored state is rewritten, the campaign's undo starts over, and the
+   * record is told once (`scenes.reset`). Unlike a forget the table is looking at the scene, so
+   * each written slice is said again to every seat, with the slices its write re-redacts.
+   */
+  resetScene(sceneId: string, ctx: DispatchContext): void {
+    this.forgetHistories(ctx.campaignId)
+    const record = new Map<string, Written>()
+    for (const module of this.modules.values()) {
+      const reset = (module as { resetScene?: (state: unknown, sceneId: string) => unknown }).resetScene
+      if (!reset) continue
+      const state = this.store.get(ctx.campaignId, module.name)
+      if (state === undefined) continue
+      const next = reset.call(module, state, sceneId)
+      if (next === state) continue
+      this.store.put(ctx.campaignId, module.name, next)
+      record.set(module.name, { before: state, now: next })
+    }
+    if (record.size === 0) return
+    this.report({ module: 'scenes', action: 'reset', sceneId }, ctx, record)
+    const written = [...record.keys()]
+    const retracts = written.flatMap((name) => RETRACTS[name] ?? []).filter((name) => !written.includes(name))
+    for (const name of new Set([...written, ...retracts])) this.refresh(name, ctx, sceneId)
+  }
+
+  /**
+   * Table reset — the campaign's modules put back to the states given (a session's Start, made
+   * ready by the caller), with every scene in `gone` forgotten out of them. A module not named
+   * keeps what it has. Nothing is broadcast: the session this happens under is ending.
+   */
+  restore(at: WrittenAt, states: Readonly<Record<string, unknown>>, gone: readonly string[]): void {
+    this.forgetHistories(at.campaignId)
+    const record = new Map<string, Written>()
+    for (const [name, state] of Object.entries(states)) {
+      const module = this.modules.get(name)
+      if (!module || state === undefined) continue
+      const forget = (module as { forgetScene?: (state: unknown, sceneId: string) => unknown }).forgetScene
+      let next: unknown = state
+      for (const sceneId of gone) if (forget) next = forget.call(module, next, sceneId)
+      const before = this.load(at.campaignId, module)
+      this.store.put(at.campaignId, name, next)
+      record.set(name, { before, now: next })
+    }
+    if (record.size > 0) this.report({ module: 'sessions', action: 'reset', sceneId: null }, at, record)
+  }
+
+  /** Every undo history of the campaign's sessions: a reset or a forgotten scene starts them over. */
+  private forgetHistories(campaignId: string): void {
+    for (const [sessionId, entry] of this.histories) {
+      if (entry.campaignId === campaignId) this.histories.delete(sessionId)
+    }
   }
 
   /** Every module's state, unredacted — the session record's opening snapshot. */

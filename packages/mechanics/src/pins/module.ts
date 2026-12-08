@@ -61,6 +61,13 @@ export const pinsModule: GameModule<PinsState> = {
     delete byScene[sceneId]
     return { byScene }
   },
+
+  // Shared pins go; the DM's own notes are setup.
+  resetScene(state, sceneId) {
+    const pins = state.byScene[sceneId]
+    if (!pins?.some((p) => !p.dmOnly)) return state
+    return { byScene: { ...state.byScene, [sceneId]: pins.filter((p) => p.dmOnly) } }
+  },
 }
 
 /** A pin starts blank (the Pin tool drops it, then the DM types); never longer than the cap. */

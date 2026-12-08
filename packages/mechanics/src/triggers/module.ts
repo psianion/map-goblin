@@ -145,6 +145,7 @@ export function triggersModule(deps: TriggerDeps): GameModule<TriggersState> {
     },
     initialState: { byScene: {} },
     forgetScene: dropScene,
+    resetScene,
 
     handler(action, payload, ctx) {
       try {
@@ -199,6 +200,30 @@ export function triggersModule(deps: TriggerDeps): GameModule<TriggersState> {
       return { byScene, world: state.world, journal: state.journal }
     },
   }
+}
+
+/**
+ * Table reset: everything the scene's play left goes (fired and armed triggers, the DM's light
+ * and room edits, seat pins, prompts and the log), and the whole Journal with its receipts,
+ * because a map reset is a complete reset. The darkness slider and the levels the DM and the
+ * session look at are setup and stay, as does the campaign's time of day.
+ */
+function resetScene(state: TriggersState, sceneId: string): TriggersState {
+  const scene = state.byScene[sceneId]
+  const { journal: _journal, shareReceipts: _receipts, ...rest } = state
+  const kept: SceneTriggers | undefined = scene && {
+    fired: {},
+    armed: {},
+    disabled: {},
+    lightOverrides: {},
+    lightEdits: {},
+    prompts: [],
+    log: [],
+    ...(scene.dmLevelId !== undefined ? { dmLevelId: scene.dmLevelId } : {}),
+    ...(scene.startLevelId !== undefined ? { startLevelId: scene.startLevelId } : {}),
+    ...(scene.darkness !== undefined ? { darkness: scene.darkness } : {}),
+  }
+  return kept ? { ...rest, byScene: { ...state.byScene, [sceneId]: kept } } : rest
 }
 
 function run(action: string, p: Payload, ctx: Ctx, deps: TriggerDeps): void {

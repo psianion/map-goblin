@@ -23,6 +23,12 @@ const READY_KEY_MAX = ID_MAX * 2 + 1
 export interface TableState extends TableFlags {
   /** identityId → the `sceneId:mapId` that seat has finished loading. */
   ready: Record<string, string>
+  /**
+   * Table reset: the session has been started at least once, so it holds a Start snapshot and
+   * Reset session has something to go back to. Set by the first Start; a new session syncs it
+   * false.
+   */
+  startedOnce: boolean
 }
 
 /** What the seats are shown before a session's row is read: a running table, as before the lobby. */
@@ -33,6 +39,7 @@ export const TABLE_INITIAL: TableState = {
   playersMakePcs: true,
   lobbyShowsScene: true,
   ready: {},
+  startedOnce: false,
 }
 
 /**
@@ -93,6 +100,7 @@ export const tableModule: GameModule<TableState> = {
           playersMakePcs: flag('playersMakePcs'),
           lobbyShowsScene: flag('lobbyShowsScene'),
           ready: {},
+          startedOnce: p.startedOnce === undefined ? false : bool(p.startedOnce, 'startedOnce'),
         })
       }
       if (action === 'ready') {
@@ -114,7 +122,8 @@ export const tableModule: GameModule<TableState> = {
       if (action === 'pause') ctx.setState({ ...state, paused: on })
       else if (action === 'lock-movement') ctx.setState({ ...state, movementLocked: on })
       // On runs the party's placement and off clears what is on show: the server's after-write rules.
-      else if (action === 'start') ctx.setState({ ...state, started: on })
+      // The first Start is also when the server saves the Start snapshot, so it marks `startedOnce`.
+      else if (action === 'start') ctx.setState({ ...state, started: on, ...(on ? { startedOnce: true } : {}) })
       else bad(`table has no action '${action}'`)
     } catch (err) {
       if (err instanceof Reject) return { code: err.code, message: err.message }

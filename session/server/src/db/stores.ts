@@ -949,6 +949,42 @@ export class WaitlistStore {
   }
 }
 
+/** What a session's first Start saved (migration 014): every module's state, and the scene it started on. */
+export interface StartState {
+  activeSceneId: string | null
+  modules: Record<string, unknown>
+}
+
+/** Table reset — the Start snapshot, one row per session, never replaced. */
+export class SessionStartStore {
+  readonly #has
+  readonly #get
+  readonly #insert
+
+  constructor(db: Database) {
+    this.#has = db.prepare<[string], { one: number }>('SELECT 1 AS one FROM session_start_state WHERE session_id = ?')
+    this.#get = db.prepare<[string], { body: string }>('SELECT body FROM session_start_state WHERE session_id = ?')
+    this.#insert = db.prepare<[string, number, string]>(
+      `INSERT INTO session_start_state (session_id, at, body) VALUES (?, ?, ?)
+       ON CONFLICT (session_id) DO NOTHING`,
+    )
+  }
+
+  has(sessionId: string): boolean {
+    return this.#has.get(sessionId) !== undefined
+  }
+
+  get(sessionId: string): StartState | undefined {
+    const row = this.#get.get(sessionId)
+    return row === undefined ? undefined : (JSON.parse(row.body) as StartState)
+  }
+
+  /** The first save for a session stands; a later one is dropped. */
+  save(sessionId: string, state: StartState): void {
+    this.#insert.run(sessionId, Date.now(), JSON.stringify(state))
+  }
+}
+
 export interface Stores {
   campaigns: CampaignStore
   maps: MapStore
@@ -962,6 +998,9 @@ export interface Stores {
   waitlist: WaitlistStore
   journal: JournalStore
   campaignDiscord: CampaignDiscordStore
+  sessionStart: SessionStartStore
+  /** `fn` in one database transaction: every write in it lands, or none does. */
+  transaction<T>(fn: () => T): T
 }
 
 /** One prepared-statement set per open database — boot calls this once (src/index.ts). */
@@ -979,5 +1018,7 @@ export function createStores(db: Database): Stores {
     waitlist: new WaitlistStore(db),
     journal: new JournalStore(db),
     campaignDiscord: new CampaignDiscordStore(db),
+    sessionStart: new SessionStartStore(db),
+    transaction: (fn) => db.transaction(fn)(),
   }
 }

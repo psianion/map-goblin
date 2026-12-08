@@ -68,6 +68,12 @@ export function fogModule(
     },
     initialState: { byScene: {} },
     forgetScene: dropScene,
+    // Explored ground goes; the switch, the look and auto-explore are the DM's setup.
+    resetScene(state, sceneId) {
+      const scene = state.byScene[sceneId]
+      if (!scene?.cleared) return state
+      return { ...state, byScene: { ...state.byScene, [sceneId]: withCleared(scene, {}) } }
+    },
 
     handler(action, payload, ctx) {
       try {

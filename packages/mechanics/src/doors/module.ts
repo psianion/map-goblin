@@ -60,6 +60,8 @@ export function doorsModule(
     },
     initialState: { byScene: {} },
     forgetScene: dropScene,
+    // The whole overlay goes, so every door seeds from the map again; "Players open doors" stays.
+    resetScene: dropScene,
 
     handler(action, payload, ctx) {
       try {

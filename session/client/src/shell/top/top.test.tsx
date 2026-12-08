@@ -105,6 +105,41 @@ describe('TitleCard', () => {
     render(<TitleCard />);
     expect(screen.getByTestId('locked-chip')).toBeTruthy();
   });
+
+  it('resets the live map through a confirm box that says what goes and what stays', async () => {
+    // The switcher asks for the scene library as it opens; only the reset answers with a scene.
+    const fetch = vi.fn(async (url: string, _init?: RequestInit) =>
+      url.endsWith('/reset') ? Response.json({ sceneId: 'a' }) : Response.json({ scenes: [] }),
+    );
+    const resets = () => fetch.mock.calls.filter(([url]) => url.endsWith('/reset'));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      useSessionStore.setState({ token: 'dm-token' });
+      render(<TitleCard />);
+      fireEvent.click(screen.getByTestId('title-switcher'));
+      fireEvent.click(await screen.findByTestId('scene-reset'));
+      const box = await screen.findByTestId('reset-map');
+      expect(box.textContent).toContain('Web Gallery goes back to the map as you published it');
+      expect(screen.getByTestId('reset-map-goes').textContent).toContain('every journal card you have published');
+      expect(screen.getByTestId('reset-map-stays').textContent).toBe('Your party start area, placed sounds, DM pins and fog settings.');
+      // Cancel first: nothing is sent.
+      fireEvent.click(within(box).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByTestId('reset-map')).toBeNull());
+      expect(resets()).toHaveLength(0);
+
+      fireEvent.click(screen.getByTestId('title-switcher'));
+      fireEvent.click(await screen.findByTestId('scene-reset'));
+      fireEvent.click(await screen.findByTestId('reset-map-confirm'));
+      await waitFor(() => expect(resets()).toHaveLength(1));
+      const [url, init] = resets()[0]!;
+      expect(url).toMatch(/\/api\/scenes\/a\/reset$/);
+      expect(init!.method).toBe('POST');
+      expect((init!.headers as Record<string, string>).Authorization).toBe('Bearer dm-token');
+      await waitFor(() => expect(screen.queryByTestId('reset-map')).toBeNull());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('SceneSwitcher', () => {
@@ -126,6 +161,16 @@ describe('SceneSwitcher', () => {
     render(<SceneSwitcher />);
     expect(screen.getByTestId('scene-ready')).toBeTruthy();
     expect(screen.queryByTestId('scene-prepare')).toBeNull();
+  });
+
+  it('offers Reset this map on the live row only', () => {
+    const reset = vi.fn();
+    render(<SceneSwitcher onReset={reset} />);
+    const live = screen.getAllByTestId('scene-row')[0]!;
+    expect(within(live).getByTestId('scene-reset').textContent).toBe('Reset this map…');
+    expect(within(screen.getAllByTestId('scene-row')[1]!).queryByTestId('scene-reset')).toBeNull();
+    fireEvent.click(within(live).getByTestId('scene-reset'));
+    expect(reset).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -171,6 +216,14 @@ describe('Invite', () => {
     act(() => useSessionStore.setState({ session: session([dm, pia]) }));
     rerender(<InviteCard />);
     expect(screen.queryByTestId('invite-card')).toBeNull();
+  });
+
+  it('brings a hidden card back with the new code after a session reset', () => {
+    render(<InviteCard />);
+    fireEvent.click(screen.getByTestId('invite-card-hide'));
+    expect(screen.queryByTestId('invite-card')).toBeNull();
+    act(() => useSessionStore.getState().setInviteCode('NEW123'));
+    expect(screen.getByTestId('invite-code').textContent).toBe('NEW123');
   });
 
   it('keeps the Invite button for the DM only', () => {
@@ -267,6 +320,58 @@ describe('SessionMenu', () => {
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
       expect(screen.queryByTestId('allow-guests')).toBeNull();
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('greys out Reset session until the table has started once', async () => {
+    useSessionStore.setState({ session: session([dm], { table: { paused: false, movementLocked: false, startedOnce: false } }) });
+    render(<SessionMenu />);
+    fireEvent.click(screen.getByTestId('session-menu'));
+    const open = await screen.findByTestId('reset-session-open');
+    expect((open as HTMLButtonElement).disabled).toBe(true);
+    // The reason is on a wrapper the keyboard can reach.
+    const why = screen.getByTestId('reset-session-why');
+    expect(why.getAttribute('tabindex')).toBe('0');
+    fireEvent.focus(why);
+    expect((await screen.findByText('The table has not started yet')).textContent).toBe('The table has not started yet');
+    act(() => useSessionStore.setState({ session: session([dm], { table: { paused: false, movementLocked: false, startedOnce: true } }) }));
+    await waitFor(() => expect((screen.getByTestId('reset-session-open') as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByTestId('reset-session-why')).toBeNull();
+  });
+
+  it('resets the session through a confirm box and moves the DM seat to the new one', async () => {
+    const fetch = vi.fn(async (url: string, _init?: RequestInit) =>
+      url.endsWith('/reset')
+        ? Response.json({ sessionId: 's2', inviteCode: 'NEW123', previousSessionId: 's1' })
+        : Response.json({ error: 'not-linked' }, { status: 404 }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    const realConnect = useSessionStore.getState().connect;
+    const connect = vi.fn();
+    try {
+      useSessionStore.setState({
+        token: 'dm-token',
+        connect,
+        session: session([dm], { table: { paused: false, movementLocked: false, startedOnce: true } }),
+      });
+      render(<SessionMenu />);
+      fireEvent.click(screen.getByTestId('session-menu'));
+      fireEvent.click(await screen.findByTestId('reset-session-open'));
+      await waitFor(() => expect(screen.queryByTestId('session-popover')).toBeNull());
+      expect((await screen.findByTestId('reset-session')).textContent).toContain('a new one opens in the lobby with a new invite link');
+      expect(screen.getByTestId('reset-session-goes').textContent).toContain('Every player character is removed');
+      fireEvent.click(screen.getByTestId('reset-session-confirm'));
+      await waitFor(() => expect(connect).toHaveBeenCalledTimes(1));
+      const [url, init] = fetch.mock.calls.find(([u]) => u.endsWith('/reset'))!;
+      expect(url).toMatch(/\/api\/sessions\/s1\/reset$/);
+      expect(init!.method).toBe('POST');
+      // The same DM token opens the new table, under the new code the Invite card shows.
+      expect(connect.mock.calls[0]![0]).toBe('dm-token');
+      expect(useSessionStore.getState().inviteCode).toBe('NEW123');
+      await waitFor(() => expect(screen.queryByTestId('reset-session')).toBeNull());
+    } finally {
+      useSessionStore.setState({ connect: realConnect });
       vi.unstubAllGlobals();
     }
   });

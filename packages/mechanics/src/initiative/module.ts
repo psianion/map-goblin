@@ -101,6 +101,11 @@ export function createInitiativeModule(deps: InitiativeDeps = {}): GameModule<In
   },
   initialState: INITIAL_STATE,
 
+  // A fight on the scene ends with it; one on another scene carries on.
+  resetScene(state, sceneId) {
+    return state.status !== 'idle' && state.sceneId === sceneId ? { ...INITIAL_STATE, entries: [] } : state
+  },
+
   handler(action, payload, ctx) {
     try {
       run(action, obj(payload ?? {}, 'payload'), ctx, deps)

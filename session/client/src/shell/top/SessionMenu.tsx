@@ -1,7 +1,19 @@
 import { useEffect, useState } from 'react';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { Token, TokensState } from '@dnd/mechanics/tokens';
-import { Button, Caption, Popover, PopoverContent, PopoverTrigger, Separator, SwitchRow, formatBytes } from '@dnd/ui';
+import {
+  Button,
+  Caption,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Separator,
+  SwitchRow,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  formatBytes,
+} from '@dnd/ui';
 import { Users } from '@dnd/ui/icons';
 import { endSession, getDiscordLink, setAllowGuests, type DiscordLink } from '../../session/auth';
 import { useModuleState, useSessionStore } from '../../session/store';
@@ -12,6 +24,7 @@ import { DiscordAvatar } from './DiscordAvatar';
 import { isGuest, withoutSupersededSeats } from './roster';
 import { openSheet } from '../sheets/registry';
 import { exportCampaign, leaveTable, setTableSwitch, type TableSwitches } from './sessionActions';
+import { ResetSessionDialog } from './ResetDialogs';
 
 /** One empty roster while the session is on its way, so the store never sees a fresh array per read. */
 const NO_PLAYERS: readonly PlayerInfo[] = [];
@@ -143,6 +156,29 @@ function BackToLobby() {
   );
 }
 
+/**
+ * Reset session (table reset, Part B): opens the confirm box, which lives outside the popover.
+ * Greyed out until the table has been started once, with the reason on hover and focus.
+ */
+function ResetSession({ onReset }: { onReset: () => void }) {
+  const startedOnce = useModuleState<TableSwitches & { startedOnce?: boolean }>('table')?.startedOnce === true;
+  const button = (
+    <Button variant="outline" size="sm" data-testid="reset-session-open" disabled={!startedOnce} onClick={onReset}>
+      Reset session…
+    </Button>
+  );
+  if (startedOnce) return button;
+  // A disabled button takes no pointer or focus, so the reason sits on a focusable wrapper.
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span tabIndex={0} className="inline-flex rounded-control" data-testid="reset-session-why" />}>
+        {button}
+      </TooltipTrigger>
+      <TooltipContent>The table has not started yet</TooltipContent>
+    </Tooltip>
+  );
+}
+
 /** The DM's own download of every set, for running scenes later without waiting. Players never get it. */
 function LibraryDownload() {
   const status = useTableAssets((s) => s.library.status);
@@ -217,8 +253,8 @@ export function AllowGuests() {
   );
 }
 
-/** The DM's half: invite code, the table switches, export, the library, End session. */
-function DmControls() {
+/** The DM's half: invite code, the table switches, export, the library, Reset and End session. */
+function DmControls({ onResetSession }: { onResetSession: () => void }) {
   const code = useInviteCode();
   const table = useModuleState<TableSwitches>('table');
   const [exportNote, setExportNote] = useState<string | null>(null);
@@ -271,7 +307,10 @@ function DmControls() {
         </p>
       </div>
       <LibraryDownload />
-      <EndSession />
+      <div className="flex flex-wrap items-center gap-2">
+        <ResetSession onReset={onResetSession} />
+        <EndSession />
+      </div>
     </>
   );
 }
@@ -280,40 +319,49 @@ function DmControls() {
 export function SessionMenu() {
   const role = useSessionStore((s) => s.you?.role);
   const [open, setOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
   if (!role) return null;
   const dm = role === 'dm';
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={
-          <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2.5 text-xs" data-testid="session-menu">
-            <Users aria-hidden strokeWidth={1.75} className="size-4" />
-            Session
-          </Button>
-        }
-      />
-      <PopoverContent align="end" className="flex w-80 flex-col gap-3 p-3" data-testid="session-popover">
-        <Caption>At the table</Caption>
-        <Roster dm={dm} />
-        {dm && (
-          <Button variant="outline" size="sm" className="self-start" data-testid="open-party-seats" onClick={() => { setOpen(false); openSheet('party'); }}>
-            Hand out characters
-          </Button>
-        )}
-        {dm ? (
-          <DmControls />
-        ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            className="self-start"
-            data-testid="leave-table"
-            onClick={leaveTable}
-          >
-            Leave table
-          </Button>
-        )}
-      </PopoverContent>
-    </Popover>
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          render={
+            <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2.5 text-xs" data-testid="session-menu">
+              <Users aria-hidden strokeWidth={1.75} className="size-4" />
+              Session
+            </Button>
+          }
+        />
+        <PopoverContent align="end" className="flex w-80 flex-col gap-3 p-3" data-testid="session-popover">
+          <Caption>At the table</Caption>
+          <Roster dm={dm} />
+          {dm && (
+            <Button variant="outline" size="sm" className="self-start" data-testid="open-party-seats" onClick={() => { setOpen(false); openSheet('party'); }}>
+              Hand out characters
+            </Button>
+          )}
+          {dm ? (
+            <DmControls
+              onResetSession={() => {
+                setOpen(false);
+                setResetting(true);
+              }}
+            />
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              className="self-start"
+              data-testid="leave-table"
+              onClick={leaveTable}
+            >
+              Leave table
+            </Button>
+          )}
+        </PopoverContent>
+      </Popover>
+      {dm && <ResetSessionDialog open={resetting} onOpenChange={setResetting} />}
+    </>
   );
 }
