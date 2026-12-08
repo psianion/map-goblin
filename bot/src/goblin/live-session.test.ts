@@ -305,6 +305,50 @@ describe('session runner', () => {
     expect(observers[0].stopped()).toBe(true)
   })
 
+  it('follows a table reset: recap for the old session, a new started card, and the runner on the new one', async () => {
+    const { runner, campaign, sessions, posted, edited, observers, threads } = harness()
+    await runner.start(campaign)
+    observers[0].emit(snapshot)
+    posted.length = 0
+
+    observers[0].emit({ type: 'session-ended', next: { sessionId: 'sess-2', inviteCode: 'NE2W3X' } })
+    await settle()
+
+    // The old session finishes as any ended table does.
+    expect(sessions.byId('sess-1')!.endedAt).not.toBeNull()
+    expect(replayCards(posted)).toHaveLength(1)
+    expect(text(edited.at(-1)!.spec)).toBe('Session · The Sunken Keep\nTable closed after under a minute.')
+    expect(observers[0].stopped()).toBe(true)
+
+    // Then a plain card in the player channel, with the new link and nothing internal.
+    const reset = posted.find((p) => p.spec.header === 'The table is open again')!
+    expect(reset.channelId).toBe('player-chan')
+    expect(text(reset.spec)).toContain('The DM reset the table. New table link: https://table.example/join/NE2W3X')
+    expect(text(reset.spec)).not.toMatch(/sess-|camp-|token|goblin\.test/)
+    expect(posted.indexOf(reset)).toBeGreaterThan(posted.indexOf(replayCards(posted)[0]))
+
+    // The new session is watched: its row, its board with the new link, its thread.
+    const row = sessions.byId('sess-2')!
+    expect(row.endedAt).toBeNull()
+    expect(row.inviteCode).toBe('NE2W3X')
+    const board = posted.find((p) => p.spec.eyebrow === 'Live · The Sunken Keep')!
+    expect(board.channelId).toBe('player-chan')
+    expect(text(board.spec)).toContain('https://table.example/join/NE2W3X')
+    expect(row.liveMessageId).toBe(`msg-${posted.indexOf(board) + 1}`)
+    expect(threads).toHaveLength(2)
+    expect(observers).toHaveLength(2)
+    expect(observers[1].stopped()).toBe(false)
+
+    // The runner now answers for the new table: its events reach the new board, and a later
+    // end closes the new session, not the old one.
+    observers[1].emit(snapshot)
+    expect(edited.at(-1)!.messageId).toBe(row.liveMessageId)
+    observers[1].emit({ type: 'session-ended' })
+    await settle()
+    expect(sessions.byId('sess-2')!.endedAt).not.toBeNull()
+    expect(sessions.live()).toHaveLength(0)
+  })
+
   // ── last_played stamping (finalize's name-match heuristic) ─────────────────────────────
 
   it('stamps last_played for characters whose name matches a session player', async () => {

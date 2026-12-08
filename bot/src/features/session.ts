@@ -324,6 +324,18 @@ export function sessionStartedReply(
   }
 }
 
+/** The DM reset the table from the table itself: the old board has closed, and this card says
+ * why a new one follows in the player channel, with the new link. */
+export function sessionResetCard(campaignName: string, link: string): ContainerSpec {
+  return {
+    accent: TONE.live,
+    eyebrow: `Session · ${campaignName}`,
+    header: 'The table is open again',
+    blocks: [`The DM reset the table. New table link: ${link}\nThe old link no longer works.`],
+    action: { label: 'Join the table', url: link },
+  }
+}
+
 export function sessionEndedReply(recap: SessionRecap, dmChannelId: string): ContainerSpec {
   return {
     eyebrow: 'Session',
