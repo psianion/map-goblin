@@ -106,6 +106,9 @@ export class PixiRenderEngine implements RenderEngine {
       // Pixi hit-tests the whole scene tree on every pointermove for listeners
       // that do not exist.
       eventFeatures: { move: false, globalMove: false, click: false, wheel: false },
+      // Tab is an editor key (wall node editing) and nothing on the stage is marked
+      // accessible, so a Tab press must not build Pixi's accessibility overlay.
+      accessibilityOptions: { activateOnTab: false },
     });
 
     // Guard: destroy() may have been called during async init (React Strict Mode)

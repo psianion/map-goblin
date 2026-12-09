@@ -20,9 +20,6 @@
       "better-sqlite3",
       "sharp",
       "esbuild"
-    ],
-    "patchedDependencies": {
-      "pixi.js@8.17.1": "patches/pixi.js@8.17.1.patch"
-    }
+    ]
   }
 }
