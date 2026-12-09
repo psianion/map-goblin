@@ -2,13 +2,13 @@
 // (getResource <- set inverse <- AlphaMaskPipe.execute), with Pixi's own AlphaMaskPipe,
 // MaskFilter, BigPool and RenderTexture. Only the renderer around the pipe is faked.
 //
-// Pixi 8.17.1 keeps AlphaMaskEffects in the global BigPool, and a pooled effect's MaskFilter
-// keeps its bind group subscribed to the last mask texture it applied. Destroying that texture
-// (livingFog.destroy() -> maskRT.destroy(true) when the table unmounts for the lobby) makes the
+// Pixi keeps AlphaMaskEffects in the global BigPool. Before 8.20 a pooled effect's MaskFilter
+// kept its bind group subscribed to the last mask texture it applied. Destroying that texture
+// (livingFog.destroy() -> maskRT.destroy(true) when the table unmounts for the lobby) made the
 // bind group destroy itself (BindGroup.onResourceChange sees `resource.destroyed`), and the next
-// alpha mask anywhere, in any renderer, gets that effect back and throws on `inverse`.
-// patches/pixi.js@8.17.1.patch adds AlphaMaskEffect.reset(), which parks the pooled filter on
-// Texture.EMPTY when the effect goes back to the pool (what pixi.js 8.20.0 does).
+// alpha mask anywhere, in any renderer, got that effect back and threw on `inverse`.
+// The fix is Pixi's own since 8.20: the pipe returns its effects to the pool at the end of the
+// frame (postrender), and AlphaMaskEffect.reset() parks the pooled filter on Texture.EMPTY.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AlphaMaskPipe, BigPool, Matrix, RenderTexture, Sprite } from 'pixi.js';
@@ -20,6 +20,8 @@ function fakeRenderer() {
   const stack: Effect[] = [];
   const filterManager = { calculateSpriteMatrix: (m: Matrix) => m, applyFilter: () => {} };
   return {
+    // The pipe registers here and hands its effects back to the pool in postrender.
+    runners: { postrender: { add: () => {}, remove: () => {} } },
     filter: {
       push: (i: { filterEffect: Effect }) => stack.push(i.filterEffect),
       // FilterSystem.pop applies each filter; MaskFilter.apply binds the mask's texture source.
@@ -45,6 +47,8 @@ function lobbyRoundTrip(): void {
   const before = new AlphaMaskPipe(fakeRenderer() as never);
   const maskRT = RenderTexture.create({ width: 4, height: 4, dynamic: true }); // livingFog's maskRT
   drawMasked(before, new Sprite(maskRT));
+  // The frame ends: the pipe returns its effect to the pool.
+  before.postrender();
   // Back to lobby: GameRenderer unmounts, the fog's cleanup runs livingFog.destroy().
   maskRT.destroy(true);
   before.destroy();
