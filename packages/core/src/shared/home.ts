@@ -24,6 +24,8 @@ export interface HomeExpired {
 
 /** One of a campaign's saved player seats, for its DM. */
 export interface HomeSavedSeat {
+  /** The seat's identity, for `DELETE /api/identities/:id`. Absent from a server before it. */
+  id?: string;
   name: string;
   /** The character that seat owns, once it has one. */
   characterName?: string;

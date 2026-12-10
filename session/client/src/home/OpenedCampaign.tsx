@@ -7,12 +7,12 @@ import { useEffect, useRef, useState } from 'react';
 import { MAP_FILE_ACCEPT } from '@dnd/core/src/shared/mapFile';
 import { useStore } from '@dnd/core/src/store/store';
 import { Button, Caption, Tile, cn } from '@dnd/ui';
-import { Check, FilePlus2, Flag, LocateFixed, Plus } from '@dnd/ui/icons';
+import { Check, FilePlus2, Flag, LocateFixed, Plus, Trash2 } from '@dnd/ui/icons';
 import { setServerUrl } from '../endpoints';
 import { startingRoomsOf, type StartingRoomOption, type StartingRoomPicker } from '../pages/startingRoom';
 import { Recordings } from '../replay/Recordings';
 import { navigate } from '../router';
-import { fetchActiveSession, fetchMapDoc, listScenes, startSession, uploadMapFile, type SceneMeta, type StartingPoint } from '../session/auth';
+import { fetchActiveSession, fetchMapDoc, listScenes, removeSeat, startSession, uploadMapFile, type SceneMeta, type StartingPoint } from '../session/auth';
 import { forgetDmToken, freshDmToken, storedCampaigns } from '../session/dmTokens';
 import { readMapFile } from '../session/mapFile';
 import { useSessionStore } from '../session/store';
@@ -90,8 +90,36 @@ function SceneTile({ scene, server, token, picked, disabled, onPick }: { scene: 
   );
 }
 
-/** The campaign's saved player seats: who plays whom, and who is at the table now. */
-function SavedSeats({ seats }: { seats: HomeSavedSeat[] | undefined }) {
+const SEAT_CHOICE = cn('h-7 shrink-0 rounded-control px-2.5 text-[12px] font-medium disabled:opacity-[0.38]', FOCUS);
+
+/**
+ * The campaign's saved player seats: who plays whom, and who is at the table now. The DM can
+ * remove a seat; the row asks first, in place, and the seat leaves the list once the server agrees.
+ */
+function SavedSeats({ seats, token, onRemoved }: { seats: HomeSavedSeat[] | undefined; token: string | null; onRemoved: (id: string) => void }) {
+  const [asking, setAsking] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [failed, setFailed] = useState<{ id: string; message: string } | null>(null);
+  const keep = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (asking) keep.current?.focus();
+  }, [asking]);
+
+  const remove = async (id: string): Promise<void> => {
+    if (!token) return;
+    setRemoving(true);
+    try {
+      await removeSeat(id, token);
+      onRemoved(id);
+    } catch (e) {
+      setFailed({ id, message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setRemoving(false);
+      setAsking(null);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-2" data-testid="campaign-seats">
       <h2 className={SECTION_TITLE}>Seats</h2>
@@ -106,7 +134,7 @@ function SavedSeats({ seats }: { seats: HomeSavedSeat[] | undefined }) {
       {seats && seats.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {seats.map((seat, i) => (
-            <li key={`${seat.name}-${i}`} data-testid="campaign-seat" data-at-table={seat.atTable ? 'true' : undefined} className="flex items-center gap-3">
+            <li key={seat.id ?? `${seat.name}-${i}`} data-testid="campaign-seat" data-at-table={seat.atTable ? 'true' : undefined} className="flex items-center gap-3">
               <span
                 aria-hidden
                 className={cn(
@@ -116,24 +144,83 @@ function SavedSeats({ seats }: { seats: HomeSavedSeat[] | undefined }) {
               >
                 {(seat.characterName ?? seat.name).trim().slice(0, 1).toUpperCase()}
               </span>
-              <span className="min-w-0 flex-1 truncate text-[13px] text-text">{seat.characterName ? `${seat.name} plays ${seat.characterName}` : seat.name}</span>
-              <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-text-3">
-                {seat.atTable && <span aria-hidden className="size-1.5 rounded-pill bg-ink" />}
-                {seat.atTable ? 'At the table' : seat.characterName ? 'Seat saved' : 'No character yet'}
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-[13px] text-text">{seat.characterName ? `${seat.name} plays ${seat.characterName}` : seat.name}</span>
+                {failed && failed.id === seat.id && (
+                  <span role="alert" className="text-[12px] text-danger">
+                    {failed.message}
+                  </span>
+                )}
               </span>
+              {seat.id && asking === seat.id ? (
+                <span
+                  className="flex shrink-0 items-center gap-2"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && !removing) setAsking(null);
+                  }}
+                >
+                  <span className="text-[12px] text-text-2">{seat.atTable ? 'At the table now. Remove?' : 'Remove this seat?'}</span>
+                  <button
+                    ref={keep}
+                    type="button"
+                    data-testid="campaign-seat-keep"
+                    disabled={removing}
+                    onClick={() => setAsking(null)}
+                    className={cn(SEAT_CHOICE, 'border border-line-strong bg-panel text-text hover:bg-panel-2')}
+                  >
+                    Keep
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="campaign-seat-confirm"
+                    disabled={removing}
+                    onClick={() => void remove(seat.id!)}
+                    className={cn(SEAT_CHOICE, 'border-0 bg-danger text-on-ink hover:opacity-90')}
+                  >
+                    Remove
+                  </button>
+                </span>
+              ) : (
+                <>
+                  <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-text-3">
+                    {seat.atTable && <span aria-hidden className="size-1.5 rounded-pill bg-ink" />}
+                    {seat.atTable ? 'At the table' : seat.characterName ? 'Seat saved' : 'No character yet'}
+                  </span>
+                  {seat.id && (
+                    <Tip label={`Remove ${seat.name}'s seat`}>
+                      <button
+                        type="button"
+                        data-testid="campaign-seat-remove"
+                        aria-label={`Remove ${seat.name}'s seat`}
+                        disabled={!token || removing}
+                        onClick={() => {
+                          setFailed(null);
+                          setAsking(seat.id!);
+                        }}
+                        className={cn('flex size-7 shrink-0 items-center justify-center rounded-control text-text-3 hover:text-text disabled:opacity-[0.38]', FOCUS)}
+                      >
+                        <Trash2 aria-hidden strokeWidth={1.75} className="size-3.5" />
+                      </button>
+                    </Tip>
+                  )}
+                </>
+              )}
             </li>
           ))}
         </ul>
+      )}
+      {seats && seats.length > 0 && (
+        <p className="m-0 text-[12px] leading-[1.5] text-text-3">Removing a seat frees its character. The player can join again with the invite code.</p>
       )}
     </div>
   );
 }
 
 /** The line under the campaign's name: how it stands, and how many seats it keeps. */
-function headerLine(row: CampaignRow): string | null {
+function headerLine(row: CampaignRow, saved: HomeSavedSeat[] | undefined): string | null {
   const status = campaignStatusText(row.status);
   if (status === null) return null;
-  const seats = row.seats?.length ? ` ${counted(row.seats.length, 'seat', 'seats')} saved.` : '';
+  const seats = saved?.length ? ` ${counted(saved.length, 'seat', 'seats')} saved.` : '';
   return `${status}.${seats}`;
 }
 
@@ -157,6 +244,7 @@ export function OpenedCampaign({ campaignId, row }: { campaignId: string; row: C
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [spent, setSpent] = useState(false);
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   const fileInput = useRef<HTMLInputElement>(null);
   const card = useRef<HTMLElement>(null);
   const name = row?.name ?? stored?.name ?? '';
@@ -286,7 +374,9 @@ export function OpenedCampaign({ campaignId, row }: { campaignId: string; row: C
     );
   }
 
-  const status = row ? headerLine(row) : null;
+  // The seats removed on this visit stay gone until the home page asks the server again.
+  const seats = row?.seats?.filter((s) => !s.id || !removed.has(s.id));
+  const status = row ? headerLine(row, seats) : null;
   const openable = !!token && !busy && (!!sceneId || !!code);
 
   return (
@@ -389,7 +479,7 @@ export function OpenedCampaign({ campaignId, row }: { campaignId: string; row: C
               )}
             </div>
 
-            {row && <SavedSeats seats={row.seats} />}
+            {row && <SavedSeats seats={seats} token={token} onRemoved={(id) => setRemoved((was) => new Set(was).add(id))} />}
 
             <div className="mt-auto flex flex-col gap-2 pt-2">
               {error && (

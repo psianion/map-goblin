@@ -445,8 +445,10 @@ export class IdentityStore {
   readonly #setDiscord
   readonly #rename
   readonly #service
+  readonly #remove
 
   constructor(db: Database) {
+    this.#remove = db.prepare<[string]>('DELETE FROM identities WHERE id = ?')
     this.#rename = db.prepare<[string, string]>('UPDATE identities SET name = ? WHERE id = ?')
     this.#insert = db.prepare<[string, string, string, string, number]>(
       'INSERT INTO identities (id, campaign_id, name, role, service) VALUES (?, ?, ?, ?, ?)',
@@ -522,6 +524,11 @@ export class IdentityStore {
 
   ban(id: string): void {
     this.#ban.run(id)
+  }
+
+  /** A seat gone for good: its token is refused from then on, the way an unknown one is. */
+  remove(id: string): void {
+    this.#remove.run(id)
   }
 
   /** An identity the server has never heard of is not banned — it is simply unknown. */

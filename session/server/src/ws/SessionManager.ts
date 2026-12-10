@@ -254,6 +254,29 @@ export class SessionManager {
     }
   }
 
+  /**
+   * The DM removed a saved seat. On every live table of the campaign its sockets are told and
+   * hung up the way a banned seat's are, it leaves the roster without a "left" line, and every
+   * other seat is re-sent the table so the DM's roster drops it. The upgrade refuses it next time.
+   */
+  removeSeat(campaignId: string, identityId: string): void {
+    const live = [...this.sessions.values()].filter((session) => session.campaignId === campaignId)
+    // Off the roster first, so `leave()` finds no seat to announce when the sockets close.
+    for (const session of live) session.players.delete(identityId)
+    for (const conn of this.connections) {
+      if (conn.identity.identityId !== identityId) continue
+      this.broadcaster.sendTo(conn, { type: 'error', code: 'banned', message: 'you have been removed from this table' })
+      conn.close()
+    }
+    for (const session of live) {
+      for (const conn of session.clients) {
+        const player = session.players.get(conn.identity.identityId)
+        if (!player) continue
+        this.broadcaster.sendTo(conn, { type: 'session-state', state: this.snapshot(session, conn.identity), you: player })
+      }
+    }
+  }
+
   private handleMessage(conn: ClientConnection, msg: ClientMessage): void {
     // Checked per frame rather than at upgrade only: a ban has to reach the socket someone
     // is already holding, not just the one they open next.

@@ -157,7 +157,7 @@ function savedSeats(deps: HomeDeps, campaignId: string, connected: Set<string>):
     .slice(0, HOME_MAX_SEATS)
     .map((i) => {
       const characterName = tokens ? ownPcOf(tokens, i.id)?.name : undefined
-      return { name: i.name, ...(characterName ? { characterName } : {}), atTable: connected.has(i.id) }
+      return { id: i.id, name: i.name, ...(characterName ? { characterName } : {}), atTable: connected.has(i.id) }
     })
 }
 

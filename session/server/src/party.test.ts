@@ -14,7 +14,7 @@ import { createAdminPass } from './auth'
 import { PROTOCOL_VERSION } from './config'
 import { MAX_ASSET_BYTES } from './db/stores'
 import { startServer, type RunningServer } from './index'
-import { fillTokenDefaults } from './party'
+import { fillTokenDefaults, releaseSeats } from './party'
 
 beforeAll(() => {
   process.env.GAME_SERVER_DATA = mkdtempSync(join(tmpdir(), 'game-server-party-'))
@@ -474,6 +474,67 @@ describe('a returning player', () => {
       expect([...on(sceneId), ...on(other)].some((t) => t.defId === 'yoru' || t.ownerId === sage.identityId)).toBe(false)
       ;[dm, pim, sage].forEach((s) => s.socket.close())
     })
+  })
+})
+
+describe('seats that are gone', () => {
+  const pc = (id: string, name: string, owner?: string, ownerName?: string): TokenDef => ({
+    ...oldDef(id, name),
+    kind: 'pc',
+    ...(owner ? { ownerIdentityId: owner } : {}),
+    ...(ownerName ? { ownerName } : {}),
+  })
+  const placed = (def: TokenDef, id: string, ownerId: string | null) => ({
+    ...def,
+    id,
+    defId: def.id,
+    x: 1.5,
+    y: 1.5,
+    elevation: 0,
+    z: 0,
+    hidden: false,
+    ownerId,
+  })
+  const bram = pc('bram', 'Bram', 'seat-pim', 'Pim')
+  const yoru = pc('yoru', 'Yoru', 'seat-sage', 'Sage')
+  const wren = pc('wren', 'Wren', undefined, 'Ann')
+  const goblin = oldDef('goblin', 'Goblin')
+  const state: TokensState = {
+    library: { bram, yoru, wren, goblin },
+    byScene: {
+      s1: {
+        t1: placed(bram, 't1', 'seat-pim'),
+        t2: placed(yoru, 't2', 'seat-sage'),
+        // A monster the DM handed to Pim.
+        t3: { ...placed(goblin, 't3', 'seat-pim'), ownerName: 'Pim' },
+      },
+    },
+  }
+
+  it('let one seat go: its character and tokens are freed, another seat keeps its own', () => {
+    const next = releaseSeats(state, new Set(['seat-pim']))
+    expect(next.library.bram).toEqual(pc('bram', 'Bram'))
+    expect(next.library.yoru).toBe(yoru)
+    expect(next.library.wren).toBe(wren)
+    const s1 = next.byScene.s1!
+    expect(s1.t1).toMatchObject({ defId: 'bram', ownerId: null })
+    expect(s1.t1!.ownerIdentityId).toBeUndefined()
+    expect(s1.t1!.ownerName).toBeUndefined()
+    expect(s1.t3).toMatchObject({ ownerId: null })
+    expect(s1.t3!.ownerName).toBeUndefined()
+    expect(s1.t2).toBe(state.byScene.s1!.t2)
+    // Nothing to free: the same state back.
+    expect(releaseSeats(state, new Set(['nobody']))).toBe(state)
+  })
+
+  it('let every seat go, a character saved only for a name too', () => {
+    const next = releaseSeats(state, 'all')
+    for (const def of Object.values(next.library)) {
+      expect(def.ownerIdentityId).toBeUndefined()
+      expect(def.ownerName).toBeUndefined()
+    }
+    expect(next.library.goblin).toBe(goblin)
+    expect(Object.values(next.byScene.s1!).every((tok) => tok.ownerId === null)).toBe(true)
   })
 })
 

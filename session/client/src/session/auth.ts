@@ -384,6 +384,11 @@ export async function resetSession(
   }
 }
 
+/** DELETE /api/identities/:id — the DM removes a saved player seat; its character is freed for anyone to pick. */
+export function removeSeat(identityId: string, token: string): Promise<{ identityId: string; removed: true }> {
+  return request(`/api/identities/${encodeURIComponent(identityId)}`, { method: 'DELETE' }, token);
+}
+
 /** PUT /api/campaigns/:id/scenes/order — every scene id, in the new order (D4). */
 export function reorderScenes(
   campaignId: string,

@@ -123,7 +123,7 @@ export function ResetSessionDialog({ open, onOpenChange }: { open: boolean; onOp
       testId="reset-session"
       title="Reset the session?"
       lead="Every map goes back to how it stood when you pressed Start. This session ends for everyone, and a new one opens in the lobby with a new invite link."
-      goes="Everything played since Start: explored fog, opened doors, changed lights, fired traps and encounters, moved tokens and published journal cards. Every player character is removed, and the old invite link stops working."
+      goes="Everything played since Start: explored fog, opened doors, changed lights, fired traps and encounters, moved tokens and published journal cards. Every player character is removed, every saved seat is cleared, and the old invite link stops working."
       stays="Your setup as it was at Start (lights, doors, placed monsters, fog), the characters in your library and this session's replay."
       confirmLabel="Reset session"
       onConfirm={async () => {
