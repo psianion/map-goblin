@@ -217,8 +217,10 @@ function SavedSeats({ seats, token, onRemoved }: { seats: HomeSavedSeat[] | unde
 }
 
 /** The line under the campaign's name: how it stands, and how many seats it keeps. */
-function headerLine(row: CampaignRow, saved: HomeSavedSeat[] | undefined): string | null {
-  const status = campaignStatusText(row.status);
+function headerLine(row: CampaignRow, saved: HomeSavedSeat[] | undefined, leftTable: number): string | null {
+  // A seat removed while at the table has left it; only how many are there is said.
+  const now = row.status.kind === 'live' && leftTable > 0 ? { ...row.status, atTable: row.status.atTable.slice(leftTable) } : row.status;
+  const status = campaignStatusText(now);
   if (status === null) return null;
   const seats = saved?.length ? ` ${counted(saved.length, 'seat', 'seats')} saved.` : '';
   return `${status}.${seats}`;
@@ -376,7 +378,8 @@ export function OpenedCampaign({ campaignId, row }: { campaignId: string; row: C
 
   // The seats removed on this visit stay gone until the home page asks the server again.
   const seats = row?.seats?.filter((s) => !s.id || !removed.has(s.id));
-  const status = row ? headerLine(row, seats) : null;
+  const leftTable = row?.seats?.filter((s) => s.atTable && !!s.id && removed.has(s.id)).length ?? 0;
+  const status = row ? headerLine(row, seats, leftTable) : null;
   const openable = !!token && !busy && (!!sceneId || !!code);
 
   return (

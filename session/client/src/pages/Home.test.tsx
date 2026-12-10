@@ -578,6 +578,42 @@ describe('Home, a campaign opened in place', () => {
     expect(screen.getByTestId('campaign-status').textContent).toBe('Played 3 days ago. 2 seats saved.');
   });
 
+  it('a seat removed while at the table is no longer counted there', async () => {
+    keepCampaign('c1', 'Barrow');
+    vi.mocked(auth.removeSeat).mockResolvedValue({ identityId: 'id-pim', removed: true });
+    serve({
+      [HERE]: {
+        dm: [
+          {
+            campaignId: 'c1',
+            state: 'live',
+            campaignName: 'Barrow',
+            lastPlayedAt: null,
+            seats: [
+              { id: 'id-pim', name: 'Pim', atTable: true },
+              { id: 'id-ana', name: 'Ana', atTable: true },
+            ],
+            sessionId: 's9',
+            inviteCode: 'K7QW2M',
+            started: true,
+            atTable: ['Pim', 'Ana'],
+          },
+        ],
+        seats: [],
+      },
+    });
+    window.history.replaceState(null, '', '/campaign/c1');
+    render(<Routed />);
+    await waitFor(() => expect(screen.getByTestId('campaign-status').textContent).toBe('Live now, 2 at the table. 2 seats saved.'));
+    const [pim] = screen.getAllByTestId('campaign-seat');
+    const removePim = within(pim!).getByTestId('campaign-seat-remove');
+    await waitFor(() => expect(removePim).toHaveProperty('disabled', false));
+    fireEvent.click(removePim);
+    fireEvent.click(within(pim!).getByTestId('campaign-seat-confirm'));
+    await waitFor(() => expect(screen.getAllByTestId('campaign-seat')).toHaveLength(1));
+    expect(screen.getByTestId('campaign-status').textContent).toBe('Live now, 1 at the table. 1 seat saved.');
+  });
+
   it('a seat the server would not remove stays, with the reason under its name', async () => {
     keepCampaign('c1', 'Barrow');
     vi.mocked(auth.removeSeat).mockRejectedValue(new Error('Could not reach the server. Check the address, and that it is running.'));
