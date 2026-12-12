@@ -11,7 +11,7 @@ import { PackThumbnailCanvas } from '@/editor/PackThumbnailCanvas';
 import { defaultBorderTexture } from '@dnd/core/src/engine/plateauKit';
 import { SwatchPicker, type Swatch } from '@/editor/SwatchPicker';
 import { swatchLabel } from '@/editor/swatchLabel';
-import { floorSetGroup, groupedWallSets, installedWallSets, wallSetGroup, wallSetLabel, wallSetThumb, wallSetTileLabel } from '@/editor/models/assetStrip';
+import { floorSetGroup, groupedWallSets, installedWallSets, setStyle, textureStyle, wallSetGroup, wallSetLabel, wallSetThumb, wallSetTileLabel } from '@/editor/models/assetStrip';
 import type { SettingProps } from '@/editor/registry/types';
 import { hasStyleOverrides, shortTextureName, TEXTURE_SCALE_RANGE } from '@/editor/models/selectionModel';
 import { editChildren } from './cardWrites';
@@ -20,8 +20,8 @@ import { pickedFloors, type FillValue } from './floorModel';
 
 const NO_BAND = '__none__';
 
-/** A band set as a swatch: a stretch of its rock as the picture. */
-const bandSwatch = (id: string): Swatch => ({ value: id, label: wallSetTileLabel(id), title: wallSetLabel(id), art: wallSetThumb(id) });
+/** A band set as a swatch: a stretch of its rock as the picture; a cliff tier's colours share one tile. */
+const bandSwatch = (id: string): Swatch => ({ value: id, label: wallSetTileLabel(id), title: wallSetLabel(id), art: wallSetThumb(id), style: setStyle(id) });
 
 /** Edge band: None, or one of the installed band sets. */
 export function EdgeBandField({ def, value: stored, onChange }: SettingProps<string | null>) {
@@ -96,7 +96,7 @@ export function EdgePaintField({ def, value, onChange }: SettingProps<string>) {
   useStore((s) => s.packs.installedPacks);
   const options = outdoorFloorChoices();
   if (value && !options.some((o) => o.value === value)) options.push({ value, label: shortTextureName(value, getCatalogEntry(value)?.label) });
-  const swatches = options.map((o) => ({ ...o, art: o.value, group: floorSetGroup(o.value) }));
+  const swatches = options.map((o) => ({ ...o, art: o.value, group: floorSetGroup(o.value), style: textureStyle(o.value) }));
   return <SwatchPicker label={swatchLabel(def)} name={def.label} swatches={swatches} value={value} onPick={onChange} />;
 }
 

@@ -1,5 +1,6 @@
 // What the asset panel lists, from the pack catalogue the old browsers read: one chip per
-// kind of art, entries grouped by pack (floors by set), a Used filter over what the map already holds.
+// kind of art, entries under headings (floors and props by set, walls by kind), a style's colours
+// on one tile, a Used filter over what the map already holds.
 // Pure, so it is tested without a renderer.
 
 import {
@@ -18,7 +19,8 @@ import { pathPieceLabel, pathPieces } from '@dnd/core/src/assets/pathKit';
 import type { Layer } from '@/store/types';
 import type { AssetTypeFilter } from '@/editor/assetTypeFilter';
 import { categoryLabel, familyTiles, searchProps, usedOnMap } from '@/editor/models/propLibrary';
-import { packWallSetName } from '@/editor/models/assetStrip';
+import { groupedWallSets, packWallSetName, setHeading, setStyle, textureStyle, wallSetGroup } from '@/editor/models/assetStrip';
+import { groupStyles, type StyleCell, type StyleName } from '@/editor/models/styleGroups';
 
 export type AssetChip = 'textures' | 'props' | 'walls' | 'paths' | 'lights';
 
@@ -74,12 +76,13 @@ export function assetTiles(chip: AssetChip, query: string): AssetTile[] {
     case 'props':
       return litBeforeUnlit(familyTiles(searchProps(propEntries(), query)).map((t) => ({ key: t.key, id: t.rep.id, name: t.rep.label, packId: t.rep.packId })));
     case 'walls': {
-      const q = query.trim().toLowerCase();
-      const sets = [
-        ...getWallSetIds().map((id) => setTile(id, getWallSet(id))),
-        ...getBandSetIds().map((id) => setTile(id, getBandSet(id))),
-      ].filter((t): t is AssetTile => t !== null);
-      return q ? sets.filter((t) => setSearchText(t).includes(q)) : sets;
+      // Every word searched for, in any order: "dark wood" finds Wood B, Dark.
+      const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const bands = new Set(getBandSetIds());
+      const sets = groupedWallSets([...getWallSetIds(), ...bands])
+        .map((id) => setTile(id, bands.has(id) ? getBandSet(id) : getWallSet(id)))
+        .filter((t): t is AssetTile => t !== null);
+      return words.length ? sets.filter((t) => words.every((w) => setSearchText(t).includes(w))) : sets;
     }
     case 'lights':
       // No pack ships light art yet; the chip stays so the library reads the same when one does.
@@ -122,26 +125,62 @@ export function usedIds(layers: readonly Layer[]): Set<string> {
   return out;
 }
 
-/** Floor tiles under their set, sets in the order they first appear; a floor in no set goes under its pack's id. */
-export function bySet(tiles: readonly AssetTile[]): { set: string | undefined; packId: string; tiles: AssetTile[] }[] {
-  const out = new Map<string, { set: string | undefined; packId: string; tiles: AssetTile[] }>();
-  for (const t of tiles) {
-    const set = getCatalogEntry(t.id)?.set || undefined;
-    const key = set ?? `pack:${t.packId}`;
-    const group = out.get(key);
-    if (group) group.tiles.push(t);
-    else out.set(key, { set, packId: t.packId, tiles: [t] });
-  }
-  return [...out.values()];
+/** The wall set a Walls tile stands for. */
+const tileSet = (t: AssetTile): string => t.key.slice('set:'.length);
+
+/** The style a tile's name reads as: a wall or cliff set's id, a floor's material. A prop has none. */
+export function tileStyle(chip: AssetChip, t: AssetTile): StyleName | null {
+  if (chip === 'walls') return setStyle(tileSet(t));
+  if (chip === 'textures') return textureStyle(t.id);
+  return null;
 }
 
-/** Tiles under their pack, packs in the order they first appear. */
-export function byPack(tiles: readonly AssetTile[]): { packId: string; tiles: AssetTile[] }[] {
-  const out = new Map<string, AssetTile[]>();
-  for (const t of tiles) {
-    const list = out.get(t.packId);
-    if (list) list.push(t);
-    else out.set(t.packId, [t]);
+/**
+ * The heading a tile stands under: floors under their set, walls under Stone, Wood, Plaster and
+ * wood or Cave and cliff, props under their set (FA_Doors reads Doors, demo-furniture Furniture).
+ * None: it stands under its pack's name.
+ */
+export function assetHeading(chip: AssetChip, t: AssetTile): string | undefined {
+  if (chip === 'walls') return wallSetGroup(tileSet(t));
+  const set = getCatalogEntry(t.id)?.set;
+  if (!set) return undefined;
+  return chip === 'props' ? setHeading(set.replace(/^demo-/i, '')) : setHeading(set);
+}
+
+/** A run of the library under one heading: its title (a pack's id until named), and its places. */
+export interface AssetSection {
+  key: string;
+  /** The heading, or none for tiles shown under their pack. */
+  heading: string | undefined;
+  packId: string;
+  cells: StyleCell<AssetTile>[];
+}
+
+/**
+ * The library's places under their headings. `shown` is what the search and Used leave, in their
+ * order; `all` is every tile of the chip, so a style found by one colour still offers all of its
+ * colours. A style stands where its first shown colour does; a tile in no style, or a style's only
+ * colour, stands alone. Headings come in the order their first place does.
+ */
+export function assetSections(chip: AssetChip, shown: readonly AssetTile[], all: readonly AssetTile[]): AssetSection[] {
+  const styleOf = (t: AssetTile) => tileStyle(chip, t);
+  const styles = new Map<string, StyleCell<AssetTile> & { kind: 'style' }>();
+  for (const c of groupStyles(all, styleOf)) if (c.kind === 'style') styles.set(c.key, c);
+  const placed = new Set<string>();
+  const sections = new Map<string, AssetSection>();
+  for (const t of shown) {
+    const key = styleOf(t)?.key;
+    const style = key ? styles.get(key) : undefined;
+    if (style && placed.has(style.key)) continue;
+    if (style) placed.add(style.key);
+    const heading = assetHeading(chip, t);
+    const sectionKey = heading ?? `pack:${t.packId}`;
+    let section = sections.get(sectionKey);
+    if (!section) {
+      section = { key: sectionKey, heading, packId: t.packId, cells: [] };
+      sections.set(sectionKey, section);
+    }
+    section.cells.push(style ?? { kind: 'one', item: t });
   }
-  return [...out].map(([packId, list]) => ({ packId, tiles: list }));
+  return [...sections.values()];
 }

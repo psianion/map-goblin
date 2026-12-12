@@ -7,7 +7,7 @@ import type { BaseGround } from '@dnd/core/src/shared/types';
 import { useStore } from '@/store/store';
 import { startAssetBoot } from '@/canvas/assetLoading';
 import type { Swatch } from '@/editor/SwatchPicker';
-import { floorSetGroup } from '@/editor/models/assetStrip';
+import { floorSetGroup, textureStyle } from '@/editor/models/assetStrip';
 
 /** The standard sizes, in squares; `custom` types its own. */
 export const SIZE_PRESETS = [
@@ -42,7 +42,7 @@ const PLAIN_COLOR = '#ffffff';
  */
 export function groundSwatches(): Swatch[] {
   return [
-    ...groundTextureIds().map((id) => ({ value: id, label: materialLabel(id), art: id, group: floorSetGroup(id) })),
+    ...groundTextureIds().map((id) => ({ value: id, label: materialLabel(id), art: id, group: floorSetGroup(id), style: textureStyle(id) })),
     { value: GROUND_PLAIN, label: 'Plain' },
     { value: GROUND_NONE, label: 'None' },
   ];

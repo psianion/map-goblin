@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Layer } from '@/store/types';
-import { assetTiles, byPack, chipFor, usedIds } from './assetModel';
+import { assetSections, assetTiles, chipFor, usedIds } from './assetModel';
 
 describe('asset model', () => {
   it('opens each trigger on its kind of art', () => {
@@ -12,11 +12,13 @@ describe('asset model', () => {
     expect(chipFor(undefined)).toBe('textures');
   });
 
-  it('groups tiles under their pack in first-seen order', () => {
+  it('puts tiles in no set under their pack, in first-seen order', () => {
     const t = (id: string, packId: string) => ({ key: id, id, name: id, packId });
-    expect(byPack([t('a', 'p1'), t('b', 'p2'), t('c', 'p1')])).toEqual([
-      { packId: 'p1', tiles: [t('a', 'p1'), t('c', 'p1')] },
-      { packId: 'p2', tiles: [t('b', 'p2')] },
+    const tiles = [t('a', 'p1'), t('b', 'p2'), t('c', 'p1')];
+    const one = (x: ReturnType<typeof t>) => ({ kind: 'one', item: x });
+    expect(assetSections('props', tiles, tiles)).toEqual([
+      { key: 'pack:p1', heading: undefined, packId: 'p1', cells: [one(tiles[0]), one(tiles[2])] },
+      { key: 'pack:p2', heading: undefined, packId: 'p2', cells: [one(tiles[1])] },
     ]);
   });
 

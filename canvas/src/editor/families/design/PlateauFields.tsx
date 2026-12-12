@@ -13,7 +13,7 @@ import { SelectRow, SettingRow, Stepper } from '@dnd/ui';
 import type { SettingProps } from '@/editor/registry/types';
 import { SwatchPicker } from '@/editor/SwatchPicker';
 import { swatchLabel } from '@/editor/swatchLabel';
-import { floorSetGroup } from '@/editor/models/assetStrip';
+import { floorSetGroup, setStyle, textureStyle } from '@/editor/models/assetStrip';
 import { GROUND_FACE, GROUND_TOP, signed, stepHeight } from './plateauModel';
 import { DEFAULT_ART, EDGE_CROSSING } from './plateauModel';
 import { FaceDial } from './FaceDial';
@@ -45,6 +45,8 @@ export function CliffArtField({ def, value, onChange }: SettingProps<string>) {
     label: c.label,
     // A painted border is pictured by the texture it takes until one is picked.
     art: c.value === PAINTED_BORDER ? defaultBorderTexture() : cliffArt(c.value).values().next().value?.id,
+    // A cliff tier's colours share one tile.
+    style: c.value ? setStyle(c.value) : null,
   }));
   // A set a pack has since renamed shows as the set it became.
   return <SwatchPicker label={swatchLabel(def)} name={def.label} swatches={swatches} value={canonicalEdgeArt(value) ?? value} onPick={onChange} compact={def.home === 'dock'} />;
@@ -54,7 +56,7 @@ export function CliffArtField({ def, value, onChange }: SettingProps<string>) {
 function floorSwatches(shown: string) {
   const options = borderTextureChoices();
   if (shown && !options.some((o) => o.value === shown)) options.push({ value: shown, label: materialLabel(shown) });
-  return options.map((o) => ({ ...o, art: o.value, group: floorSetGroup(o.value) }));
+  return options.map((o) => ({ ...o, art: o.value, group: floorSetGroup(o.value), style: textureStyle(o.value) }));
 }
 
 /** A painted border's texture: the outdoor floors the Material brush lists, read live as the cliff sets are. */

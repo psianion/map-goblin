@@ -1419,14 +1419,16 @@ const looseFileCache = new WeakMap<PackManifest, Map<string, string>>()
 
 /**
  * A manifest's loose files by name less their `-<hash>.<ext>` suffix, which is an
- * entry's `material_gridSize_variant`. Built once per manifest: scanning every file for
- * every entry made each set lookup thousands of string compares.
+ * entry's `material_gridSize_variant`. The name is the file's own, after any folder
+ * (`walls/wood/Wood_B/Light/<name>`), so a pack may sort its files into folders. Built
+ * once per manifest: scanning every file for every entry made each set lookup thousands
+ * of string compares.
  */
 function looseFiles(manifest: PackManifest): Map<string, string> {
   let byStem = looseFileCache.get(manifest)
   if (!byStem) {
     byStem = new Map()
-    for (const file of Object.keys(manifest.files)) byStem.set(file.replace(/-[^-]*$/, ''), file)
+    for (const file of Object.keys(manifest.files)) byStem.set(file.slice(file.lastIndexOf('/') + 1).replace(/-[^-]*$/, ''), file)
     looseFileCache.set(manifest, byStem)
   }
   return byStem

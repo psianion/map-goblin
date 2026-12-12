@@ -23,6 +23,7 @@ import { pickAsset } from '@dnd/core/src/store/pickAsset';
 import { notify } from '@dnd/ui/toast';
 import { DEFAULT_TERRAIN_PALETTE } from '@/store/slices/mapSettings';
 import { selectedLookTarget, setLook, targetName } from './roomLook';
+import { parseStyleName, type StyleName } from './styleGroups';
 
 /**
  * The dock's asset strips: what each one offers, in what order, and what a pick does.
@@ -389,9 +390,14 @@ export function floorColourGesture() {
  */
 export function wallSetThumb(setId: string): string | undefined {
   if (isBandSet(setId)) {
-    // A kit measured from a pack has no `wall_short`: its first piece stands for it, as the Ground strip's does.
+    // A kit measured from a pack has no `wall_short`: its first plain straight stands for it (a
+    // stretch of rock that fills a picture), else its first piece, as the Ground strip's does.
     const pieces = getBandSet(setId);
-    return (pieces.find((e) => e.material === 'wall_short') ?? pieces[0])?.id;
+    const straight = (e: (typeof pieces)[number]) => {
+      const b = e.band;
+      return !!b && b.turnDeg === 0 && !b.end && !b.connector && !b.step && !b.entrance && !b.transition;
+    };
+    return (pieces.find((e) => e.material === 'wall_short') ?? pieces.find(straight) ?? pieces[0])?.id;
   }
   return getWallPieces(setId, 'straight')[0]?.id;
 }
@@ -450,19 +456,37 @@ const WALL_GROUPS: readonly (readonly [tag: string, heading: string])[] = [
   ['group-plaster', 'Plaster and wood'],
 ];
 
-/** The heading a wall set's swatch stands under in a picker; none for a set its pack tags no group (a cave kit). */
+/** The heading the cave and cliff kits (band sets) stand under, after every wall group. */
+export const BAND_GROUP = 'Cave and cliff';
+
+/** The heading a wall set's swatch stands under in a picker: Cave and cliff for a band kit; none for a set its pack tags no group. */
 export function wallSetGroup(setId: string): string | undefined {
-  if (isBandSet(setId)) return undefined;
+  if (isBandSet(setId)) return BAND_GROUP;
   const tags = getWallPieces(setId, 'straight').flatMap((e) => e.tags);
   return WALL_GROUPS.find(([tag]) => tags.includes(tag))?.[1];
 }
 
+/** A wall set's or a cliff kit's id read as a style in one colour (FA_Wall_Wood_Light_B: Wood B, Light), or null. */
+export function setStyle(setId: string): StyleName | null {
+  return parseStyleName(setId);
+}
+
+/** A floor texture's material read as a style in one colour (FA_Wooden_Flooring_A_Ashen: Wooden flooring A, Ashen), or null. */
+export function textureStyle(textureId: string): StyleName | null {
+  const material = getCatalogEntry(textureId)?.material;
+  return material ? parseStyleName(material) : null;
+}
+
 /**
  * Wall sets in picker order: the sets with no group in their own order, then Stone, Wood, Plaster
- * and wood, each by style then colour (a set named some other way keeps its place after those).
+ * and wood, each by style then colour (a set named some other way keeps its place after those),
+ * then the cave and cliff kits in their own order.
  */
 export function groupedWallSets(ids: readonly string[]): string[] {
-  const rank = (id: string): number => WALL_GROUPS.findIndex(([, heading]) => heading === wallSetGroup(id));
+  const rank = (id: string): number => {
+    const group = wallSetGroup(id);
+    return group === BAND_GROUP ? WALL_GROUPS.length : WALL_GROUPS.findIndex(([, heading]) => heading === group);
+  };
   const byName = (a: string, b: string): number => {
     const [p, q] = [packWallSetParts(a), packWallSetParts(b)];
     if (!p || !q) return p ? -1 : q ? 1 : 0;
@@ -477,9 +501,9 @@ export function groupedWallSets(ids: readonly string[]): string[] {
     .map((x) => x.id);
 }
 
-/** A set's name in plain words, as a picker heading: FA_Wooden_Floors reads Wooden floors. */
+/** A set's name in plain words, as a picker heading: FA_Wooden_Floors reads Wooden floors, door-props Door props. */
 export function setHeading(setId: string): string {
-  const words = setId.replace(/^(GG|FA)_/, '').replace(/_/g, ' ').trim().toLowerCase();
+  const words = setId.replace(/^(GG|FA)_/, '').replace(/[_-]+/g, ' ').trim().toLowerCase();
   return words ? words[0].toUpperCase() + words.slice(1) : setId;
 }
 
