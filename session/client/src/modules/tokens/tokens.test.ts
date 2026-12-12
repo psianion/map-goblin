@@ -459,7 +459,7 @@ describe('a refused drag rubber-bands to where the pointer picked the token up',
     const h = harness([token({ id: 't1', ownerId: null })]);
 
     h.canvas.fire('pointerdown', 0.5, 0.5);
-    expect(useToasts.getState().toast?.message).toBe('Claim this token to move it.');
+    expect(useToasts.getState().toast?.message).toBe('Only the DM can move this token.');
     // Refused before the wire, not on it: nothing was sent and nothing moved.
     expect(h.sent).toEqual([]);
     expect(h.settled()).toBeNull();
@@ -669,7 +669,7 @@ describe('table fix pass B3: a sentence for every refusal a move can get', () =>
   // F4: the old words blamed "another player" with nobody else at the table.
   it('names the real reason a token cannot be dragged', () => {
     const pim: PlayerInfo = { identityId: 'p-1', name: 'Pim', role: 'player', connected: true };
-    expect(dragRefusal(token({ ownerId: null }))).toBe('Claim this token to move it.');
+    expect(dragRefusal(token({ ownerId: null }))).toBe('Only the DM can move this token.');
     expect(dragRefusal(token({ ownerId: 'p-1' }), [pim])).toBe('Pim is holding that token.');
     expect(dragRefusal(token({ ownerId: 'p-1' }), [{ ...pim, connected: false }])).toBe(
       "That token is Pim's, who is not here. The DM can hand it to you.",

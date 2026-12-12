@@ -81,11 +81,12 @@ test.describe('@shell chips, keys and dock heights', () => {
     await expect(player.getByTestId('locked-chip')).toHaveText('Movement locked');
   });
 
-  test('digits typed in the Token type sheet stay in the sheet', async ({ hostSession }) => {
+  test('digits typed in the token type editor stay in the editor', async ({ hostSession }) => {
     const { page } = hostSession;
     await page.keyboard.press('3');
+    await page.getByTestId('tokens-view-library').click();
     await page.getByTestId('token-new').click();
-    await page.getByTestId('token-type-art').focus();
+    await page.getByTestId('token-art-pick').focus();
     await page.keyboard.press('2');
     await expect(page.getByTestId('dock-body-map')).toHaveCount(0);
   });

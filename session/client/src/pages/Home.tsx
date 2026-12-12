@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cn } from '@dnd/ui';
 import { CampaignRows, ContinueCard, FirstVisit, SeatRows } from '../home/HomeLists';
 import { DOTS, useDiscordSignIn } from '../home/look';
@@ -26,6 +26,7 @@ function Title({ line }: { line: string }) {
  */
 export default function Home({ campaignId }: { campaignId: string | null }) {
   const home = useHomeStatus();
+  const [removedSeats, setRemovedSeats] = useState<ReadonlySet<string>>(new Set());
   const discord = useDiscordSignIn();
   const page = useRef<HTMLDivElement>(null);
 
@@ -56,7 +57,13 @@ export default function Home({ campaignId }: { campaignId: string | null }) {
           <BackHome />
           <ThemeToggle />
         </div>
-        <OpenedCampaign key={campaignId} campaignId={campaignId} row={home.campaigns.find((c) => c.campaignId === campaignId) ?? null} />
+        <OpenedCampaign
+          key={campaignId}
+          campaignId={campaignId}
+          row={home.campaigns.find((c) => c.campaignId === campaignId) ?? null}
+          removed={removedSeats}
+          onSeatRemoved={(id) => setRemovedSeats((was) => new Set(was).add(id))}
+        />
       </div>
     );
   } else if (home.nothingRemembered) {

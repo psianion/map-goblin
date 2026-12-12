@@ -257,6 +257,25 @@ export const SHEET_CHARACTER = {
   conditions: [],
 };
 
+/** The parts of a Character the sheet sends besides (shapes as Beyond20 2.21.0's source builds
+ *  them, not a captured update): `abilities` rows of `[name, abbreviation, score, modifier]`
+ *  with numbers as strings, `proficiency` as a signed string, spell numbers keyed by class. */
+export const SHEET_CHARACTER_STATS = {
+  ...SHEET_CHARACTER,
+  abilities: [
+    ['Strength', 'STR', '8', '-1'],
+    ['Dexterity', 'DEX', '18', '+4'],
+    ['Constitution', 'CON', '14', '+2'],
+    ['Intelligence', 'INT', '12', '+1'],
+    ['Wisdom', 'WIS', '13', '+1'],
+    ['Charisma', 'CHA', '10', '+0'],
+  ],
+  proficiency: '+2',
+  spell_modifiers: { Wizard: '+1' },
+  spell_saves: { Wizard: '11' },
+  spell_attacks: { Wizard: '+3' },
+};
+
 /** `Beyond20_UpdateHP` for that character: `[request, name, hp, maxHp, tempHp]`, the request holding the whole character. */
 export const sheetHpDetail = (patch: Record<string, unknown> = {}) => {
   const character = { ...SHEET_CHARACTER, ...patch };

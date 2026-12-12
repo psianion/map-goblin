@@ -1,7 +1,8 @@
 // The DM's seats (finishing pass 12.3): one row per player seat with its colour, name, ready
 // mark, its character as a portrait, "Edit token" and where the character stands. Opening the
 // character shows every PC as a picture to hand the seat; nothing here is a name dropdown. Used
-// in the lobby strip's roster before Start and in the Party sheet after it.
+// in the lobby strip's roster before Start; the Tokens tab's Party view reuses `Picker` and
+// `SeatStatus`.
 
 import { useId, useRef, useState } from 'react';
 import { SecondaryButton, cn } from '@dnd/ui';
@@ -47,11 +48,25 @@ function tileState(s: PcStatus): string {
 const TILE =
   'flex w-full flex-col items-center gap-1 rounded-control border px-1 pt-2 pb-1.5 text-center outline-none transition-[background-color,border-color,transform] duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
 
-/** Every character as a picture, and "No character": picking one hands it to the seat. */
-function Picker({ seat, pcs, held, onPick, id }: { seat: PlayerInfo; pcs: TokenDef[]; held: TokenDef | undefined; onPick: (defId: string | null) => void; id: string }) {
+/** Every character as a picture, and "No character": picking one hands it to the seat. `className` lays the list out another way. */
+export function Picker({
+  seat,
+  pcs,
+  held,
+  onPick,
+  id,
+  className,
+}: {
+  seat: PlayerInfo;
+  pcs: TokenDef[];
+  held: TokenDef | undefined;
+  onPick: (defId: string | null) => void;
+  id?: string;
+  className?: string;
+}) {
   const players = useRoster();
   return (
-    <ul id={id} className="grid grid-cols-4 gap-1.5" aria-label={`Characters for ${seat.name}`} data-testid={`roster-picker-${seat.identityId}`}>
+    <ul id={id} className={cn('grid grid-cols-4 gap-1.5', className)} aria-label={`Characters for ${seat.name}`} data-testid={`roster-picker-${seat.identityId}`}>
       <li>
         <button
           type="button"

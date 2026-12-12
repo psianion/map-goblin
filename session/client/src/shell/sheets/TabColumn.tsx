@@ -1,7 +1,7 @@
 import type { InitiativeState } from '@dnd/mechanics/initiative';
 import type { Role } from '@dnd/core/src/shared/protocol';
 import { FloatBox, IconKeyButton } from '@dnd/ui';
-import { BookOpen, ScrollText, Swords, UserRound, Users, type LucideIcon } from '@dnd/ui/icons';
+import { BookOpen, ScrollText, Swords, UserRound, type LucideIcon } from '@dnd/ui/icons';
 import { useModuleState, useRole, useSessionStore } from '../../session/store';
 import { useUnreadCount } from '../logFeed';
 import { sheetDef, toggleSheet, useSheet } from './registry';
@@ -15,9 +15,8 @@ interface SheetTab {
   combatOnly?: boolean;
 }
 
-/** The slim column's tabs, top to bottom. A tab shows once its sheet is registered. */
+/** The slim column's tabs, top to bottom. A tab shows once its sheet is registered. The party rail sits under them. */
 const TABS: readonly SheetTab[] = [
-  { sheet: 'party', title: 'Party', icon: Users, roles: ['dm'] },
   { sheet: 'character', title: 'Character', icon: UserRound, roles: ['player'] },
   { sheet: 'journal', title: 'Journal', icon: BookOpen, roles: ['player'] },
   { sheet: 'encounter', title: 'Encounter', icon: Swords, roles: ['player'], combatOnly: true },

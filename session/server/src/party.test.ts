@@ -14,7 +14,7 @@ import { createAdminPass } from './auth'
 import { PROTOCOL_VERSION } from './config'
 import { MAX_ASSET_BYTES } from './db/stores'
 import { startServer, type RunningServer } from './index'
-import { fillTokenDefaults, releaseSeats } from './party'
+import { dropSeat, fillTokenDefaults, releaseSeats } from './party'
 
 beforeAll(() => {
   process.env.GAME_SERVER_DATA = mkdtempSync(join(tmpdir(), 'game-server-party-'))
@@ -525,6 +525,19 @@ describe('seats that are gone', () => {
     expect(s1.t2).toBe(state.byScene.s1!.t2)
     // Nothing to free: the same state back.
     expect(releaseSeats(state, new Set(['nobody']))).toBe(state)
+  })
+
+  it('a removed seat takes its character and that character\'s tokens; a handed-out monster goes back to the DM', () => {
+    const next = dropSeat(state, 'seat-pim')
+    expect(next.library.bram).toBeUndefined()
+    expect(next.library.yoru).toBe(yoru)
+    expect(next.library.goblin).toBe(goblin)
+    const s1 = next.byScene.s1!
+    expect(s1.t1).toBeUndefined()
+    expect(s1.t2).toBe(state.byScene.s1!.t2)
+    expect(s1.t3).toMatchObject({ ownerId: null })
+    expect(s1.t3!.ownerName).toBeUndefined()
+    expect(dropSeat(state, 'nobody')).toBe(state)
   })
 
   it('let every seat go, a character saved only for a name too', () => {

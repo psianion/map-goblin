@@ -231,7 +231,18 @@ function headerLine(row: CampaignRow, saved: HomeSavedSeat[] | undefined, leftTa
  * The card asks the campaign's server for its scenes and its live table itself, so a reload, a
  * Discord return or the canvas's handoff all land here the same way.
  */
-export function OpenedCampaign({ campaignId, row }: { campaignId: string; row: CampaignRow | null }) {
+export function OpenedCampaign({
+  campaignId,
+  row,
+  removed,
+  onSeatRemoved,
+}: {
+  campaignId: string;
+  row: CampaignRow | null;
+  /** Seats removed since the home page last asked the server, held by the page. */
+  removed: ReadonlySet<string>;
+  onSeatRemoved: (id: string) => void;
+}) {
   const [stored] = useState(() => storedCampaigns().find((c) => c.campaignId === campaignId) ?? null);
   const [token, setToken] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -246,7 +257,6 @@ export function OpenedCampaign({ campaignId, row }: { campaignId: string; row: C
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [spent, setSpent] = useState(false);
-  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   const fileInput = useRef<HTMLInputElement>(null);
   const card = useRef<HTMLElement>(null);
   const name = row?.name ?? stored?.name ?? '';
@@ -376,7 +386,7 @@ export function OpenedCampaign({ campaignId, row }: { campaignId: string; row: C
     );
   }
 
-  // The seats removed on this visit stay gone until the home page asks the server again.
+  // Removed seats stay gone until the home page asks the server again.
   const seats = row?.seats?.filter((s) => !s.id || !removed.has(s.id));
   const leftTable = row?.seats?.filter((s) => s.atTable && !!s.id && removed.has(s.id)).length ?? 0;
   const status = row ? headerLine(row, seats, leftTable) : null;
@@ -482,7 +492,7 @@ export function OpenedCampaign({ campaignId, row }: { campaignId: string; row: C
               )}
             </div>
 
-            {row && <SavedSeats seats={seats} token={token} onRemoved={(id) => setRemoved((was) => new Set(was).add(id))} />}
+            {row && <SavedSeats seats={seats} token={token} onRemoved={onSeatRemoved} />}
 
             <div className="mt-auto flex flex-col gap-2 pt-2">
               {error && (

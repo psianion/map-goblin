@@ -69,7 +69,7 @@ describe('Dock', () => {
   // F21: arming placement gave no cue and the next click dropped a second Bram.
   it('folds the dock and names the armed placement, Esc and all', () => {
     useSessionStore.setState({
-      session: { activeSceneId: 'a', modules: { tokens: { library: { bram: { id: 'bram', name: 'Bram' } }, byScene: {} } } } as never,
+      session: { activeSceneId: 'a', scenes: [], players: [], modules: { tokens: { library: { bram: { id: 'bram', name: 'Bram' } }, byScene: {} } } } as never,
     });
     useTableShell.setState({ dockTab: 'tokens', lastDockTab: 'tokens' });
     render(<Dock />);

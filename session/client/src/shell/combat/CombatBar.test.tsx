@@ -76,6 +76,30 @@ describe('CombatBar', () => {
     expect(screen.queryByLabelText('Select Pia')).toBeNull();
   });
 
+  it('opens what a click on the token would: the token card for a monster, the rail card for a PC', () => {
+    const base = session('running', 0);
+    const tok = (id: string, kind: 'pc' | 'monster', ownerId: string | null) => ({
+      id, name: id, kind, ownerId, defId: null, x: 1.5, y: 1.5, elevation: 0, z: 0, hidden: false,
+      imageAssetId: null, size: 'medium', disposition: 'hostile', sight: null, light: null,
+    });
+    const initiative = base.modules.initiative as { entries: { tokenId?: string }[] };
+    initiative.entries[1]!.tokenId = 'tok-gob';
+    useTokenInteraction.setState({ selectedId: null, selectedIds: [], cardOpen: false, railOpen: null });
+    useSessionStore.setState({
+      you: dm,
+      session: {
+        ...base,
+        players: [dm, pia],
+        modules: { ...base.modules, tokens: { library: {}, byScene: { a: { 'tok-gob': tok('tok-gob', 'monster', null), 'tok-pia': tok('tok-pia', 'pc', 'p1') } } } },
+      },
+    });
+    render(<CombatBar />);
+    fireEvent.click(screen.getByLabelText('Select Goblin'));
+    expect(useTokenInteraction.getState()).toMatchObject({ selectedId: 'tok-gob', cardOpen: true });
+    fireEvent.click(screen.getByLabelText('Select Pia'));
+    expect(useTokenInteraction.getState()).toMatchObject({ selectedId: 'tok-pia', cardOpen: false, railOpen: 'p1' });
+  });
+
   it('gives End turn to the player whose turn it is, and only then', () => {
     const sent = capture();
     useSessionStore.setState({ you: pia, session: session('running', 0) });

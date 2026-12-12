@@ -1,5 +1,9 @@
+import { createElement } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, renderHook } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { TokensTab } from '../modules/tokens/TokensTab';
+import { useTokensTab } from '../modules/tokens/tokensTabState';
+import { def, seat, tokensState } from '../modules/tokens/playTestSeat';
 import { PROTOCOL_VERSION, type PlayerInfo, type SessionState } from '@dnd/core/src/shared/protocol';
 import type { WebSocketClient } from '../session/WebSocketClient';
 import { useDoorSelection } from '../modules/doors/selection';
@@ -123,6 +127,23 @@ describe('table hotkeys', () => {
     expect(useTokenInteraction.getState().selectedId).toBeNull();
   });
 
+  it('shuts an open rail card or token card before the sheet, then clears the selection', () => {
+    renderHook(() => useHotkeys());
+    openSheet('shortcuts');
+    useTokenInteraction.setState({ selectedId: 't1', selectedIds: ['t1'], railOpen: 'p-1', cardOpen: false });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useTokenInteraction.getState().railOpen).toBeNull();
+    expect(openSheetNow()).not.toBeNull();
+    useTokenInteraction.getState().openCard('t1');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useTokenInteraction.getState()).toMatchObject({ cardOpen: false, selectedId: 't1' });
+    expect(openSheetNow()).not.toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(openSheetNow()).toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useTokenInteraction.getState().selectedId).toBeNull();
+  });
+
   it('Esc with the fog brush armed and the Fog tab open disarms and keeps the dock open', () => {
     useSessionStore.setState({ session: fogOnScene() });
     renderHook(() => useHotkeys());
@@ -211,6 +232,24 @@ describe('table hotkeys', () => {
     fireEvent.keyDown(size, { key: '2' });
     expect(useTableShell.getState().dockTab).toBeNull();
     sheet.remove();
+  });
+
+  // The token type editor moved from a sheet into the Tokens tab: a digit with focus on any of
+  // its controls (Choose a picture included) stays in it; elsewhere in the tab digits still switch.
+  it('leaves number keys alone while focus is anywhere in the token type editor in the dock', () => {
+    seat({ tokens: tokensState([], [def({ id: 'gob', name: 'Goblin' })]) });
+    renderHook(() => useHotkeys());
+    useTableShell.setState({ dockTab: 'tokens' });
+    useTokensTab.setState({ view: 'library', seatId: null, seatPanel: null, typeEditor: { defId: 'gob' } });
+    render(createElement(TokensTab));
+    const pick = screen.getByTestId('token-art-pick');
+    pick.focus();
+    fireEvent.keyDown(pick, { key: '2' });
+    expect(useTableShell.getState().dockTab).toBe('tokens');
+    act(() => useTokensTab.setState({ typeEditor: null }));
+    const chip = screen.getAllByRole('button')[0]!;
+    fireEvent.keyDown(chip, { key: '2' });
+    expect(useTableShell.getState().dockTab).toBe('map');
   });
 
   // A popover (the scene switcher, the Invite card) is a `role="dialog"` but not a sheet: a

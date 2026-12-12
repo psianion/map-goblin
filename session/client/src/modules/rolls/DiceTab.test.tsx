@@ -4,11 +4,15 @@ import { createRollsModule, type RollRequest, type RollsState } from '@dnd/mecha
 import { useLogEntries } from '../../shell/logFeed';
 import { BRAM, YARA, def, seat, sent, token, tokensState } from '../tokens/playTestSeat';
 import { AskCheck, DiceBody, DiceStrip } from './DiceTab';
-import { parseTableRows, useDiceSettings } from './dice';
+import { askSeatForRoll, parseTableRows, useAskTargets, useDiceSettings } from './dice';
+import { useTableShell } from '../../shell/tableShell';
 
 vi.mock('@dnd/ui/toast', () => ({ notify: { info: vi.fn(), error: vi.fn() } }));
 
-beforeEach(() => useDiceSettings.setState({ mode: 'public', adv: 'none' }));
+beforeEach(() => {
+  useDiceSettings.setState({ mode: 'public', adv: 'none' });
+  useAskTargets.setState({ targets: null });
+});
 afterEach(cleanup);
 
 const request = (over: Partial<RollRequest> = {}): RollRequest => ({
@@ -57,6 +61,22 @@ describe('Dice tab body', () => {
     expect(sent(spy)).toEqual([
       ['rolls', 'request', { targets: [BRAM.identityId], label: 'Perception check', ability: 'perception', dc: 14 }],
     ]);
+  });
+
+  it('askSeatForRoll opens the Dice tab with that seat as the only target, the open dock never folding', () => {
+    const spy = seat({});
+    useTableShell.setState({ dockTab: 'dice', lastDockTab: 'dice' });
+    askSeatForRoll(YARA.identityId);
+    expect(useTableShell.getState().dockTab).toBe('dice');
+    useTableShell.setState({ dockTab: 'tokens', lastDockTab: 'tokens' });
+    askSeatForRoll(YARA.identityId);
+    expect(useTableShell.getState()).toMatchObject({ dockTab: 'dice', lastDockTab: 'dice' });
+    render(<AskCheck />);
+    expect(screen.getByTestId('ask-target-all').getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId(`ask-target-${YARA.identityId}`).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId(`ask-target-${BRAM.identityId}`).getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(screen.getByTestId('ask-send'));
+    expect(sent(spy)[0][2]).toMatchObject({ targets: [YARA.identityId] });
   });
 });
 

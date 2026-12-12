@@ -36,7 +36,7 @@ import {
 import { writeCampaignExport } from './export'
 import { fetchSheetPicture, lookupHost, type FetchLike, type LookupLike } from './sheetPicture'
 import { slug, type Mirror } from './mirror'
-import { ensurePartyStart, fillTokenDefaults, reattachPc, releaseSeats, storePartyStart } from './party'
+import { dropSeat, ensurePartyStart, fillTokenDefaults, reattachPc, storePartyStart } from './party'
 import { PROTOCOL_VERSION, SERVICE_IDENTITY_NAME } from './config'
 import {
   MAX_ASSET_BYTES,
@@ -2158,9 +2158,9 @@ function banIdentity(
 }
 
 /**
- * DELETE /api/identities/:id — the DM removes a saved player seat. Its character and tokens are
- * let go so anyone can pick them, the row goes so its token is refused from then on, and a live
- * table hangs up on it. Unlike a ban nothing stays behind: the person can join again by invite.
+ * DELETE /api/identities/:id — the DM removes a saved player seat. Its character and that
+ * character's tokens go with it, any other token it held goes back to the DM, the row goes so its
+ * token is refused from then on, and a live table hangs up on it. Unlike a ban nothing stays behind: the person can join again by invite.
  */
 function removeSeat(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, identityId: string): void {
   const dm = requireSession(deps, req, res)
@@ -2177,7 +2177,7 @@ function removeSeat(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, i
 
   const campaignId = target.campaign_id
   const before = deps.stores.moduleState.get(campaignId, 'tokens') as TokensState | undefined
-  const after = before ? releaseSeats(before, new Set([identityId])) : before
+  const after = before ? dropSeat(before, identityId) : before
   deps.stores.transaction(() => {
     if (after !== before) deps.stores.moduleState.put(campaignId, 'tokens', after)
     deps.stores.identities.remove(identityId)

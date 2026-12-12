@@ -19,7 +19,7 @@ import { captureFromRoll } from '../../session/initiativeView'
 import { useSessionStore } from '../../session/store'
 import { requestAnsweredBy, useSheetAnswer } from './dice'
 import { cleanFacts } from './rollKinds'
-import { parseSheetCharacter, type SheetCharacter } from './sheetCharacter'
+import { abilityKey, parseSheetCharacter, signed, type SheetCharacter } from './sheetCharacter'
 import { syncSheet } from './sheetLink'
 
 /** Mirrors the server's caps (§2.2) so an overlong roll is trimmed, not rejected. */
@@ -454,7 +454,7 @@ let counted: { sheetId: string; saves: { passed: number; failed: number } } | nu
 
 /** Everything the sheet just said that the character keeps, as `pc-sync-sheet` takes it. */
 function syncPayload(character: SheetCharacter): Record<string, unknown> {
-  const { sheet, hp, ac, speed, conditions } = character
+  const { sheet, hp, ac, speed, conditions, stats } = character
   return {
     sheetId: sheet.id,
     ...(hp ? { hp } : {}),
@@ -464,7 +464,41 @@ function syncPayload(character: SheetCharacter): Record<string, unknown> {
     ...(sheet.exhaustion !== undefined ? { exhaustion: sheet.exhaustion } : {}),
     ...(sheet.classes ? { classes: sheet.classes } : {}),
     ...(sheet.level !== undefined ? { level: sheet.level } : {}),
+    ...(stats ? { stats } : {}),
   }
+}
+
+/**
+ * The bonus a skill, save or initiative roll from the linked sheet shows, as `pc-sync-sheet`'s
+ * `seen` takes it; undefined when the request carries no usable modifier. Whispered and
+ * hidden-names rolls count too: the numbers go to the DM and the character's own seat only.
+ */
+export function seenOf(detail: unknown, post: Pick<RollPost, 'kind'>): Record<string, unknown> | undefined {
+  const request = obj(obj(Array.isArray(detail) ? detail[0] : detail).request)
+  if (post.kind === 'initiative') {
+    const initiative = signed(request.initiative ?? request.modifier, -20, 40)
+    return initiative !== undefined ? { initiative } : undefined
+  }
+  const bonus = signed(request.modifier, -20, 40)
+  if (bonus === undefined) return undefined
+  if (post.kind === 'skill') {
+    const name = cap(request.skill ?? request.name, 40)?.toLowerCase()
+    return name ? { skill: { name, bonus } } : undefined
+  }
+  if (post.kind === 'save') {
+    const ability = abilityKey(request.ability)
+    return ability ? { save: { ability, bonus } } : undefined
+  }
+  return undefined
+}
+
+/** A skill, save or initiative roll from this seat's linked sheet: the bonus it showed, kept on the character. */
+function trackSeen(detail: unknown, post: RollPost): void {
+  const req = obj(Array.isArray(detail) ? detail[0] : detail)
+  const character = parseSheetCharacter(obj(req.request).character)
+  const def = character && linkedDef(character.sheet.id)
+  const seen = def && seenOf(detail, post)
+  if (def?.sheet?.id && seen) syncSheet({ sheetId: def.sheet.id, seen })
 }
 
 /** One DM-only line when the sheet is about to change the hit points the table holds now:
@@ -623,6 +657,7 @@ const onRenderedRoll = (event: Event) => {
   )
   if (set) store.sendCommand('initiative', 'set', set)
   trackRoll(detail, post)
+  trackSeen(detail, post)
 }
 
 // Beyond20 dispatches a *non-bubbling* CustomEvent on `document`, so a default window

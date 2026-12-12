@@ -576,6 +576,16 @@ describe('Home, a campaign opened in place', () => {
     expect(auth.removeSeat).toHaveBeenCalledWith('id-ana', getDmToken('c1'));
     expect(screen.getByTestId('campaign-seats').textContent).not.toContain('Ana plays Mira');
     expect(screen.getByTestId('campaign-status').textContent).toBe('Played 3 days ago. 2 seats saved.');
+
+    // Back home and into the campaign again, without asking the server a second time.
+    act(() => {
+      window.history.pushState(null, '', '/');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(screen.queryByTestId('campaign-seats')).toBeNull();
+    act(() => openCampaign('c1'));
+    await waitFor(() => expect(screen.getAllByTestId('campaign-seat')).toHaveLength(2));
+    expect(screen.getByTestId('campaign-seats').textContent).not.toContain('Ana plays Mira');
   });
 
   it('a seat removed while at the table is no longer counted there', async () => {

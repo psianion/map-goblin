@@ -6,6 +6,7 @@ import { CrossingMenu } from '../modules/crossings/CrossingMenu';
 import { DoorCard } from '../modules/doors/DoorCard';
 import { LightCard } from '../modules/lights/LightCard';
 import { StoryOverlay } from '../modules/story/StoryOverlay';
+import { PartyRail } from '../modules/tokens/PartyRail';
 import { TokenMenu } from '../modules/tokens/TokenMenu';
 import { GameRenderer } from '../renderer/GameRenderer';
 import { UnderCurtain } from '../renderer/curtain/UnderCurtain';
@@ -42,7 +43,7 @@ import { resumeSeat, useRole, useSessionStore } from '../session/store';
 import { useRefusalToasts } from '../session/useRefusalToasts';
 import { useTriggerToasts } from '../session/useTriggerToasts';
 
-// The play side's registrations (Token type, Party and Character sheets, Beyond20).
+// The play side's registrations (Token type and Character sheets, Beyond20).
 import '../modules/initiative';
 import '../modules/rolls/beyond20';
 import '../modules/tokens';
@@ -163,6 +164,7 @@ function Table({ frozen, role }: { frozen: boolean; role: ReturnType<typeof useR
         <TopRight />
         <CombatBar />
         <TabColumn />
+        <PartyRail />
         {role === 'dm' ? <Dock /> : <ZoomPill />}
         <SheetHost />
         <PhoneBar />

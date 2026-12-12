@@ -9,24 +9,26 @@ test.describe('@play tokens and combat', () => {
     const { page } = hostSession;
     await startTable(page, await joinAsPlayer('Sam'), 'Bram');
     await page.keyboard.press('3');
-    await expect(page.getByTestId('tokens-body')).toBeVisible();
+    await expect(page.getByTestId('tokens-tab')).toBeVisible();
+    await page.getByTestId('tokens-view-library').click();
     await page.getByTestId('tokens-filter-pc').click();
     await expect(page.getByTestId('token-tile')).toHaveCount(2);
     await expect(page.getByTestId('token-tile').filter({ hasText: 'Bram' }).getByTestId('token-tile-count')).toHaveText('1');
   });
 
-  test('a player claims their PC and uploads its art', async ({ hostSession, joinAsPlayer }) => {
+  test('a player’s picked PC shows on both rails once the table starts, and no card offers Claim', async ({ hostSession, joinAsPlayer }) => {
     const player = await joinAsPlayer('Bram');
     await startTable(hostSession.page, player, 'Bram');
+    await expect(hostSession.page.getByTestId('rail-seat').filter({ hasText: 'Bram' })).toBeVisible();
+    await expect(player.getByTestId('rail-seat').first().getByTestId('rail-you')).toBeVisible();
     await player.getByTestId('game-canvas').click({ position: { x: 400, y: 300 } });
-    const claim = player.getByTestId('token-card-claim');
-    if (await claim.isVisible()) await claim.click();
-    await expect(hostSession.page.getByTestId('party-sheet').or(hostSession.page.getByTestId('dock'))).toBeVisible();
+    await expect(player.getByTestId('token-card-claim')).toHaveCount(0);
   });
 
   test('token card HP and conditions, and Alt-drag places hidden', async ({ hostSession }) => {
     const { page } = hostSession;
     await page.keyboard.press('3');
+    await page.getByTestId('tokens-view-library').click();
     await page.getByTestId('token-new').click();
     await page.getByTestId('token-type-name').fill('Ogre');
     await page.getByTestId('token-type-kind-monster').click();
@@ -45,10 +47,11 @@ test.describe('@play tokens and combat', () => {
     await canvas.click({ position: await tokenPoint(page, 'Ogre') });
     const card = page.getByTestId('token-card');
     await expect(card).toBeVisible();
-    await expect(card).toContainText('Hidden');
+    await expect(card.getByRole('img', { name: 'Hidden from players' })).toBeVisible();
+    await expect(page.getByTestId('token-card-hide')).toHaveText('Show to players');
     await page.getByTestId('token-card-amount').fill('10');
     await page.getByTestId('token-card-damage').click();
-    await expect(page.getByTestId('token-card-hp')).toHaveText('49 / 59 HP');
+    await expect(page.getByTestId('token-card-hp')).toHaveText('49 / 59');
     await page.getByTestId('token-card-condition-add').click();
     await page.getByTestId('token-card-condition-restrained').click();
     await expect(page.getByTestId('token-card-condition-restrained')).toHaveAttribute('data-pressed', '');
@@ -74,11 +77,22 @@ test.describe('@play tokens and combat', () => {
     await expect(page.getByTestId('encounter-round')).toHaveText('Round 1');
 
     // Damage with half on save to the selection.
-    // Picked from the combat bar: the map may sit under the dock or the bar at this point.
+    // Picked from the combat bar: the map may sit under the dock or the bar at this point. A PC
+    // opens its rail card, and its token is the selection.
     await page.getByLabel('Select Bram').click();
-    // The DM seats the player on Bram from the token card, so End turn can reach them later.
-    await page.getByTestId('token-card').getByRole('combobox', { name: 'Owner' }).click();
-    await page.getByRole('option', { name: 'Bram' }).click();
+    await expect(page.getByTestId('rail-card')).toBeVisible();
+    // The player holds Bram, so End turn can reach them later (Owner left the token card).
+    await page.evaluate(() => {
+      type Store = {
+        session: { activeSceneId: string; players: { identityId: string; name: string; role: string }[]; modules: { tokens: { byScene: Record<string, Record<string, { id: string; name: string }>> } } } | null;
+        sendCommand(m: string, a: string, p: unknown): void;
+      };
+      const store = (window as unknown as { __sessionStore: { getState(): Store } }).__sessionStore.getState();
+      const s = store.session!;
+      const bram = Object.values(s.modules.tokens.byScene[s.activeSceneId]!).find((t) => t.name === 'Bram')!;
+      const seat = s.players.find((p) => p.role === 'player' && p.name === 'Bram')!;
+      store.sendCommand('tokens', 'assign', { id: bram.id, identityId: seat.identityId });
+    });
     await page.getByTestId('encounter-amount').fill('9');
     await page.getByTestId('encounter-body').getByRole('switch', { name: 'Half on save' }).click();
     await page.getByTestId('encounter-damage').click();
@@ -106,6 +120,7 @@ test.describe('@play arming and the round', () => {
   test('arming a token folds the dock behind a chip, and Esc puts it down', async ({ hostSession }) => {
     const { page } = hostSession;
     await page.keyboard.press('3');
+    await page.getByTestId('tokens-view-library').click();
     await page.getByTestId('token-tile').first().click();
     await expect(page.getByTestId('armed-chip')).toContainText('click the map, Esc cancels');
     await expect(page.locator('[data-testid^="dock-body-"]')).toHaveCount(0);

@@ -475,21 +475,16 @@ describe('Remove a seat (DELETE /api/identities/:id)', () => {
     })
   })
 
-  it('frees the character, hangs up on the seat, refuses its token and drops it from the lists', async () => {
+  it('removes the character, hangs up on the seat, refuses its token and drops it from the lists', async () => {
     await withTable(async (t) => {
       await t.start()
       const seen = t.dm.frames.length
       const removed = await call(t.server, 'DELETE', `/api/identities/${t.playerId}`, { token: t.dmToken })
       expect(removed).toEqual({ status: 200, body: { identityId: t.playerId, removed: true } })
 
-      // The character stays in the library and on the map, held by nobody.
-      const tokens = t.state<TokensState>('tokens')
-      const pc = Object.values(tokens.library).find((def) => def.kind === 'pc')!
-      expect(pc.ownerIdentityId).toBeUndefined()
-      expect(pc.ownerName).toBeUndefined()
-      const placed = t.onScene().find((tok) => tok.defId === pc.id)!
-      expect(placed.ownerId).toBeNull()
-      expect(placed.ownerIdentityId).toBeUndefined()
+      // The character leaves the library and the map with it.
+      expect(Object.values(t.state<TokensState>('tokens').library).filter((def) => def.kind === 'pc')).toHaveLength(0)
+      expect(t.onScene().filter((tok) => tok.kind === 'pc')).toHaveLength(0)
 
       // The seat is told and hung up on; the DM's roster no longer lists it.
       await t.player.until(() => t.player.frames.some((m) => m.type === 'error' && m.code === 'banned'))

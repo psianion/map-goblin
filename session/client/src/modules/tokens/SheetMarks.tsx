@@ -1,4 +1,4 @@
-// The small marks a character wears in the DOM surfaces (token card, party row, character
+// The small marks a character wears in the DOM surfaces (token card, party rail, character
 // sheet): condition icons, the sheet link, the temporary hit points strip, the death save dots
 // and the concentration mark. Every one is icon-only or close to it, so every one has its
 // words: a tooltip on hover and on keyboard focus, and the same words as its accessible name.

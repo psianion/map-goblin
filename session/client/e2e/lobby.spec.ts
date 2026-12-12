@@ -188,10 +188,11 @@ test.describe('@play lobby', () => {
     await send(dm, 'tokens', 'delete', { id });
     await expect.poll(async () => (await liveTokens(dm)).tokens.some((t) => t.name === 'Bram')).toBe(false);
 
-    await dm.getByTestId('sheet-tab-party').click();
-    const row = dm.getByTestId('party-seats').getByTestId('roster-seat').filter({ hasText: 'Sam' });
-    await row.locator('[data-testid^="roster-place-"]').click();
+    await dm.getByTestId('dock-tab-tokens').click();
+    await dm.getByTestId('tokens-view-party').click();
+    const row = dm.getByTestId('party-seat').filter({ hasText: 'Sam' });
+    await row.locator('[data-testid^="party-place-"]').click();
     await expect.poll(async () => (await liveTokens(dm)).tokens.some((t) => t.name === 'Bram')).toBe(true);
-    await expect(row.locator('[data-testid^="roster-where-"]')).toHaveText('On the map');
+    await expect(row.locator('[data-testid^="party-where-"]')).toHaveText('On the map');
   });
 });

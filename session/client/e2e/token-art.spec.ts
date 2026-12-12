@@ -61,10 +61,9 @@ test.describe('@play token art', () => {
     const token = await myToken(player);
     expect(token?.imageAssetId).toBeTruthy();
 
-    // The portrait in the DM's party sheet wears the same ring (the Party tab is the DM's).
+    // The portrait on the DM's party rail wears the same ring.
     const dm = hostSession.page;
-    await dm.getByTestId('sheet-tab-party').click();
-    await expect(dm.getByTestId('party-row').filter({ hasText: 'Bram' }).locator('[data-ring]')).toHaveAttribute('data-ring', '#be185d');
+    await expect(dm.getByTestId('rail-seat').filter({ hasText: 'Bram' }).locator('[data-ring]')).toHaveAttribute('data-ring', '#be185d');
   });
 
   test('Edit my token on the map changes the ring mid-game', async ({ hostSession, joinAsPlayer }) => {

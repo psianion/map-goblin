@@ -35,9 +35,9 @@ export type LinkableSheet = Pick<SheetCharacter, 'sheet'> & Partial<SheetCharact
  *  what it says about the character now. The name is left to the character, so a character
  *  the DM named keeps that name. */
 function linkPayload(character: LinkableSheet, replace: boolean): Record<string, unknown> {
-  const { sheet, hp, ac, speed, conditions } = character;
+  const { sheet, hp, ac, speed, conditions, stats } = character;
   return {
-    sheet,
+    sheet: stats ? { ...sheet, stats } : sheet,
     ...(hp ? { hp } : {}),
     ...(ac !== undefined ? { ac } : {}),
     ...(speed !== undefined ? { speed } : {}),

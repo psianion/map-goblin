@@ -13,7 +13,8 @@ import { markTips } from './tokenMarks';
 export function TokenMarkTips() {
   const state = useModuleState<TokensState>('tokens');
   const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
-  const hoveredId = useTokenInteraction((s) => s.hoveredId);
+  // A hover from a party rail portrait is not one: its pill already names the marks.
+  const hoveredId = useTokenInteraction((s) => (s.hoverFromRail ? null : s.hoveredId));
   const selected = useTokenInteraction((s) => s.selectedIds);
   const token = useMemo(() => (hoveredId ? sceneTokens(state, sceneId).find((t) => t.id === hoveredId) : undefined), [state, sceneId, hoveredId]);
   const tips = useMemo(() => (token ? markTips(token) : []), [token]);
