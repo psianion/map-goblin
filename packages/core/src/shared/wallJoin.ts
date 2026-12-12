@@ -95,7 +95,10 @@ export function joinRefusal(a: WallSegment, b: WallSegment, style: DungeonStyle)
   const end = sharedEnd(a.points, b.points);
   if (!end) return 'not touching at an end';
   if (a.wallType !== b.wallType) return 'different types';
-  if (standaloneWallLook(a, style).setId !== standaloneWallLook(b, style).setId) return 'different sets';
+  const lookA = standaloneWallLook(a, style);
+  const lookB = standaloneWallLook(b, style);
+  if (lookA.setId !== lookB.setId) return 'different sets';
+  if (Math.abs(lookA.width - lookB.width) > 1e-9) return 'different widths';
   const bReversed = end.aEnd === 'end' ? end.bEnd === 'end' : end.bEnd === 'start';
   if ((bReversed ? flip(b.direction) : b.direction) !== a.direction) return 'facing different ways';
   return null;
@@ -140,7 +143,7 @@ export function flipWall(wall: WallSegment): Pick<WallSegment, 'points' | 'direc
 
 /**
  * What auto-join does with a wall about to be drawn: the walls on the layer whose free end
- * it starts or finishes on, of the same set and type, joined into the first of them.
+ * it starts or finishes on, of the same set, type and width, joined into the first of them.
  * Null when it touches none, and the new wall is drawn on its own.
  */
 export function autoJoin(

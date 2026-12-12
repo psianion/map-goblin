@@ -50,6 +50,19 @@ describe('WallTool — chain-finalize layer validation (F1)', () => {
     expect(wall.wallType).toBe('window');
   });
 
+  it('draws the wall at the Width set under the Wall tool, when one is set', () => {
+    const a = useStore.getState().layers.find((l) => l.type === 'dungeon')!;
+    useStore.getState().setActiveLayerId(a.id);
+    useStore.getState().updateToolSettings({ wallWidth: 0.8 });
+
+    tool.onPointerDown({ x: 0, y: 0 });
+    tool.onPointerDown({ x: 5, y: 0 });
+    tool.onKeyDown(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+    const [wall] = layerById(a.id).standaloneWalls;
+    expect(wall.width).toBe(0.8);
+  });
+
   it('refuses to commit and warns when the drawing layer is locked before Enter', () => {
     const a = useStore.getState().layers.find((l) => l.type === 'dungeon')!;
     useStore.getState().setActiveLayerId(a.id);

@@ -710,7 +710,12 @@ function jointSpecs(setId: string): Map<'tee' | 'cross', WallPieceSpec> {
   return out;
 }
 
-/** A joint piece to lay where two walls meet, in the look of the wall it is found from. */
+/**
+ * A joint piece to lay where two walls meet, in the look of the wall it is found from.
+ * `width` is the width across the piece's own x-arm (a tee's bar, the wall ended on; a
+ * cross's first wall); `stretch` is the other wall's width over it, so the piece's other
+ * arm comes out at that wall's width.
+ */
 interface LaidJoint {
   spec: WallPieceSpec;
   set: ResolvedSet;
@@ -718,6 +723,7 @@ interface LaidJoint {
   y: number;
   angle: number;
   width: number;
+  stretch: number;
   tint: string;
 }
 
@@ -1304,7 +1310,7 @@ export function renderNodeWalls(
       y: joint.y,
       angle: joint.angle,
       pieceId: joint.spec.id,
-      scale: 1,
+      scale: joint.stretch,
       sizeScale: 1,
       kind: 'corner',
     };
@@ -1351,11 +1357,15 @@ export function renderNodeWalls(
     const laid: LaidJoint[] = [];
     const capless = new Map<string, Set<0 | 1>>();
     for (const joint of findWallJoints(spines, doorGaps)) {
-      const { setId, width } = spines[joint.spine];
+      const { setId } = spines[joint.spine];
       const set = specsFor(setId);
       const spec = set?.joints.get(joint.kind);
       if (!set || !spec) continue;
-      laid.push({ spec, set, x: joint.x, y: joint.y, angle: joint.angle, width, tint: owners[joint.spine].tint });
+      // A tee's bar is the wall ended on, its stem the ending wall; a cross lies along its first wall.
+      const [bar, stem] = joint.kind === 'tee' ? [joint.other, joint.spine] : [joint.spine, joint.other];
+      const width = spines[bar].width;
+      const stretch = spines[stem].width / width;
+      laid.push({ spec, set, x: joint.x, y: joint.y, angle: joint.angle, width, stretch, tint: owners[joint.spine].tint });
       const wallId = owners[joint.spine].wallId;
       if (joint.kind === 'tee' && joint.end !== undefined && wallId) {
         const ends = capless.get(wallId) ?? new Set<0 | 1>();

@@ -9,7 +9,7 @@ export interface JointSpine {
   points: readonly (readonly [number, number])[];
   /** The wall set the spine resolves to. Joints only form between spines of one set. */
   setId: string;
-  /** Wall width, cells. Joints only form between spines of one width. */
+  /** Wall width, cells. Spines of different widths still join; the piece is stretched to both. */
   width: number;
   /** A loop: no ends, so it never ends on another wall. */
   closed: boolean;
@@ -81,13 +81,13 @@ function inGap(x: number, y: number, gaps: readonly JointGap[]): boolean {
   return gaps.some((g) => Math.hypot(x - g.position[0], y - g.position[1]) < g.width / 2);
 }
 
-const alike = (a: JointSpine, b: JointSpine): boolean => a.setId === b.setId && Math.abs(a.width - b.width) < 1e-9;
+const alike = (a: JointSpine, b: JointSpine): boolean => a.setId === b.setId;
 
 /**
  * The joint pieces a layer's walls take. A tee where an open drawn wall's end lies within
- * half the wall width of another spine, away from that spine's ends; a cross where two
- * drawn walls cross away from both their ends. Both only near a right angle, between
- * spines of one set and width, and never inside a door opening.
+ * half the width of another spine, away from that spine's ends; a cross where two drawn
+ * walls cross away from both their ends. Both only near a right angle, between spines of
+ * one set (their widths may differ), and never inside a door opening.
  */
 export function findWallJoints(spines: readonly JointSpine[], gaps: readonly JointGap[] = []): WallJoint[] {
   const shapes = spines.map(segmentsOf);
@@ -112,7 +112,8 @@ export function findWallJoints(spines: readonly JointSpine[], gaps: readonly Joi
         for (const g of segs) {
           const u = Math.min(Math.max((px - g.ax) * g.ux + (py - g.ay) * g.uy, 0), g.len);
           const dist = Math.hypot(px - (g.ax + g.ux * u), py - (g.ay + g.uy * u));
-          if (dist > spine.width / 2 || dist >= bestDist) continue;
+          // The tip lies inside the band of the wall it ends on, so the stem covers its end.
+          if (dist > other.width / 2 || dist >= bestDist) continue;
           if (Math.abs(dx * g.ux + dy * g.uy) > SQUARE_SIN) continue;
           if (!awayFromEnds(other, g.s + u, total, spine.width)) continue;
           // Where the ending wall's line meets the other spine.

@@ -783,6 +783,56 @@ describe('DoorTool', () => {
     expect(placed.position[0]).toBeCloseTo(1);
   });
 
+  // ── The raw pointer over a thick wall off the snap grid ──────────────────
+  // A wall on a half-cell line is half a cell from every whole-cell snapped point, so the
+  // snapped point alone missed it; the raw pointer over the wall's drawn body is on it.
+
+  /** Hover then press and release with the snapped point and the raw pointer apart. */
+  function clickRaw(t: DoorTool, snapped: [number, number], raw?: [number, number]): void {
+    const p = { x: snapped[0], y: snapped[1] };
+    const r = raw && { x: raw[0], y: raw[1] };
+    t.onPointerMove(p, undefined, r);
+    t.onPointerDown(p, undefined, r);
+    t.onPointerUp(p);
+  }
+
+  describe('a thick floor-ring edge on a half-cell line', () => {
+    beforeEach(() => {
+      useStore.getState().updateLayer(layer().id, {
+        style: { ...layer().style, wallWidth: 0.8 },
+        mergedFloor: [[[0, 20.5], [10, 20.5], [10, 30.5], [0, 30.5]]],
+      } as Partial<DungeonLayer>);
+    });
+
+    it('hangs the door on the edge when the raw pointer is over it, at the snapped point along it', () => {
+      clickRaw(tool, [5, 20], [5.2, 20.2]);
+      expect(doors()).toHaveLength(1);
+      const placed = doors()[0];
+      expect(placed.wallId).toBe(''); // FLOOR_ANCHORED — the ring has no stable id
+      expect(placed.freestanding).toBeFalsy();
+      expect(placed.position[0]).toBeCloseTo(5);
+      expect(placed.position[1]).toBeCloseTo(20.5);
+    });
+
+    it('places as before when the raw pointer is off the wall, or absent', () => {
+      clickRaw(tool, [5, 20], [5, 19.8]);
+      clickRaw(tool, [2, 20]);
+      expect(doors()).toHaveLength(2);
+      // Half a cell out with nothing nearer, the door stands free, as it did.
+      expect(doors()[0].freestanding).toBe(true);
+      expect(doors()[1].freestanding).toBe(true);
+    });
+  });
+
+  it('hangs the door on a thick drawn wall on a half-cell line when the raw pointer is over it', () => {
+    useStore.getState().addWall(layer().id, { ...structuredClone(WALL), id: 'thick', points: [[0, 20.5], [10, 20.5]], width: 0.8 });
+    clickRaw(tool, [5, 20], [5.2, 20.2]);
+    expect(doors()).toHaveLength(1);
+    expect(doors()[0].wallId).toBe('thick');
+    expect(doors()[0].position[0]).toBeCloseTo(5);
+    expect(doors()[0].position[1]).toBeCloseTo(20.5);
+  });
+
   it('keeps the width setting on a long wall', () => {
     click(tool, 5, 5.1);
     expect(doors()[0].width).toBe(1);

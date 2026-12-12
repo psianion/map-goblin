@@ -47,9 +47,30 @@ describe('findWallJoints', () => {
     expect(findWallJoints([wall([[0, 0], [10, 0]]), wall([[10, 0], [10, 8]])])).toEqual([]);
   });
 
-  it('finds nothing where the walls differ in set or in width', () => {
+  it('finds nothing where the walls differ in set', () => {
     expect(findWallJoints([wall([[0, 0], [10, 0]]), wall([[5, 6], [5, 0]], { setId: 'Other' })])).toEqual([]);
-    expect(findWallJoints([wall([[0, 0], [10, 0]]), wall([[5, 6], [5, 0]], { width: 0.8 })])).toEqual([]);
+  });
+
+  it('finds a tee where a thin wall ends square on a thick one, its tip anywhere inside the thick band', () => {
+    const thick = wall([[0, 0], [10, 0]], { width: 0.8 });
+    const onSpine = findWallJoints([thick, wall([[5, 6], [5, 0]], { width: 0.3 })]);
+    expect(onSpine).toHaveLength(1);
+    expect(onSpine[0]).toMatchObject({ kind: 'tee', spine: 1, other: 0, end: 1 });
+    // 0.35 off: inside the thick band, outside the thin wall's own half width.
+    const offSpine = findWallJoints([thick, wall([[5, 6], [5, 0.35]], { width: 0.3 })]);
+    expect(offSpine).toHaveLength(1);
+    expect(offSpine[0]).toMatchObject({ kind: 'tee', spine: 1, other: 0, end: 1 });
+  });
+
+  it('finds no tee where a thick wall stops short of a thin wall, outside its band', () => {
+    const thin = wall([[0, 0], [10, 0]], { width: 0.3 });
+    expect(findWallJoints([thin, wall([[5, 6], [5, 0.3]], { width: 0.8 })])).toEqual([]);
+  });
+
+  it('finds one cross where two walls of different widths cross square', () => {
+    const joints = findWallJoints([wall([[0, 0], [10, 0]], { width: 0.8 }), wall([[5, -5], [5, 5]], { width: 0.3 })]);
+    expect(joints).toHaveLength(1);
+    expect(joints[0]).toMatchObject({ kind: 'cross', spine: 0, other: 1 });
   });
 
   it('finds a tee on a floor ring, never a cross with one, and none inside a door', () => {

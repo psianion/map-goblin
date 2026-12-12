@@ -66,6 +66,11 @@ describe('when Merge is enabled', () => {
     expect(joinRefusal(a, wall('b', [[4, 0], [4, 4]], { locked: true }), style)).toBe('one is locked');
   });
 
+  it('needs the same width, own or the layer’s', () => {
+    expect(joinRefusal(a, wall('b', [[4, 0], [4, 4]], { width: 0.8 }), style)).toBe('different widths');
+    expect(joinRefusal(a, wall('b', [[4, 0], [4, 4]], { width: 0.5 }), style)).toBeNull();
+  });
+
   it('refuses a one-sided wall that would face the other way once joined', () => {
     const left = wall('a', [[0, 0], [4, 0]], { direction: 'left' });
     expect(joinRefusal(left, wall('b', [[4, 0], [8, 0]], { direction: 'left' }), style)).toBeNull();
@@ -138,6 +143,11 @@ describe('the Merge command', () => {
     const drawn = wall('n', [[4, 6], [0, 6]]);
     expect(autoJoin(drawn, l.standaloneWalls, l.style)).toBeNull();
     expect(autoJoin({ ...drawn, wallType: 'window' }, [wall('b', [[4, 0], [4, 6]])], l.style)).toBeNull();
+  });
+
+  it('auto-joins nothing to a wall of another width', () => {
+    const l = layer();
+    expect(autoJoin(wall('n', [[4, 6], [0, 6]], { width: 0.8 }), [wall('b', [[4, 0], [4, 6]])], l.style)).toBeNull();
   });
 });
 

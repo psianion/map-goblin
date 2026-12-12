@@ -6,16 +6,15 @@ import { useStore } from '@/store/store';
 import { selectWallById } from '@/store/selectors';
 import type { CornerStyle, MapBuilderStore, WallSegment } from '@/store/types';
 import { polylineLength } from '@dnd/core/src/shared/wallResolve';
-import { standaloneWallLook, wallTypeGroup, GROUP_WALL_TYPE, type WallTypeGroup } from '@dnd/core/src/shared/wallLook';
+import { wallTypeGroup, GROUP_WALL_TYPE, type WallTypeGroup } from '@dnd/core/src/shared/wallLook';
 import { wallStoneCount } from '@dnd/core/src/engine/wallNodeOverlay';
 import { isFacedSet } from '@dnd/core/src/engine/wallNodeRenderer';
 import { flipWall } from '@dnd/core/src/shared/wallJoin';
-import { layerDrawStyle } from '@dnd/core/src/engine/levelLook';
 import { defineCard, defineCardField } from '@/editor/registry/define';
 import { WALL_TYPE_CHOICES } from '@/editor/models/selectionModel';
 import { editKey, editWalls } from './cardWrites';
 import { EDITABLE_VERBS } from './verbs';
-import { CORNER_STYLE_CHOICES, LAYER_SET, NO_SET, WALL_WIDTH_RANGE, cardWallWidth, wallCornerStyleOf } from './wallLook';
+import { CORNER_STYLE_CHOICES, LAYER_SET, NO_SET, WALL_WIDTH_RANGE, cardWallWidth, drawnWallLook, wallCornerStyleOf } from './wallLook';
 import { SetField } from './WallFields';
 
 const state = () => useStore.getState() as MapBuilderStore;
@@ -66,10 +65,7 @@ const set = defineCardField<'wall', string>({
     })),
 });
 
-const lookOf = (w: WallSegment) => {
-  const found = selectWallById(state(), w.id);
-  return found ? standaloneWallLook(w, layerDrawStyle(found.layer)) : null;
-};
+const lookOf = (w: WallSegment) => drawnWallLook(state(), w);
 
 /** How thick this wall is, cells: its own pin, else its layer's. A cave kit's rock is laid larger or smaller by it. */
 const width = defineCardField<'wall', number>({

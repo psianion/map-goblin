@@ -100,6 +100,7 @@ beforeEach(() => seedPack(PACK, { ...set(OUTLINE, ['continuous', 'colored']), ..
 afterEach(() => resetAssetPackManager());
 
 type Spr = { tint: number; texture: { id: string } };
+type JointSpr = Spr & { scale: { x: number; y: number } };
 const sprites = (c: Container) => c.children as unknown as Spr[];
 const style = (setId: string) => ({ wallTextureSetId: setId, wallTextureTint: '#884422', wallWidth: 0.5 }) as DungeonStyle;
 const wall = (id: string, points: [number, number][]): WallSegment => ({ id, points }) as WallSegment;
@@ -124,6 +125,44 @@ describe('renderNodeWalls: coloured and continuous sets', () => {
     expect(ids[ids.length - 1]).toBe(`${PACK}:${OUTLINE}_Joint_B_1x1`);
     // Two caps on the bar, one on the stem's free end.
     expect(ids.filter((id) => id === `${PACK}:${OUTLINE}_Ending_A_1x1`)).toHaveLength(3);
+  });
+
+  it('lays a tee between walls of different widths, its stem at the ending wall’s width and its bar at the other’s', () => {
+    const TEE = `${PACK}:${OUTLINE}_Joint_B_1x1`;
+    const jointOf = (c: Container) => (c.children as unknown as JointSpr[]).find((s) => s.texture.id === TEE)!;
+    // Both walls at the layer's 0.5: the piece's scale at that width, the same on both axes.
+    const even = new Container();
+    renderNodeWalls(even, [], [wall('bar', [[0, 0], [10, 0]]), wall('stem', [[5, 6], [5, 0]])], style(OUTLINE));
+    const base = jointOf(even).scale;
+    expect(base.x).toBeCloseTo(base.y);
+
+    const c = new Container();
+    const thick = { ...wall('bar', [[0, 0], [10, 0]]), width: 0.8 };
+    const thin = { ...wall('stem', [[5, 6], [5, 0]]), width: 0.3 };
+    renderNodeWalls(c, [], [thick, thin], style(OUTLINE));
+    const ids = sprites(c).map((s) => s.texture.id);
+    expect(ids.filter((id) => id === TEE)).toHaveLength(1);
+    const { scale } = jointOf(c);
+    // Stem thickness (x) follows the ending wall, bar thickness (y) the wall it ends on.
+    expect(scale.x).toBeCloseTo((base.x * 0.3) / 0.5);
+    expect(scale.y).toBeCloseTo((base.y * 0.8) / 0.5);
+    // Two caps on the bar, one on the stem's free end.
+    expect(ids.filter((id) => id === `${PACK}:${OUTLINE}_Ending_A_1x1`)).toHaveLength(3);
+  });
+
+  it('lays a cross between walls of different widths, each arm at its own wall’s width', () => {
+    const CROSS = `${PACK}:${OUTLINE}_Joint_A_1x1`;
+    const jointOf = (c: Container) => (c.children as unknown as JointSpr[]).find((s) => s.texture.id === CROSS)!;
+    const even = new Container();
+    renderNodeWalls(even, [], [wall('a', [[0, 0], [10, 0]]), wall('b', [[5, -5], [5, 5]])], style(OUTLINE));
+    const base = jointOf(even).scale;
+
+    const c = new Container();
+    renderNodeWalls(c, [], [{ ...wall('a', [[0, 0], [10, 0]]), width: 0.8 }, { ...wall('b', [[5, -5], [5, 5]]), width: 0.3 }], style(OUTLINE));
+    const { scale } = jointOf(c);
+    // The cross lies along the first wall: its y follows that wall, its x the second.
+    expect(scale.x).toBeCloseTo((base.x * 0.3) / 0.5);
+    expect(scale.y).toBeCloseTo((base.y * 0.8) / 0.5);
   });
 
   it('draws a mitred stone as a sprite under a mask, every other stone as a plain sprite, and reuses both', () => {

@@ -209,17 +209,20 @@ export class WallTool implements DrawingTool {
     }
     if (points.length < 2) return;
 
+    const drawWidth = store.tools.settings.wallWidth;
     const wall: WallSegment = {
       id: crypto.randomUUID(),
       points,
       wallType: store.tools.settings.wallType,
       direction: store.tools.settings.wallDirection,
       color: activeLayer.style.wallColor,
-      // No width: a drawn wall takes the layer's, and follows it when it changes.
+      // The Width set under the Wall tool, else no width: the wall takes the layer's,
+      // and follows it when it changes.
+      ...(typeof drawWidth === 'number' && { width: drawWidth }),
       roughness: 0,
     };
-    // Auto-join: a chain started or finished on a wall's free end, of the same set and
-    // type, becomes part of that wall rather than a second wall touching it.
+    // Auto-join: a chain started or finished on a wall's free end, of the same set, type
+    // and width, becomes part of that wall rather than a second wall touching it.
     const joined = store.tools.settings.wallAutoJoin === false ? null : autoJoin(wall, activeLayer.standaloneWalls, activeLayer.style);
     undoManager.execute(
       joined

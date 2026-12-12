@@ -79,6 +79,41 @@ const FootprintSchema = z
   })
   .refine((f) => f.radius !== undefined || f.poly !== undefined, 'A footprint needs a radius or a poly');
 
+/**
+ * A door kit piece: a whole leaf, painted along the tile's width with its hinge at the right,
+ * or a frame whose two posts close the opening's edges. A kit is every piece sharing `kit`; it
+ * is the default door of each wall set in `walls`.
+ */
+const DoorSchema = z.object({
+  kit: z.string().min(1),
+  /** The kit's name, as the door card shows it. */
+  label: z.string(),
+  part: z.enum(['leaf', 'frame', 'frame-double']),
+  walls: z.array(z.string().min(1)).optional(),
+  /** A frame's posts: their inner and outer faces, cells out from the tile's centre along its width. */
+  post: z.tuple([z.number().finite(), z.number().finite()]).optional(),
+});
+
+/**
+ * A straight flight of steps, painted with its high end at the top of the tile. A kit is every
+ * piece sharing `kit`.
+ */
+const StairsSchema = z.object({
+  kit: z.string().min(1),
+  /** The kit's name, as its tile shows it. */
+  label: z.string(),
+  /** Cells across the flight. */
+  wide: z.number().positive().finite(),
+  /** Cells down the flight its steps run, from the tile's top edge. */
+  run: z.number().positive().finite(),
+  /** The steps as painted, cells from the tile's top-left: x0, y0, x1, y1. */
+  painted: z.tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()]),
+  /** The pack's own default stair kit. */
+  default: z.boolean().optional(),
+  /** A stone kit's colour, matched against a cliff kit's name. */
+  colour: z.string().optional(),
+});
+
 const ManifestEntrySchema = z.object({
   type: AssetTypeEnum,
   material: z.string().min(1),
@@ -111,7 +146,14 @@ const ManifestEntrySchema = z.object({
         .optional(),
     })
     .optional(),
-});
+  // One piece of a door kit the pack declares (core's `DoorMeasure`).
+  door: DoorSchema.optional(),
+  // One straight piece of a stair kit the pack declares (core's `StairsMeasure`).
+  stairs: StairsSchema.optional(),
+})
+  // Keys the schema does not name are kept: a tool that rewrites a pack must never
+  // delete what the pack carries.
+  .passthrough();
 
 const FileRefSchema = z.object({
   checksum: z.string().startsWith('sha256:'),

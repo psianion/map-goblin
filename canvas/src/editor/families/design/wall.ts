@@ -7,7 +7,7 @@ import { defineSetting, defineTool } from '@/editor/registry/define';
 import { editCurve, editNodeMode, gridSnap, gridSnapStep } from '@/editor/registry/shared';
 import { WALL_TYPE_CHOICES } from '@/editor/models/selectionModel';
 import { WallWidthControl } from './controls';
-import { CORNER_STYLE_CHOICES, WALL_WIDTH_RANGE, cornerStyleValue, setCornerStyle, wallLookValue, setWallLook } from './wallLook';
+import { CORNER_STYLE_CHOICES, WALL_WIDTH_RANGE, cornerStyleValue, setCornerStyle, wallWidthValue, setWallWidth } from './wallLook';
 import type { CornerStyle } from '@/store/types';
 import { WallLook } from './LookColumn';
 import type { DockColumnDef } from '@/editor/registry/types';
@@ -51,9 +51,10 @@ export const wallType = defineSetting<WallTypeGroup>({
 });
 
 /**
- * Thickness of the walls, in cells: the picked room's when one is picked, else the layer's
- * (the walls already on it follow). A cave kit's rock is laid larger or smaller by it.
- * One label, Width, everywhere; the floor tools no longer carry it.
+ * Thickness of the walls, in cells: the picked walls' when walls are picked, else the picked
+ * room's, else under the Wall tool the width the next wall is drawn at (placed walls keep
+ * theirs), else the layer's (the walls already on it follow). A cave kit's rock is laid
+ * larger or smaller by it. One label, Width, everywhere; the floor tools no longer carry it.
  */
 export const wallWidth = defineSetting<number>({
   id: 'wall.width',
@@ -67,8 +68,8 @@ export const wallWidth = defineSetting<number>({
   render: WallWidthControl,
   persist: false,
   bind: {
-    read: (s) => wallLookValue(s, 'wallWidth') ?? 0.5,
-    write: (store, width) => setWallLook(store.getState(), { wallWidth: width }, 'Wall width'),
+    read: (s) => wallWidthValue(s),
+    write: (store, width) => setWallWidth(store, width),
   },
 });
 

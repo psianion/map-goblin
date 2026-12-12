@@ -6,11 +6,13 @@ import { LayerWallLookCommand } from '@/store/commands';
 import { undoManager } from '@/store/undoManager';
 import { selectWallById } from '@/store/selectors';
 import type { CornerStyle, MapBuilderStore, RoomLook, WallSegment } from '@/store/types';
-import type { EditorState } from '@/editor/registry/types';
+import type { CoreStore, EditorState } from '@/editor/registry/types';
+import { standaloneWallLook, type WallLook } from '@dnd/core/src/shared/wallLook';
+import { layerDrawStyle } from '@dnd/core/src/engine/levelLook';
 import { resolvedLookOf, selectedLookTarget, setLook } from '@/editor/models/roomLook';
 import { wallWidthMin } from '@/editor/models/assetStrip';
 import { activeDungeonLayer, setActiveStyle } from './layerStyle';
-import { editWalls } from './cardWrites';
+import { editKey, editWalls } from './cardWrites';
 
 type WallKey = 'wallWidth' | 'wallTextureTint' | 'wallTextureSetId';
 
@@ -82,6 +84,48 @@ export function setCornerStyle(state: EditorState, style: CornerStyle): void {
   }
   if ((activeDungeonLayer(state)?.style.wallCornerStyle ?? 'sharp') === style) return;
   setActiveStyle(state, 'wallCornerStyle', style, 'Corner style');
+}
+
+/** A drawn wall's look: each of its pins, else its layer's. */
+export function drawnWallLook(state: EditorState, wall: WallSegment): WallLook | null {
+  const found = selectWallById(state as MapBuilderStore, wall.id);
+  return found ? standaloneWallLook(wall, layerDrawStyle(found.layer)) : null;
+}
+
+/** The Wall tool with nothing picked: Width is then the width of the next wall drawn. */
+function drawingWidth(state: EditorState): boolean {
+  return !selectedLookTarget(state as MapBuilderStore) && state.tools.activeTool === 'wall';
+}
+
+/**
+ * What the dock's Width shows: the first picked wall's, else the picked room's, area's or
+ * level's, else under the Wall tool the next wall's, else the active layer's.
+ */
+export function wallWidthValue(state: EditorState): number {
+  const [wall] = pickedWalls(state);
+  if (wall) return drawnWallLook(state, wall)?.width ?? 0.5;
+  if (drawingWidth(state)) return state.tools.settings.wallWidth ?? activeDungeonLayer(state)?.style.wallWidth ?? 0.5;
+  return wallLookValue(state, 'wallWidth') ?? 0.5;
+}
+
+/**
+ * Writes Width on the picked walls (one undo step), else on the picked room, area or level,
+ * else under the Wall tool as the next wall's width (nothing on the map changes), else on
+ * the active layer and the walls already drawn on it.
+ */
+export function setWallWidth(store: CoreStore, width: number): void {
+  const state = store.getState();
+  const walls = pickedWalls(state);
+  if (walls.length > 0) {
+    const ids = walls.map((w) => w.id);
+    editWalls('Wall width', ids, (w) => ({ width: cardWallWidth(width, drawnWallLook(state, w)?.setId) }), editKey('wall.width', ids));
+    return;
+  }
+  if (drawingWidth(state)) {
+    state.updateToolSettings({ wallWidth: width });
+    return;
+  }
+  setWallLook(state, { wallWidth: width }, 'Wall width');
 }
 
 /** The set value that means "the layer's": the wall pins nothing of its own. */
