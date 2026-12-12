@@ -1,7 +1,8 @@
 // What the doors on a layer take out of its cave rock, in one place, so a floor ring's rock, a
 // painted cave's rock and the floor's fade agree. On cave rock (a band set) an Opening is a mouth:
 // the rock ends round it as at a carved mouth and the floor fades out across it. A whole-leaf
-// door's gap reaches past its edges by its frame's posts, so the rock's tapered ends stop against them.
+// door's gap reaches past its edges by its frame's posts, on every wall set, so the rock's tapered
+// ends, or the wall's stones, stop against them.
 
 import type { Polygon } from '../types/geometry';
 import type { DoorChild } from '../shared/types';
@@ -16,42 +17,46 @@ import { layerDrawStyle, layerLevelLook } from './levelLook';
 import type { DoorGap } from './wallNodeRenderer';
 
 /**
- * A door's cuts as gaps in the rock of the wall set `setId`: an Opening's a mouth's, a framed door's
- * widened by its posts. An Opening in rock whose kit has a mouth piece its width carries that piece
- * on its own wall's cut (the first).
+ * A door's cuts as gaps in the wall set `setId`, `wallWidth` wide: an Opening's in rock a mouth's,
+ * a framed door's widened by its posts as laid (`doorPostDepth`) on every set. An Opening in rock
+ * whose kit has a mouth piece its width carries that piece on its own wall's cut (the first).
  */
-export function rockGaps<G extends Omit<DoorGap, 'mouth' | 'entrance'>>(cuts: G[], door: DoorChild, setId: string | undefined): (G & { mouth?: true; entrance?: string })[] {
-  if (!setId || !isBandSet(setId)) return cuts;
+export function rockGaps<G extends Omit<DoorGap, 'mouth' | 'entrance'>>(cuts: G[], door: DoorChild, setId: string | undefined, wallWidth?: number): (G & { mouth?: true; entrance?: string })[] {
+  if (!setId) return cuts;
   if (isOpening(door)) {
+    if (!isBandSet(setId)) return cuts;
     const piece = wallMouthPiece(setId, door.width, door.piece);
     return cuts.map((c, k) => ({ ...c, mouth: true, ...(piece && k === 0 && { entrance: piece.key }) }));
   }
-  const post = doorPostDepth(door, setId);
+  const post = doorPostDepth(door, setId, wallWidth === undefined ? undefined : { width: wallWidth, isBand: isBandSet });
   return post > 0 ? cuts.map((c) => ({ ...c, width: c.width + 2 * post })) : cuts;
 }
 
-/** The wall set each resolved door's wall draws with. */
-function wallSetsOf(layer: DungeonLayer): (d: ResolvedDoor) => string | undefined {
+/** The look (set and width) each resolved door's wall draws with. */
+function wallLooksOf(layer: DungeonLayer): (d: ResolvedDoor) => { setId?: string; width: number } {
   const level = layerLevelLook(layer);
   const style = layerDrawStyle(layer);
   const rings = ringStyles(layer, level);
   const edges = edgeStyles(layer, level);
-  return (d) => doorWallLook(d, style, rings, edges).setId;
+  return (d) => doorWallLook(d, style, rings, edges);
 }
 
-/** Every gap `doors` cut in `walls`' stones and rock (`doorOpeningCuts`), shaped for the rock they are in (`rockGaps`). */
+/** Every gap `doors` cut in `walls`' stones and rock (`doorOpeningCuts`), shaped for the wall they are in (`rockGaps`). */
 export function doorGaps(layer: DungeonLayer, doors: readonly ResolvedDoor[], walls: ResolvedWall[]): DoorGap[] {
-  const setOf = wallSetsOf(layer);
-  return doors.flatMap((d) => rockGaps(doorOpeningCuts(d, walls), d.door, setOf(d)));
+  const lookOf = wallLooksOf(layer);
+  return doors.flatMap((d) => {
+    const look = lookOf(d);
+    return rockGaps(doorOpeningCuts(d, walls), d.door, look.setId, look.width);
+  });
 }
 
 /** The Openings on cave rock among `doors`: each the line across its span, where the floor fades out as at a carved mouth. */
 export function openingLines(layer: DungeonLayer, doors: readonly ResolvedDoor[]): Polygon[] {
-  const setOf = wallSetsOf(layer);
+  const lookOf = wallLooksOf(layer);
   const out: Polygon[] = [];
   for (const d of doors) {
     if (!isOpening(d.door) || d.detached || d.door.visible === false) continue;
-    const setId = setOf(d);
+    const setId = lookOf(d).setId;
     if (!setId || !isBandSet(setId)) continue;
     const [ux, uy] = [Math.cos(d.angle), Math.sin(d.angle)];
     const h = d.door.width / 2;

@@ -4,7 +4,7 @@ import { isOpening } from '../shared/doorSpan';
 import type { ResolvedDoor } from '../shared/wallResolve';
 import type { DungeonStyle } from '../store/types';
 import { resolveTexture } from '../assets/textureLoader';
-import { GRID_CELL_PX, bandScale, bandSetArt, getCatalogEntry, getWallPieces } from '../assets/packCatalog';
+import { GRID_CELL_PX, bandScale, bandSetArt, getCatalogEntry, getWallPieces, isBandSet } from '../assets/packCatalog';
 import {
   CAVE_PORT,
   cavePortBars,
@@ -20,6 +20,7 @@ import {
   leafSlices,
   wallRockDepth,
   wholeDoorFrame,
+  wholeDoorScale,
   type CavePortPiece,
   type DoorJamb,
   type DoorKit,
@@ -346,8 +347,6 @@ const LEAF_PIECES: LeafPiece[] = ['hinge', 'tile-a', 'tile-b', 'latch'];
  */
 const WHOLE_DOOR_RIM = 0.07;
 const WHOLE_DOOR_RIM_ALPHA = 0.6;
-/** How far across its one-cell tile a whole-leaf frame's post is painted, cells: what its rim grows from. */
-const POST_PAINT = 0.35;
 
 /** A sprite turned into the dark rim drawn under the art it copies. */
 function rimmed(sprite: Sprite): void {
@@ -378,7 +377,7 @@ function renderKitDoor(
   const kit = doorKitOf(door, look.setId);
   if (!kit) return false;
   // A pack's painted leaf is drawn whole, in its own frame.
-  if (kit.whole) return renderWholeDoor(container, resolved, kit, kit.whole, look.width, wallKit);
+  if (kit.whole) return renderWholeDoor(container, resolved, kit, kit.whole, look.width, wallKit, look.setId);
   // A kit closes the opening with its own set's end caps, whatever the wall is.
   const setId = kit === wallKit && look.setId ? look.setId : kitWallSet(kit);
 
@@ -431,8 +430,10 @@ function entryTexture(entryId: string): Texture | null {
  * A pack's whole-leaf door (`DoorKit.whole`): its frame's two posts first, each cut from the
  * frame's tile with its inner face on an edge of the opening and the rest of it in the wall or
  * rock beside, so the frame meets the rock's face; then each leaf, the whole painted tile along
- * the leaf's length (hinge at the hinge end), on its drop shadow. False when the leaf's art is
- * not in, so the caller falls back as it does for a kit whose slices are not installed.
+ * the leaf's length (hinge at the hinge end), on its drop shadow. The whole door is scaled across
+ * the wall by `k` (`wholeDoorScale`, off the frame it uses), so its posts are as deep as the wall,
+ * each post keeping its shape. False when the leaf's art is not in, so the caller falls back as it does for a kit whose
+ * slices are not installed.
  */
 function renderWholeDoor(
   container: Container,
@@ -441,11 +442,13 @@ function renderWholeDoor(
   art: NonNullable<DoorKit['whole']>,
   wallWidth: number,
   wallKit: DoorKit | null,
+  wallSetId: string | undefined,
 ): boolean {
   const { door, position, angle } = resolved;
   const leaf = entryTexture(art.leaf);
   if (!leaf) return false;
   const frame = wholeDoorFrame(art, door.width);
+  const k = wholeDoorScale(frame, wallSetId, { width: wallWidth, isBand: isBandSet }, resolved.detached);
   const frameTex = frame ? entryTexture(frame.entryId) : null;
   const dir: [number, number] = [Math.cos(angle), Math.sin(angle)];
   if (frame && frameTex) {
@@ -466,14 +469,15 @@ function renderWholeDoor(
         const edge = (s * door.width) / 2 - s * rim;
         sprite.position.set(position[0] + dir[0] * edge, position[1] + dir[1] * edge);
         sprite.rotation = angle;
-        sprite.width = outer - inner + 2 * rim;
-        sprite.height = 1 + (2 * rim) / POST_PAINT;
+        sprite.width = (outer - inner) * k + 2 * rim;
+        sprite.height = k + (2 * rim) / frame.depth;
         if (rim > 0) rimmed(sprite);
         container.addChild(sprite);
       }
     }
   }
-  for (const pose of leafPoses(door, position, angle, kit, wallWidth, wallKit)) {
+  // Hung by its thickness as laid, so the hinge and the shut leaf sit right in the deeper wall.
+  for (const pose of leafPoses(door, position, angle, { ...kit, thickness: kit.thickness * k }, wallWidth, wallKit)) {
     for (const rim of [WHOLE_DOOR_RIM, 0]) {
       const sprite = new Sprite(leaf);
       // The art's hinge is at its right end: that end on the hinge, the rim reaching past both ends.
@@ -481,8 +485,8 @@ function renderWholeDoor(
       const along: [number, number] = [Math.cos(pose.rotation), Math.sin(pose.rotation)];
       sprite.position.set(pose.origin[0] - along[0] * rim, pose.origin[1] - along[1] * rim);
       sprite.rotation = pose.rotation;
-      // The leaf's tile is one cell deep, its paint (the kit's thickness) across the middle of it.
-      sprite.scale.set(-(pose.length + 2 * rim) / leaf.width, ((pose.flip ? -1 : 1) * (1 + (2 * rim) / kit.thickness)) / leaf.height);
+      // The leaf's tile is one cell deep at k = 1, its paint (the kit's thickness) across the middle of it.
+      sprite.scale.set(-(pose.length + 2 * rim) / leaf.width, ((pose.flip ? -1 : 1) * (k + (2 * rim) / kit.thickness)) / leaf.height);
       if (rim > 0) rimmed(sprite);
       container.addChild(sprite);
     }

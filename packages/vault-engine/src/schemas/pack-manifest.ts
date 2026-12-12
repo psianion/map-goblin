@@ -92,6 +92,8 @@ const DoorSchema = z.object({
   walls: z.array(z.string().min(1)).optional(),
   /** A frame's posts: their inner and outer faces, cells out from the tile's centre along its width. */
   post: z.tuple([z.number().finite(), z.number().finite()]).optional(),
+  /** How deep the piece's paint is across the wall, cells: a frame's posts, a leaf's thickness. */
+  depth: z.number().finite().positive().optional(),
 });
 
 /**

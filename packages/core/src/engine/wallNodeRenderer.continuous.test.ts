@@ -33,7 +33,7 @@ vi.mock('pixi.js', () => {
     texture: unknown;
     rotation = 0;
     tint = 0;
-    anchor = { set: (): void => {} };
+    anchor = { x: 0.5, y: 0.5, set(x: number, y?: number): void { this.x = x; this.y = y ?? x; } };
     position = { x: 0, y: 0, set(x: number, y: number): void { this.x = x; this.y = y; } };
     scale = { x: 1, y: 1, set(x: number, y: number): void { this.x = x; this.y = y; } };
     constructor(texture?: unknown) {
@@ -52,11 +52,25 @@ vi.mock('pixi.js', () => {
       return this;
     }
   }
-  return { Container: MockContainer, Sprite: MockSprite, Graphics: MockGraphics };
+  class MockRectangle {
+    constructor(public x: number, public y: number, public width: number, public height: number) {}
+  }
+  /** A window onto a source: a cut piece keeps its source's id there. */
+  class MockTexture {
+    source: string;
+    frame: MockRectangle;
+    constructor(o: { source: string; frame: MockRectangle }) {
+      this.source = o.source;
+      this.frame = o.frame;
+    }
+    get width(): number { return this.frame.width; }
+    get height(): number { return this.frame.height; }
+  }
+  return { Container: MockContainer, Sprite: MockSprite, Graphics: MockGraphics, Rectangle: MockRectangle, Texture: MockTexture };
 });
 
 vi.mock('../assets/textureLoader', () => ({
-  resolveTexture: (id: string) => ({ id, width: 200, height: 200 }),
+  resolveTexture: (id: string) => ({ id, width: 200, height: 200, source: id, frame: { x: 0, y: 0, width: 200, height: 200 } }),
   load: vi.fn(() => Promise.resolve(null)),
 }));
 
@@ -148,6 +162,56 @@ describe('renderNodeWalls: coloured and continuous sets', () => {
     expect(scale.y).toBeCloseTo((base.y * 0.8) / 0.5);
     // Two caps on the bar, one on the stem's free end.
     expect(ids.filter((id) => id === `${PACK}:${OUTLINE}_Ending_A_1x1`)).toHaveLength(3);
+  });
+
+  it('lays half a tee where a thin wall ends on a thick wall’s corner, and a whole one mid-leg', () => {
+    const TEE = `${PACK}:${OUTLINE}_Joint_B_1x1`;
+    type TeeSpr = {
+      texture: { source: string; frame: { x: number; y: number; width: number; height: number } };
+      anchor: { x: number; y: number };
+      position: { x: number; y: number };
+      scale: { x: number; y: number };
+      rotation: number;
+    };
+    const tees = (c: Container) => (c.children as unknown as TeeSpr[]).filter((s) => s.texture?.source === TEE);
+    /** The corners of a sprite's drawn rectangle, in world cells. */
+    const corners = (s: TeeSpr): [number, number][] =>
+      [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) => {
+        const lx = (u - s.anchor.x) * s.texture.frame.width * s.scale.x;
+        const ly = (v - s.anchor.y) * s.texture.frame.height * s.scale.y;
+        const [c, n] = [Math.cos(s.rotation), Math.sin(s.rotation)];
+        return [s.position.x + lx * c - ly * n, s.position.y + lx * n + ly * c];
+      });
+    const thick = { ...wall('thick', [[1.5, 12], [9, 12], [9, 10], [11, 10], [11, 12], [16.5, 12]]), width: 0.8 };
+    const up = { ...wall('up', [[11, 10], [11, 1.5]]), width: 0.3 };
+    const mid = { ...wall('mid', [[5, 6], [5, 12]]), width: 0.3 };
+    const c = new Container();
+    renderNodeWalls(c, [], [thick, up, mid], style(OUTLINE));
+    const laid = tees(c);
+    expect(laid).toHaveLength(2);
+    const half = laid.find((s) => Math.abs(s.position.x - 11) < 1e-9)!;
+    const whole = laid.find((s) => Math.abs(s.position.x - 5) < 1e-9)!;
+    // The whole tee as it always was: the full tile, anchored on its middle.
+    expect(whole.texture.frame).toMatchObject({ x: 0, y: 0, width: 200, height: 200 });
+    expect(whole.anchor).toMatchObject({ x: 0.5, y: 0.5 });
+    // The half tee keeps the whole tee's pose and scales, cut to the up wall's side of the bar's
+    // centre line (y = 10, the up wall running to y = 1.5) and t/2 + (T - t)/4 either side of x = 11.
+    expect(half.scale.x).toBeCloseTo(whole.scale.x);
+    expect(half.scale.y).toBeCloseTo(whole.scale.y);
+    expect(half.position.y).toBeCloseTo(10);
+    const reach = 0.3 / 2 + (0.8 - 0.3) / 4;
+    const box = corners(half);
+    for (const [x, y] of box) {
+      expect(y).toBeLessThanOrEqual(10 + 1e-9);
+      expect(Math.abs(x - 11)).toBeLessThanOrEqual(reach + 1e-9);
+    }
+    expect(Math.max(...box.map(([x]) => x)) - Math.min(...box.map(([x]) => x))).toBeCloseTo(2 * reach);
+    // Drawn again without the corner, the pooled sprite takes the whole tile back.
+    renderNodeWalls(c, [], [thick, mid], style(OUTLINE));
+    for (const s of tees(c)) {
+      expect(s.texture.frame).toMatchObject({ width: 200, height: 200 });
+      expect(s.anchor).toMatchObject({ x: 0.5, y: 0.5 });
+    }
   });
 
   it('lays a cross between walls of different widths, each arm at its own wall’s width', () => {

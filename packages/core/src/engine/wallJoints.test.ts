@@ -73,6 +73,52 @@ describe('findWallJoints', () => {
     expect(joints[0]).toMatchObject({ kind: 'cross', spine: 0, other: 1 });
   });
 
+  describe('a wall that ends on another wall’s corner', () => {
+    const thick = (width: number) => wall([[1.5, 12], [9, 12], [9, 10], [11, 10], [11, 12], [16.5, 12]], { width });
+    const up = (width: number) => wall([[11, 10], [11, 1.5]], { width });
+    const hook = (width: number) => wall([[9, 10], [7, 10], [7, 12]], { width });
+
+    it('lays half a tee where the walls differ in width', () => {
+      const joints = findWallJoints([thick(0.8), up(0.3), hook(0.3)]);
+      const atCorner = joints.find((j) => j.spine === 1)!;
+      expect(atCorner).toMatchObject({ kind: 'tee', other: 0, end: 0, half: true });
+      expect(atCorner.x).toBeCloseTo(11);
+      expect(atCorner.y).toBeCloseTo(10);
+      const hooked = joints.filter((j) => j.spine === 2);
+      expect(hooked.find((j) => j.end === 0)).toMatchObject({ kind: 'tee', half: true });
+      // Its other end is a tee on the middle of the leg along y = 12.
+      expect(hooked.find((j) => j.end === 1)?.half).toBeUndefined();
+    });
+
+    it('lays a whole tee turned along the leg where both walls are as wide and the leg below goes on in line', () => {
+      const joints = findWallJoints([thick(0.5), up(0.5)]);
+      expect(joints).toHaveLength(1);
+      const [tee] = joints;
+      expect(tee).toMatchObject({ kind: 'tee', spine: 1, other: 0, end: 0 });
+      expect(tee.half).toBeUndefined();
+      expect(tee.x).toBeCloseTo(11);
+      expect(tee.y).toBeCloseTo(10);
+      // The stem points along the leg toward (9, 10).
+      const [sx, sy] = turn([0, 1], tee.angle);
+      expect(sx).toBeCloseTo(-1);
+      expect(sy).toBeCloseTo(0);
+    });
+
+    it('lays half a tee where the foot is a fifth of a cell from the corner', () => {
+      const joints = findWallJoints([thick(0.8), wall([[10.8, 10], [10.8, 1.5]], { width: 0.3 })]);
+      expect(joints).toHaveLength(1);
+      expect(joints[0]).toMatchObject({ kind: 'tee', spine: 1, other: 0, end: 0, half: true });
+      expect(joints[0].x).toBeCloseTo(10.8);
+      expect(joints[0].y).toBeCloseTo(10);
+    });
+
+    it('keeps a tee on the middle of a segment whole', () => {
+      const [tee] = findWallJoints([thick(0.8), wall([[5, 6], [5, 12]], { width: 0.3 })]);
+      expect(tee).toMatchObject({ kind: 'tee', spine: 1, other: 0, end: 1 });
+      expect(tee.half).toBeUndefined();
+    });
+  });
+
   it('finds a tee on a floor ring, never a cross with one, and none inside a door', () => {
     const ring = wall([[0, 0], [10, 0], [10, 10], [0, 10]], { closed: true, ring: true });
     expect(findWallJoints([wall([[5, 6], [5, 0]]), ring]).map((j) => j.kind)).toEqual(['tee']);

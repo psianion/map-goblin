@@ -54,7 +54,7 @@ describe('PackManifestSchema', () => {
   it('keeps door and stairs kit pieces, and keys the schema does not name', () => {
     const base = Object.values(VALID_MANIFEST.entries)[0];
     const leaf = { kit: 'oak', label: 'Oak', part: 'leaf', walls: ['GG_Fieldstone', 'GG_Brick'] };
-    const frame = { kit: 'oak', label: 'Oak', part: 'frame', post: [0.4, 0.55] };
+    const frame = { kit: 'oak', label: 'Oak', part: 'frame', post: [0.4, 0.55], depth: 0.4 };
     const stairs = { kit: 'stone', label: 'Stone', wide: 1, run: 2, painted: [0.1, 0, 0.9, 2], default: true };
     const parsed = PackManifestSchema.parse({
       ...VALID_MANIFEST,

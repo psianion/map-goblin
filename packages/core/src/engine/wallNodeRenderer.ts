@@ -725,6 +725,27 @@ interface LaidJoint {
   width: number;
   stretch: number;
   tint: string;
+  /** A tee at a turn of the wall it ends on: only the ending wall's side is laid (`WallJoint.half`). */
+  half?: boolean;
+}
+
+/** Half tees' textures, by piece and kept width (see `halfTeeTexture`). */
+const halfTees = new Map<string, { tex: Texture; src: Texture }>();
+
+/**
+ * A tee's texture cut to the part a half tee lays: the rows on the stem's side of the bar's
+ * centre line (the tile's middle row; the stem is +y as authored), and `halfPx` either side of
+ * the stem's centre along the bar. Anchored at (0.5, 0), it lands where that part of the whole
+ * piece does.
+ */
+function halfTeeTexture(id: string, full: Texture, halfPx: number): Texture {
+  const key = `${id}|${Math.round(halfPx * 100)}`;
+  const hit = halfTees.get(key);
+  if (hit && hit.src === full) return hit.tex;
+  const f = full.frame;
+  const tex = new Texture({ source: full.source, frame: new Rectangle(f.x + f.width / 2 - halfPx, f.y + f.height / 2, 2 * halfPx, f.height / 2) });
+  halfTees.set(key, { tex, src: full });
+  return tex;
 }
 
 /**
@@ -1314,7 +1335,21 @@ export function renderNodeWalls(
       sizeScale: 1,
       kind: 'corner',
     };
+    const at = pools.get(wallsContainer) ?? 0;
     place(wallsContainer, [node], new Map([[joint.spec.id, joint.spec]]), joint.width, stoneTint(joint.set, joint.tint));
+    if (joint.half && (pools.get(wallsContainer) ?? 0) > at) {
+      // Cropped in place: the same pose and scales as the whole piece, so the part kept lands
+      // where it would have. A pooled sprite takes its texture and anchor afresh wherever it is
+      // laid next, so the crop never carries over.
+      const sprite = wallsContainer.children[at] as Sprite;
+      const [sx] = nodeSpriteScale(node, joint.spec, joint.width);
+      const t = joint.width * joint.stretch;
+      const T = joint.width;
+      const full = sprite.texture;
+      const halfPx = Math.min(full.frame.width / 2, (t / 2 + (T - t) / 4) / sx);
+      sprite.texture = halfTeeTexture(joint.spec.id, full, halfPx);
+      sprite.anchor.set(0.5, 0);
+    }
   }
 
   if (parts) parts.lines.stroke({ color: MARK_INK, width: MARK_STROKE, alpha: 0.9 });
@@ -1365,7 +1400,7 @@ export function renderNodeWalls(
       const [bar, stem] = joint.kind === 'tee' ? [joint.other, joint.spine] : [joint.spine, joint.other];
       const width = spines[bar].width;
       const stretch = spines[stem].width / width;
-      laid.push({ spec, set, x: joint.x, y: joint.y, angle: joint.angle, width, stretch, tint: owners[joint.spine].tint });
+      laid.push({ spec, set, x: joint.x, y: joint.y, angle: joint.angle, width, stretch, tint: owners[joint.spine].tint, half: joint.half });
       const wallId = owners[joint.spine].wallId;
       if (joint.kind === 'tee' && joint.end !== undefined && wallId) {
         const ends = capless.get(wallId) ?? new Set<0 | 1>();

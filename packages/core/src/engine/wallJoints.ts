@@ -38,6 +38,8 @@ export interface WallJoint {
   other: number;
   /** Which end of `spine` a tee is at: 0 its first point, 1 its last. */
   end?: 0 | 1;
+  /** A tee only: the wall ended on turns here, so only the ending wall's side of the piece is laid. */
+  half?: boolean;
 }
 
 /** How far from a right angle two walls may meet and still take a joint piece. */
@@ -84,8 +86,41 @@ function inGap(x: number, y: number, gaps: readonly JointGap[]): boolean {
 const alike = (a: JointSpine, b: JointSpine): boolean => a.setId === b.setId;
 
 /**
+ * A tee whose foot lies at a turn of the wall it ends on: within half that wall's width of an
+ * end of segment `k` (the foot `u` along it) where the neighbouring segment does not run on in
+ * line. Where both walls are as wide and the neighbour goes on the way the ending wall points
+ * (`d`, outward), the two make one straight wall with the segment as its stem, so the tee is laid
+ * at the corner turned that way. Anywhere else at a turn it is marked `half`. A foot clear of
+ * every turn keeps the tee as it is.
+ */
+function teeAtTurn(tee: WallJoint, ending: JointSpine, d: [number, number], other: JointSpine, segs: Seg[], k: number, u: number): WallJoint {
+  const g = segs[k];
+  const n = segs.length;
+  for (const atEnd of [0, 1] as const) {
+    if ((atEnd === 0 ? u : g.len - u) >= other.width / 2) continue;
+    const j = atEnd === 0 ? k - 1 : k + 1;
+    const nk = other.closed ? (j + n) % n : j;
+    if (nk < 0 || nk >= n || nk === k) continue;
+    const nb = segs[nk];
+    if (Math.abs(g.ux * nb.uy - g.uy * nb.ux) < 1e-9) continue;
+    // The neighbour leg as it leaves the corner.
+    const [lx, ly] = atEnd === 0 ? [-nb.ux, -nb.uy] : [nb.ux, nb.uy];
+    const inLine = Math.abs(lx * d[1] - ly * d[0]) <= SQUARE_SIN && lx * d[0] + ly * d[1] > 0;
+    if (Math.abs(ending.width - other.width) < 1e-9 && inLine) {
+      const [cx, cy] = atEnd === 0 ? [g.ax, g.ay] : [g.ax + g.ux * g.len, g.ay + g.uy * g.len];
+      // The stem (+y as authored) runs along the segment, away from the corner.
+      const [sx, sy] = atEnd === 0 ? [g.ux, g.uy] : [-g.ux, -g.uy];
+      return { ...tee, x: cx, y: cy, angle: Math.atan2(sy, sx) - Math.PI / 2 };
+    }
+    return { ...tee, half: true };
+  }
+  return tee;
+}
+
+/**
  * The joint pieces a layer's walls take. A tee where an open drawn wall's end lies within
- * half the width of another spine, away from that spine's ends; a cross where two drawn
+ * half the width of another spine, away from that spine's ends (turned or halved at a turn of
+ * that spine, see `teeAtTurn`); a cross where two drawn
  * walls cross away from both their ends. Both only near a right angle, between spines of
  * one set (their widths may differ), and never inside a door opening.
  */
@@ -105,11 +140,14 @@ export function findWallJoints(spines: readonly JointSpine[], gaps: readonly Joi
       const dy = end === 0 ? -seg.uy : seg.uy;
       let best: WallJoint | null = null;
       let bestDist = Infinity;
+      /** Where the chosen tee's foot is: the wall ended on, its segment, and how far along it. */
+      let foot: { o: number; k: number; u: number } | null = null;
       for (let o = 0; o < spines.length; o++) {
         const other = spines[o];
         if (o === w || !alike(spine, other)) continue;
         const { segs, total } = shapes[o];
-        for (const g of segs) {
+        for (let k = 0; k < segs.length; k++) {
+          const g = segs[k];
           const u = Math.min(Math.max((px - g.ax) * g.ux + (py - g.ay) * g.uy, 0), g.len);
           const dist = Math.hypot(px - (g.ax + g.ux * u), py - (g.ay + g.uy * u));
           // The tip lies inside the band of the wall it ends on, so the stem covers its end.
@@ -125,9 +163,10 @@ export function findWallJoints(spines: readonly JointSpine[], gaps: readonly Joi
           bestDist = dist;
           // The stem (+y as authored) points back along the ending wall.
           best = { kind: 'tee', x, y, angle: Math.atan2(-dy, -dx) - Math.PI / 2, spine: w, other: o, end };
+          foot = { o, k, u };
         }
       }
-      if (best) out.push(best);
+      if (best && foot) out.push(teeAtTurn(best, spine, [dx, dy], spines[foot.o], shapes[foot.o].segs, foot.k, foot.u));
     }
   });
 
