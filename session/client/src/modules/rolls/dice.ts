@@ -135,23 +135,49 @@ export const abilityName = (key: AbilityKey): string => checkLabel(Object.keys(A
 /** What a roll is asked for: a check, a saving throw, or initiative. */
 export type BonusKind = RequestKind | 'initiative';
 
+/** The saves a character is proficient in from its starting class (5e); a later class adds none. */
+const CLASS_SAVES: Record<string, readonly AbilityKey[]> = {
+  artificer: ['con', 'int'],
+  barbarian: ['str', 'con'],
+  bard: ['dex', 'cha'],
+  'blood hunter': ['dex', 'int'],
+  cleric: ['wis', 'cha'],
+  druid: ['int', 'wis'],
+  fighter: ['str', 'con'],
+  monk: ['str', 'dex'],
+  paladin: ['wis', 'cha'],
+  ranger: ['str', 'dex'],
+  rogue: ['dex', 'int'],
+  sorcerer: ['con', 'cha'],
+  warlock: ['wis', 'cha'],
+  wizard: ['int', 'wis'],
+};
+
 /**
  * C2: the bonus a seat rolls `check` with — the bonus its linked sheet showed in a roll of the
- * same thing, else the ability's modifier off the sheet, else nothing. `seen` says which it was.
+ * same thing, else (a save its starting class is proficient in) the ability's modifier and the
+ * proficiency bonus, else the ability's modifier off the sheet, else nothing. `from` says which.
  * `check` is a check id (`perception`, `dexterity`) or an ability key (`dex`).
  */
 export function bonusFor(
   token: Pick<TokenDef, 'sheet'> | undefined,
   check: string,
   kind: BonusKind,
-): { bonus: number; from: 'seen' | 'ability' | 'none' } {
+): { bonus: number; from: 'seen' | 'class' | 'ability' | 'none' } {
   const stats = token?.sheet?.stats;
   const mod = (key: AbilityKey | undefined) => (key ? stats?.abilities?.[key]?.mod : undefined);
   const pick = (seen: number | undefined, ability: number | undefined) =>
     seen !== undefined ? { bonus: seen, from: 'seen' as const } : ability !== undefined ? { bonus: ability, from: 'ability' as const } : { bonus: 0, from: 'none' as const };
   if (kind === 'initiative') return pick(stats?.seen?.initiative, mod('dex'));
   const ability = abilityKeyOf(check);
-  if (kind === 'save') return pick(ability ? stats?.seen?.saves?.[ability] : undefined, mod(ability));
+  if (kind === 'save') {
+    const seen = ability ? stats?.seen?.saves?.[ability] : undefined;
+    const first = token?.sheet?.classes?.[0]?.name.trim().toLowerCase();
+    const proficient = !!ability && !!first && Object.hasOwn(CLASS_SAVES, first) && CLASS_SAVES[first]!.includes(ability);
+    const m = mod(ability);
+    if (seen === undefined && proficient && m !== undefined && stats?.proficiency !== undefined) return { bonus: m + stats.proficiency, from: 'class' };
+    return pick(seen, m);
+  }
   if (ability) return pick(undefined, mod(ability));
   const seen = Object.entries(stats?.seen?.skills ?? {}).find(([name]) => plainCheck(name) === plainCheck(check))?.[1];
   return pick(seen, mod(SKILL_ABILITY[check]));

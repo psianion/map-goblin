@@ -99,6 +99,41 @@ describe('the bonus a seat rolls with (C2)', () => {
     expect(bonusFor(sheet(stats), 'charisma', 'save')).toEqual({ bonus: 0, from: 'none' });
     expect(bonusFor(undefined, 'perception', 'check')).toEqual({ bonus: 0, from: 'none' });
   });
+
+  describe('a save the starting class is proficient in', () => {
+    const druid = (over: Partial<NonNullable<TokenDef['sheet']>> = {}, extra: Partial<NonNullable<NonNullable<TokenDef['sheet']>['stats']>> = {}): Pick<TokenDef, 'sheet'> => ({
+      sheet: { name: 'Rowan', classes: [{ name: 'Druid', level: 5 }], stats: { abilities: { wis: { score: 20, mod: 5 }, dex: { score: 14, mod: 2 }, str: { score: 10, mod: 0 } }, proficiency: 3, ...extra }, ...over },
+    });
+
+    it('adds the proficiency bonus to the ability modifier, and only for that class\'s saves', () => {
+      expect(bonusFor(druid(), 'wis', 'save')).toEqual({ bonus: 8, from: 'class' });
+      expect(bonusFor(druid(), 'wisdom', 'save')).toEqual({ bonus: 8, from: 'class' });
+      expect(bonusFor(druid(), 'dex', 'save')).toEqual({ bonus: 2, from: 'ability' });
+      expect(bonusFor(druid({ classes: [{ name: '  druid ', level: 5 }] }), 'wis', 'save')).toEqual({ bonus: 8, from: 'class' });
+    });
+
+    it('a save seen in a roll still wins', () => {
+      expect(bonusFor(druid({}, { seen: { saves: { wis: 9 } } }), 'wis', 'save')).toEqual({ bonus: 9, from: 'seen' });
+    });
+
+    it('a later class adds no saves', () => {
+      const multi = druid({ classes: [{ name: 'Druid', level: 3 }, { name: 'Fighter', level: 2 }] });
+      expect(bonusFor(multi, 'str', 'save')).toEqual({ bonus: 0, from: 'ability' });
+      expect(bonusFor(multi, 'wis', 'save')).toEqual({ bonus: 8, from: 'class' });
+    });
+
+    it('an unknown class, no class or no proficiency bonus falls back to the ability modifier', () => {
+      expect(bonusFor(druid({ classes: [{ name: 'Gunslinger', level: 5 }] }), 'wis', 'save')).toEqual({ bonus: 5, from: 'ability' });
+      expect(bonusFor(druid({ classes: [{ name: 'constructor', level: 5 }] }), 'wis', 'save')).toEqual({ bonus: 5, from: 'ability' });
+      expect(bonusFor(druid({ classes: undefined }), 'wis', 'save')).toEqual({ bonus: 5, from: 'ability' });
+      expect(bonusFor(druid({}, { proficiency: undefined }), 'wis', 'save')).toEqual({ bonus: 5, from: 'ability' });
+    });
+
+    it('checks and initiative do not change', () => {
+      expect(bonusFor(druid(), 'wisdom', 'check')).toEqual({ bonus: 5, from: 'ability' });
+      expect(bonusFor(druid(), 'initiative', 'initiative')).toEqual({ bonus: 2, from: 'ability' });
+    });
+  });
 });
 
 describe('formula helpers', () => {

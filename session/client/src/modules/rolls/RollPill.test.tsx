@@ -150,6 +150,17 @@ describe('your own request on your pill', () => {
     expect(sent(spy)).toEqual([['triggers', 'roll-prompt', { sceneId: SCENE, promptId: 'p1', modifier: 2 }]]);
   });
 
+  it('a save the starting class is proficient in adds the proficiency bonus, and says so', () => {
+    const druid = def({ id: 'd-r', name: 'Rowan', kind: 'pc', ownerIdentityId: BRAM.identityId, sheet: { name: 'Rowan', id: 'k2', classes: [{ name: 'Druid', level: 5 }], stats: { abilities: { wis: { score: 20, mod: 5 } }, proficiency: 3 } } });
+    const spy = seat({ tokens: tokensState([], [druid]) }, BRAM);
+    render(<RollPill pill={{ st: 'ask', ask: { kind: 'request', id: 'q2', label: 'Wisdom save', check: 'wisdom', save: true } }} d={46} />);
+    expect(screen.getByTestId('pill-roll').textContent).toBe('Roll +8');
+    fireEvent.click(screen.getByTestId('pill-unfold'));
+    expect(pill().textContent).toContain('Ability modifier and proficiency');
+    fireEvent.click(screen.getByTestId('pill-roll'));
+    expect(sent(spy)).toEqual([['rolls', 'roll-result', { requestId: 'q2', formula: '1d20+8' }]]);
+  });
+
   it('R9: initiative rolls on the server as Initiative', () => {
     const spy = seat({ tokens: tokensState([], [nettle]), rolls: { log: [] } }, BRAM);
     render(<RollPill pill={{ st: 'ask', ask: { kind: 'initiative', id: 'e1', label: 'Initiative' } }} d={46} />);
