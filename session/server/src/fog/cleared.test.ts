@@ -18,6 +18,7 @@ import { autoExplore } from './autoExplore'
 import { roomCells } from './fogOn.fixture'
 import { ensureClipperReady } from './clipperBoot'
 import { createVision } from './vision'
+import { blockersOn } from './redactMap'
 
 beforeAll(async () => {
   expect(await ensureClipperReady()).toBe(true)
@@ -392,5 +393,105 @@ describe('Auto-explore in the dark (pass 2, rows 1 to 5)', () => {
     const held = placePc(off, 1.5, 5.5, sight(3))
     expect(off.run('tokens', 'assign', { id: held, identityId: 'p-1' })).toBeNull()
     expect(off.run('tokens', 'move', { id: held, x: 3.5, y: 5.5 }, P1)).toMatchObject(refused)
+  })
+})
+
+describe('the ground under a prop that blocks light and sight', () => {
+  /** A prop `width` by `height` about its centre, blocking or not. */
+  const prop = (id: string, x: number, y: number, blocksLight: boolean, width = 1, height = 1): AnyChild =>
+    ({
+      id,
+      name: id,
+      childType: 'asset',
+      visible: true,
+      objectType: 'asset',
+      assetId: `gg-demo:${id}`,
+      position: { x, y },
+      rotation: 0,
+      scale: 1,
+      width,
+      height,
+      tint: '#ffffff',
+      flipX: false,
+      flipY: false,
+      ...(blocksLight ? { blocksLight: true } : {}),
+    }) as AnyChild
+  /** A couch over cells (4, 5) and (5, 5), in the middle of the west room. */
+  const couch = (blocksLight: boolean) => prop('couch', 5, 5.5, blocksLight, 2, 1)
+  const fogged = (map: string) => {
+    const t = table(map)
+    expect(t.run('fog', 'set-on', { on: true })).toBeNull()
+    return t
+  }
+  const childIds = (t: ReturnType<typeof table>): string[] =>
+    t.vision.playerMap(t.scene)!.layers.flatMap((l) => (l.type === 'dungeon' ? (l.children ?? []).map((c) => c.id) : []))
+
+  it('clears every cell under it once sight shows it, and they stay cleared', () => {
+    const t = fogged(withChildren(TWO_ROOMS, [couch(true)]))
+    const level = onlyLevel(t)
+    const id = placePc(t, 2.5, 5.5)
+    expect(t.cleared(level, 4.5, 5.5)).toBe(true)
+    expect(t.cleared(level, 5.5, 5.5)).toBe(true)
+    expect(childIds(t)).toContain('couch')
+    expect(t.run('tokens', 'move', { id, x: 1.5, y: 1.5 })).toBeNull()
+    expect(t.cleared(level, 4.5, 5.5)).toBe(true)
+    expect(t.cleared(level, 5.5, 5.5)).toBe(true)
+  })
+
+  it('leaves the ground behind it that sight does not reach', () => {
+    const t = fogged(withChildren(TWO_ROOMS, [couch(true)]))
+    const level = onlyLevel(t)
+    placePc(t, 2.5, 5.5)
+    // In the couch's shadow from the PC, one of them in the ring round it.
+    expect(t.cleared(level, 6.5, 5.5)).toBe(false)
+    expect(t.cleared(level, 7.5, 5.5)).toBe(false)
+    // Beside the shadow, in plain sight.
+    expect(t.cleared(level, 6.5, 2.5)).toBe(true)
+  })
+
+  it('does not uncover one sight never reaches, behind a wall and a shut door', () => {
+    const t = fogged(withChildren(TWO_ROOMS, [prop('wardrobe', 16, 5.5, true, 2, 1)]))
+    const level = onlyLevel(t)
+    placePc(t, 5.5, 5.5)
+    expect(t.cleared(level, 15.5, 5.5)).toBe(false)
+    expect(t.cleared(level, 16.5, 5.5)).toBe(false)
+    expect(childIds(t)).not.toContain('wardrobe')
+  })
+
+  it('does not open a shut room from a cell round it past the wall', () => {
+    // Pinned just inside the east room, its box poking back over the walls to x 10.9: its ring
+    // reaches the west room's column 9, which the PC sees.
+    const t = fogged(withChildren(TWO_ROOMS, [prop('cabinet', 12.4, 3.5, true, 3, 1), prop('east-chest', 16.5, 2.5, false)]))
+    const level = onlyLevel(t)
+    placePc(t, 8.5, 3.5)
+    expect(t.cleared(level, 9.5, 3.5)).toBe(true)
+    for (const x of [10.5, 11.5, 12.5, 13.5]) expect(t.cleared(level, x, 3.5)).toBe(false)
+    expect(t.vision.keptRoomsOf(t.scene)?.has('east')).toBe(false)
+    expect(childIds(t)).not.toContain('cabinet')
+    expect(childIds(t)).not.toContain('east-chest')
+  })
+
+  it('clears under one on open ground outside every room, and not the ground behind it', () => {
+    // A boulder on the grass patch, over cells (8, 16) and (9, 16), in no room or walled floor.
+    const t = fogged(withChildren(OUTDOOR_CAVE, [prop('boulder', 9, 16.5, true, 2, 1)]))
+    placePc(t, 5.5, 16.5)
+    // A cell of its ring, in plain sight.
+    expect(t.cleared('lvl-1', 7.5, 16.5)).toBe(true)
+    expect(t.cleared('lvl-1', 8.5, 16.5)).toBe(true)
+    expect(t.cleared('lvl-1', 9.5, 16.5)).toBe(true)
+    // In its shadow from the PC.
+    expect(t.cleared('lvl-1', 11.5, 16.5)).toBe(false)
+    expect(t.cleared('lvl-1', 12.5, 16.5)).toBe(false)
+  })
+
+  it('changes nothing for a prop that does not block, or a map with no props', () => {
+    const bare = fogged(TWO_ROOMS)
+    const plain = fogged(withChildren(TWO_ROOMS, [couch(false)]))
+    placePc(bare, 2.5, 5.5)
+    placePc(plain, 2.5, 5.5)
+    for (const t of [bare, plain]) expect(blockersOn(t.vision.sceneMapOf(t.scene)!, onlyLevel(t))).toEqual([])
+    expect(plain.fog().cleared).toEqual(bare.fog().cleared)
+    // Sight passes over a prop that does not block.
+    expect(plain.cleared(onlyLevel(plain), 7.5, 5.5)).toBe(true)
   })
 })

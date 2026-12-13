@@ -60,8 +60,10 @@ import {
   redactMapForViewer,
   heldRooms,
   bandPad,
+  blockersOn,
   groundOf,
   standInDeltaFor,
+  type Blocker,
   type Places,
   type Ground,
 } from './redactMap'
@@ -389,7 +391,7 @@ export function createVision(stores: Stores): Vision {
         const mask = rebaseRegion(clearedOn(fog, levelId), frame)
         if (!mask) continue
         const grid = walks.gridFor(map, computed.doors, crossings, sceneId, levelId)
-        const cells = clearedBy(sight, frame, computed.locks, (x, y) => !!grid && groundNear(grid, x, y), grid)
+        const cells = clearedBy(sight, frame, computed.locks, (x, y) => !!grid && groundNear(grid, x, y), grid, blockersOn(map, levelId))
         // The cheap diff: OR the sweep in and see whether a single byte moved.
         if (setCells(mask, cells).bits !== mask.bits) byLevel[levelId] = cells
       }
@@ -425,7 +427,8 @@ export function createVision(stores: Stores): Vision {
  * Fog rework — the cells one level's party sight clears: every cell an eye's sweep covers that
  * the eye actually sees (in the dark as in daylight), outside every explore-lock zone,
  * on or within one cell of the level's ground. A lock stays the DM's to clear with the brush; the
- * one-cell band is where the wall art is drawn, and the void past it is nobody's ground.
+ * one-cell band is where the wall art is drawn, and the void past it is nobody's ground. The cells
+ * under a prop that blocks light and sight clear once sight shows the prop (`blockersOn`).
  */
 function clearedBy(
   sight: PartyVision,
@@ -433,6 +436,7 @@ function clearedBy(
   locks: ReturnType<typeof exploreLocks>,
   floor: (x: number, y: number) => boolean,
   grid: WalkGrid | null,
+  blockers: readonly Blocker[],
 ): Cell[] {
   const cells: Cell[] = []
   const counted = new Set<string>()
@@ -452,6 +456,22 @@ function clearedBy(
       counted.add(key)
       const [x, y] = [frame.minX + col + 0.5, frame.minY + row + 0.5]
       if (!seen(sight, x, y) || inAnyLock(locks, x, y) || !floor(x, y)) continue
+      push(col, row)
+    }
+  }
+  // Sight stops at a blocking prop's outline and never reaches the ground under it. Once it clears
+  // a cell that shows the prop, the cells under it clear too. Only a cell seen at its centre shows
+  // one, not a square cleared from its free side below: that square's centre lies past a wall line,
+  // and counting it would clear under a prop in a room the party has not entered.
+  const shown = blockers.filter((b) =>
+    b.shows.some(([c, r]) => pushed.has(`${Math.floor(c + 0.5 - frame.minX)},${Math.floor(r + 0.5 - frame.minY)}`)),
+  )
+  for (const { under } of shown) {
+    for (const [c, r] of under) {
+      const [x, y] = [c + 0.5, r + 0.5]
+      const [col, row] = [Math.floor(x - frame.minX), Math.floor(y - frame.minY)]
+      if (col < 0 || row < 0 || col >= cols || row >= rows) continue
+      if (inAnyLock(locks, x, y) || !floor(x, y)) continue
       push(col, row)
     }
   }

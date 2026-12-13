@@ -472,9 +472,9 @@ const furnitureCache = new WeakMap<AnyChild, readonly [number, number][] | null>
  * and the brush both clear (`clearedBy`, `floorOnOf` in vision.ts): a cell on or beside the walk
  * grid's ground. Both answers are fixed for the map, so they are worked out once per child.
  *
- * A prop that blocks light and sight stops the sweep at its own outline, so no cell under it is
- * ever cleared by sight: it is seen from outside, like a wall, and the cells round its footprint
- * count too.
+ * A prop that blocks light and sight stops the sweep at its own outline, so sight itself never
+ * reaches a cell under it: it is seen from outside, like a wall, and the cells round its footprint
+ * count too. Once one of these is cleared by sight, the sweep clears the cells under it (`blockersOn`).
  *
  * A box against a wall pokes over the wall line, and a cell past the wall is no part of the
  * room's furniture: a cell counts only when the line from the prop's centre to the cell's centre
@@ -490,6 +490,46 @@ function furnitureCells(prop: AssetChild, scene: SceneMap, levelId: string, pad:
   const clearable = !!grid && cells.some(([col, row]) => groundNear(grid, col + 0.5, row + 0.5))
   const out = clearable ? ownSide(x, y, blocksLightProp(prop) ? withRing(cells) : cells, spansOn(scene, levelId)) : null
   furnitureCache.set(prop, out)
+  return out
+}
+
+/** A prop that blocks light and sight, as the sweep reads it. Cells are `[col, row]` of the world grid. */
+export interface Blocker {
+  /** Its footprint cells and the ring round them, on its own side of walls: sight clearing one of these shows the prop. */
+  shows: readonly [number, number][]
+  /** Its footprint cells on its own side of walls (`ownSide`). */
+  under: readonly [number, number][]
+}
+
+const blockerCache = new WeakMap<SceneMap, Map<string, Blocker[]>>()
+
+/**
+ * Every prop of a level that blocks light and sight, for the sweep (`clearedBy` in vision.ts).
+ * Sight stops at such a prop's outline, so the ground under it kept its cloud on ground seen all
+ * round. Once sight clears a cell that shows the prop, the sweep clears the cells under it too;
+ * the prop still hides what stands behind it. Furniture is shown by its `furnitureCells`, any
+ * other prop by the same footprint and ring worked out here. Once per parsed map and level.
+ */
+export function blockersOn(scene: SceneMap, levelId: string): readonly Blocker[] {
+  let byLevel = blockerCache.get(scene)
+  if (!byLevel) blockerCache.set(scene, (byLevel = new Map()))
+  let out = byLevel.get(levelId)
+  if (!out) {
+    out = []
+    const pad = bandPad(scene)
+    for (const layer of scene.data.layers) {
+      if (!isDungeon(layer) || levelIdOf(scene.data, layer) !== levelId) continue
+      for (const child of childrenOf(layer)) {
+        if (!blocksLightProp(child)) continue
+        const { x, y } = child.position
+        const spans = spansOn(scene, levelId)
+        const cells = footprintCells(child)
+        const shows = furnitureCells(child, scene, levelId, pad) ?? ownSide(x, y, withRing(cells), spans)
+        out.push({ shows, under: ownSide(x, y, cells, spans) })
+      }
+    }
+    byLevel.set(levelId, out)
+  }
   return out
 }
 
