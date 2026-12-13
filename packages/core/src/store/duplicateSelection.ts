@@ -31,13 +31,17 @@ export interface SelectionDuplicate {
 /** The message a refused door copy gives. */
 export const DOOR_COPY_MESSAGE = 'Doors stay on their wall. Draw one with D.';
 
-/** Commands adding copies of `walls` (and their doors) to `targetLayerId`, offset by (dx, dy). */
+/**
+ * Commands adding copies of `walls` (and their doors) to `targetLayerId`, offset by (dx, dy).
+ * With `keepNames` the doors keep their names, without " (copy)".
+ */
 export function wallCopyCommands(
   label: string,
   walls: readonly ClipboardWall[],
   targetLayerId: string,
   dx: number,
   dy: number,
+  keepNames = false,
 ): { commands: Command[]; newIds: string[] } {
   const commands: Command[] = [];
   const newIds: string[] = [];
@@ -49,7 +53,7 @@ export function wallCopyCommands(
     for (const door of doors) {
       const copy = structuredClone(door) as DoorChild;
       copy.id = crypto.randomUUID();
-      copy.name = `${door.name} (copy)`;
+      if (!keepNames) copy.name = `${door.name} (copy)`;
       copy.wallId = id;
       copy.position = shift(door.position);
       delete copy.locked;

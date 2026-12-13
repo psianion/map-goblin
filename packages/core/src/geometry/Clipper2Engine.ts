@@ -118,13 +118,14 @@ class Clipper2EngineImpl {
     return out;
   }
 
-  inflate(paths: Polygon[], delta: number): Polygon[] {
+  /** Grow (or shrink) closed rings by `delta`; corners round, or stay sharp with `'miter'`. */
+  inflate(paths: Polygon[], delta: number, join: 'round' | 'miter' = 'round'): Polygon[] {
     if (!_clipper) return paths;
     const C = _clipper;
     const input = toPathsD(paths);
     const result = C.InflatePathsD(
       input, delta,
-      C.JoinType.Round, C.EndType.Polygon,
+      join === 'miter' ? C.JoinType.Miter : C.JoinType.Round, C.EndType.Polygon,
       2,          // miterLimit
       PRECISION,  // precision
       ARC_TOLERANCE,

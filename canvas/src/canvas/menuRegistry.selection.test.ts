@@ -4,7 +4,9 @@ vi.mock('sonner', () => ({
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(), dismiss: vi.fn() }),
 }));
 
+import { toast } from 'sonner';
 import { useStore } from '@/store/store';
+import { createDungeonLayer } from '@dnd/core/src/store/factories';
 import { undoManager } from '@/store/undoManager';
 import type { MenuPickListRow, MenuRow } from '@/editor/RowMenu';
 import type { AnyChild, DungeonLayer, SerializedMapData } from '@/store/types';
@@ -214,5 +216,97 @@ describe('the wall menu on the goblin warren', () => {
     expect(here).toBeTruthy();
     expect(here.items.length).toBeGreaterThanOrEqual(2);
     expect(here.items[0].label).toBe('Wall');
+  });
+});
+
+describe('Copy to level', () => {
+  /** Adds a level with one dungeon layer and returns both. */
+  const addLevel = (name: string, locked = false): { levelId: string; layer: DungeonLayer } => {
+    const levelId = `lvl-${name}`;
+    useStore.getState().addLevel({ id: levelId, name });
+    const l = { ...createDungeonLayer(`${name} layer`, levelId), locked };
+    useStore.getState().addLayer(l);
+    return { levelId, layer: useStore.getState().layers.find((x) => x.id === l.id) as DungeonLayer };
+  };
+  const copyRow = (rows: MenuRow[]) => row(rows, 'Copy to level') as MenuRow & { disabled?: boolean; rows: MenuRow[] };
+
+  beforeEach(() => {
+    undoManager.clear();
+    useStore.getState().resetToDefault();
+    useStore.getState().setActiveTool('select');
+    vi.mocked(toast).mockClear();
+  });
+
+  it('sits next to Duplicate in the wall, single and multi menus', () => {
+    const w = wall('w');
+    asset('a', 0);
+    asset('b', 3);
+    const wallRows = labels(buildWallMenu({ layer: layer(), wall: w }));
+    expect(wallRows[wallRows.indexOf('Duplicate') + 1]).toBe('Copy to level');
+    useStore.getState().setSelectedIds(['a']);
+    const single = labels(buildChildMenu({ layer: layer(), child: layer().children[0], selectedIds: ['a'], world: { x: 0, y: 0 } }));
+    expect(single[single.indexOf('Duplicate') + 1]).toBe('Copy to level');
+    useStore.getState().setSelectedIds(['a', 'b']);
+    const multi = labels(buildMultiMenu(2));
+    expect(multi[multi.indexOf('Duplicate') + 1]).toBe('Copy to level');
+  });
+
+  it('is greyed on a one-level map', () => {
+    const w = wall('w');
+    const copy = copyRow(buildWallMenu({ layer: layer(), wall: w }));
+    expect(copy.disabled).toBe(true);
+    expect(copy.rows).toEqual([]);
+  });
+
+  it('lists the other level, with no All other levels on a two-level map', () => {
+    const w = wall('w');
+    addLevel('Level 2');
+    const copy = copyRow(buildWallMenu({ layer: layer(), wall: w }));
+    expect(copy.disabled).toBe(false);
+    expect(labels(copy.rows)).toEqual(['Level 2']);
+  });
+
+  it('with three levels ends with All other levels; a level with only locked layers is greyed', () => {
+    const w = wall('w');
+    addLevel('Level 2');
+    addLevel('Vault', true);
+    const copy = copyRow(buildWallMenu({ layer: layer(), wall: w }));
+    expect(labels(copy.rows)).toEqual(['Level 2', 'Vault', 'All other levels']);
+    const [l2, vault, all] = copy.rows as (MenuRow & { disabled?: boolean; separatorBefore?: boolean })[];
+    expect(l2.disabled).toBe(false);
+    expect(vault.disabled).toBe(true);
+    expect(all.disabled).toBe(false);
+    expect(all.separatorBefore).toBe(true);
+  });
+
+  it('copies to the picked level as one undo, keeps the level and the selection, and says so', () => {
+    wall('w');
+    const { layer: upper } = addLevel('Level 2');
+    const homeLevel = useStore.getState().ui.activeLevelId;
+    useStore.getState().setSelectedIds(['w']);
+    const copy = copyRow(buildWallMenu({ layer: layer(), wall: layer().standaloneWalls[0] }));
+    (copy.rows[0] as { onSelect: () => void }).onSelect();
+    const target = () => useStore.getState().layers.find((l) => l.id === upper.id) as DungeonLayer;
+    expect(target().standaloneWalls).toHaveLength(1);
+    expect(target().standaloneWalls[0].points).toEqual([[-2, 0], [2, 0]]);
+    expect(useStore.getState().ui.activeLevelId).toBe(homeLevel);
+    expect(useStore.getState().selection.selectedIds).toEqual(['w']);
+    expect(vi.mocked(toast)).toHaveBeenCalledWith('Copied to Level 2', expect.anything());
+    undoManager.undo();
+    expect(target().standaloneWalls).toHaveLength(0);
+  });
+
+  it('All other levels copies to each, one undo, and counts them', () => {
+    wall('w');
+    const { layer: a } = addLevel('Level 2');
+    const { layer: b } = addLevel('Level 3');
+    useStore.getState().setSelectedIds(['w']);
+    const copy = copyRow(buildWallMenu({ layer: layer(), wall: layer().standaloneWalls[0] }));
+    (copy.rows.at(-1) as { onSelect: () => void }).onSelect();
+    const walls = (id: string) => (useStore.getState().layers.find((l) => l.id === id) as DungeonLayer).standaloneWalls.length;
+    expect([walls(a.id), walls(b.id)]).toEqual([1, 1]);
+    expect(vi.mocked(toast)).toHaveBeenCalledWith('Copied to 2 levels', expect.anything());
+    undoManager.undo();
+    expect([walls(a.id), walls(b.id)]).toEqual([0, 0]);
   });
 });
