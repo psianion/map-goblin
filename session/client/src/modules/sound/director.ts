@@ -5,6 +5,7 @@
 
 import { getEngineSingleton } from '@dnd/core/src/engine/engineSingleton';
 import type { Listener } from '@dnd/core/src/shared/hearing';
+import { tokenLevelId } from '@dnd/core/src/shared/visionGate';
 import { useStore } from '@dnd/core/src/store/store';
 import type { InitiativeState } from '@dnd/mechanics/initiative';
 import { SOUND_INITIAL, type SoundState } from '@dnd/mechanics/sound';
@@ -42,7 +43,12 @@ export function newCues(log: readonly TriggerLogEntry[], seen: Set<string>): Tri
 /** Where this seat hears from: a player's own tokens; the DM's selected token, else the view's middle. */
 function listenersOf(s: Session, sceneId: string, view: Listener | null): Listener[] {
   const tokens = tokensOf(s.session?.modules.tokens as TokensState | undefined, sceneId);
-  const at = (t: { x: number; y: number; levelId?: string }): Listener => ({ x: t.x, y: t.y, ...(t.levelId ? { levelId: t.levelId } : {}) });
+  // A token with no level hears from Level 1, where it stands (`tokenLevelId`), not from the
+  // first level a sound with no level is on.
+  const at = (t: { x: number; y: number; levelId?: string }): Listener => {
+    const levelId = tokenLevelId(useStore.getState(), t.levelId);
+    return { x: t.x, y: t.y, ...(levelId ? { levelId } : {}) };
+  };
   if (s.you?.role !== 'dm') return tokens.filter((t) => t.ownerId === s.you?.identityId).map(at);
   const selected = useTokenInteraction.getState().selectedId;
   const token = selected ? tokens.find((t) => t.id === selected) : undefined;

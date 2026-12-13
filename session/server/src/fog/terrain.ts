@@ -8,7 +8,7 @@ import { crossingsAlongLayers, elevationAtLayers } from '@dnd/core/src/shared/pl
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design, as above
 import { defaultCrossingKinds } from '@dnd/core/src/shared/crossingKinds'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the Lighting pass's level rules
-import { firstLevelId, layersOnLevel } from '@dnd/core/src/shared/visionGate'
+import { layersOnLevel, tokenLevelId } from '@dnd/core/src/shared/visionGate'
 import { crossingRefusalMessage, sceneCrossings, type CrossingsState } from '@dnd/mechanics/crossings'
 import type { TerrainOf } from '@dnd/mechanics/tokens'
 import type { SceneMapOf } from './sceneMap'
@@ -20,7 +20,7 @@ export function createTerrain(
   return (sceneId) => {
     const map = sceneMapOf(sceneId)
     if (!map) return null
-    const layersAt = (levelId?: string) => layersOnLevel(map.data, map.data.layers, levelId || firstLevelId(map.data))
+    const layersAt = (levelId?: string) => layersOnLevel(map.data, map.data.layers, tokenLevelId(map.data, levelId))
     return {
       elevationAt: (x, y, levelId) => elevationAtLayers(layersAt(levelId), x, y),
       crossingRefusal: (from, to, levelId) => {

@@ -143,11 +143,14 @@ describe('visionGate', () => {
   const layer = (id: string, levelId: string, rooms: Room[] = []): DungeonLayer =>
     ({ id, type: 'dungeon', levelId, style: {}, rooms, children: [], standaloneWalls: [] }) as unknown as DungeonLayer;
 
-  it('splits layers and tokens by level, an unknown level reading as the first', () => {
+  it('splits layers by level, an unknown level reading as the first, and tokens with Level 1 the last', () => {
     const layers = [layer('a', 'L1'), layer('b', 'L2'), layer('c', 'nope')];
     expect(layersOnLevel({ levels }, layers, 'L1').map((l) => l.id)).toEqual(['a', 'c']);
     expect(levelIdOf({ levels }, { levelId: 'nope' })).toBe('L1');
-    expect(onLevel({ levels }, {}, 'L1')).toBe(true);
+    // Levels are stored top floor first: a token with no level, or a gone one, is on the last.
+    expect(onLevel({ levels }, {}, 'L2')).toBe(true);
+    expect(onLevel({ levels }, {}, 'L1')).toBe(false);
+    expect(onLevel({ levels }, { levelId: 'nope' }, 'L2')).toBe(true);
     expect(onLevel({ levels }, { levelId: 'L2' }, 'L1')).toBe(false);
     expect(onLevel({ levels: [levels[0]!] }, { levelId: 'L2' }, 'L1')).toBe(true);
   });

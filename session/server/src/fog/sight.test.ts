@@ -138,7 +138,7 @@ describe('levels', () => {
 
   it('another level’s wall does not block', () => {
     const map = scene({ levels: [{ id: 'L2', walls: [wall('w2', [[2, 10], [2, -10]])] }] })
-    expect(seen(visionOf(map, [eye('a', 0, 0)], 'L1'), 5, 0)).toBe(true)
+    expect(seen(visionOf(map, [eye('a', 0, 0, { levelId: 'L1' })], 'L1'), 5, 0)).toBe(true)
   })
 })
 

@@ -337,6 +337,22 @@ describe('prep v3 (§2.2)', () => {
     })
   })
 
+  it('spawns a key encounter on its room level when the map has several, and names none on one', async () => {
+    await withServer(async (fx) => {
+      const prep: ScenePrep = { version: 3, triggers: [], notes: [], rooms: [KEY] }
+      // Stored top floor first: the rooms are on the upper floor, not on Level 1.
+      const levels = [
+        { id: 'level-1', name: 'Upper' },
+        { id: 'cellar', name: 'Cellar' },
+      ]
+      const two = await published(fx, anchoredMap(undefined, { prep, levels }))
+      const one = await published(fx, anchoredMap(undefined, { prep }))
+      const deps = createTriggerDeps(fx.server.stores, createVision(fx.server.stores).sceneMapOf)
+      expect(deps.prepOf(two.campaignId, two.sceneId)!.rooms![0]!.spawnAt).toEqual({ x: 5, y: 5, levelId: 'level-1' })
+      expect(deps.prepOf(one.campaignId, one.sceneId)!.rooms![0]!.spawnAt).toEqual({ x: 5, y: 5 })
+    })
+  })
+
   it('places a sound action at the trigger spot, on the anchor level', async () => {
     await withServer(async (fx) => {
       const sound = { kind: 'sound' as const, soundId: 'click', volume: 0.8, range: 6, throughWalls: false }

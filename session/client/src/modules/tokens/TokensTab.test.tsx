@@ -275,13 +275,14 @@ describe('On the map view', () => {
     choose('Owner', 'Sam');
     choose('Nameplate', 'Always');
     choose('HP bar', 'Everyone');
-    choose('Level', 'Crypt');
+    // A token with no level shows Level 1, the last stored level: the other is a change.
+    choose('Level', 'Ground floor');
     fireEvent.click(screen.getByRole('switch', { name: 'Hidden from players' }));
     expect(sent(spy)).toEqual([
       ['tokens', 'assign', { id: 'g1', identityId: BRAM.identityId }],
       ['tokens', 'update', { id: 'g1', nameplate: 'always' }],
       ['tokens', 'update', { id: 'g1', showHp: 'all' }],
-      ['tokens', 'set-token-level', { tokenId: 'g1', levelId: 'crypt' }],
+      ['tokens', 'set-token-level', { tokenId: 'g1', levelId: 'ground' }],
       ['tokens', 'hide', { id: 'g1', hidden: true }],
     ]);
   });

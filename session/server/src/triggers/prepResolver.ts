@@ -118,7 +118,7 @@ export function createTriggerDeps(
         const error = registry.dispatchInternal(
           'tokens',
           'spawn',
-          { sceneId: effects.sceneId, tokens: effects.spawn },
+          { sceneId: effects.sceneId, ...(effects.levelId ? { levelId: effects.levelId } : {}), tokens: effects.spawn },
           ctx,
         )
         if (error) console.warn(`[triggers] encounter '${effects.name}' spawn refused: ${error.message}`)
@@ -224,7 +224,7 @@ function resolveActions(
   return {
     ...resolved,
     lightNames,
-    ...(hasEncounter && anchor ? { spawnAt: anchor } : {}),
+    ...(hasEncounter && anchor ? { spawnAt: { ...anchor, ...spawnLevel(map, levelId) } } : {}),
     ...(hasSound && anchor ? { soundAt: { ...anchor, ...(levelId ? { levelId } : {}) } } : {}),
   }
 }
@@ -262,10 +262,18 @@ function resolveRoomKey(key: RoomKey, map: SceneMap | null): ResolvedRoomKey {
   return {
     key,
     label: roomLabel(room) || 'A room',
-    ...(anchor ? { spawnAt: anchor } : {}),
+    ...(anchor ? { spawnAt: { ...anchor, ...spawnLevel(map!, map!.roomLevels.get(room.id)) } } : {}),
     ...(ring.length >= 3 ? { region: ring } : {}),
     ...(encounterInert ? { encounterInert } : {}),
   }
+}
+
+/**
+ * The level an encounter's tokens stand on: the room's (or the zone's) on a map of several
+ * levels. A one-level map names none, as a token the DM places there carries none.
+ */
+function spawnLevel(map: SceneMap, levelId: string | undefined): { levelId?: string } {
+  return levelId && (map.data.levels?.length ?? 0) > 1 ? { levelId } : {}
 }
 
 type ZoneShape = SceneMap['zones'][number]['shape']

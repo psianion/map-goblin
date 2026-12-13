@@ -31,6 +31,7 @@ import { showToast } from '../../session/toasts';
 import { isToolActive } from '../../session/tools';
 import { doorRefusal, type LiveDoor } from '../doors/doors';
 import { judgeDragHop } from '../crossings/live';
+import { activeLevel } from '../world/worldSync';
 import { useCrossingChips } from '../crossings/chips';
 import { openTokenCard } from './opener';
 
@@ -363,7 +364,9 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
 
     if (placingDefId) {
       // The server snaps and mints the id. Alt on the click places hidden, as Alt on a drop does.
-      send('place', { defId: placingDefId, x, y, ...(placeHidden || e.altKey ? { hidden: true } : {}) });
+      // On a map of several levels the token stands on the level the DM is looking at.
+      const levelId = activeLevel();
+      send('place', { defId: placingDefId, x, y, ...(levelId ? { levelId } : {}), ...(placeHidden || e.altKey ? { hidden: true } : {}) });
       setPlacing(null);
       claim(e);
       return;
@@ -508,7 +511,8 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     e.preventDefault();
     const rect = canvas.getBoundingClientRect();
     const { x, y } = engine.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
-    send('place', { defId, x, y, ...(e.altKey ? { hidden: true } : {}) });
+    const levelId = activeLevel();
+    send('place', { defId, x, y, ...(levelId ? { levelId } : {}), ...(e.altKey ? { hidden: true } : {}) });
   };
 
   canvas.addEventListener('pointerdown', onDown, true);

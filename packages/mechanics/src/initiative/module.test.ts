@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol'
 import type { CommandError, ModuleContext } from '../contract'
 import { createInitiativeModule, initiativeModule } from './module'
-import { INITIAL_STATE, isInitiativeRoll, ordered, type InitiativeState } from './types'
+import { INITIAL_STATE, isInitiativeRoll, ordered, type InitiativeEntry, type InitiativeState } from './types'
 
 const MARRA: PlayerInfo = { identityId: 'i-marra', name: 'Marra', role: 'player', connected: true }
 const TOMEN: PlayerInfo = { identityId: 'i-tomen', name: 'Tomen', role: 'player', connected: true }
@@ -601,5 +601,27 @@ describe('a hidden token in the order (F22)', () => {
     })
     expect(bySeat.redact!(state, viewer).entries.map((e) => e.key)).toEqual(['a'])
     expect(bySeat.redact!(state, { role: 'player', identityId: 'someone-else' }).entries).toHaveLength(2)
+  })
+
+  it('points the turn at the right row of the stored order, before, at and after a withheld one', () => {
+    // Stored out of sorted order, as after a number changed mid-fight: readers index `entries[turn]`.
+    const entries: InitiativeEntry[] = [
+      { key: 'a', name: 'Bram', kind: 'pc', tokenId: 'bram', initiative: 5 },
+      { key: 'b', name: 'Ogre', kind: 'npc', tokenId: 'ogre', initiative: 20 },
+      { key: 'c', name: 'Lurker', kind: 'npc', tokenId: 'lurker', initiative: 12 },
+      { key: 'd', name: 'Marra', kind: 'pc', tokenId: 'marra', initiative: 1 },
+    ]
+    const fight: InitiativeState = { ...INITIAL_STATE, status: 'running', sceneId: SCENE, entries }
+    const pointed = (turn: number): string => {
+      const sent = module.redact!({ ...fight, turn }, viewer)
+      return sent.entries[sent.turn]!.key
+    }
+    expect(pointed(0)).toBe('a') // before the withheld row
+    expect(pointed(1)).toBe('b')
+    expect(pointed(2)).toBe('d') // the withheld row has the turn: the next kept one
+    expect(pointed(3)).toBe('d') // after it
+    const last: InitiativeState = { ...fight, entries: [entries[0]!, entries[1]!, entries[3]!, entries[2]!] }
+    const sent = module.redact!({ ...last, turn: 3 }, viewer)
+    expect(sent.entries[sent.turn]!.key).toBe('a') // withheld and last: wraps to the first kept
   })
 })

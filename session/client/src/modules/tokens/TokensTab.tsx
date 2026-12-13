@@ -25,6 +25,7 @@ import {
 } from '@dnd/ui';
 import { ChevronLeft, Eye, EyeOff, Lock, MapPin, MapPinPlus, Pencil, Plus, SquareDashed, Trash2, Users } from '@dnd/ui/icons';
 import { useStore } from '@dnd/core/src/store/store';
+import { tokenLevelId } from '@dnd/core/src/shared/visionGate';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { TableState } from '@dnd/mechanics/table';
 import type { HpVisibility, Nameplate, Token, TokenDef, TokensState } from '@dnd/mechanics/tokens';
@@ -554,7 +555,7 @@ function TokenPanel({ token, onBack, onEditType }: { token: Token; onBack: () =>
             <SelectRow
               label="Level"
               className={STACKED}
-              value={token.levelId ?? levels[0].id}
+              value={tokenLevelId({ levels }, token.levelId)}
               options={levels.map((l) => ({ value: l.id, label: l.name }))}
               onValueChange={(levelId) => sendTokens('set-token-level', { tokenId: token.id, levelId })}
             />

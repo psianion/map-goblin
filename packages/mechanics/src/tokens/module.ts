@@ -551,7 +551,7 @@ function place(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf): 
     ...(p.elevation === undefined ? {} : { elevationPinned: true }),
     z: p.z === undefined ? 0 : num(p.z, 'z'),
     hidden: p.hidden === undefined ? false : bool(p.hidden, 'hidden'),
-    // Absent ⇒ the first level, as `set-level` with null.
+    // Absent ⇒ Level 1, the map's last stored level (`tokenLevelId`), as `set-level` with null.
     ...(p.levelId === undefined ? {} : { levelId: str(p.levelId, 'levelId', ID_MAX) }),
     // A PC def names its player; the token placed from it is theirs from the start.
     ownerId: fields.ownerIdentityId ?? null,
@@ -568,12 +568,14 @@ function place(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf): 
  * socket. Trusted accordingly: no occupancy refusal (an authored ambush spawns where the
  * DM anchored it, revealed or not) and ids come from the caller so the initiative seed can
  * reference the same tokens. A full scene clamps — spawn what fits, never break the
- * cascade that fired the trigger.
+ * cascade that fired the trigger. A `levelId` stands every token on that level (the
+ * encounter's room's); absent leaves them on Level 1.
  */
 function spawn(p: Payload, ctx: Ctx): void {
   const { state } = ctx
   const sceneId = sceneOf(p, ctx)
   if (!Array.isArray(p.tokens) || p.tokens.length === 0) bad('spawn needs a tokens array')
+  const levelId = p.levelId === undefined ? undefined : str(p.levelId, 'levelId', ID_MAX)
 
   const existing = { ...state.byScene[sceneId] }
   let room = SCENE_TOKENS_MAX - Object.keys(existing).length
@@ -614,6 +616,7 @@ function spawn(p: Payload, ctx: Ctx): void {
       elevation: 0,
       z: 0,
       hidden: false,
+      ...(levelId ? { levelId } : {}),
       ownerId: null,
     }
     existing[token.id] = token
@@ -1008,8 +1011,8 @@ function assign(p: Payload, ctx: Ctx): void {
 }
 
 /**
- * DM-only: moves a token to another map level (`levelId`; `null` puts it back on the first
- * level). Players on the old level stop seeing it at once; the seat that claims it follows it
+ * DM-only: moves a token to another map level (`levelId`; `null` puts it back on Level 1, the
+ * map's last stored level). Players on the old level stop seeing it at once; the seat that claims it follows it
  * unless the DM pinned that seat (`triggers.set-seat-level`).
  */
 function setTokenLevel(p: Payload, ctx: Ctx): void {

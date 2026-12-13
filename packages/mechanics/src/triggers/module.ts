@@ -68,6 +68,8 @@ export interface TriggerToken {
 export interface EncounterEffects {
   sceneId: string
   name: string
+  /** The level the spawned tokens stand on (the encounter's room's); absent is Level 1. */
+  levelId?: string
   /** Empty when the action's `spawn` is off. Ids are minted here ('etok' prefix — never
    *  colliding with the tokens module's own 'tok' mints). */
   spawn: {
@@ -1237,9 +1239,10 @@ function runFireAction(
 }
 
 /** Where an encounter lands: a zone trigger fans out around its anchor; a room key also hands
- *  its face, and only cells inside it are used. */
+ *  its face, and only cells inside it are used. The anchor's level is the one spawned tokens
+ *  stand on. */
 interface SpawnPlace {
-  at?: { x: number; y: number }
+  at?: { x: number; y: number; levelId?: string }
   region?: readonly [number, number][]
 }
 
@@ -1303,7 +1306,8 @@ function runEncounter(
     }
   }
   if (deps.applyEncounter && (spawn.length > 0 || seed.length > 0)) {
-    deps.applyEncounter({ sceneId, name: action.name, spawn, seed }, ctx)
+    const levelId = place.at?.levelId
+    deps.applyEncounter({ sceneId, name: action.name, ...(levelId ? { levelId } : {}), spawn, seed }, ctx)
   }
   const total = action.monsters.reduce((s, m) => s + m.count, 0)
   const what = [

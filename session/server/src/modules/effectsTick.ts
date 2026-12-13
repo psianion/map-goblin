@@ -29,11 +29,25 @@ export const effectsClear: AfterWrite = ({ module, action, sceneId }, ctx, regis
 }
 
 /**
- * Table fix pass F22: a hidden combatant's row is withheld from players, so hiding or showing a
- * token re-sends the order under that rule.
+ * The writes that can change which tokens a player is sent, besides every fog and door write:
+ * a token hidden, shown, deleted, placed, spawned or stood on another level; a move (only the
+ * one that ends a drag reaches here, see below); a seat's, the DM's or the start level set.
+ */
+const VIEW_CHANGES: Record<string, readonly string[]> = {
+  tokens: ['hide', 'delete', 'place', 'spawn', 'set-token-level', 'move'],
+  triggers: ['set-seat-level', 'set-dm-level', 'set-start-level'],
+}
+
+/**
+ * Table fix pass F22: a combatant's row goes to a player only with its token (hidden, out of
+ * sight, on another level), so while a fight is on the order is re-sent whenever what a player
+ * is sent of the tokens can change. A drag's streamed steps, ten a second, and the fog writes
+ * they cause re-send nothing: the move that ends the drag re-sends for them all. With no
+ * fight on there is no order to re-send.
  */
 export const hiddenCombatants: AfterWrite = ({ module, action, sceneId }, ctx, registry) => {
-  if (module !== 'tokens' || (action !== 'hide' && action !== 'delete')) return
+  if (ctx.streamed) return
+  if (module !== 'fog' && module !== 'doors' && !VIEW_CHANGES[module]?.includes(action)) return
   const state = registry.readState(ctx.campaignId, 'initiative') as InitiativeState | undefined
   if (!state || state.status === 'idle' || !state.entries.length) return
   registry.refresh('initiative', ctx, sceneId)

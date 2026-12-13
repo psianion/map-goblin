@@ -213,7 +213,7 @@ describe('Auto-explore (rows 7, 8, 10, 16)', () => {
   it('clears each level from the eyes standing on it', () => {
     const t = table(TWO_LEVELS)
     expect(t.run('fog', 'set-on', { on: true })).toBeNull()
-    const id = placePc(t, 9.5, 6.5)
+    const id = placePc(t, 9.5, 6.5, { levelId: 'lvl-low' })
     expect(t.run('tokens', 'set-token-level', { id, levelId: 'lvl-high' })).toBeNull()
     expect(t.cleared('lvl-high', 14.5, 6.5)).toBe(true)
     // The cellar keeps only what the PC saw before it climbed.

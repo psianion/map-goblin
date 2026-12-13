@@ -121,8 +121,10 @@ export function createInitiativeModule(deps: InitiativeDeps = {}): GameModule<In
   //
   // A combatant whose token is hidden, or that this seat cannot see (S1), is behind the screen
   // whole (F22): its row would name it and say where it is in the order.
-  // The turn pointer follows the ordered list a player holds, so it is moved to the same
-  // combatant there, or to the next one they can see while a hidden one has the turn.
+  // The turn pointer indexes the stored order, as every reader does (`entries[turn]`), which is
+  // not always the sorted one (a number changed or a combatant added mid-fight). It is moved to
+  // the same combatant among the rows the player keeps, or to the next kept one after it in the
+  // stored order (wrapping) while a withheld one has the turn.
   redact(state, viewer) {
     if (viewer.role === 'dm' || !Array.isArray(state.entries)) return state
     let touched = false
@@ -133,9 +135,9 @@ export function createInitiativeModule(deps: InitiativeDeps = {}): GameModule<In
     let turn = state.turn
     if (shown.length !== state.entries.length) {
       touched = true
-      const order = ordered(state.entries)
-      const next = order.slice(state.turn).concat(order.slice(0, state.turn)).find((e) => !hidden(e))
-      turn = next ? Math.max(0, ordered(shown).findIndex((e) => e.key === next.key)) : 0
+      const from = state.entries.slice(state.turn).concat(state.entries.slice(0, state.turn))
+      const next = from.find((e) => !hidden(e))
+      turn = next ? shown.indexOf(next) : 0
     }
     const entries = shown.map((e) => {
       if (e.kind !== 'npc' || !e.hp) return e

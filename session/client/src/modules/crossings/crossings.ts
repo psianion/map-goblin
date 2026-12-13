@@ -5,7 +5,7 @@
 
 import { crossingIdOf, crossingsAlongLayers, layerPlateaus, type Crossing } from '@dnd/core/src/shared/plateaus';
 import { defaultCrossingKinds } from '@dnd/core/src/shared/crossingKinds';
-import { firstLevelId, layersOnLevel } from '@dnd/core/src/shared/visionGate';
+import { layersOnLevel, tokenLevelId } from '@dnd/core/src/shared/visionGate';
 import type { CrossingKind, Level } from '@dnd/core/src/shared/types';
 import type { Layer } from '@dnd/core/src/store/types';
 import type { Role } from '@dnd/core/src/shared/protocol';
@@ -38,7 +38,7 @@ export function judgeHop(
   live: SceneCrossings,
   role: Role | undefined,
 ): HopVerdict {
-  const layers = layersOnLevel(map, map.layers as Layer[], levelId || firstLevelId(map));
+  const layers = layersOnLevel(map, map.layers as Layer[], tokenLevelId(map, levelId));
   const kinds = map.mapSettings.crossingKinds ?? defaultCrossingKinds();
   const all = crossingsAlongLayers(layers, [from[0], from[1]], [to[0], to[1]], kinds, live);
   const refused = role === 'dm' ? null : (all.find((c) => c.blocks) ?? null);
@@ -79,7 +79,7 @@ function segDistance(px: number, py: number, a: readonly number[], b: readonly n
  * of stairs is never one: it is always free, so the DM has nothing to pick there.
  */
 export function crossingTargetAt(map: CrossingMap, levelId: string | undefined, x: number, y: number): CrossingTarget | null {
-  const layers = layersOnLevel(map, map.layers as Layer[], levelId || firstLevelId(map));
+  const layers = layersOnLevel(map, map.layers as Layer[], tokenLevelId(map, levelId));
   let best: (CrossingTarget & { d: number }) | null = null;
   for (const layer of layers) {
     for (const band of layerPlateaus(layer).bands) {

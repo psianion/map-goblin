@@ -28,7 +28,7 @@
 import type { Level, LightChild } from '@dnd/core/src/shared/types';
 import type { Layer } from '@dnd/core/src/store/types';
 import { useStore } from '@dnd/core/src/store/store';
-import { levelIdOf } from '@dnd/core/src/shared/visionGate';
+import { levelIdOf, tokenLevelId } from '@dnd/core/src/shared/visionGate';
 import { carriedCone } from '@dnd/mechanics/fog';
 import type { Token, TokensState } from '@dnd/mechanics/tokens';
 import { effectiveLight, sceneTriggersOf, type LightEdit, type TriggersState } from '@dnd/mechanics/triggers';
@@ -266,7 +266,7 @@ export function tokenLightDrift(
     write: [...want.values()].filter((light) => {
       const current = have.get(light.id);
       // A token moved to another level takes its torch with it: rewritten onto that level.
-      const level = levelIdOf({ levels }, { levelId: levelOfToken.get(light.id) ?? '' });
+      const level = tokenLevelId({ levels }, levelOfToken.get(light.id));
       return !current || !sameLight(current, light) || (levels.length > 1 && haveLevel.get(light.id) !== level);
     }),
     remove: [...have.keys()].filter((id) => !want.has(id)),
@@ -327,8 +327,7 @@ export function syncLightsToScene(): () => void {
     // Each carried light goes onto a layer of its token's level (levels: a torch lights only
     // the floor it is carried on). A one-level map puts them all on its first dungeon layer.
     const tokenLevel = new Map(tokens.map((t) => [tokenLightId(t.id), t.levelId]));
-    const levelOfLight = (id: string): string =>
-      levelIdOf({ levels: levels ?? [] }, { levelId: tokenLevel.get(id) ?? '' });
+    const levelOfLight = (id: string): string => tokenLevelId({ levels: levels ?? [] }, tokenLevel.get(id));
     // The recursion guard, and the reason both drifts are answered in one write: this callback
     // re-enters on the store write it makes, and the second pass has to find nothing left.
     if (drift.size === 0 && carried.write.length === 0 && carried.remove.length === 0) return;

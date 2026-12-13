@@ -25,7 +25,7 @@ export function besideParty(onScene: readonly Token[]): PartyTarget | null {
   return { near, ...(party[0]!.levelId ? { levelId: party[0]!.levelId } : {}) }
 }
 
-/** The level a target puts the party on; absent is the first level. */
+/** The level a target puts the party on; absent is Level 1, as for any token with no level. */
 export const targetLevel = (target: PartyTarget): string | undefined =>
   'area' in target ? target.area.levelId : target.levelId
 
