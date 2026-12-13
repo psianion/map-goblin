@@ -6,16 +6,35 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PartyStartArea, TokensState } from '@dnd/mechanics/tokens';
-import { Users } from '@dnd/ui/icons';
+import { SquareDashed, Users } from '@dnd/ui/icons';
 import { useStore } from '@dnd/core/src/store/store';
+import { useEncounterPick } from '../../modules/initiative/selection';
 import { mountWhenEngineReady } from '../../renderer/overlayLayer';
 import { worldToScreen } from '../../renderer/camera';
 import { useSessionStore } from '../../session/store';
 import { useActiveTool } from '../../session/tools';
 import { cellRect, sendCommand, useTable, type Cell } from './lobbyState';
 
-/** The drag itself, while the tool is armed. */
-function usePartyStartDrag(armed: boolean, onDraft: (rect: PartyStartArea | null) => void): void {
+/** The party start's own landing: the live scene's area, sent, on the level being viewed. */
+function sendPartyStart(rect: PartyStartArea): void {
+  const { session } = useSessionStore.getState();
+  const { levels, ui } = useStore.getState();
+  sendCommand('tokens', 'set-party-start', {
+    ...(session?.activeSceneId ? { sceneId: session.activeSceneId } : {}),
+    rect,
+    ...(levels.length > 1 && ui.activeLevelId ? { levelId: ui.activeLevelId } : {}),
+  });
+}
+
+/** The Encounter tab's marked area: kept on this seat for its Start list, never sent. */
+const markEncounterArea = (rect: PartyStartArea): void => useEncounterPick.setState({ area: rect, picked: {} });
+
+/** The drag itself, while the tool is armed; `onDone` takes the rectangle and the tool disarms. */
+function usePartyStartDrag(
+  armed: boolean,
+  onDraft: (rect: PartyStartArea | null) => void,
+  onDone: (rect: PartyStartArea) => void,
+): void {
   useEffect(() => {
     if (!armed) return;
     const unmount = mountWhenEngineReady((engine) => {
@@ -47,13 +66,7 @@ function usePartyStartDrag(armed: boolean, onDraft: (rect: PartyStartArea | null
         const rect = cellRect(from, cellAt(e));
         from = null;
         onDraft(null);
-        const { session } = useSessionStore.getState();
-        const { levels, ui } = useStore.getState();
-        sendCommand('tokens', 'set-party-start', {
-          ...(session?.activeSceneId ? { sceneId: session.activeSceneId } : {}),
-          rect,
-          ...(levels.length > 1 && ui.activeLevelId ? { levelId: ui.activeLevelId } : {}),
-        });
+        onDone(rect);
         useActiveTool.getState().setActiveTool(null);
       };
       window.addEventListener('pointerdown', onDown, true);
@@ -69,11 +82,17 @@ function usePartyStartDrag(armed: boolean, onDraft: (rect: PartyStartArea | null
       };
     });
     return unmount;
-  }, [armed, onDraft]);
+  }, [armed, onDraft, onDone]);
 }
 
+const OUTLINE = {
+  party: { label: 'Party start', icon: Users, testId: 'party-start-outline' },
+  encounter: { label: 'Encounter area', icon: SquareDashed, testId: 'encounter-area-outline' },
+} as const;
+
 /** The outline, kept over its cells as the camera moves; written straight to the node. */
-function Outline({ rect, draft }: { rect: PartyStartArea; draft: boolean }) {
+function Outline({ rect, draft, kind = 'party' }: { rect: PartyStartArea; draft: boolean; kind?: keyof typeof OUTLINE }) {
+  const { label, icon: Icon, testId } = OUTLINE[kind];
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     let raf = 0;
@@ -99,7 +118,7 @@ function Outline({ rect, draft }: { rect: PartyStartArea; draft: boolean }) {
     <div
       ref={ref}
       aria-hidden
-      data-testid="party-start-outline"
+      data-testid={testId}
       data-draft={draft || undefined}
       className="pointer-events-none absolute top-0 left-0 z-10"
       style={{ visibility: 'hidden' }}
@@ -109,25 +128,37 @@ function Outline({ rect, draft }: { rect: PartyStartArea; draft: boolean }) {
         <rect width="100%" height="100%" rx="6" fill="none" stroke="rgb(250 250 250)" strokeWidth="2" strokeDasharray="7 5" strokeLinecap="round" />
       </svg>
       <span className="absolute top-0 left-2 inline-flex -translate-y-1/2 items-center gap-1 rounded-pill border border-line bg-panel py-0.5 pr-2 pl-1.5 text-[11px] leading-4 font-medium whitespace-nowrap text-text shadow-sm">
-        <Users aria-hidden strokeWidth={1.75} className="size-3 text-text-2" />
-        Party start
+        <Icon aria-hidden strokeWidth={1.75} className="size-3 text-text-2" />
+        {label}
       </span>
     </div>
   );
 }
 
-/** The DM's party start area and its tool. Nothing on a player's seat. */
+/**
+ * The DM's party start area and its tool, and the Encounter tab's marked area with the same
+ * gesture (`encounter-area`). Nothing on a player's seat.
+ */
 export function PartyStartLayer() {
   const dm = useSessionStore((s) => s.you?.role === 'dm');
   const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
   // The one area, not the module: a token moving on the map leaves this layer alone.
   const area = useSessionStore((s) => (s.session?.modules.tokens as TokensState | undefined)?.partyStart?.[sceneId ?? '']);
+  const marked = useEncounterPick((s) => s.area);
   const { started } = useTable();
   const armed = useActiveTool((s) => s.activeTool === 'party-start') && dm;
+  const marking = useActiveTool((s) => s.activeTool === 'encounter-area') && dm;
   const [draft, setDraft] = useState<PartyStartArea | null>(null);
-  usePartyStartDrag(armed, setDraft);
+  usePartyStartDrag(armed, setDraft, sendPartyStart);
+  usePartyStartDrag(marking, setDraft, markEncounterArea);
+  // A marked area belongs to the map it was marked on.
+  useEffect(() => useEncounterPick.getState().clear(), [sceneId]);
   if (!dm) return null;
-  if (draft) return <Outline rect={draft} draft />;
-  if (area && (!started || armed)) return <Outline rect={area} draft={false} />;
-  return null;
+  if (draft) return <Outline rect={draft} draft kind={marking ? 'encounter' : 'party'} />;
+  return (
+    <>
+      {area && (!started || armed) && <Outline rect={area} draft={false} />}
+      {marked && <Outline rect={marked} draft={false} kind="encounter" />}
+    </>
+  );
 }

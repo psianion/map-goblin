@@ -624,4 +624,25 @@ describe('a hidden token in the order (F22)', () => {
     const sent = module.redact!({ ...last, turn: 3 }, viewer)
     expect(sent.entries[sent.turn]!.key).toBe('a') // withheld and last: wraps to the first kept
   })
+
+  it('keeps a log line naming a withheld combatant from that player', () => {
+    const fight = run(INITIAL_STATE, DM, 'start', {
+      entries: [{ name: 'Bram', kind: 'pc', tokenId: 'bram' }, { name: 'Lurker', kind: 'npc', tokenId: 'lurker' }],
+    }).next
+    const rolled = run(fight, DM, 'set', { key: keyOf(fight, 'Lurker'), value: 9 }).next
+    const texts = (s: InitiativeState): string[] => s.log.map((l) => l.text)
+    expect(texts(module.redact!(rolled, viewer))).toEqual(['An encounter begins — roll initiative.'])
+    expect(texts(module.redact!(rolled, { role: 'dm', identityId: DM.identityId }))).toContain('Lurker rolls initiative: 9')
+  })
+
+  it('marks, on the DM’s copy only, what no seated player is sent', () => {
+    const marking = createInitiativeModule({ tokensUnseenOf: () => new Set(['lurker']) })
+    const fight = { ...state, log: [{ id: 'l1', at: 0, text: 'Lurker joins the fight.', tokenIds: ['lurker'] }] }
+    const dm = marking.redact!(fight, { role: 'dm', identityId: DM.identityId })
+    expect(dm.entries.map((e) => !!e.unseen)).toEqual([false, true])
+    expect(dm.log[0]!.unseen).toBe(true)
+    expect(marking.redact!(fight, viewer).entries.some((e) => e.unseen)).toBe(false)
+    // No fight on: nothing is asked or marked.
+    expect(marking.redact!({ ...INITIAL_STATE, entries: [] }, { role: 'dm', identityId: DM.identityId }).entries).toEqual([])
+  })
 })

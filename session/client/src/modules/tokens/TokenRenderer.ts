@@ -11,6 +11,8 @@
 import { useShallow } from 'zustand/react/shallow';
 import { Container, Graphics, Sprite, Text, Texture, type Ticker } from 'pixi.js';
 import { SIZE_CELLS, type Disposition, type Token, type TokensState } from '@dnd/mechanics/tokens';
+import { onLevel } from '@dnd/core/src/shared/visionGate';
+import { useStore } from '@dnd/core/src/store/store';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { SceneGraph } from '@dnd/core/src/engine/sceneGraph';
 import { getCatalogEntry } from '@dnd/core/src/assets/packCatalog';
@@ -22,6 +24,7 @@ import { useAsPlayers } from '../fog/asPlayers';
 import { glyphTexture, type GlyphName } from './tokenGlyphs';
 import { badgeKeys, badgeSlots, deathSavesOf, isDown, tempShare } from './tokenMarks';
 import { isReplaying } from '../../replay/replaying';
+import { activeLevel } from '../world/worldSync';
 import {
   SETTLE_MS,
   approach,
@@ -98,6 +101,18 @@ function activeTokens(): Token[] {
   const session = useSessionStore.getState().session;
   return tokensOf(session?.modules?.tokens as TokensState | undefined, shownSceneId());
 }
+
+/**
+ * The floor whose tokens the DM's map draws, or null for every token: a one-level map, or a
+ * player's seat, which the wire already keeps to the tokens of their own floor.
+ */
+function shownFloor(): string | null {
+  return useSessionStore.getState().you?.role === 'dm' ? activeLevel() : null;
+}
+
+/** What the token layer draws now; the overhead fade and the light editor go by the same list. */
+let drawn: readonly Token[] = [];
+export const drawnTokens = (): readonly Token[] => drawn;
 
 const ownerName = (ownerId: string | null): string | null =>
   useSessionStore.getState().session?.players.find((p) => p.identityId === ownerId)?.name ?? null;
@@ -484,6 +499,7 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
   let lastPicked: readonly string[] | undefined;
   let lastHovered: string | null | undefined;
   let lastAsPlayers: boolean | undefined;
+  let lastFloor: string | null | undefined;
   /** Whether the map is zoomed out to where the badges are replaced by a dot; flipped by the ticker on a crossing only. */
   let far = world.scale.x <= FAR_ZOOM;
 
@@ -498,7 +514,11 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
     // "As players see it" and the replay's Players' view: a hidden token is not there at all,
     // as on a player's seat. Only the DM's own view ghosts it with its badge.
     const asPlayers = useAsPlayers.getState().on;
-    tokens = asPlayers ? activeTokens().filter((t) => !t.hidden) : activeTokens();
+    // On a map with several floors the DM's map holds the viewed floor's tokens only.
+    const floor = shownFloor();
+    const levels = useStore.getState().levels;
+    tokens = activeTokens().filter((t) => !(asPlayers && t.hidden) && (!floor || onLevel({ levels }, t, floor)));
+    drawn = tokens;
 
     const live = new Set<string>();
     for (const token of tokens) {
@@ -541,10 +561,11 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
     lastPicked = selectedIds;
     lastHovered = hoveredId;
     lastAsPlayers = asPlayers;
+    lastFloor = floor;
   };
 
-  // The store fires on every ping too — only the three things this layer draws from
-  // are worth a reconcile.
+  // The store fires on every ping too — only the things this layer draws from are worth a
+  // reconcile, the viewed floor among them.
   const dirty = () => {
     const { session } = useSessionStore.getState();
     return (
@@ -553,7 +574,8 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
       useTokenInteraction.getState().selectedId !== lastSelected ||
       useTokenInteraction.getState().selectedIds !== lastPicked ||
       useTokenInteraction.getState().hoveredId !== lastHovered ||
-      useAsPlayers.getState().on !== lastAsPlayers
+      useAsPlayers.getState().on !== lastAsPlayers ||
+      shownFloor() !== lastFloor
     );
   };
   const onChange = () => {
@@ -622,6 +644,8 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
   const unsubSession = useSessionStore.subscribe(onChange);
   const unsubUi = useTokenInteraction.subscribe(onChange);
   const unsubAsPlayers = useAsPlayers.subscribe(onChange);
+  // The map's floors arrive with the map, after the seat's first snapshot.
+  const unsubMap = useStore.subscribe(onChange);
   const ticker = engine.ticker();
   ticker.add(tick);
   sync();
@@ -631,6 +655,8 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
     unsubSession();
     unsubUi();
     unsubAsPlayers();
+    unsubMap();
+    drawn = [];
     // The engine may already be gone (GameRenderer unmounting first) — its objects are
     // destroyed, and touching them throws. Nothing left to clean up in that case.
     try {

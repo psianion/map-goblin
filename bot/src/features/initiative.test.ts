@@ -38,6 +38,12 @@ describe('initiativeReceipt', () => {
     expect(spec.subhead).toBe('**Zed** · initiative **8**')
   })
 
+  it('leaves out a combatant no player is sent', () => {
+    const spec = receipt([entry('e1', 'Goblin', 12), entry('e2', 'Zed'), { ...entry('e3', 'Lurker', 20), unseen: true }])
+    expect(cardText(spec)).not.toContain('Lurker')
+    expect(cardText(spec)).toContain('**1.** **Zed** · **17**')
+  })
+
   // A big encounter is still one text block, and the block itself is windowed.
   it('stays well inside the component budget for a crowded fight', () => {
     const entries = [

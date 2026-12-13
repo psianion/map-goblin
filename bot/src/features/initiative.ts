@@ -32,9 +32,10 @@ export function initiativeReceipt(input: InitiativeReceiptInput): ContainerSpec 
   // The set is sent but the table's next snapshot has not arrived yet, so the new number is
   // laid over the roster here — otherwise the card would show the row the player just changed
   // still carrying its old value.
-  const roster = input.entries.map((e) =>
-    e.key === input.entry.key ? { ...e, initiative: input.value } : e,
-  )
+  // A combatant no player is sent stays off the card, unless it is the row just set.
+  const roster = input.entries
+    .filter((e) => !e.unseen || e.key === input.entry.key)
+    .map((e) => (e.key === input.entry.key ? { ...e, initiative: input.value } : e))
   const rolled = roster
     .filter((e) => e.initiative !== null)
     .sort((a, b) => b.initiative! - a.initiative!)

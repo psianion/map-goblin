@@ -133,6 +133,8 @@ export interface WireInitiativeEntry {
   /** The table token the turn ring is drawn on. */
   tokenId?: string
   initiative: number | null
+  /** No seated player is sent this combatant (hidden, in fog, on another floor): Discord is not told of it. */
+  unseen?: true
 }
 
 /**
@@ -146,7 +148,8 @@ export interface InitiativeState {
   round?: number
   turn?: number
   entries?: WireInitiativeEntry[]
-  log?: WireTriggerEntry[]
+  /** `unseen`: the line names a combatant no seated player is sent, so the thread leaves it out. */
+  log?: (WireTriggerEntry & { unseen?: true })[]
 }
 
 /** A placed token: what the map snapshot draws, plus what the board reads off a PC. */

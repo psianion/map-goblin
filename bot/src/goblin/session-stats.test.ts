@@ -322,4 +322,16 @@ describe('session stats — who is who at the table', () => {
     ])
     expect(stats.live().fight).toMatchObject({ round: 3, turn: 0, entries })
   })
+
+  it('leaves a combatant no player is sent off the board, and names nobody on its turn', () => {
+    const stats = createSessionStats(0, undefined, () => 1_000)
+    const nettle = { key: 'e1', name: 'Nettle', kind: 'pc' as const, initiative: 19 }
+    const lurker = { key: 'e2', name: 'Lurker', kind: 'npc' as const, initiative: 15, unseen: true as const }
+    const fenwick = { key: 'e3', name: 'Fenwick', kind: 'pc' as const, initiative: 12 }
+    stats.apply({ type: 'initiative', state: { status: 'running', round: 1, turn: 1, entries: [nettle, lurker, fenwick] } })
+    // Nobody current; the listed one before it, so "next" reads on to Fenwick.
+    expect(stats.live().fight).toMatchObject({ turn: 0, hiddenTurn: true, entries: [nettle, fenwick] })
+    stats.apply({ type: 'initiative', state: { status: 'running', round: 1, turn: 2, entries: [nettle, lurker, fenwick] } })
+    expect(stats.live().fight).toEqual({ round: 1, turn: 1, startedAt: 1_000, entries: [nettle, fenwick] })
+  })
 })

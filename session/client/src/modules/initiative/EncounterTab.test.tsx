@@ -1,22 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { InitiativeState } from '@dnd/mechanics/initiative';
 import { useSessionStore } from '../../session/store';
 import { useTokenInteraction } from '../tokens/drag';
 import { BRAM, DM, seat, sent, token, tokensState } from '../tokens/playTestSeat';
 import { EncounterBody, EncounterStrip } from './EncounterTab';
 import { rollForNpcs } from './combat';
+import { useEncounterPick } from './selection';
 import { effectEndedText, encounterContext, encounterOnMap } from './encounterDock';
 import { combatBarOf } from './useCombatBar';
 
 vi.mock('@dnd/ui/toast', () => ({ notify: { info: vi.fn(), error: vi.fn() } }));
 vi.mock('../../session/auth', () => ({ getScenePrep: vi.fn(() => Promise.resolve({ prep: null, resolved: [], resolvedNotes: [] })) }));
 
-beforeEach(() => useTokenInteraction.setState({ selectedId: null, selectedIds: [] }));
+beforeEach(() => {
+  useTokenInteraction.setState({ selectedId: null, selectedIds: [] });
+  useEncounterPick.getState().clear();
+});
 afterEach(cleanup);
 
 const bram = token({ id: 'bram', name: 'Bram', kind: 'pc', ownerId: BRAM.identityId, hp: { current: 20, max: 24 } });
-const ogre = token({ id: 'ogre', name: 'Ogre', hp: { current: 59, max: 59 }, effects: [{ name: 'Hold', roundsLeft: 2 }] });
+const ogre = token({ id: 'ogre', name: 'Ogre', x: 6.5, y: 4.5, hp: { current: 59, max: 59 }, effects: [{ name: 'Hold', roundsLeft: 2 }] });
 
 function running(turn = 0): InitiativeState {
   return {
@@ -33,10 +37,15 @@ function running(turn = 0): InitiativeState {
 }
 
 describe('Encounter tab', () => {
-  it('Start encounter puts every visible token in the fight', () => {
-    const spy = seat({ tokens: tokensState([bram, ogre]), initiative: { status: 'idle', sceneId: null, round: 0, turn: 0, entries: [], log: [] } });
+  it('Start encounter lists every shown token, ticked, and starts with the ticked ones', () => {
+    const lurker = token({ id: 'lurker', name: 'Lurker', hidden: true });
+    const spy = seat({ tokens: tokensState([bram, ogre, lurker]), initiative: { status: 'idle', sceneId: null, round: 0, turn: 0, entries: [], log: [] } });
     render(<EncounterBody />);
     fireEvent.click(screen.getByTestId('encounter-start'));
+    expect(sent(spy)).toEqual([]);
+    // In place: the hidden one never listed.
+    expect(screen.getAllByTestId('encounter-pick-row').map((r) => r.textContent)).toEqual(['Bram', 'Ogre']);
+    fireEvent.click(screen.getByTestId('encounter-pick-start'));
     expect(sent(spy)).toEqual([
       [
         'initiative',
@@ -50,6 +59,20 @@ describe('Encounter tab', () => {
         },
       ],
     ]);
+  });
+
+  it('a marked area lists only who stands in it, and an untick leaves one out', () => {
+    const spy = seat({ tokens: tokensState([bram, ogre]), initiative: { status: 'idle', sceneId: null, round: 0, turn: 0, entries: [], log: [] } });
+    render(<EncounterBody />);
+    act(() => useEncounterPick.setState({ area: { x0: Math.floor(bram.x), y0: Math.floor(bram.y), x1: Math.floor(bram.x), y1: Math.floor(bram.y) }, picked: {} }));
+    expect(screen.getAllByTestId('encounter-pick-row').map((r) => r.textContent)).toEqual(['Bram']);
+    act(() => useEncounterPick.getState().clear());
+    fireEvent.click(screen.getByTestId('encounter-start'));
+    fireEvent.click(within(screen.getAllByTestId('encounter-pick-row')[0]).getByRole('checkbox'));
+    fireEvent.click(screen.getByTestId('encounter-pick-start'));
+    expect(sent(spy)).toEqual([['initiative', 'start', { sceneId: 'scene-1', entries: [{ name: 'Ogre', kind: 'npc', tokenId: 'ogre' }] }]]);
+    // Cleared after Start.
+    expect(useEncounterPick.getState()).toMatchObject({ area: null, picked: {} });
   });
 
   it('runs Next and Previous, shows the round, and End asks first', () => {
@@ -111,6 +134,21 @@ describe('combat bar data', () => {
     expect(combatBarOf(running(1), tokens, 'scene-1', { identityId: BRAM.identityId, role: 'player' }).isMyTurn).toBe(false);
     expect(combatBarOf(running(0), tokens, 'scene-1', { identityId: DM.identityId, role: 'dm' })).toMatchObject({ canAdvance: true, isMyTurn: false });
     expect(combatBarOf(running(0), tokens, 'other-scene', null).active).toBe(false);
+  });
+
+  it('tags a combatant on another floor than the viewed one, and carries the DM’s unseen mark', () => {
+    const levels = [{ id: 'up', name: 'Attic' }, { id: 'ground', name: 'Level 1' }];
+    const tokens = tokensState([bram, { ...ogre, levelId: 'up' }]);
+    const state = running(0);
+    state.entries[1] = { ...state.entries[1]!, unseen: true };
+    const dm = { identityId: DM.identityId, role: 'dm' as const };
+    const bar = combatBarOf(state, tokens, 'scene-1', dm, levels, 'ground');
+    expect(bar.order.map((c) => [c.name, c.floor, c.unseen])).toEqual([
+      ['Bram', null, false],
+      ['Ogre', 'Attic', true],
+    ]);
+    // One floor, or none viewed: no tags.
+    expect(combatBarOf(state, tokens, 'scene-1', dm).order.map((c) => c.floor)).toEqual([null, null]);
   });
 
   it('next, previous and endTurn send their commands', () => {

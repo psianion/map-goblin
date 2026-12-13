@@ -491,6 +491,9 @@ function LibraryView({ morph }: { morph: Morph }) {
 // On the map
 
 function MapTile({ token, picked, onPick }: { token: Token; picked: boolean; onPick: () => void }) {
+  // Every floor's tokens are listed; on a map with several, each tile says which it stands on.
+  const levels = useStore((s) => s.levels);
+  const floor = levels.length > 1 ? levels.find((l) => l.id === tokenLevelId({ levels }, token.levelId))?.name : undefined;
   return (
     <div className="relative shrink-0 self-start" data-card={token.id}>
       <button
@@ -511,6 +514,11 @@ function MapTile({ token, picked, onPick }: { token: Token; picked: boolean; onP
         <span className={cn('font-mono text-[10px] leading-tight tabular-nums', hpDanger(token) ? 'text-danger' : 'text-text-3')}>
           {token.hp ? `${token.hp.current}/${token.hp.max}` : KIND_LABEL[kindOf(token)]}
         </span>
+        {floor && (
+          <span className="w-full truncate text-[10px] leading-tight text-text-3" data-testid="map-tile-floor">
+            {floor}
+          </span>
+        )}
       </button>
       {token.hidden && (
         <TipMark words="Hidden from players" className="absolute top-1 right-1">

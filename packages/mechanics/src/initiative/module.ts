@@ -48,11 +48,14 @@ function mintKey(): string {
 /** Unrolled sinks below everyone, including a combatant who rolled a negative total. */
 const rank = (entry: InitiativeEntry): number => entry.initiative ?? Number.NEGATIVE_INFINITY
 
-/** The log with one more sentence on the end, capped. */
-function note(log: readonly InitiativeLogEntry[], text: string): InitiativeLogEntry[] {
+/** The log with one more sentence on the end, capped, tagged with the tokens of those it names. */
+function note(log: readonly InitiativeLogEntry[], text: string, named: readonly InitiativeEntry[] = []): InitiativeLogEntry[] {
   const at = Date.now()
   minted += 1
-  return [...log, { id: `il${at.toString(36)}${minted.toString(36)}`, at, text }].slice(-MAX_LOG)
+  const tokenIds = named.flatMap((e) => (e.tokenId ? [e.tokenId] : []))
+  const line: InitiativeLogEntry = { id: `il${at.toString(36)}${minted.toString(36)}`, at, text }
+  if (tokenIds.length) line.tokenIds = tokenIds
+  return [...log, line].slice(-MAX_LOG)
 }
 
 /** "Goblin, Marra and Tomen" — the order, as a sentence rather than a list of rows. */
@@ -75,6 +78,12 @@ export interface InitiativeDeps {
    * own redaction). A combatant on one of them is behind the screen with it. Asked once per redact.
    */
   tokensWithheldOf?(sceneId: string, viewer: Viewer): ReadonlySet<string> | null
+  /**
+   * The tokens of a scene no seated player is sent right now (`tokensWithheldOf` for every one of
+   * them). The DM's copy marks a combatant on one, and a log line naming one, `unseen`: the bot,
+   * a DM seat, keeps those out of Discord. Asked once per redact for a DM, only while a fight is on.
+   */
+  tokensUnseenOf?(sceneId: string): ReadonlySet<string> | null
 }
 
 export function createInitiativeModule(deps: InitiativeDeps = {}): GameModule<InitiativeState> {
@@ -124,9 +133,11 @@ export function createInitiativeModule(deps: InitiativeDeps = {}): GameModule<In
   // The turn pointer indexes the stored order, as every reader does (`entries[turn]`), which is
   // not always the sorted one (a number changed or a combatant added mid-fight). It is moved to
   // the same combatant among the rows the player keeps, or to the next kept one after it in the
-  // stored order (wrapping) while a withheld one has the turn.
+  // stored order (wrapping) while a withheld one has the turn. A log line naming a withheld
+  // combatant goes with its row.
   redact(state, viewer) {
-    if (viewer.role === 'dm' || !Array.isArray(state.entries)) return state
+    if (!Array.isArray(state.entries)) return state
+    if (viewer.role === 'dm') return markUnseen(state, deps)
     let touched = false
     const sceneId = state.sceneId
     const withheld = sceneId ? deps.tokensWithheldOf?.(sceneId, viewer) : null
@@ -145,9 +156,26 @@ export function createInitiativeModule(deps: InitiativeDeps = {}): GameModule<In
       const { hp, ...rest } = e
       return hp.current === 0 ? { ...rest, hp: { current: 0, max: 0 } } : rest
     })
-    return touched ? { ...state, entries, turn } : state
+    let log = state.log
+    if (withheld?.size && Array.isArray(log)) {
+      log = log.filter((line) => !line.tokenIds?.some((id) => withheld.has(id)))
+      if (log.length !== state.log.length) touched = true
+    }
+    return touched ? { ...state, entries, turn, log } : state
   },
   }
+}
+
+/** The DM's copy, with what no seated player is sent marked `unseen` (`tokensUnseenOf`). */
+function markUnseen(state: InitiativeState, deps: InitiativeDeps): InitiativeState {
+  if (state.status === 'idle' || !state.sceneId || !state.entries.length) return state
+  const unseen = deps.tokensUnseenOf?.(state.sceneId)
+  if (!unseen?.size) return state
+  const entries = state.entries.map((e) => (e.tokenId && unseen.has(e.tokenId) ? { ...e, unseen: true as const } : e))
+  const log = Array.isArray(state.log)
+    ? state.log.map((line) => (line.tokenIds?.some((id) => unseen.has(id)) ? { ...line, unseen: true as const } : line))
+    : state.log
+  return { ...state, entries, log }
 }
 
 export const initiativeModule: GameModule<InitiativeState> = createInitiativeModule()
@@ -284,7 +312,7 @@ function seed(p: Payload, ctx: Ctx): void {
   ctx.setState({
     ...state,
     entries: [...state.entries, ...incoming],
-    log: note(state.log, `${andList(incoming.map((e) => e.name))} join${incoming.length === 1 ? 's' : ''} the fight.`),
+    log: note(state.log, `${andList(incoming.map((e) => e.name))} join${incoming.length === 1 ? 's' : ''} the fight.`, incoming),
   })
 }
 
@@ -309,7 +337,7 @@ function set(p: Payload, ctx: Ctx): void {
   entries[index] = { ...entry, initiative: rolled }
   // Not re-sorted while running, on purpose: `begin` is what fixes the order, and a DM
   // correcting a typo in round three must not teleport the current turn to someone else.
-  ctx.setState({ ...state, entries, log: note(state.log, `${entry.name} rolls initiative: ${rolled}`) })
+  ctx.setState({ ...state, entries, log: note(state.log, `${entry.name} rolls initiative: ${rolled}`, [entry]) })
 }
 
 function begin(ctx: Ctx): void {
@@ -325,6 +353,7 @@ function begin(ctx: Ctx): void {
     log: note(
       state.log,
       `Initiative order: ${andList(entries.map((e) => e.name))}. Round 1 — ${entries[0].name}'s turn.`,
+      entries,
     ),
   })
 }
@@ -358,8 +387,8 @@ function previous(ctx: Ctx): void {
   const wrapped = state.turn === 0
   const turn = wrapped ? state.entries.length - 1 : state.turn - 1
   const round = wrapped ? state.round - 1 : state.round
-  const who = state.entries[turn].name
-  ctx.setState({ ...state, turn, round, log: note(state.log, `Back to ${who}'s turn (round ${round}).`) })
+  const who = state.entries[turn]
+  ctx.setState({ ...state, turn, round, log: note(state.log, `Back to ${who.name}'s turn (round ${round}).`, [who]) })
 }
 
 function next(ctx: Ctx): void {
@@ -368,12 +397,12 @@ function next(ctx: Ctx): void {
   const wrapped = state.turn + 1 >= state.entries.length
   const turn = wrapped ? 0 : state.turn + 1
   const round = wrapped ? state.round + 1 : state.round
-  const who = state.entries[turn].name
+  const who = state.entries[turn]
   ctx.setState({
     ...state,
     turn,
     round,
-    log: note(state.log, wrapped ? `Round ${round} — ${who}'s turn.` : `${who}'s turn.`),
+    log: note(state.log, wrapped ? `Round ${round} — ${who.name}'s turn.` : `${who.name}'s turn.`, [who]),
   })
 }
 
@@ -385,7 +414,7 @@ function add(p: Payload, ctx: Ctx): void {
   }
   const entry = parseEntry(p, 'entry')
 
-  const joins = note(state.log, `${entry.name} joins the fight.`)
+  const joins = note(state.log, `${entry.name} joins the fight.`, [entry])
   if (state.status !== 'running') {
     ctx.setState({ ...state, entries: [...state.entries, entry], log: joins })
     return
@@ -411,9 +440,9 @@ function remove(p: Payload, ctx: Ctx): void {
   if (state.status === 'idle') bad('no encounter is running')
   const index = indexOf(state, p)
 
-  const gone = state.entries[index].name
+  const gone = state.entries[index]
   const entries = state.entries.filter((_, i) => i !== index)
-  const log = note(state.log, `${gone} drops out of the fight.`)
+  const log = note(state.log, `${gone.name} drops out of the fight.`, [gone])
   // The last one standing ends the fight rather than leaving an encounter with nobody in it.
   if (entries.length === 0) {
     return ctx.setState({ ...INITIAL_STATE, entries: [], log: note(log, 'The encounter ends.') })
@@ -434,7 +463,7 @@ function remove(p: Payload, ctx: Ctx): void {
 function patch(ctx: Ctx, index: number, entry: InitiativeEntry, text?: string): void {
   const entries = ctx.state.entries.slice()
   entries[index] = entry
-  const log = text === undefined ? ctx.state.log : note(ctx.state.log, text)
+  const log = text === undefined ? ctx.state.log : note(ctx.state.log, text, [entry])
   ctx.setState({ ...ctx.state, entries, log })
 }
 

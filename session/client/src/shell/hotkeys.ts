@@ -5,7 +5,6 @@ import { fogOn, type FogBrushOp, type FogState } from '@dnd/mechanics/fog';
 import { toggleBrush } from '../modules/fog/brush';
 import { sceneFog } from '../modules/fog/fog';
 import { useDoorSelection } from '../modules/doors/selection';
-import { useInitiativeSelection } from '../modules/initiative/selection';
 import { useLightSelection } from '../modules/lights/selection';
 import { useTokenInteraction } from '../modules/tokens/drag';
 import { closeOpenCard } from '../modules/tokens/opener';
@@ -203,9 +202,7 @@ export function onEscape(): void {
   const lights = useLightSelection.getState();
   if (lights.selectedId) return lights.select(null);
   const tokens = useTokenInteraction.getState();
-  if (tokens.selectedId) return tokens.select(null);
-  const combat = useInitiativeSelection.getState();
-  if (combat.selectedKey) combat.select(null);
+  if (tokens.selectedId) tokens.select(null);
 }
 
 function onKeyDown(e: KeyboardEvent): void {

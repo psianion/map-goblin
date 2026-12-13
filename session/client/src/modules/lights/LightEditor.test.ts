@@ -12,6 +12,13 @@ vi.mock('../../renderer/camera', () => ({
   frameWorldPoint: vi.fn(),
 }));
 
+// The tokens the map draws: the token layer's list, which the press goes by.
+const drawn = vi.hoisted(() => ({ tokens: [] as unknown[] }));
+vi.mock('../tokens/TokenRenderer', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  drawnTokens: () => drawn.tokens,
+}));
+
 const layers = [
   {
     id: 'dungeon',
@@ -66,16 +73,11 @@ afterEach(() => document.body.replaceChildren());
 describe('mountLightsEditor', () => {
   it('lets a token under the light take the press (tokens win over lights at the table)', () => {
     const h = harness();
-    useSessionStore.setState({
-      session: {
-        activeSceneId: 'a',
-        modules: { tokens: { library: {}, byScene: { a: { t1: { id: 't1', name: 'Ogre', x: 52, y: 50, size: 'medium', z: 0, elevation: 0 } } } } },
-      } as never,
-    });
+    drawn.tokens = [{ id: 't1', name: 'Ogre', x: 52, y: 50, size: 'medium', z: 0, elevation: 0 }];
     press(h.canvas, 52, 50);
     expect(useLightSelection.getState().selectedId).toBeNull();
     expect(h.under).toHaveBeenCalled();
-    useSessionStore.setState({ session: null });
+    drawn.tokens = [];
   });
 
   it('takes the press when it lands on a light — nothing under the icon sees it', () => {

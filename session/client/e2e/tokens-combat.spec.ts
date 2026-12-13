@@ -71,6 +71,7 @@ test.describe('@play tokens and combat', () => {
     await expect.poll(() => tokenPoint(page, 'Yara').then(() => true, () => false)).toBe(true);
     await page.keyboard.press('4');
     await page.getByTestId('encounter-start').click();
+    await page.getByTestId('encounter-pick-start').click();
     await page.getByTestId('encounter-roll-npcs').click();
     await page.getByTestId('encounter-begin').click();
     await expect(page.getByTestId('combat-bar')).toBeVisible();
@@ -133,6 +134,7 @@ test.describe('@play arming and the round', () => {
     await startTable(page, await joinAsPlayer('Sam'), 'Bram');
     await page.keyboard.press('4');
     await page.getByTestId('encounter-start').click();
+    await page.getByTestId('encounter-pick-start').click();
     await expect(page.getByTestId('dock-context')).toHaveText('Rolling initiative');
     await page.getByTestId('encounter-begin').click();
     await expect(page.getByTestId('dock-context')).toContainText('Round 1');

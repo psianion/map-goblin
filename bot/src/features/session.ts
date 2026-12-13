@@ -195,7 +195,7 @@ export function liveSessionBoard(input: LiveSessionInput): ContainerSpec {
 
   const units = fight ? fightUnits(fight, live.players, profile) : live.players.map((p) => playerUnit(p, profile(p), false))
   const intro: Block[] = fight
-    ? [fight.entries.map((e, i) => (i === fight.turn ? `**${e.name}**` : e.name)).join(' › '), { rule: 'line' }]
+    ? [fight.entries.map((e, i) => (i === fight.turn && !fight.hiddenTurn ? `**${e.name}**` : e.name)).join(' › '), { rule: 'line' }]
     : []
 
   const shell: ContainerSpec = {
@@ -226,10 +226,11 @@ export function liveSessionBoard(input: LiveSessionInput): ContainerSpec {
 function fightUnits(fight: FightView, players: SeatView[], profile: (seat: SeatView) => Profile | undefined): Unit[] {
   const listed = new Set<string>()
   const units = fight.entries.map((entry, i) => {
+    const current = i === fight.turn && !fight.hiddenTurn
     const seat = entry.identityId ? players.find((p) => p.identityId === entry.identityId) : undefined
-    if (!seat) return npcUnit(entry, i === fight.turn)
+    if (!seat) return npcUnit(entry, current)
     listed.add(seat.identityId)
-    return playerUnit(seat, profile(seat), i === fight.turn)
+    return playerUnit(seat, profile(seat), current)
   })
   for (const seat of players) if (!listed.has(seat.identityId)) units.push(playerUnit(seat, profile(seat), false))
   return units
@@ -244,7 +245,7 @@ function exploreHead(input: LiveSessionInput): Pick<ContainerSpec, 'eyebrow' | '
 }
 
 function fightHead(input: LiveSessionInput, fight: FightView): Pick<ContainerSpec, 'eyebrow' | 'header' | 'subhead'> {
-  const current = fight.entries[fight.turn]
+  const current = fight.hiddenTurn ? undefined : fight.entries[fight.turn]
   const lead = current ? `**${turnOf(current.name)}** · ` : ''
   return {
     eyebrow: [`Live · ${input.campaignName}`, input.live.sceneName].filter(Boolean).join(' · '),
@@ -258,7 +259,7 @@ function footerOf(live: LiveView, fight: FightView | null, signedIn: boolean): P
   if (fight) {
     const after = [1, 2]
       .map((step) => fight.entries[(fight.turn + step) % fight.entries.length])
-      .filter((e, i, all) => e && e !== fight.entries[fight.turn] && all.indexOf(e) === i)
+      .filter((e, i, all) => e && (fight.hiddenTurn || e !== fight.entries[fight.turn]) && all.indexOf(e) === i)
       .map((e) => e.name)
     const next = after.length ? `Next: ${after.join(', then ')}` : ''
     const parts = [next, signedIn ? 'every @name signed in with Discord' : ''].filter(Boolean)

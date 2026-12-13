@@ -4,10 +4,8 @@ import { BRAM, seat, sent } from '../modules/tokens/playTestSeat';
 import { useSessionStore } from './store';
 import type { InitiativeEntry, InitiativeState } from '@dnd/mechanics/initiative';
 import type { RollEvent } from '@dnd/mechanics/rolls';
-import type { Token, TokensState } from '@dnd/mechanics/tokens';
 import {
   captureFromRoll,
-  combatantCandidates,
   lastRollTotal,
   myPendingEntry,
   rollInitiative,
@@ -31,22 +29,6 @@ const stateOf = (over: Partial<InitiativeState> = {}): InitiativeState => ({
   ...over,
 });
 
-const token = (over: Partial<Token>): Token =>
-  ({
-    id: 't1',
-    name: 'Goblin',
-    ownerId: null,
-    x: 0,
-    y: 0,
-    ...over,
-  }) as Token;
-
-const tokensOf = (tokens: Token[]): TokensState =>
-  ({
-    library: {},
-    byScene: { s1: Object.fromEntries(tokens.map((t) => [t.id, t])) },
-  }) as TokensState;
-
 const roll = (over: Partial<RollEvent> = {}): RollEvent => ({
   id: 'r1',
   at: 1,
@@ -55,41 +37,6 @@ const roll = (over: Partial<RollEvent> = {}): RollEvent => ({
   source: 'manual',
   visibility: 'public',
   ...over,
-});
-
-describe('combatantCandidates', () => {
-  it('is empty without a scene or without tokens on it', () => {
-    expect(combatantCandidates(tokensOf([token({})]), null)).toEqual([]);
-    expect(combatantCandidates(undefined, 's1')).toEqual([]);
-    expect(combatantCandidates(tokensOf([]), 's2')).toEqual([]);
-  });
-
-  it('makes a claimed token its player and an unclaimed one an NPC', () => {
-    const result = combatantCandidates(
-      tokensOf([
-        token({ id: 't1', name: 'Goblin' }),
-        token({ id: 't2', name: 'Marra', ownerId: 'p-1' }),
-      ]),
-      's1',
-    );
-    expect(result).toEqual([
-      { tokenId: 't2', name: 'Marra', kind: 'pc', identityId: 'p-1' },
-      { tokenId: 't1', name: 'Goblin', kind: 'npc' },
-    ]);
-  });
-
-  it('sorts players first, then alphabetically inside each group', () => {
-    const result = combatantCandidates(
-      tokensOf([
-        token({ id: 't1', name: 'Wolf' }),
-        token({ id: 't2', name: 'Bandit' }),
-        token({ id: 't3', name: 'Tomen', ownerId: 'p-2' }),
-        token({ id: 't4', name: 'Marra', ownerId: 'p-1' }),
-      ]),
-      's1',
-    );
-    expect(result.map((c) => c.name)).toEqual(['Marra', 'Tomen', 'Bandit', 'Wolf']);
-  });
 });
 
 describe('myPendingEntry', () => {

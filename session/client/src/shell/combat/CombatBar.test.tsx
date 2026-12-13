@@ -45,6 +45,21 @@ function capture(): Sent[] {
 beforeEach(cleanup);
 
 describe('CombatBar', () => {
+  it('marks, for the DM only, a combatant no player is sent, named for hover and focus', () => {
+    const marked = session('running');
+    const initiative = marked.modules.initiative as { entries: { unseen?: true }[] };
+    initiative.entries[1]!.unseen = true;
+    useSessionStore.setState({ you: dm, session: marked });
+    render(<CombatBar />);
+    const mark = screen.getByTestId('combat-chip-unseen');
+    expect(mark.getAttribute('aria-label')).toBe('Not shown to players');
+    expect(mark.tabIndex).toBe(0);
+    cleanup();
+    useSessionStore.setState({ you: pia, session: marked });
+    render(<CombatBar />);
+    expect(screen.queryByTestId('combat-chip-unseen')).toBeNull();
+  });
+
   it('says initiative is being rolled while gathering, with no Next yet', () => {
     useSessionStore.setState({ you: dm, session: session('gathering') });
     render(<CombatBar />);

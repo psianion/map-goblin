@@ -22,6 +22,8 @@ export interface InitiativeEntry {
   hp?: { current: number; max: number }
   /** Absent means none. Members of {@link CONDITIONS}, each at most once. */
   conditions?: Condition[]
+  /** Never stored: set on the DM's copy for a combatant no seated player is sent (its token). */
+  unseen?: true
 }
 
 /** The SRD list. A fixed set is one `oneOf` and a `<select>`; free text is a parser and a typo. */
@@ -60,6 +62,10 @@ export interface InitiativeLogEntry {
   id: string
   at: number
   text: string
+  /** The tokens of the combatants the line names; a seat not sent one of them is not sent the line. */
+  tokenIds?: string[]
+  /** Never stored: set on the DM's copy when the line names a combatant no seated player is sent. */
+  unseen?: true
 }
 
 export interface InitiativeState {

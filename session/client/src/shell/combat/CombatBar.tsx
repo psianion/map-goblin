@@ -1,5 +1,5 @@
-import { FloatBox, IconKeyButton, PrimaryButton, cn } from '@dnd/ui';
-import { ChevronLeft } from '@dnd/ui/icons';
+import { FloatBox, IconKeyButton, PrimaryButton, Tooltip, TooltipContent, TooltipTrigger, cn } from '@dnd/ui';
+import { ChevronLeft, EyeOff } from '@dnd/ui/icons';
 import type { TokensState } from '@dnd/mechanics/tokens';
 import { useCombatBar } from '../../modules/initiative/useCombatBar';
 import { useTokenInteraction } from '../../modules/tokens/drag';
@@ -44,15 +44,15 @@ export function CombatBar() {
       {canAdvance && !bar.gathering && (
         <IconKeyButton size={28} icon={ChevronLeft} label="Previous turn" data-testid="combat-previous" onClick={bar.previous} />
       )}
-      <ol className="flex min-w-0 items-center gap-1.5 overflow-x-auto" aria-label="Turn order">
+      <ol className="flex min-w-0 items-center gap-1.5 overflow-x-auto px-1 py-1.5" aria-label="Turn order">
         {bar.order.map((c) => (
           <li
             key={c.key}
             data-testid="combat-chip"
             data-current={c.current ? 'true' : undefined}
-            title={c.name}
+            title={c.floor ? `${c.name} · ${c.floor}` : c.name}
             aria-current={c.current ? 'true' : undefined}
-            className={cn('shrink-0 rounded-pill', c.current && 'ring-2 ring-ink ring-offset-2 ring-offset-panel', c.down && 'opacity-40')}
+            className={cn('relative shrink-0 rounded-pill', c.current && 'ring-2 ring-ink ring-offset-2 ring-offset-panel', c.down && 'opacity-40')}
             style={c.identityId ? { boxShadow: `0 0 0 2px ${seatColour(c.identityId)}` } : undefined}
           >
             {dm && c.tokenId ? (
@@ -68,6 +68,32 @@ export function CombatBar() {
               </button>
             ) : (
               <TokenPortrait name={c.name} assetId={c.imageAssetId} ring={c.ring} className={c.current ? 'size-10' : 'size-8'} />
+            )}
+            {c.floor && (
+              // Standing on another floor than the one being viewed: which.
+              <span
+                data-testid="combat-chip-floor"
+                className="pointer-events-none absolute -bottom-1.5 left-1/2 max-w-12 -translate-x-1/2 truncate rounded-key border border-line bg-panel px-1 font-mono text-[9px] leading-tight text-text-2"
+              >
+                {c.floor}
+              </span>
+            )}
+            {dm && c.unseen && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span
+                      tabIndex={0}
+                      aria-label="Not shown to players"
+                      data-testid="combat-chip-unseen"
+                      className="absolute -top-1 -right-1 grid size-4 place-items-center rounded-pill border border-line bg-panel text-text-2 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                    >
+                      <EyeOff aria-hidden strokeWidth={2} className="size-2.5" />
+                    </span>
+                  }
+                />
+                <TooltipContent>Not shown to players</TooltipContent>
+              </Tooltip>
             )}
           </li>
         ))}

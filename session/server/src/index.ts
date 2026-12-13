@@ -192,6 +192,23 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
         const shown = tokens.redact(state, viewer).byScene[sceneId] ?? {}
         return new Set(Object.keys(all).filter((id) => !(id in shown)))
       },
+      // The DM's copy marks what no seated player is sent (the bot keeps it out of Discord). A
+      // seat counts while it holds its place, connected or not, so a reload flips nothing.
+      tokensUnseenOf: (sceneId) => {
+        const campaignId = stores.scenes.get(sceneId)?.campaign_id
+        const state = campaignId ? (stores.moduleState.get(campaignId, 'tokens') as TokensState | undefined) : undefined
+        const all = state?.byScene?.[sceneId]
+        if (!campaignId || !state || !all || !tokens.redact) return null
+        const session = stores.sessions.getActiveByCampaign(campaignId)
+        const seats = session ? (sessionsRef?.seatsOf(session.id) ?? []) : []
+        const unseen = new Set(Object.keys(all))
+        for (const seat of seats) {
+          if (seat.role !== 'player' || seat.service || !unseen.size) continue
+          const shown = tokens.redact(state, { role: 'player', identityId: seat.identityId }).byScene[sceneId] ?? {}
+          for (const id of Object.keys(shown)) unseen.delete(id)
+        }
+        return unseen
+      },
     }),
   )
   // The movement lock (and the pause) stop a player's move through the tokens module's seam.

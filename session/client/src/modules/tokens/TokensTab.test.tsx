@@ -63,6 +63,15 @@ describe('Tokens tab views', () => {
     expect(screen.queryByTestId('map-tile')).toBeNull();
   });
 
+  it('On the map lists every floor’s tokens, each tile naming its floor on a map with several', () => {
+    useStore.setState({ levels: [{ id: 'up', name: 'Attic' }, { id: 'ground', name: 'Level 1' }] } as never);
+    seat({ tokens: tokensState([onMap[0]!, { ...onMap[2]!, levelId: 'up' }], library) });
+    render(<TokensTab />);
+    view('map');
+    const floors = screen.getAllByTestId('map-tile').map((t) => [t.getAttribute('data-token'), within(t).getByTestId('map-tile-floor').textContent]);
+    expect(floors.sort()).toEqual([['g1', 'Level 1'], ['m', 'Attic']]);
+  });
+
   it('openTokensTab opens the dock on Tokens at a view, never folding it, with a seat panel or a token picked', () => {
     seat({ tokens: tokensState(onMap, library) });
     openTokensTab('library');

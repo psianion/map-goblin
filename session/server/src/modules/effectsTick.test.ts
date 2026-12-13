@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ServerMessage } from '@dnd/core/src/shared/protocol'
 import type { Viewer } from '@dnd/mechanics/contract'
-import { initiativeModule } from '@dnd/mechanics/initiative'
+import { createInitiativeModule, initiativeModule } from '@dnd/mechanics/initiative'
 import { tokensModule, type TokensState } from '@dnd/mechanics/tokens'
 import { openDb } from '../db/db'
 import { createStores } from '../db/stores'
@@ -154,6 +154,42 @@ describe('the turn order is re-sent when what a player is sent can change', () =
     // A write that cannot change what a player is sent re-sends nothing.
     run('tokens', 'set-effect', { target: gob.id, name: 'Bless', rounds: 2 })
     expect(orders()).toBe(8)
+  })
+
+  it('asks who no player is sent only for the DM’s copy of those re-sends, never per streamed step', () => {
+    const stores = createStores(openDb(':memory:'))
+    const campaign = stores.campaigns.create('Camp')
+    const registry = new ModuleRegistry(stores.moduleState, afterWrites(hiddenCombatants))
+    registry.register(tokensModule())
+    let asked = 0
+    registry.register(createInitiativeModule({ tokensUnseenOf: () => (asked++, new Set<string>()) }))
+    // As the Broadcaster does: each initiative frame redacted for the DM's socket.
+    const ctx: DispatchContext = {
+      campaignId: campaign.id,
+      sessionId: 's',
+      activeSceneId: SCENE,
+      sender: DM,
+      players: [],
+      broadcast: (msg) => {
+        if (msg.type === 'state-update' && msg.module === 'initiative') registry.redactModule('initiative', msg.state, DM)
+      },
+    }
+    const streamed: DispatchContext = { ...ctx, streamed: true }
+    const run = (module: string, action: string, payload: unknown, at = ctx) => registry.dispatch(module, action, payload, at)
+
+    run('tokens', 'place', { name: 'Gob', x: 1, y: 1 })
+    const [gob] = Object.values((registry.readState(campaign.id, 'tokens') as TokensState).byScene[SCENE])
+    run('tokens', 'hide', { id: gob.id, hidden: true })
+    expect(asked).toBe(0)
+    run('initiative', 'start', { entries: [{ name: 'Gob', kind: 'npc', tokenId: gob.id, initiative: 12 }] })
+    asked = 0
+    for (let x = 2; x < 22; x++) {
+      run('tokens', 'move', { id: gob.id, x, y: 1 }, streamed)
+      hiddenCombatants({ module: 'fog', action: 'auto-explore', sceneId: SCENE }, streamed, registry)
+    }
+    expect(asked).toBe(0)
+    run('tokens', 'move', { id: gob.id, x: 22, y: 1 })
+    expect(asked).toBe(1)
   })
 })
 

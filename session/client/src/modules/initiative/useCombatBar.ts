@@ -5,7 +5,11 @@
 import { useMemo } from 'react';
 import type { InitiativeEntry, InitiativeState } from '@dnd/mechanics/initiative';
 import type { TokensState } from '@dnd/mechanics/tokens';
+import type { Level } from '@dnd/core/src/shared/types';
+import { tokenLevelId } from '@dnd/core/src/shared/visionGate';
+import { useStore } from '@dnd/core/src/store/store';
 import { useModuleState, useSessionStore } from '../../session/store';
+import { activeLevel } from '../world/worldSync';
 import { sendInitiative } from './combat';
 
 export interface CombatChip {
@@ -25,6 +29,10 @@ export interface CombatChip {
   /** At 0 HP. */
   down: boolean;
   current: boolean;
+  /** The floor its token stands on, when that is not the one this seat is viewing; else null. */
+  floor: string | null;
+  /** The DM's copy only: no seated player is sent it (hidden, in fog, on another floor). */
+  unseen: boolean;
 }
 
 export interface CombatBar {
@@ -64,6 +72,8 @@ export function combatBarOf(
   tokens: TokensState | undefined,
   sceneId: string | null,
   you: { identityId: string; role: 'dm' | 'player' } | null,
+  levels: readonly Pick<Level, 'id' | 'name'>[] = [],
+  viewed: string | null = null,
 ): CombatBar {
   const running = !!state && (state.status === 'running' || state.status === 'gathering') && state.sceneId === sceneId;
   const entries = running && Array.isArray(state.entries) ? state.entries : [];
@@ -72,6 +82,7 @@ export function combatBarOf(
   const order = entries.map((e, i): CombatChip => {
     const token = e.tokenId ? scene?.[e.tokenId] : undefined;
     const pool = token?.hp ?? e.hp;
+    const floor = token && viewed ? tokenLevelId({ levels }, token.levelId) : viewed;
     return {
       key: e.key,
       name: e.name,
@@ -84,6 +95,8 @@ export function combatBarOf(
       hp: pool && pool.max > 0 ? Math.max(0, Math.min(1, pool.current / pool.max)) : null,
       down: !!pool && pool.current === 0,
       current: i === turn,
+      floor: floor !== viewed ? (levels.find((l) => l.id === floor)?.name ?? null) : null,
+      unseen: !!e.unseen,
     };
   });
   const dm = you?.role === 'dm';
@@ -108,8 +121,10 @@ export function useCombatBar(): CombatBar {
   const tokens = useModuleState<TokensState>('tokens');
   const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
   const you = useSessionStore((s) => s.you);
+  const levels = useStore((s) => s.levels);
+  const viewed = useSessionStore(() => activeLevel());
   return useMemo(
-    () => combatBarOf(state, tokens, sceneId, you ? { identityId: you.identityId, role: you.role } : null),
-    [state, tokens, sceneId, you],
+    () => combatBarOf(state, tokens, sceneId, you ? { identityId: you.identityId, role: you.role } : null, levels, viewed),
+    [state, tokens, sceneId, you, levels, viewed],
   );
 }

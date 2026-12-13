@@ -4,12 +4,17 @@
 // order with each combatant's number, and the room keys' prepped encounters with Spawn.
 
 import { useMemo, useState } from 'react';
-import { Caption, IconKeyButton, Input, PrimaryButton, SecondaryButton, cn } from '@dnd/ui';
-import { ChevronLeft, ChevronRight, X } from '@dnd/ui/icons';
+import { Caption, Checkbox, IconKeyButton, Input, PrimaryButton, SecondaryButton, cn } from '@dnd/ui';
+import { ChevronLeft, ChevronRight, SquareDashed, X } from '@dnd/ui/icons';
+import { onLevel } from '@dnd/core/src/shared/visionGate';
+import { useStore } from '@dnd/core/src/store/store';
 import type { InitiativeState } from '@dnd/mechanics/initiative';
-import type { Token, TokensState } from '@dnd/mechanics/tokens';
+import type { PartyStartArea, Token, TokensState } from '@dnd/mechanics/tokens';
 import { useModuleState, useSessionStore } from '../../session/store';
+import { useActiveTool } from '../../session/tools';
 import { useTokenInteraction } from '../tokens/drag';
+import { activeLevel } from '../world/worldSync';
+import { useEncounterPick } from './selection';
 import { parseWhole, sceneTokens, sendTokens } from '../tokens/play';
 import { spawnEncounter, usePreppedEncounters } from '../tokens/prepped';
 import { ConditionChips, HpControls } from '../tokens/TokenCard';
@@ -32,28 +37,104 @@ function useSelection(tokens: readonly Token[]): Token[] {
   }, [tokens, ids]);
 }
 
-function Controls() {
-  const state = useModuleState<InitiativeState>('initiative');
-  const bar = useCombatBar();
-  const { tokens, sceneId } = useScene();
-  const selection = useSelection(tokens);
-  const [confirmEnd, setConfirmEnd] = useState(false);
-  const status = state?.status ?? 'idle';
-  const elsewhere = status !== 'idle' && state?.sceneId !== sceneId;
+/** Whether a token stands in a marked area, by the cell it is in. */
+const inArea = (t: Token, a: PartyStartArea): boolean => {
+  const x = Math.floor(t.x);
+  const y = Math.floor(t.y);
+  return x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1;
+};
 
-  if (status === 'idle') {
-    const who = selection.length > 0 ? selection : tokens.filter((t) => !t.hidden);
+/**
+ * Start while no fight is on. Mark an area drags a box on the map (the party start's gesture,
+ * kept on this seat), and Start turns into a tick list in place: the shown tokens on the floor
+ * being viewed, inside the box when there is one, every one ticked. A hidden token never joins
+ * from here; its own card adds it.
+ */
+function StartPick({ tokens, state, sceneId }: { tokens: Token[]; state: InitiativeState | undefined; sceneId: string | null }) {
+  const area = useEncounterPick((s) => s.area);
+  const picked = useEncounterPick((s) => s.picked);
+  const marking = useActiveTool((s) => s.activeTool === 'encounter-area');
+  const levels = useStore((s) => s.levels);
+  const floor = useSessionStore(() => activeLevel());
+  const [listing, setListing] = useState(false);
+  const listed = useMemo(
+    () => tokens.filter((t) => !t.hidden && (!floor || onLevel({ levels }, t, floor)) && (!area || inArea(t, area))),
+    [tokens, floor, levels, area],
+  );
+  const ticked = listed.filter((t) => picked[t.id] ?? true);
+  const mark = () => useActiveTool.getState().setActiveTool(marking ? null : 'encounter-area');
+  const close = () => {
+    setListing(false);
+    useEncounterPick.getState().clear();
+  };
+  const markButton = (
+    <SecondaryButton data-testid="encounter-mark" aria-pressed={marking} onClick={mark}>
+      <SquareDashed aria-hidden className="size-3.5" />
+      {area ? 'Mark again' : 'Mark an area'}
+    </SecondaryButton>
+  );
+
+  if (!listing && !area) {
     return (
       <div className="flex flex-col gap-1">
-        <PrimaryButton className="self-start" data-testid="encounter-start" disabled={who.length === 0} onClick={() => addToCombat(who, state, sceneId)}>
-          Start encounter
-        </PrimaryButton>
+        <div className="flex items-center gap-1.5">
+          <PrimaryButton data-testid="encounter-start" disabled={listed.length === 0} onClick={() => setListing(true)}>
+            Start encounter
+          </PrimaryButton>
+          {markButton}
+        </div>
         <span className="text-xs text-text-3">
-          {selection.length > 0 ? `With the ${selection.length} selected.` : 'With every token on the map. Select some to start with them.'}
+          {marking ? 'Drag a box on the map around who fights.' : 'With the tokens shown on this floor, or mark an area.'}
         </span>
       </div>
     );
   }
+  return (
+    <div className="flex flex-col gap-1.5" data-testid="encounter-pick">
+      <span className="text-xs text-text-3">{area ? 'In the marked area.' : 'Shown on this floor.'} Untick who sits this out.</span>
+      {listed.length === 0 ? (
+        <span className="text-xs text-text-3">No shown token stands there.</span>
+      ) : (
+        <ul className="flex max-h-40 flex-col gap-0.5 overflow-y-auto">
+          {listed.map((t) => (
+            <li key={t.id}>
+              <label className="flex items-center gap-2 rounded-control px-1.5 py-1 text-xs text-text hover:bg-panel-2" data-testid="encounter-pick-row">
+                <Checkbox checked={picked[t.id] ?? true} onCheckedChange={() => useEncounterPick.getState().togglePicked(t.id)} />
+                <span className="min-w-0 flex-1 truncate">{t.name}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex items-center gap-1.5">
+        <PrimaryButton
+          data-testid="encounter-pick-start"
+          disabled={ticked.length === 0}
+          onClick={() => {
+            addToCombat(ticked, state, sceneId);
+            close();
+          }}
+        >
+          Start with {ticked.length}
+        </PrimaryButton>
+        {markButton}
+        <SecondaryButton className="ml-auto" data-testid="encounter-pick-cancel" onClick={close}>
+          Cancel
+        </SecondaryButton>
+      </div>
+    </div>
+  );
+}
+
+function Controls() {
+  const state = useModuleState<InitiativeState>('initiative');
+  const bar = useCombatBar();
+  const { tokens, sceneId } = useScene();
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const status = state?.status ?? 'idle';
+  const elsewhere = status !== 'idle' && state?.sceneId !== sceneId;
+
+  if (status === 'idle') return <StartPick tokens={tokens} state={state} sceneId={sceneId} />;
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -194,6 +275,11 @@ function OrderRow({ index }: { index: number }) {
         }}
       />
       <span className="min-w-0 flex-1 truncate text-xs text-text">{chip.name}</span>
+      {chip.floor && (
+        <span className="max-w-20 shrink-0 truncate rounded-key border border-line px-1 font-mono text-[10px] leading-tight text-text-2" data-testid="order-row-floor">
+          {chip.floor}
+        </span>
+      )}
       <IconKeyButton size={26} icon={X} label={`Remove ${chip.name}`} onClick={() => sendInitiative('remove', { key: entry.key })} />
     </li>
   );
