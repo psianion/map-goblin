@@ -23,6 +23,7 @@ import { pickAsset } from '@dnd/core/src/store/pickAsset';
 import { notify } from '@dnd/ui/toast';
 import { DEFAULT_TERRAIN_PALETTE } from '@/store/slices/mapSettings';
 import { selectedLookTarget, setLook, targetName } from './roomLook';
+import { lookWalls, setWallsSet } from '@/editor/families/design/wallLook';
 import { parseStyleName, type StyleName } from './styleGroups';
 
 /**
@@ -656,8 +657,9 @@ export function assetBrowserHint(store: MapBuilderStore): string | undefined {
  * A pick read against the selection and the tool in hand, the same from the asset browser
  * and the dock. A floor texture goes on the selected floors whatever the tool; with none
  * selected it fills the brush's slot while painting terrain, and otherwise goes on the
- * floors floorTargetsOf names (and the active layer's next ones). A wall piece while
- * drawing walls sets the layer's wall set, and anything else is a prop for the brush.
+ * floors floorTargetsOf names (and the active layer's next ones). A wall piece goes on the
+ * wall in node mode or the picked walls, else while drawing walls sets the layer's wall
+ * set, and anything else is a prop for the brush.
  */
 export function pickAssetForTool(assetId: string): void {
   const store = useStore.getState();
@@ -687,7 +689,13 @@ export function pickAssetForTool(assetId: string): void {
     return;
   }
   const target = selectedLookTarget(store);
-  const wallSet = tool === 'wall' || target ? wallSetForAsset(assetId) : undefined;
+  const walls = lookWalls(store);
+  const wallSet = tool === 'wall' || target || walls.length > 0 ? wallSetForAsset(assetId) : undefined;
+  // The wall in node mode, else the picked walls, take it as their own; the layer stays.
+  if (wallSet && walls.length > 0) {
+    setWallsSet(walls, wallSet);
+    return;
+  }
   if (wallSet && target) {
     setLook(target, { wallTextureSetId: wallSet });
     return;
