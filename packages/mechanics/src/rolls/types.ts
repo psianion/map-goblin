@@ -102,6 +102,8 @@ export interface RollEvent {
   subject?: string
   /** A natural 20 or a natural 1 on the kept die. */
   nat?: 20 | 1
+  /** A server roll with advantage or disadvantage: the d20 it did not keep. */
+  dropped?: number
   /** The attack's total to hit. */
   toHit?: number
   /** At most 8. */
@@ -121,6 +123,8 @@ export interface RollRequestResult {
   at: number
 }
 
+export type RequestKind = 'check' | 'save'
+
 /** "Perception check, DC 14" — asked by the DM, answered by the seats it names (board 20). */
 export interface RollRequest {
   id: string
@@ -129,6 +133,8 @@ export interface RollRequest {
   label: string
   /** Ability or skill id, e.g. `perception`, ≤ 40. */
   ability?: string
+  /** A check or a saving throw. Absent on requests made before it: read from the label. */
+  kind?: RequestKind
   dc?: number
   /** identityIds; null = every player at the table. */
   targets: string[] | null
@@ -148,11 +154,13 @@ export interface RollTable {
   rows: { range: [number, number]; text: string }[]
 }
 
-/** A named formula the DM rolls often. */
+/** A named formula someone rolls often: the DM's own, or a player's (`ownerId`). */
 export interface SavedRoll {
   id: string
   name: string
   formula: string
+  /** The player who saved it. Absent on the DM's. */
+  ownerId?: string
 }
 
 export interface RollsState {
@@ -162,7 +170,7 @@ export interface RollsState {
   requests?: RollRequest[]
   /** Campaign-level, DM only. */
   tables?: RollTable[]
-  /** Campaign-level, DM only. */
+  /** Campaign-level. A player is sent their own rows only; the DM's screens show the DM's rows only. */
   saved?: SavedRoll[]
 }
 

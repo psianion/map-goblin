@@ -250,14 +250,14 @@ describe('trap and ability-check prompts', () => {
 
   function rollQueue(results: RollResult[]) {
     let i = 0
-    return (formula: string) => results[i++] ?? { formula, rolls: [0], modifier: 0, total: 0 }
+    return (formula: string) => results[i++] ?? { formula, rolls: [0], modifier: 0, total: 0, breakdown: '0' }
   }
 
   it('an owned token creates a prompt targeting its owner; success needs no damage roll', () => {
     const deps = makeDeps({
       prepOf: () => ({ triggers: [trap], notes: [] }),
       tokensOf: () => ({ tok1: { id: 'tok1', x: 0, y: 0, ownerId: 'p-1' } }),
-      rollFn: rollQueue([{ formula: '1d20', rolls: [14], modifier: 0, total: 14 }]),
+      rollFn: rollQueue([{ formula: '1d20', rolls: [14], modifier: 0, total: 14, breakdown: '14' }]),
     })
     const mod = triggersModule(deps)
     let state = fireEvent(mod, empty, { sceneId: SCENE, source: { module: 'tokens', action: 'move' } })
@@ -270,8 +270,52 @@ describe('trap and ability-check prompts', () => {
     const line = sceneOf(next).log.at(-1)!
     expect(line.forIdentityId).toBe('p-1')
     expect(line.toPlayers).toBe(false)
-    expect(line.text).toBe("Borin's DEX save: 14 vs DC 13 — success")
-    expect(line.detail).toEqual({ save: { formula: '1d20', rolls: [14], modifier: 0, total: 14 }, success: true, dc: 13 })
+    expect(line.text).toBe("Borin's DEX save: 14 vs DC 13, success (1d20: 14)")
+    expect(line.detail).toEqual({ save: { formula: '1d20', rolls: [14], modifier: 0, total: 14, breakdown: '14' }, success: true, dc: 13, prompt: 'trap', ability: 'dex' })
+  })
+
+  /** The trap fired at p-1's token, with the real roller behind it. */
+  function trapFor(rollFn?: TriggerDeps['rollFn']) {
+    const mod = triggersModule(
+      makeDeps({
+        prepOf: () => ({ triggers: [trap], notes: [] }),
+        tokensOf: () => ({ tok1: { id: 'tok1', x: 0, y: 0, ownerId: 'p-1' } }),
+        ...(rollFn ? { rollFn } : {}),
+      }),
+    )
+    const state = fireEvent(mod, empty, { sceneId: SCENE, source: { module: 'tokens', action: 'move' } })
+    return { mod, state, prompt: sceneOf(state).prompts[0] }
+  }
+
+  it('rolls the save with the seat\'s bonus and advantage (D3)', () => {
+    const asked: [string, unknown][] = []
+    const { mod, state, prompt } = trapFor((formula, _rng, mode) => {
+      asked.push([formula, mode])
+      return { formula, rolls: [12], modifier: 3, total: 15, breakdown: '12 + 3', dropped: 4 }
+    })
+    const { next, error } = run(mod, state, P1, 'roll-prompt', { promptId: prompt.id, modifier: 3, adv: 'adv' })
+    expect(error).toBeNull()
+    expect(asked).toEqual([['1d20+3', 'adv']])
+    const line = sceneOf(next).log.at(-1)!
+    expect(line.text).toBe("Borin's DEX save: 15 vs DC 13, success (1d20+3: 12 + 3)")
+    expect(line.detail).toMatchObject({ save: { total: 15, dropped: 4 }, success: true })
+  })
+
+  it('takes a finished total from the sheet, and still rolls trap damage on a fail (D3)', () => {
+    const { mod, state, prompt } = trapFor((formula) => ({ formula, rolls: [3, 4], modifier: 0, total: 7, breakdown: '3 + 4' }))
+    const { next, error } = run(mod, state, P1, 'roll-prompt', { promptId: prompt.id, total: 9, formula: '1d20+2', breakdown: 'd20 7 +2' })
+    expect(error).toBeNull()
+    const line = sceneOf(next).log.at(-1)!
+    expect(line.text).toBe("Borin's DEX save: 9 vs DC 13, failure (1d20+2: d20 7 +2)")
+    expect(line.detail).toMatchObject({ save: { total: 9 }, success: false, damage: { total: 7 } })
+  })
+
+  it('refuses a bonus or a total out of range, and a bad advantage', () => {
+    const { mod, state, prompt } = trapFor()
+    expect(run(mod, state, P1, 'roll-prompt', { promptId: prompt.id, modifier: 99 }).error).toMatchObject({ code: 'invalid-command' })
+    expect(run(mod, state, P1, 'roll-prompt', { promptId: prompt.id, modifier: 1.5 }).error).toMatchObject({ code: 'invalid-command' })
+    expect(run(mod, state, P1, 'roll-prompt', { promptId: prompt.id, total: 5000 }).error).toMatchObject({ code: 'invalid-command' })
+    expect(run(mod, state, P1, 'roll-prompt', { promptId: prompt.id, adv: 'lucky' }).error).toMatchObject({ code: 'invalid-command' })
   })
 
   it('failure also rolls the trap damage and logs it', () => {
@@ -279,8 +323,8 @@ describe('trap and ability-check prompts', () => {
       prepOf: () => ({ triggers: [trap], notes: [] }),
       tokensOf: () => ({ tok1: { id: 'tok1', x: 0, y: 0, ownerId: 'p-1' } }),
       rollFn: rollQueue([
-        { formula: '1d20', rolls: [5], modifier: 0, total: 5 },
-        { formula: '2d6', rolls: [3, 4], modifier: 0, total: 7 },
+        { formula: '1d20', rolls: [5], modifier: 0, total: 5, breakdown: '5' },
+        { formula: '2d6', rolls: [3, 4], modifier: 0, total: 7, breakdown: '7' },
       ]),
     })
     const mod = triggersModule(deps)
@@ -296,7 +340,7 @@ describe('trap and ability-check prompts', () => {
     const deps = makeDeps({
       prepOf: () => ({ triggers: [abilityCheck], notes: [] }),
       tokensOf: () => ({ tok1: { id: 'tok1', x: 100, y: 100, ownerId: null } }),
-      rollFn: rollQueue([{ formula: '1d20', rolls: [12], modifier: 0, total: 12 }]),
+      rollFn: rollQueue([{ formula: '1d20', rolls: [12], modifier: 0, total: 12, breakdown: '12' }]),
     })
     const mod = triggersModule(deps)
     let state = fireEvent(mod, empty, { sceneId: SCENE, source: { module: 'tokens', action: 'move' } })
@@ -315,7 +359,7 @@ describe('trap and ability-check prompts', () => {
     const deps = makeDeps({
       prepOf: () => ({ triggers: [trap], notes: [] }),
       tokensOf: () => ({ tok1: { id: 'tok1', x: 0, y: 0, ownerId: 'p-1' } }),
-      rollFn: rollQueue([{ formula: '1d20', rolls: [14], modifier: 0, total: 14 }]),
+      rollFn: rollQueue([{ formula: '1d20', rolls: [14], modifier: 0, total: 14, breakdown: '14' }]),
     })
     const mod = triggersModule(deps)
     const state = fireEvent(mod, empty, { sceneId: SCENE, source: { module: 'tokens', action: 'move' } })
@@ -339,7 +383,7 @@ describe('a malformed damage formula never crashes the module (F1)', () => {
       tokensOf: () => ({ tok1: { id: 'tok1', x: 0, y: 0, ownerId: 'p-1' } }),
       rollFn: (formula: string) => {
         if (formula === 'nope') throw new Error('malformed dice formula')
-        return { formula, rolls: [5], modifier: 0, total: 5 } // fails DC 13
+        return { formula, rolls: [5], modifier: 0, total: 5, breakdown: '5' } // fails DC 13
       },
     })
     const mod = triggersModule(deps)
@@ -367,7 +411,7 @@ describe('a malformed damage formula never crashes the module (F1)', () => {
         prepOf: () => ({ triggers: [badTrap], notes: [] }),
         rollFn: (formula: string) => {
           if (formula === 'nope') throw new Error('malformed dice formula')
-          return { formula, rolls: [1], modifier: 0, total: 1 }
+          return { formula, rolls: [1], modifier: 0, total: 1, breakdown: '1' }
         },
       }),
     )
@@ -929,7 +973,7 @@ describe('effectiveLight (M2)', () => {
 })
 
 describe('encounter action (prep v2)', () => {
-  const rollTen = (formula: string): RollResult => ({ formula, rolls: [10], modifier: 0, total: 10 })
+  const rollTen = (formula: string): RollResult => ({ formula, rolls: [10], modifier: 0, total: 10, breakdown: '10' })
 
   const encTrigger = (
     action: Partial<Extract<TriggerDef['actions'][number], { kind: 'encounter' }>> = {},
@@ -1235,7 +1279,7 @@ describe('room keys (prep v3)', () => {
   const prepWith =
     (...rooms: ResolvedRoomKey[]) =>
     () => ({ triggers: [], notes: [], rooms })
-  const rollTen = (formula: string): RollResult => ({ formula, rolls: [10], modifier: 0, total: 10 })
+  const rollTen = (formula: string): RollResult => ({ formula, rolls: [10], modifier: 0, total: 10, breakdown: '10' })
   const move = { sceneId: SCENE, source: { module: 'tokens', action: 'move' } }
 
   describe('share-card { roomId }', () => {

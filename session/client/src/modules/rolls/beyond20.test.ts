@@ -3,9 +3,8 @@ import type { RollCard } from '@dnd/mechanics/rolls';
 import type { TokenDef } from '@dnd/mechanics/tokens';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { useSessionStore } from '../../session/store';
-import { BRAM, DM, def, seat, sent, tokensState } from '../tokens/playTestSeat';
+import { BRAM, DM, SCENE, def, seat, sent, tokensState } from '../tokens/playTestSeat';
 import { translateRenderedRoll } from './beyond20';
-import { useSheetAnswer } from './dice';
 import {
   ABILITY_ROLL,
   ATTACK_ROLL,
@@ -596,15 +595,13 @@ describe('a sheet roll that answers the DM’s request', () => {
 
   beforeEach(() => {
     resetSheetStore();
-    useSheetAnswer.setState({ answer: null });
   });
 
-  it('answers with the rolled total instead of posting a second line, and remembers it for the prompt', () => {
+  it('answers with the rolled total instead of posting a second line', () => {
     const spy = seat({ rolls: ask() }, BRAM);
     fire(SKILL_ROLL);
     expect(answers(spy)).toEqual([['rolls', 'roll-result', { requestId: 'q1', total: 17, formula: '1d20 + 5', breakdown: 'd20 12 +5' }]]);
     expect(posts(spy)).toEqual([]);
-    expect(useSheetAnswer.getState().answer).toEqual({ requestId: 'q1', total: 17, formula: '1d20 + 5' });
   });
 
   it('answers an ability check and a save the same way, each for its own kind', () => {
@@ -628,7 +625,6 @@ describe('a sheet roll that answers the DM’s request', () => {
     fire(sheetRoll({ type: 'attack', name: 'Perception' }, { title: 'Perception', attack_rolls: [d20(12, 5)] }));
     expect(answers(spy)).toEqual([]);
     expect(posts(spy)).toHaveLength(3);
-    expect(useSheetAnswer.getState().answer).toBeNull();
   });
 
   it('posts as usual when the request is already answered, is for someone else, or the roll hides names', () => {
@@ -657,6 +653,84 @@ describe('a sheet roll that answers the DM’s request', () => {
     fire(SKILL_ROLL);
     expect(posts(spy)).toHaveLength(1);
     expect(posts(spy)[0][2]).toMatchObject({ kind: 'skill', subject: 'Perception', total: 17 });
+  });
+
+  it('reads a request\'s kind, not its label, to tell a save from a check (D4)', () => {
+    const save = sheetRoll({ type: 'saving-throw', name: 'Wisdom Saving Throw', ability: 'WIS' }, { title: 'Wisdom Save', attack_rolls: [d20(8, 2)] });
+    let spy = seat({ rolls: ask({ id: 'q5', label: 'Wisdom', ability: 'wisdom', kind: 'save' }) }, BRAM);
+    fire(save);
+    expect(answers(spy)).toEqual([['rolls', 'roll-result', expect.objectContaining({ requestId: 'q5', total: 10 })]]);
+    spy = seat({ rolls: ask({ id: 'q6', label: 'Wisdom', ability: 'wisdom', kind: 'check' }) }, BRAM);
+    fire(save);
+    expect(answers(spy)).toEqual([]);
+    expect(posts(spy)).toHaveLength(1);
+  });
+});
+
+describe('a sheet roll that answers a trap or a room check (D2)', () => {
+  const fire = (detail: unknown) => document.dispatchEvent(new CustomEvent('Beyond20_RenderedRoll', { detail }));
+  const d20 = (face: number, bonus: number) => ({
+    formula: `1d20 + ${bonus}`,
+    total: face + bonus,
+    discarded: false,
+    parts: [{ formula: '1d20', amount: 1, faces: 20, total: face, rolls: [{ roll: face }] }, '+', bonus],
+  });
+  const prompt = (over: Record<string, unknown> = {}) => ({
+    id: 'p1',
+    triggerId: 't1',
+    kind: 'trap',
+    targetIdentityId: BRAM.identityId,
+    text: 'Pit trap',
+    ability: 'dex',
+    dc: 13,
+    at: 1,
+    ...over,
+  });
+  const triggers = (...prompts: unknown[]) => ({ byScene: { [SCENE]: { fired: {}, armed: {}, disabled: {}, lightOverrides: {}, lightEdits: {}, prompts, log: [] } } });
+  const answered = (spy: ReturnType<typeof seat>) => sent(spy).filter(([m, a]) => m === 'triggers' && a === 'roll-prompt');
+  const posts = (spy: ReturnType<typeof seat>) => sent(spy).filter(([m, a]) => m === 'rolls' && a === 'post');
+  const dexSave = sheetRoll({ type: 'saving-throw', name: 'Dexterity Saving Throw', ability: 'DEX' }, { title: 'Dexterity Save', attack_rolls: [d20(9, 3)] });
+  const wisCheck = sheetRoll({ type: 'ability', name: 'Wisdom Check', ability: 'WIS' }, { title: 'Wisdom Check', attack_rolls: [d20(11, 1)] });
+
+  beforeEach(() => resetSheetStore());
+
+  it('a save answers the trap with the sheet\'s total, and is not posted again', () => {
+    const spy = seat({ rolls: { log: [] }, triggers: triggers(prompt()) }, BRAM);
+    fire(dexSave);
+    expect(answered(spy)).toEqual([['triggers', 'roll-prompt', { sceneId: SCENE, promptId: 'p1', total: 12, formula: '1d20 + 3', breakdown: 'd20 9 +3' }]]);
+    expect(posts(spy)).toEqual([]);
+  });
+
+  it('an ability check answers a room check of that ability', () => {
+    const spy = seat({ rolls: { log: [] }, triggers: triggers(prompt({ kind: 'ability-check', ability: 'wis', dc: 10 })) }, BRAM);
+    fire(wisCheck);
+    expect(answered(spy)).toEqual([['triggers', 'roll-prompt', expect.objectContaining({ promptId: 'p1', total: 12 })]]);
+  });
+
+  it('a wrong roll posts as usual and leaves the prompt open', () => {
+    // A check does not answer a trap's save, a save of another ability does not either, and a skill never does.
+    for (const roll of [wisCheck, sheetRoll({ type: 'saving-throw', name: 'Wisdom Saving Throw', ability: 'WIS' }, { title: 'Wisdom Save', attack_rolls: [d20(9, 3)] }), SKILL_ROLL]) {
+      const spy = seat({ rolls: { log: [] }, triggers: triggers(prompt()) }, BRAM);
+      fire(roll);
+      expect(answered(spy)).toEqual([]);
+      expect(posts(spy)).toHaveLength(1);
+    }
+  });
+
+  it('a request comes before a trap when both would take the roll', () => {
+    const rolls = { log: [], requests: [{ id: 'q1', at: 0, label: 'Dexterity save', ability: 'dexterity', kind: 'save', targets: [BRAM.identityId], results: [], shared: false }] };
+    const spy = seat({ rolls, triggers: triggers(prompt()) }, BRAM);
+    fire(dexSave);
+    expect(sent(spy).filter(([, a]) => a === 'roll-result')).toHaveLength(1);
+    expect(answered(spy)).toEqual([]);
+  });
+
+  it('initiative from the sheet still fills the tracker', () => {
+    const initiative = { status: 'gathering', sceneId: SCENE, round: 0, turn: 0, log: [], entries: [{ key: 'e1', name: 'Nettle', kind: 'pc', identityId: BRAM.identityId, initiative: null }] };
+    const spy = seat({ rolls: { log: [] }, triggers: triggers(prompt()), initiative }, BRAM);
+    fire(INITIATIVE_ROLL);
+    expect(sent(spy).filter(([m, a]) => m === 'initiative' && a === 'set')).toEqual([['initiative', 'set', { key: 'e1', value: 17 }]]);
+    expect(answered(spy)).toEqual([]);
   });
 });
 
@@ -962,7 +1036,6 @@ describe('one roll, heard by every table tab in the browser (live walk, Testing 
 
   beforeEach(() => {
     resetSheetStore();
-    useSheetAnswer.setState({ answer: null });
   });
 
   it('is posted exactly once, by the seat whose character follows the sheet', () => {

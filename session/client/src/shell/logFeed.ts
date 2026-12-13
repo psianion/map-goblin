@@ -27,6 +27,10 @@ export interface Entry {
   breakdown?: string;
   description?: string;
   total?: string;
+  /** A3: the server's mark of a natural 20 or 1. */
+  nat?: 20 | 1;
+  /** B2: the d20 advantage or disadvantage did not keep. */
+  dropped?: number;
   text?: string;
   /** What a roll with a kind carries; absent on every row saved before kinds, which read as they always did. */
   sheet?: SheetRoll;
@@ -81,6 +85,8 @@ export function useLogEntries(): Entry[] {
       breakdown: str(e?.breakdown),
       description: str(e?.description),
       total: Number.isFinite(e?.total) ? String(e.total) : undefined,
+      ...(e?.nat === 20 || e?.nat === 1 ? { nat: e.nat } : {}),
+      ...(typeof e?.dropped === 'number' ? { dropped: e.dropped } : {}),
       text: str(e?.text),
       ...sheetOf(e),
       whisper: e?.visibility === 'private',

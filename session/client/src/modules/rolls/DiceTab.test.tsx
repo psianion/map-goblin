@@ -38,10 +38,34 @@ describe('Dice tab body', () => {
     fireEvent.click(screen.getByTestId('dice-d20'));
     fireEvent.change(screen.getByTestId('dice-formula'), { target: { value: '2d6 + 3' } });
     fireEvent.click(screen.getByTestId('dice-roll'));
+    // B2: advantage goes back to Normal after the roll it was used for.
     expect(sent(spy)).toEqual([
       ['rolls', 'roll', { formula: '1d20', mode: 'blind', adv: 'adv' }],
-      ['rolls', 'roll', { formula: '2d6+3', mode: 'blind', adv: 'adv' }],
+      ['rolls', 'roll', { formula: '2d6+3', mode: 'blind' }],
     ]);
+    expect(useDiceSettings.getState().adv).toBe('none');
+  });
+
+  it('lights Adv and Dis only for a formula with one d20, reads the formula back, and rolls a d100 (B1, B2)', () => {
+    const spy = seat({});
+    render(<DiceBody />);
+    const adv = () => screen.getByTestId('dice-adv-adv') as HTMLButtonElement;
+    fireEvent.change(screen.getByTestId('dice-formula'), { target: { value: '2d20' } });
+    expect(adv().disabled).toBe(true);
+    fireEvent.change(screen.getByTestId('dice-formula'), { target: { value: '1d20+1d4+3' } });
+    expect(adv().disabled).toBe(false);
+    expect(screen.getByTestId('dice-reads').textContent).toBe('Reads as 1d20 + 1d4 + 3');
+    fireEvent.click(screen.getByTestId('dice-d100'));
+    expect(sent(spy)).toEqual([['rolls', 'roll', { formula: '1d100', mode: 'public' }]]);
+  });
+
+  it('asks for a save with the Check or Save switch (C1)', () => {
+    const spy = seat({});
+    render(<AskCheck />);
+    fireEvent.click(screen.getByTestId('ask-kind-save'));
+    fireEvent.change(screen.getByTestId('ask-dc'), { target: { value: '13' } });
+    fireEvent.click(screen.getByTestId('ask-send'));
+    expect(sent(spy)).toEqual([['rolls', 'request', { targets: 'all', label: 'Dexterity save', ability: 'dexterity', kind: 'save', dc: 13 }]]);
   });
 
   it('a bad formula is not sent', () => {
@@ -59,7 +83,7 @@ describe('Dice tab body', () => {
     fireEvent.change(screen.getByTestId('ask-dc'), { target: { value: '14' } });
     fireEvent.click(screen.getByTestId('ask-send'));
     expect(sent(spy)).toEqual([
-      ['rolls', 'request', { targets: [BRAM.identityId], label: 'Perception check', ability: 'perception', dc: 14 }],
+      ['rolls', 'request', { targets: [BRAM.identityId], label: 'Perception check', ability: 'perception', kind: 'check', dc: 14 }],
     ]);
   });
 
@@ -146,10 +170,15 @@ describe('Dice tab strip', () => {
     const state: RollsState = {
       log: [],
       tables: [{ id: 'tb', name: 'Loot', die: '1d20', rows: [{ range: [1, 20], text: 'Coins' }] }],
-      saved: [{ id: 'sv', name: 'Goblin attack', formula: '1d20+4' }],
+      // A player's own saved roll rides the DM's frame but is never shown here (P7).
+      saved: [
+        { id: 'sv', name: 'Goblin attack', formula: '1d20+4' },
+        { id: 'p', name: 'Quarterstaff', formula: '1d20+5', ownerId: BRAM.identityId },
+      ],
     };
     const spy = seat({ rolls: state });
     render(<DiceStrip />);
+    expect(screen.getAllByTestId('saved-roll')).toHaveLength(1);
     fireEvent.click(screen.getByTestId('roll-table-roll'));
     fireEvent.click(screen.getByTestId('saved-roll-roll'));
     fireEvent.change(screen.getByTestId('saved-name'), { target: { value: 'Ogre club' } });

@@ -12,8 +12,9 @@ import {
   type InitiativeEntry,
   type InitiativeState,
 } from '@dnd/mechanics/initiative';
-import type { RollEvent, RollKind } from '@dnd/mechanics/rolls';
+import type { RollEvent, RollKind, RollsState } from '@dnd/mechanics/rolls';
 import type { Token, TokensState } from '@dnd/mechanics/tokens';
+import { useSessionStore } from './store';
 
 /** A token the DM can put in the fight. `identityId` is set exactly when `kind` is `pc`. */
 export interface Combatant {
@@ -118,4 +119,34 @@ export function captureFromRoll(
   if (!entry) return null;
   const value = rollTotal(roll);
   return value === undefined ? null : { key: entry.key, value };
+}
+
+/** How long the tab that pressed Roll waits for its initiative roll to come back. */
+const INITIATIVE_WAIT_MS = 10_000;
+
+/**
+ * P6 — Roll initiative from the pill: the server rolls `formula` as Initiative (so the log
+ * line and the table see a real roll), and when that roll comes back this tab sends it as the
+ * entry's number. No call between server modules; `initiative set` already takes a player's own.
+ */
+export function rollInitiative(entryKey: string, formula: string, adv?: 'adv' | 'dis'): void {
+  const store = useSessionStore.getState();
+  const me = store.you?.identityId;
+  if (!me) return;
+  const before = new Set(((store.session?.modules.rolls as RollsState | undefined)?.log ?? []).map((e) => e.id));
+  const stop = () => {
+    clearTimeout(timer);
+    unsubscribe();
+  };
+  const unsubscribe = useSessionStore.subscribe((s) => {
+    const log = (s.session?.modules.rolls as RollsState | undefined)?.log ?? [];
+    const rolled = log.find((e) => !before.has(e.id) && e.identityId === me && e.source === 'server' && e.kind === 'initiative' && e.total !== undefined);
+    if (!rolled) return;
+    stop();
+    // Inside the store's own update a command is dropped (it never round-trips back), so the
+    // number goes out once that update has finished.
+    queueMicrotask(() => useSessionStore.getState().sendCommand('initiative', 'set', { key: entryKey, value: rolled.total }));
+  });
+  const timer = setTimeout(stop, INITIATIVE_WAIT_MS);
+  store.sendCommand('rolls', 'roll', { formula, mode: 'public', title: 'Initiative', kind: 'initiative', ...(adv ? { adv } : {}) });
 }

@@ -124,10 +124,15 @@ export function createTriggerDeps(
         if (error) console.warn(`[triggers] encounter '${effects.name}' spawn refused: ${error.message}`)
       }
       if (effects.seed.length > 0) {
+        // The scene's claimed tokens join too, so every player is asked for initiative (D1).
+        const tokens = (stores.moduleState.get(ctx.campaignId, 'tokens') as TokensState | undefined) ?? NO_TOKENS
+        const party = Object.values(tokens.byScene[effects.sceneId] ?? {}).flatMap((t) =>
+          t.ownerId ? [{ tokenId: t.id, name: t.name || 'Unnamed', identityId: t.ownerId }] : [],
+        )
         const error = registry.dispatchInternal(
           'initiative',
           'seed',
-          { sceneId: effects.sceneId, entries: effects.seed },
+          { sceneId: effects.sceneId, entries: effects.seed, party },
           ctx,
         )
         if (error) console.warn(`[triggers] encounter '${effects.name}' seed refused: ${error.message}`)

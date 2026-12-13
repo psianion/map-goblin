@@ -5,9 +5,11 @@
 // around it (the tab column above, the dock or the zoom pill below, an open sheet beside) is
 // measured and written straight to the node, as the token card's `useBeside` does.
 
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { cn } from '@dnd/ui';
-import { Check, Dice5, ExternalLink, LocateFixed, MapPinPlus, SlidersHorizontal, UserRoundPlus } from '@dnd/ui/icons';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { Tooltip, TooltipContent, TooltipTrigger, cn } from '@dnd/ui';
+import { Check, Crown, Dice5, ExternalLink, LocateFixed, MapPinPlus, SlidersHorizontal, UserRoundPlus } from '@dnd/ui/icons';
+import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { RollsState } from '@dnd/mechanics/rolls';
 import type { TokensState } from '@dnd/mechanics/tokens';
 import { frameWorldPoint } from '../../renderer/camera';
@@ -17,6 +19,10 @@ import { openSheet, useSheet } from '../../shell/sheets/registry';
 import { seatColour } from '../../shell/seatColour';
 import { isGuest } from '../../shell/top/roster';
 import { askSeatForRoll } from '../rolls/dice';
+import { RollBadge, RollPill } from '../rolls/RollPill';
+import { useSeatPill, type Pill, type PillSeat } from '../rolls/rollPills';
+import { prefersReducedMotion } from '../../session/motion';
+import { useTableShell } from '../../shell/tableShell';
 import { BADGE_ICON } from './badgeIcons';
 import { CardAction, ConditionsSection, HeadText, HpShort, HpSection, Sec } from './cardParts';
 import { useTokenInteraction } from './drag';
@@ -383,6 +389,172 @@ function Fly({
   );
 }
 
+/** What a seat on the rail hands back to the rail: hover, pick, where its pill sits, whether one shows. */
+interface SeatHooks {
+  enter: (key: string) => void;
+  leave: () => void;
+  pick: (key: string) => void;
+  disc: (key: string, el: HTMLElement | null) => void;
+  pill: (key: string, el: HTMLElement | null) => void;
+  showing: (key: string, on: boolean) => void;
+}
+
+/**
+ * A seat's roll pill, beside its portrait in the pill layer (outside the scrolling list, so it is
+ * never clipped). Opens with `--ease-enter`, folds with `--ease-exit`; with reduced motion it is
+ * simply there and simply gone.
+ */
+function PillSlot({ seatKey, pill, d, layer, hooks }: { seatKey: string; pill: Pill | null; d: number; layer: HTMLElement | null; hooks: SeatHooks }) {
+  const ref = useRef<HTMLDivElement>(null);
+  // The last pill shown, kept through its fold.
+  const [held, setHeld] = useState<Pill | null>(pill);
+  if (pill && pill !== held) setHeld(pill);
+  const [folded, setFolded] = useState<Pill | null>(null);
+  const shown = pill ?? (held !== folded ? held : null);
+  const on = !!shown;
+
+  useLayoutEffect(() => {
+    hooks.pill(seatKey, on ? ref.current : null);
+    hooks.showing(seatKey, on);
+  }, [on, seatKey, hooks]);
+  useLayoutEffect(() => () => hooks.showing(seatKey, false), [seatKey, hooks]);
+
+  const live = !!pill;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!live || !el || typeof el.animate !== 'function' || prefersReducedMotion()) return;
+    el.animate([{ opacity: 0, transform: 'translateX(10px) scaleX(.9)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.16,1,.3,1)' });
+  }, [live]);
+  useLayoutEffect(() => {
+    const target = held;
+    if (live || !target || target === folded) return;
+    const el = ref.current;
+    const done = () => setFolded(target);
+    if (!el || typeof el.animate !== 'function' || prefersReducedMotion()) return done();
+    const a = el.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(10px) scaleX(.9)' }], { duration: 300, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' });
+    a.onfinish = done;
+    return () => a.cancel();
+  }, [live, held, folded]);
+
+  if (!shown || !layer) return null;
+  return createPortal(
+    <div
+      ref={ref}
+      className="absolute right-0 origin-right"
+      style={{ visibility: 'hidden' }}
+      data-testid="rail-roll"
+      data-seat={seatKey}
+      data-chrome
+      onPointerDown={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+    >
+      <RollPill pill={shown} d={d} />
+    </div>,
+    layer,
+  );
+}
+
+/** One portrait on the rail, with its roll pill and the last total's badge (A1, R12). */
+function RailSeat({
+  entry,
+  d,
+  dm,
+  railOpen,
+  suppressed,
+  layer,
+  hooks,
+}: {
+  entry: RailEntry;
+  d: number;
+  dm: boolean;
+  railOpen: string | null;
+  suppressed: boolean;
+  layer: HTMLElement | null;
+  hooks: SeatHooks;
+}) {
+  const e = entry;
+  const t = railSubject(e);
+  const showHp = !!t?.hp;
+  const seatId = e.seat?.identityId;
+  const seat = useMemo<PillSeat>(() => ({ ids: seatId ? [seatId] : [], dm: false }), [seatId]);
+  const { pill, badge } = useSeatPill(seat);
+  return (
+    <>
+      <RowButton
+        ref={(el: HTMLButtonElement | null) => hooks.disc(e.key, el)}
+        aria-expanded={dm ? railOpen === e.key : undefined}
+        data-testid="rail-seat"
+        data-key={e.key}
+        data-away={(e.seat && !e.seat.connected) || undefined}
+        data-down={(showHp && t && isDown(t)) || undefined}
+        data-empty={!t || undefined}
+        data-off-map={(t && !e.token) || undefined}
+        className="group/disc relative shrink-0 rounded-pill outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        style={{ width: d, height: d }}
+        onPointerEnter={() => hooks.enter(e.key)}
+        onPointerLeave={() => hooks.leave()}
+        onFocus={() => hooks.enter(e.key)}
+        onBlur={() => hooks.leave()}
+        onClick={() => hooks.pick(e.key)}
+      >
+        <span className="sr-only">
+          {t ? `${t.name}${showHp ? `, ${hpWords(e)}` : ''}` : `${e.seat?.name} has no character`}
+        </span>
+        <Disc entry={e} d={d} showHp={showHp} you={!dm && e.mine} />
+        {badge && <RollBadge badge={badge} />}
+      </RowButton>
+      <PillSlot seatKey={e.key} pill={suppressed ? null : pill} d={d} layer={layer} hooks={hooks} />
+    </>
+  );
+}
+
+/** R11: the DM's portrait at the rail's foot, where the DM's own rolls and an unclaimed token's trap land. */
+function DmSeat({ dmIds, d, dm, layer, hooks }: { dmIds: string; d: number; dm: boolean; layer: HTMLElement | null; hooks: SeatHooks }) {
+  const seat = useMemo<PillSeat>(() => ({ ids: dmIds ? dmIds.split(',') : [], dm: true }), [dmIds]);
+  const { pill, badge } = useSeatPill(seat);
+  const face = (
+    <>
+      <svg viewBox="0 0 60 60" aria-hidden className="absolute inset-0 size-full overflow-visible">
+        <circle cx="30" cy="30" r="27.5" strokeWidth="1" className="fill-panel stroke-line" />
+      </svg>
+      <span aria-hidden className="absolute inset-[15%] flex items-center justify-center rounded-pill border-2 border-line-strong bg-panel-2 text-text-2">
+        <Crown strokeWidth={1.75} className="size-4" />
+      </span>
+    </>
+  );
+  // The crown is icon-only: its name shows on hover and on keyboard focus.
+  const disc = dm ? (
+    <RowButton
+      aria-label="The DM. Open the Dice tab"
+      data-testid="rail-dm"
+      className="relative shrink-0 rounded-pill outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+      style={{ width: d, height: d }}
+      onClick={() => useTableShell.getState().pickDockTab('dice')}
+    />
+  ) : (
+    <span role="img" aria-label="The DM" tabIndex={0} data-testid="rail-dm" className="relative block shrink-0 rounded-pill outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" style={{ width: d, height: d }} />
+  );
+  return (
+    <>
+      <div ref={(el) => hooks.disc(DM_KEY, el)} className="relative shrink-0" style={{ width: d, height: d }}>
+        <Tooltip>
+          <TooltipTrigger render={disc}>{face}</TooltipTrigger>
+          <TooltipContent>The DM</TooltipContent>
+        </Tooltip>
+        {badge && <RollBadge badge={badge} />}
+      </div>
+      <PillSlot seatKey={DM_KEY} pill={pill} d={d} layer={layer} hooks={hooks} />
+    </>
+  );
+}
+
+const DM_KEY = 'dm:';
+const NO_DM_IDS: string[] = [];
+const dmIdsOf = (players: readonly PlayerInfo[]): string[] => {
+  const ids = players.filter((p) => p.role === 'dm').map((p) => p.identityId);
+  return ids.length > 0 ? ids : NO_DM_IDS;
+};
+
 /** Mounted in GameTable for both roles; shown once the table has started, never on a phone. */
 export function PartyRail() {
   const role = useRole();
@@ -402,8 +574,15 @@ function Rail({ dm }: { dm: boolean }) {
   const [hover, setHover] = useState<string | null>(null);
   const d = dm ? 60 : 46;
   const entries = railEntries(players, tokens, sceneId, me);
+  const dmIds = dmIdsOf(players);
+  const pills = useRef(new Map<string, HTMLElement>());
+  const rolled = useRef(new Set<string>());
+  const [layer, setLayer] = useState<HTMLDivElement | null>(null);
+  // M5: the hovered seat while it shows a roll pill, whose name pill therefore stays shut.
+  const [blocked, setBlocked] = useState<string | null>(null);
   const open = dm ? entries.find((e) => e.key === railOpen && railSubject(e)) : undefined;
-  const active = open ?? entries.find((e) => e.key === railPeek) ?? (railOpen && dm ? undefined : entries.find((e) => e.key === hover));
+  const hovered = hover !== blocked ? hover : null;
+  const active = open ?? entries.find((e) => e.key === railPeek) ?? (railOpen && dm ? undefined : entries.find((e) => e.key === hovered));
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const fly = useRef<HTMLDivElement | null>(null);
@@ -439,6 +618,15 @@ function Rail({ dm }: { dm: boolean }) {
         cutTop || cutBottom
           ? `linear-gradient(to bottom, ${cutTop ? 'transparent 0, black 28px' : 'black 0'}, ${cutBottom ? 'black calc(100% - 28px), transparent 100%' : 'black 100%'})`
           : '';
+      // Each roll pill beside its own portrait, as the list scrolls; one whose portrait is
+      // scrolled out of the list goes with it.
+      for (const [key, pillEl] of pills.current) {
+        const seatDisc = discs.current.get(key);
+        if (!seatDisc) continue;
+        const y = seatDisc.offsetTop - list.scrollTop;
+        pillEl.style.top = `${y}px`;
+        pillEl.style.visibility = y + d < 0 || y > list.clientHeight ? 'hidden' : 'visible';
+      }
       const f = fly.current;
       const disc = activeKey ? discs.current.get(activeKey) : undefined;
       if (!f || !disc) return;
@@ -466,6 +654,7 @@ function Rail({ dm }: { dm: boolean }) {
   const enter = (key: string) => {
     clearTimeout(leaving.current);
     setHover(key);
+    setBlocked(rolled.current.has(key) ? key : null);
     const token = entries.find((e) => e.key === key)?.token;
     useTokenInteraction.getState().setHovered(token?.id ?? null, true);
   };
@@ -476,6 +665,31 @@ function Rail({ dm }: { dm: boolean }) {
       useTokenInteraction.getState().setHovered(null);
     }, 80);
   };
+  /** What the seats' callbacks reach for at the time they run. */
+  const latest = useRef<{ enter: (key: string) => void; leave: () => void; pick: (key: string) => void; hover: string | null } | null>(null);
+  // The seats call back through one object that never changes, so a seat renders only for its own rolls.
+  const [hooks] = useState<SeatHooks>(() => ({
+    enter: (key) => latest.current?.enter(key),
+    leave: () => latest.current?.leave(),
+    pick: (key) => latest.current?.pick(key),
+    disc: (key, el) => {
+      if (el) discs.current.set(key, el);
+      else discs.current.delete(key);
+    },
+    pill: (key, el) => {
+      if (el) pills.current.set(key, el);
+      else pills.current.delete(key);
+      placeNow.current();
+    },
+    showing: (key, on) => {
+      if (on === rolled.current.has(key)) return;
+      if (on) rolled.current.add(key);
+      else rolled.current.delete(key);
+      // M5: a showing roll pill is not swapped for the name pill on hover, and the name pill
+      // comes back once it folds, under a pointer that never left.
+      if (key === latest.current?.hover) setBlocked(on ? key : null);
+    },
+  }));
   const pick = (e: RailEntry) => {
     const ui = useTokenInteraction.getState();
     if (dm) {
@@ -491,6 +705,17 @@ function Rail({ dm }: { dm: boolean }) {
     if (e.mine) return openSheet('character');
     if (e.token) frameWorldPoint(e.token.x, e.token.y);
   };
+  useLayoutEffect(() => {
+    latest.current = {
+      enter,
+      leave,
+      pick: (key) => {
+        const e = entries.find((x) => x.key === key);
+        if (e) pick(e);
+      },
+      hover,
+    };
+  });
 
   return (
     <div
@@ -515,44 +740,18 @@ function Rail({ dm }: { dm: boolean }) {
           onLeave={leave}
         />
       )}
+      {/* The roll pills, beside their portraits and clear of the list's clip; under the name pill's layer. */}
+      <div ref={setLayer} className="absolute top-0 z-0" style={{ right: aside ?? PAD }} data-testid="rail-rolls" />
       <div
         ref={scroller}
         className="relative z-[1] flex flex-col overflow-y-auto [scrollbar-width:none]"
         style={{ gap: GAP, padding: PAD }}
         onScroll={() => placeNow.current()}
       >
-        {entries.map((e) => {
-          const t = railSubject(e);
-          const showHp = !!t?.hp;
-          return (
-            <RowButton
-              key={e.key}
-              ref={(el: HTMLButtonElement | null) => {
-                if (el) discs.current.set(e.key, el);
-                else discs.current.delete(e.key);
-              }}
-              aria-expanded={dm ? railOpen === e.key : undefined}
-              data-testid="rail-seat"
-              data-key={e.key}
-              data-away={(e.seat && !e.seat.connected) || undefined}
-              data-down={(showHp && t && isDown(t)) || undefined}
-              data-empty={!t || undefined}
-              data-off-map={(t && !e.token) || undefined}
-              className="group/disc relative shrink-0 rounded-pill outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-              style={{ width: d, height: d }}
-              onPointerEnter={() => enter(e.key)}
-              onPointerLeave={leave}
-              onFocus={() => enter(e.key)}
-              onBlur={leave}
-              onClick={() => pick(e)}
-            >
-              <span className="sr-only">
-                {t ? `${t.name}${showHp ? `, ${hpWords(e)}` : ''}` : `${e.seat?.name} has no character`}
-              </span>
-              <Disc entry={e} d={d} showHp={showHp} you={!dm && e.mine} />
-            </RowButton>
-          );
-        })}
+        {entries.map((e) => (
+          <RailSeat key={e.key} entry={e} d={d} dm={dm} railOpen={railOpen} suppressed={e.key === openKey} layer={layer} hooks={hooks} />
+        ))}
+        <DmSeat dmIds={dmIds.join(',')} d={d} dm={dm} layer={layer} hooks={hooks} />
       </div>
     </div>
   );

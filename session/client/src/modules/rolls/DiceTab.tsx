@@ -7,8 +7,9 @@ import { useMemo, useState } from 'react';
 import { Caption, Chip, Input, PrimaryButton, SecondaryButton, Seg, SelectRow, IconKeyButton, cn } from '@dnd/ui';
 import { notify } from '@dnd/ui/toast';
 import { X } from '@dnd/ui/icons';
-import type { RollMode, RollRequest, RollsState } from '@dnd/mechanics/rolls';
+import type { RequestKind, RollMode, RollRequest, RollsState } from '@dnd/mechanics/rolls';
 import { ownPcOf, type TokensState } from '@dnd/mechanics/tokens';
+import { FORMULA_REFUSED } from '@dnd/core/src/shared/dice-format';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { CATALOGUE, conditionLabel, parseWhole, sendTokens } from '../tokens/play';
@@ -16,7 +17,10 @@ import {
   CHECKS,
   MODE_LABEL,
   QUICK_DICE,
+  SAVES,
+  advantageFits,
   checkLabel,
+  readsAs,
   parseTableRows,
   requestTitle,
   rollFormula,
@@ -36,27 +40,37 @@ const stop = (e: React.KeyboardEvent) => e.stopPropagation();
 export function DiceBody() {
   const { mode, adv, set } = useDiceSettings();
   const [formula, setFormula] = useState('');
+  // B2: Adv and Dis only for a roll with one d20, and back to Normal after a roll.
+  const fits = advantageFits(formula);
+  const shownAdv = fits ? adv : 'none';
+  const note = readsAs(formula);
 
+  const roll = (f: string): boolean => {
+    if (!rollFormula(f, mode, advantageFits(f) ? shownAdv : 'none')) return false;
+    if (adv !== 'none') set({ adv: 'none' });
+    return true;
+  };
   const rollTyped = () => {
-    if (!rollFormula(formula, mode, adv)) return notify.error('That is not a formula like 1d20+5.');
+    if (!roll(formula)) return notify.error(FORMULA_REFUSED);
     setFormula('');
   };
 
   return (
-    <div className="flex flex-col gap-2.5" data-testid="dice-body">
-      <div className="flex flex-wrap gap-1">
+    <div className="flex flex-col gap-2" data-testid="dice-body">
+      <div className="grid grid-cols-7 gap-1">
         {QUICK_DICE.map((d) => (
-          <SecondaryButton key={d} className="font-mono" data-testid={`dice-d${d}`} onClick={() => rollFormula(`1d${d}`, mode, adv)}>
+          <SecondaryButton key={d} className="px-0 font-mono" data-testid={`dice-d${d}`} onClick={() => roll(`1d${d}`)}>
             d{d}
           </SecondaryButton>
         ))}
       </div>
       <div className="flex items-center gap-1.5">
         <Input
-          className="min-w-0 flex-1 font-mono"
+          className={cn('min-w-0 flex-1 font-mono', note.bad && 'border-danger')}
           placeholder="2d6+3"
           aria-label="Formula"
           data-testid="dice-formula"
+          data-roll-input
           value={formula}
           onChange={(e) => setFormula(e.target.value)}
           onKeyDown={(e) => {
@@ -68,14 +82,19 @@ export function DiceBody() {
           Roll
         </PrimaryButton>
       </div>
+      {note.text && (
+        <span className={cn('-mt-1.5 text-[11.5px]', note.bad ? 'text-danger' : 'text-text-3')} data-testid="dice-reads" aria-live="polite">
+          {note.text}
+        </span>
+      )}
       <Seg
         aria-label="Advantage"
-        value={adv}
+        value={shownAdv}
         onValueChange={(v) => set({ adv: v as Advantage })}
         options={[
           { value: 'none', label: 'Normal', testId: 'dice-adv-none' },
-          { value: 'adv', label: 'Adv', testId: 'dice-adv-adv' },
-          { value: 'dis', label: 'Dis', testId: 'dice-adv-dis' },
+          { value: 'adv', label: 'Adv', testId: 'dice-adv-adv', disabled: !fits },
+          { value: 'dis', label: 'Dis', testId: 'dice-adv-dis', disabled: !fits },
         ]}
       />
       <Seg
@@ -92,15 +111,19 @@ export function DiceBody() {
 export function AskCheck() {
   const players = useSessionStore((s) => s.session?.players ?? NO_PLAYERS).filter((p) => p.role === 'player');
   const { targets, set: setTargets } = useAskTargets();
+  const [kind, setKind] = useState<RequestKind>('check');
   const [check, setCheck] = useState('perception');
+  const [save, setSave] = useState('dexterity');
   const [dc, setDc] = useState('');
 
   const ask = () => {
     const dcValue = parseWhole(dc, 1, 99);
+    const what = kind === 'save' ? save : check;
     sendRolls('request', {
       targets: targets ?? 'all',
-      label: `${checkLabel(check)} check`,
-      ability: check,
+      label: `${checkLabel(what)} ${kind === 'save' ? 'save' : 'check'}`,
+      ability: what,
+      kind,
       ...(dcValue !== undefined ? { dc: dcValue } : {}),
     });
   };
@@ -111,7 +134,7 @@ export function AskCheck() {
   };
 
   return (
-    <div className="flex w-56 shrink-0 flex-col gap-1.5 overflow-y-auto" data-testid="ask-check">
+    <div className="flex w-[248px] shrink-0 flex-col gap-1.5 overflow-y-auto" data-testid="ask-check">
       <div className="flex flex-wrap gap-1">
         <Chip pressed={targets === null} data-testid="ask-target-all" onPressedChange={() => setTargets(null)}>
           All players
@@ -122,8 +145,22 @@ export function AskCheck() {
           </Chip>
         ))}
       </div>
-      <SelectRow label="Check" value={check} options={CHECKS.map((c) => ({ value: c.id, label: c.label }))} onValueChange={setCheck} />
-      <div className="flex items-center gap-1.5">
+      {kind === 'save' ? (
+        <SelectRow label="Save" value={save} options={SAVES.map((c) => ({ value: c.id, label: c.label }))} onValueChange={setSave} />
+      ) : (
+        <SelectRow label="Check" value={check} options={CHECKS.map((c) => ({ value: c.id, label: c.label }))} onValueChange={setCheck} />
+      )}
+      {/* One row with the DC and Send: a fourth row is crushed when the seat chips wrap. */}
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Seg
+          aria-label="Check or save"
+          value={kind}
+          onValueChange={(v) => setKind(v as RequestKind)}
+          options={[
+            { value: 'check', label: 'Check', testId: 'ask-kind-check' },
+            { value: 'save', label: 'Save', testId: 'ask-kind-save' },
+          ]}
+        />
         <Input className="w-16 font-mono" inputMode="numeric" placeholder="DC" aria-label="DC" data-testid="ask-dc" value={dc} onChange={(e) => setDc(e.target.value)} onKeyDown={stop} />
         <PrimaryButton data-testid="ask-send" disabled={players.length === 0} onClick={ask}>
           Send
@@ -260,7 +297,9 @@ function Saved({ state }: { state: RollsState | undefined }) {
   return (
     <div className="flex w-56 shrink-0 flex-col gap-1">
       <Caption>Saved rolls</Caption>
-      {(state?.saved ?? []).map((s) => (
+      {(state?.saved ?? [])
+        .filter((s) => !s.ownerId)
+        .map((s) => (
         <div key={s.id} className="flex items-center gap-1.5 text-xs" data-testid="saved-roll">
           <span className="min-w-0 flex-1 truncate text-text">{s.name}</span>
           <span className="font-mono text-text-3">{s.formula}</span>

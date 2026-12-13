@@ -3,18 +3,39 @@
 // stays blind; requests and their answers are rolls state, already cut for this seat.
 
 import { create } from 'zustand';
+import { formulaText, hasSingleD20, parseDiceTerms } from '@dnd/core/src/shared/dice-format';
 import { isValidFormula } from '@dnd/mechanics/dice';
-import type { RollEvent, RollMode, RollPost, RollRequest, RollsState } from '@dnd/mechanics/rolls';
-import type { Token, TokensState } from '@dnd/mechanics/tokens';
+import { requestKindOf, type RequestKind, type RollEvent, type RollKind, type RollMode, type RollPost, type RollRequest, type RollsState } from '@dnd/mechanics/rolls';
+import type { AbilityKey, Token, TokenDef, TokensState } from '@dnd/mechanics/tokens';
+import { sceneTriggersOf, type TriggerPrompt, type TriggersState } from '@dnd/mechanics/triggers';
 import { useSessionStore } from '../../session/store';
 import { useTableShell } from '../../shell/tableShell';
 
 export const sendRolls = (action: string, payload: unknown): void =>
   useSessionStore.getState().sendCommand('rolls', action, payload);
 
-export const QUICK_DICE = [20, 12, 10, 8, 6, 4] as const;
+export const QUICK_DICE = [20, 12, 10, 8, 6, 4, 100] as const;
 
 export type Advantage = 'none' | 'adv' | 'dis';
+
+/**
+ * Advantage needs the formula's one d20 (P5): an empty field (the d20 button) or a formula with
+ * exactly one. Anything else rolls normally, so the switch is not offered.
+ */
+export function advantageFits(formula: string): boolean {
+  const f = formula.trim();
+  if (!f) return true;
+  const terms = parseDiceTerms(f);
+  return !!terms && hasSingleD20(terms);
+}
+
+/** "Reads as 1d20 + 1d4 + 3", or "Not a roll yet", under a formula field (B1). Empty for an empty field. */
+export function readsAs(formula: string): { text: string; bad: boolean } {
+  const f = formula.trim();
+  if (!f) return { text: '', bad: false };
+  const terms = parseDiceTerms(f);
+  return terms ? { text: `Reads as ${formulaText(terms)}`, bad: false } : { text: 'Not a roll yet', bad: true };
+}
 
 export const MODE_LABEL: Record<RollMode, string> = { public: 'Public', dm: 'To DM', gmonly: 'GM only', blind: 'Blind' };
 /** The roll bar's privacy (board 5): a player picks Public or To DM. */
@@ -71,6 +92,71 @@ export const CHECKS: readonly { id: string; label: string }[] = [
 
 export const checkLabel = (id: string): string => CHECKS.find((c) => c.id === id)?.label ?? id;
 
+/** The six abilities, the saving throws Ask players offers (C1). */
+export const SAVES: readonly { id: string; label: string }[] = CHECKS.slice(0, 6);
+
+/** An ability's sheet key, from its id (`dexterity`) or its short form (`dex`). */
+const ABILITY_KEY: Record<string, AbilityKey> = {
+  strength: 'str',
+  dexterity: 'dex',
+  constitution: 'con',
+  intelligence: 'int',
+  wisdom: 'wis',
+  charisma: 'cha',
+};
+const abilityKeyOf = (id: string): AbilityKey | undefined =>
+  ABILITY_KEY[id] ?? (Object.values(ABILITY_KEY).includes(id as AbilityKey) ? (id as AbilityKey) : undefined);
+
+/** The ability a skill rolls with (5e). */
+const SKILL_ABILITY: Record<string, AbilityKey> = {
+  acrobatics: 'dex',
+  'animal-handling': 'wis',
+  arcana: 'int',
+  athletics: 'str',
+  deception: 'cha',
+  history: 'int',
+  insight: 'wis',
+  intimidation: 'cha',
+  investigation: 'int',
+  medicine: 'wis',
+  nature: 'int',
+  perception: 'wis',
+  performance: 'cha',
+  persuasion: 'cha',
+  religion: 'int',
+  'sleight-of-hand': 'dex',
+  stealth: 'dex',
+  survival: 'wis',
+};
+
+/** "Dexterity" off a short key, for a trap's or a room check's words. */
+export const abilityName = (key: AbilityKey): string => checkLabel(Object.keys(ABILITY_KEY).find((id) => ABILITY_KEY[id] === key) ?? key);
+
+/** What a roll is asked for: a check, a saving throw, or initiative. */
+export type BonusKind = RequestKind | 'initiative';
+
+/**
+ * C2: the bonus a seat rolls `check` with — the bonus its linked sheet showed in a roll of the
+ * same thing, else the ability's modifier off the sheet, else nothing. `seen` says which it was.
+ * `check` is a check id (`perception`, `dexterity`) or an ability key (`dex`).
+ */
+export function bonusFor(
+  token: Pick<TokenDef, 'sheet'> | undefined,
+  check: string,
+  kind: BonusKind,
+): { bonus: number; from: 'seen' | 'ability' | 'none' } {
+  const stats = token?.sheet?.stats;
+  const mod = (key: AbilityKey | undefined) => (key ? stats?.abilities?.[key]?.mod : undefined);
+  const pick = (seen: number | undefined, ability: number | undefined) =>
+    seen !== undefined ? { bonus: seen, from: 'seen' as const } : ability !== undefined ? { bonus: ability, from: 'ability' as const } : { bonus: 0, from: 'none' as const };
+  if (kind === 'initiative') return pick(stats?.seen?.initiative, mod('dex'));
+  const ability = abilityKeyOf(check);
+  if (kind === 'save') return pick(ability ? stats?.seen?.saves?.[ability] : undefined, mod(ability));
+  if (ability) return pick(undefined, mod(ability));
+  const seen = Object.entries(stats?.seen?.skills ?? {}).find(([name]) => plainCheck(name) === plainCheck(check))?.[1];
+  return pick(seen, mod(SKILL_ABILITY[check]));
+}
+
 /** Who Ask players for a check goes to: null for every player, else these identity ids. */
 export const useAskTargets = create<{ targets: string[] | null; set: (targets: string[] | null) => void }>()((set) => ({
   targets: null,
@@ -101,35 +187,51 @@ export function owedRequests(state: RollsState | undefined, identityId: string |
 /** "Sleight of Hand" and `sleight-of-hand` are the same check. */
 const plainCheck = (s: string): string => s.toLowerCase().replace(/[^a-z]/g, '');
 
+/** A roll from the sheet that can answer something: a skill, ability check or save with a subject and a total. */
+const answering = (roll: Pick<RollPost, 'kind' | 'subject' | 'total'>): roll is { kind: RollKind; subject: string; total: number } =>
+  roll.total !== undefined && !!roll.subject && (roll.kind === 'skill' || roll.kind === 'ability' || roll.kind === 'save');
+
 /**
  * The open request a roll from the sheet answers: a skill, ability check or save whose subject
  * is the check that was asked for, with a total to answer it with. A check asked for as a save
- * is answered by a save and nothing else. Anything that does not match is no answer.
+ * is answered by a save and nothing else (D4: the request's `kind` says which). Anything that
+ * does not match is no answer.
  */
 export function requestAnsweredBy(
   state: RollsState | undefined,
   identityId: string | undefined,
   roll: Pick<RollPost, 'kind' | 'subject' | 'total'>,
 ): RollRequest | undefined {
-  if (roll.total === undefined || !roll.subject) return undefined;
-  if (roll.kind !== 'skill' && roll.kind !== 'ability' && roll.kind !== 'save') return undefined;
+  if (!answering(roll)) return undefined;
   const subject = plainCheck(roll.subject);
   return owedRequests(state, identityId)
-    .filter((r) => /\bsave\b/i.test(r.label) === (roll.kind === 'save') && plainCheck(r.ability ?? r.label.replace(/\s+(check|saving throw|save)$/i, '')) === subject)
+    .filter((r) => (requestKindOf(r) === 'save') === (roll.kind === 'save') && plainCheck(r.ability ?? r.label.replace(/\s+(check|saving throw|save)$/i, '')) === subject)
     .at(-1);
 }
 
-/** The answer the sheet just gave, held for a moment so the prompt can show it before it closes. */
-export interface SheetAnswer {
-  requestId: string;
-  total: number;
-  formula?: string;
+/**
+ * D2: the open trap save or room check on this seat a roll from the sheet answers, the same way a
+ * request is matched: a save answers a trap, an ability check answers a room check, and the
+ * ability must be the one asked for. A player is only ever sent their own prompts.
+ */
+export function promptAnsweredBy(
+  state: TriggersState | undefined,
+  sceneId: string | null,
+  identityId: string | undefined,
+  roll: Pick<RollPost, 'kind' | 'subject' | 'total'>,
+): TriggerPrompt | undefined {
+  if (!state || !sceneId || !identityId || !answering(roll) || roll.kind === 'skill') return undefined;
+  const subject = plainCheck(roll.subject);
+  return sceneTriggersOf(state, sceneId)
+    .prompts.filter(
+      (p) =>
+        p.targetIdentityId === identityId &&
+        !!p.ability &&
+        (p.kind === 'trap') === (roll.kind === 'save') &&
+        plainCheck(abilityName(p.ability)) === subject,
+    )
+    .at(-1);
 }
-
-export const useSheetAnswer = create<{ answer: SheetAnswer | null; set: (a: SheetAnswer | null) => void }>()((set) => ({
-  answer: null,
-  set: (answer) => set({ answer }),
-}));
 
 /** A player's token on the live scene: the PC they own (the one a request's quick action lands on). */
 export function tokenOfSeat(tokens: TokensState | undefined, sceneId: string | null, identityId: string): Token | undefined {

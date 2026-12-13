@@ -34,6 +34,22 @@ const open = (log: RollEvent[], you = DM, extra: Record<string, unknown> = {}) =
 };
 const line = (kind: string) => document.querySelector(`li[data-kind="${kind}"]`) as HTMLElement;
 
+describe('a roll the table rolled (A3, B2)', () => {
+  it('marks the natural die the server marked, and strikes the advantage die it dropped', () => {
+    open([row({ source: 'server', characterName: undefined, title: 'Goblin attack', total: 24, formula: '1d20+4 (adv)', breakdown: '20 + 4', nat: 20, dropped: 7 })]);
+    const li = screen.getByTestId('game-log').querySelector('li') as HTMLElement;
+    expect(li.textContent).toContain('natural 20');
+    expect(within(li).getByTestId('log-dice').textContent).toBe('1d20+4 (adv)  7 20 + 4');
+    expect(within(li).getByTestId('log-dice').querySelector('s')?.textContent).toBe('7');
+  });
+
+  it('an answer to a request keeps the request\'s name and DC, with its kind', () => {
+    open([row({ source: 'server', characterName: undefined, mode: 'dm', visibility: 'private', requestId: 'q1', kind: 'skill', subject: 'Perception', title: 'Perception check, DC 14', total: 9, formula: '1d20+1', breakdown: '8 + 1' })]);
+    expect(line('skill').textContent).toContain('Perception check, DC 14');
+    expect(within(line('skill')).getByTestId('log-dice').textContent).toBe('1d20+1  8 + 1');
+  });
+});
+
 describe('a log line without a kind', () => {
   it('reads exactly as it did before kinds existed', () => {
     open([row({ title: 'Stealth', total: 17, formula: '2d20kh1+5', breakdown: '12 + 5' })]);

@@ -60,6 +60,12 @@ export interface SheetRoll {
   spell?: RollSpell;
   card?: RollCard;
   mode: RollMode;
+  /** Rolled on the table's server: the line shows the formula over the dice. */
+  server?: true;
+  /** The d20 advantage or disadvantage did not keep. */
+  dropped?: number;
+  /** Answers a request; its title names the request and its DC. */
+  asked?: true;
 }
 
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -133,6 +139,9 @@ export function readSheetRoll(row: unknown): SheetRoll | undefined {
     damage,
     ...(spell ? { spell } : {}),
     ...(card ? { card } : {}),
+    ...(e.source === 'server' ? { server: true as const } : {}),
+    ...(typeof e.dropped === 'number' ? { dropped: e.dropped } : {}),
+    ...(typeof e.requestId === 'string' && e.requestId ? { asked: true as const } : {}),
     mode: modeOf({ mode: ['public', 'dm', 'gmonly', 'blind'].includes(String(e.mode)) ? (e.mode as RollMode) : undefined, visibility: e.visibility === 'public' ? 'public' : 'private' }),
   };
 }

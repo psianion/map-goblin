@@ -454,6 +454,26 @@ describe('seed (internal, prep v2 encounters)', () => {
     expect(next.entries[next.turn].name).toBe(turnName)
     expect(next.log[next.log.length - 1].text).toBe('Warg joins the fight.')
   })
+
+  it('the party joins as its seats\' pcs, once, never twice (D1)', () => {
+    const party = [
+      { tokenId: 'tok-m', name: 'Marra', identityId: MARRA.identityId },
+      { tokenId: 'tok-t', name: 'Tomen', identityId: TOMEN.identityId },
+    ]
+    const first = seedInternal(INITIAL_STATE, { sceneId: SCENE, entries: [{ name: 'Goblin 1' }], party })
+    expect(first.error).toBeNull()
+    expect(first.next.entries.map((e) => [e.name, e.kind, e.identityId ?? null, e.initiative])).toEqual([
+      ['Marra', 'pc', MARRA.identityId, null],
+      ['Tomen', 'pc', TOMEN.identityId, null],
+      ['Goblin 1', 'npc', null, null],
+    ])
+    // A second encounter firing in the same fight brings its monsters, not the party again.
+    const second = seedInternal(first.next, { sceneId: SCENE, entries: [{ name: 'Goblin 2' }], party })
+    expect(second.next.entries.map((e) => e.name)).toEqual(['Marra', 'Tomen', 'Goblin 1', 'Goblin 2'])
+    // A party listed twice in one seed is still one entry each.
+    const doubled = seedInternal(INITIAL_STATE, { sceneId: SCENE, entries: [{ name: 'G' }], party: [...party, party[0]] })
+    expect(doubled.next.entries.filter((e) => e.tokenId === 'tok-m')).toHaveLength(1)
+  })
 })
 
 describe('table v2: previous, end turn, and the round turn the effect timers tick on', () => {

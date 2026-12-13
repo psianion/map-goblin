@@ -17,6 +17,7 @@ import type {
   RollKind,
   RollMode,
   RollRequest,
+  RequestKind,
   RollSpell,
   RollsState,
   RollTable,
@@ -24,6 +25,7 @@ import type {
 } from './types'
 
 export type {
+  RequestKind,
   RollCard,
   RollDamage,
   RollEvent,
@@ -56,6 +58,8 @@ export const MAX_REQUESTS = 20
 export const MAX_TABLES = 50
 export const MAX_TABLE_ROWS = 100
 export const MAX_SAVED = 50
+/** Saved rolls each player may keep (B5). */
+export const MAX_SAVED_PLAYER = 12
 export const LABEL_MAX = 60
 export const ABILITY_MAX = 40
 export const DC_MAX = 99
@@ -98,8 +102,9 @@ export function createRollsModule({ rng = Math.random }: RollsDeps = {}): GameMo
       'table-upsert': ['dm'],
       'table-delete': ['dm'],
       'roll-table': ['dm'],
-      'saved-upsert': ['dm'],
-      'saved-delete': ['dm'],
+      // A player keeps saved rolls of their own; the handler holds them to their own rows.
+      'saved-upsert': ANY_ROLE,
+      'saved-delete': ANY_ROLE,
     },
     initialState: { log: [] },
 
@@ -128,7 +133,7 @@ export function createRollsModule({ rng = Math.random }: RollsDeps = {}): GameMo
           .map((r) => ({ ...r, results: r.results.filter((x) => x.identityId === viewer.identityId) }))
       }
       if (state.tables) out.tables = []
-      if (state.saved) out.saved = []
+      if (state.saved) out.saved = state.saved.filter((s) => s.ownerId === viewer.identityId)
       return out
     },
   }
@@ -157,6 +162,7 @@ function seen(e: RollEvent, viewer: Viewer): RollEvent[] {
       delete cut.description
       // The sheet link's results go the same way; what was rolled (kind, subject, spell) stays.
       delete cut.nat
+      delete cut.dropped
       delete cut.toHit
       delete cut.damage
       delete cut.card
@@ -376,39 +382,50 @@ function formulaOf(v: unknown, field = 'formula'): string {
 }
 
 const ADV = ['adv', 'dis'] as const
-
-/** "4 + 6 + 2", the kept pool and the modifier, for the log line. */
-function breakdownOf(r: RollResult): string {
-  const mod = r.modifier === 0 ? '' : r.modifier > 0 ? ` + ${r.modifier}` : ` - ${-r.modifier}`
-  return `${r.rolls.join(' + ')}${mod}`
-}
+export const REQUEST_KINDS: readonly RequestKind[] = ['check', 'save']
+/** What a server roll may say it is: the sheet's notes and shown cards are not rolls. */
+const ROLLED_KINDS = ROLL_KINDS.filter((k) => k !== 'sheet-hp' && k !== 'shown')
 
 function optionalText(p: Payload, field: 'title' | 'characterName'): string | undefined {
   return p[field] === undefined || p[field] === null ? undefined : str(p[field], field, CAPS[field])
 }
 
-/** `roll {formula, mode?, adv?, title?, characterName?}` — rolled here, so blind means blind. */
+const optionalAdv = (v: unknown) => (v === undefined || v === null ? undefined : oneOf(v, ADV, 'adv'))
+
+/** What a server roll adds to its log line: the formula (marked when advantage acted), the dice, the natural die. */
+function rolledFields(result: RollResult, adv: 'adv' | 'dis' | undefined): Partial<RollEvent> {
+  return {
+    formula: adv && result.dropped !== undefined ? `${result.formula} (${adv})` : result.formula,
+    breakdown: result.breakdown,
+    total: result.total,
+    ...(result.nat ? { nat: result.nat } : {}),
+    ...(result.dropped !== undefined ? { dropped: result.dropped } : {}),
+  }
+}
+
+/** `roll {formula, mode?, adv?, title?, characterName?, kind?}` — rolled here, so blind means blind. */
 function serverRoll(p: Payload, ctx: Ctx, rng: () => number): void {
   const formula = formulaOf(p.formula)
   const mode = p.mode === undefined ? 'public' : oneOf(p.mode, ROLL_MODES, 'mode')
-  const adv = p.adv === undefined || p.adv === null ? undefined : oneOf(p.adv, ADV, 'adv')
+  const adv = optionalAdv(p.adv)
   const title = optionalText(p, 'title')
   const characterName = optionalText(p, 'characterName')
+  const kind = p.kind === undefined || p.kind === null ? undefined : oneOf(p.kind, ROLLED_KINDS, 'kind')
   const result = roll(formula, rng, adv)
   append(ctx, {
     ...stamp(ctx, 'server', mode),
-    formula: adv ? `${result.formula} (${adv})` : result.formula,
-    breakdown: breakdownOf(result),
-    total: result.total,
+    ...rolledFields(result, adv),
     ...(title ? { title } : {}),
     ...(characterName ? { characterName } : {}),
+    ...(kind ? { kind } : {}),
   })
 }
 
-/** `request {targets: identityId[] | null, label, ability?, dc?}` (board 20, Ask players). */
+/** `request {targets: identityId[] | null, label, ability?, kind?, dc?}` (board 20, Ask players). */
 function request(p: Payload, ctx: Ctx): void {
   const label = str(p.label, 'label', LABEL_MAX)
   const ability = p.ability === undefined || p.ability === null ? undefined : str(p.ability, 'ability', ABILITY_MAX)
+  const kind = p.kind === undefined || p.kind === null ? undefined : oneOf(p.kind, REQUEST_KINDS, 'kind')
   let dc: number | undefined
   if (p.dc !== undefined && p.dc !== null) {
     dc = num(p.dc, 'dc')
@@ -431,6 +448,7 @@ function request(p: Payload, ctx: Ctx): void {
     at: Date.now(),
     label,
     ...(ability ? { ability } : {}),
+    ...(kind ? { kind } : {}),
     ...(dc !== undefined ? { dc } : {}),
     targets,
     results: [],
@@ -464,8 +482,22 @@ function withRequest(ctx: Ctx, index: number, req: RollRequest): RollRequest[] {
   return requests
 }
 
+/** A request made before `kind` existed is a save exactly when its label says so. */
+export const requestKindOf = (req: Pick<RollRequest, 'kind' | 'label'>): RequestKind =>
+  req.kind ?? (/\bsave\b|saving throw/i.test(req.label) ? 'save' : 'check')
+
+const ABILITY_IDS = ['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'charisma']
+
+/** What an answer's log line says was rolled: a save, an ability check or a skill, and its name. */
+function answerKind(req: RollRequest): Pick<RollEvent, 'kind' | 'subject'> {
+  const subject = req.label.replace(/\s+(check|saving throw|save)$/i, '').slice(0, SUBJECT_MAX)
+  const kind: RollKind =
+    requestKindOf(req) === 'save' ? 'save' : ABILITY_IDS.includes((req.ability ?? subject).toLowerCase()) ? 'ability' : 'skill'
+  return { kind, ...(subject ? { subject } : {}) }
+}
+
 /**
- * `roll-result {requestId, formula}` (rolled here) or `{requestId, total, formula?,
+ * `roll-result {requestId, formula, adv?}` (rolled here) or `{requestId, total, formula?,
  * breakdown?}` (rolled elsewhere — Beyond20, dice on the table). One answer per seat; the
  * answer also lands in the log To DM, so the roller sees it and the table does not.
  */
@@ -475,19 +507,16 @@ function rollResult(p: Payload, ctx: Ctx, rng: () => number): void {
   if (req.targets !== null && !req.targets.includes(me)) denied('that request is not for you')
   if (req.results.some((r) => r.identityId === me)) bad('you already answered that request')
 
-  let total: number
-  let formula: string | undefined
-  let breakdown: string | undefined
+  let rolled: Partial<RollEvent>
   if (p.total === undefined) {
-    const result = roll(formulaOf(p.formula), rng)
-    total = result.total
-    formula = result.formula
-    breakdown = breakdownOf(result)
+    const adv = optionalAdv(p.adv)
+    rolled = rolledFields(roll(formulaOf(p.formula), rng, adv), adv)
   } else {
-    total = num(p.total, 'total')
-    formula = p.formula === undefined ? undefined : str(p.formula, 'formula', CAPS.formula)
-    breakdown = p.breakdown === undefined ? undefined : str(p.breakdown, 'breakdown', CAPS.breakdown)
+    const formula = p.formula === undefined ? undefined : str(p.formula, 'formula', CAPS.formula)
+    const breakdown = p.breakdown === undefined ? undefined : str(p.breakdown, 'breakdown', CAPS.breakdown)
+    rolled = { total: num(p.total, 'total'), ...(formula ? { formula } : {}), ...(breakdown ? { breakdown } : {}) }
   }
+  const { total, formula, breakdown } = rolled as { total: number; formula?: string; breakdown?: string }
   const playerName = nameOf(ctx, me)
   const result = { identityId: me, playerName, total, at: Date.now(), ...(formula ? { formula } : {}), ...(breakdown ? { breakdown } : {}) }
   append(
@@ -495,10 +524,9 @@ function rollResult(p: Payload, ctx: Ctx, rng: () => number): void {
     {
       ...stamp(ctx, 'server', 'dm'),
       title: req.dc === undefined ? req.label : `${req.label}, DC ${req.dc}`,
-      total,
       requestId: req.id,
-      ...(formula ? { formula } : {}),
-      ...(breakdown ? { breakdown } : {}),
+      ...rolled,
+      ...answerKind(req),
     },
     { requests: withRequest(ctx, index, { ...req, results: [...req.results, result] }) },
   )
@@ -577,24 +605,33 @@ function rollTable(p: Payload, ctx: Ctx, rng: () => number): void {
     ...stamp(ctx, 'server', mode),
     title: table.name,
     formula: result.formula,
-    breakdown: breakdownOf(result),
+    breakdown: result.breakdown,
     total: result.total,
     text: row?.text ?? 'No row for that roll',
   })
 }
 
+/** Whose saved rolls the sender writes: a player's own, or the DM's (no owner). */
+const savedOwner = (ctx: Ctx): string | undefined => (ctx.sender.role === 'dm' ? undefined : ctx.sender.identityId)
+
 function savedUpsert(p: Payload, ctx: Ctx): void {
   const saved = ctx.state.saved ?? []
+  const owner = savedOwner(ctx)
+  const mine = saved.filter((s) => s.ownerId === owner)
   const id = p.id === undefined ? mint('sv') : str(p.id, 'id', ID_MAX)
-  const exists = saved.some((s) => s.id === id)
-  if (!exists && saved.length >= MAX_SAVED) bad(`a campaign holds at most ${MAX_SAVED} saved rolls`)
-  const entry: SavedRoll = { id, name: str(p.name, 'name', LABEL_MAX), formula: formulaOf(p.formula) }
+  const exists = mine.some((s) => s.id === id)
+  // Someone else's row is no row of yours: it is neither changed nor told apart from a missing one.
+  if (!exists && saved.some((s) => s.id === id)) bad('no such saved roll')
+  const max = owner === undefined ? MAX_SAVED : MAX_SAVED_PLAYER
+  if (!exists && mine.length >= max) bad(owner === undefined ? `a campaign holds at most ${MAX_SAVED} saved rolls` : `you can keep at most ${max} saved rolls`)
+  const entry: SavedRoll = { id, name: str(p.name, 'name', LABEL_MAX), formula: formulaOf(p.formula), ...(owner ? { ownerId: owner } : {}) }
   ctx.setState({ ...ctx.state, saved: exists ? saved.map((s) => (s.id === id ? entry : s)) : [...saved, entry] })
 }
 
 function savedDelete(p: Payload, ctx: Ctx): void {
   const id = str(p.id, 'id', ID_MAX)
   const saved = ctx.state.saved ?? []
-  if (!saved.some((s) => s.id === id)) bad('no such saved roll')
+  const owner = savedOwner(ctx)
+  if (!saved.some((s) => s.id === id && s.ownerId === owner)) bad('no such saved roll')
   ctx.setState({ ...ctx.state, saved: saved.filter((s) => s.id !== id) })
 }

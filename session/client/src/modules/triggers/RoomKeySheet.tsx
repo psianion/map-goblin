@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
-import { roomLabel } from '@dnd/core/src/shared/prep';
+import { useState, type ReactNode } from 'react';
+import { roomLabel, type Ability } from '@dnd/core/src/shared/prep';
+import { Check, Dice5 } from '@dnd/ui/icons';
 import { roomPlace } from '@dnd/core/src/shared/regionGrade';
 import { useStore } from '@dnd/core/src/store/store';
 import type { Environment } from '@dnd/core/src/shared/world';
@@ -9,6 +10,7 @@ import { frameWorldPoint } from '../../renderer/camera';
 import { closeSheet } from '../../shell/sheets/registry';
 import { SheetFrame } from '../../shell/sheets/SheetFrame';
 import { useModuleState, useSessionStore } from '../../session/store';
+import { abilityName, sendRolls, useAskTargets } from '../rolls/dice';
 import { useMapRooms, useScenePrep } from './scenePrep';
 
 const send = (action: string, payload: unknown): void => useSessionStore.getState().sendCommand('triggers', action, payload);
@@ -27,6 +29,26 @@ function useBuiltPlace(roomId: string): Environment | null {
     }
     return null;
   });
+}
+
+/**
+ * C3: ask for a room's check or a trap's save, with its ability and DC filled in, of the seats
+ * picked in the Dice tab's Ask players (everyone by default). It lands on each seat's pill.
+ */
+function AskButton({ id, ability, dc, save }: { id: string; ability: Ability; dc: number; save: boolean }) {
+  const [asked, setAsked] = useState(false);
+  const ask = () => {
+    const name = abilityName(ability);
+    const targets = useAskTargets.getState().targets;
+    sendRolls('request', { targets: targets ?? 'all', label: `${name} ${save ? 'save' : 'check'}`, ability: name.toLowerCase(), kind: save ? 'save' : 'check', dc });
+    setAsked(true);
+  };
+  return (
+    <Button variant="outline" size="xs" className="shrink-0" disabled={asked} data-testid={`room-ask-${id}`} onClick={ask}>
+      {asked ? <Check aria-hidden strokeWidth={1.75} className="size-3" /> : <Dice5 aria-hidden strokeWidth={1.75} className="size-3" />}
+      {asked ? 'Asked' : 'Ask'}
+    </Button>
+  );
 }
 
 function Block({ title, children }: { title: string; children: ReactNode }) {
@@ -121,12 +143,15 @@ export function RoomKeySheet({ roomId }: { roomId: string }) {
         )}
         {key && key.traps.length > 0 && (
           <Block title="Traps">
-            <ul className="flex flex-col gap-0.5 text-text-2">
+            <ul className="flex flex-col gap-1 text-text-2">
               {key.traps.map((t) => (
-                <li key={t.id}>
-                  {t.text}
-                  {t.save && <span className="text-text-3"> · {t.save.ability.toUpperCase()} DC {t.save.dc}</span>}
-                  {t.damage && <span className="text-text-3"> · {t.damage}</span>}
+                <li key={t.id} className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1">
+                    {t.text}
+                    {t.save && <span className="text-text-3"> · {t.save.ability.toUpperCase()} DC {t.save.dc}</span>}
+                    {t.damage && <span className="text-text-3"> · {t.damage}</span>}
+                  </span>
+                  {t.save && <AskButton id={t.id} ability={t.save.ability} dc={t.save.dc} save />}
                 </li>
               ))}
             </ul>
@@ -134,13 +159,16 @@ export function RoomKeySheet({ roomId }: { roomId: string }) {
         )}
         {key && key.checks.length > 0 && (
           <Block title="Checks">
-            <ul className="flex flex-col gap-0.5 text-text-2">
+            <ul className="flex flex-col gap-1 text-text-2">
               {key.checks.map((c) => (
-                <li key={c.id}>
-                  <span className="text-text-3">
-                    {c.ability.toUpperCase()} DC {c.dc}
-                  </span>{' '}
-                  {c.text}
+                <li key={c.id} className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1">
+                    <span className="text-text-3">
+                      {c.ability.toUpperCase()} DC {c.dc}
+                    </span>{' '}
+                    {c.text}
+                  </span>
+                  <AskButton id={c.id} ability={c.ability} dc={c.dc} save={false} />
                 </li>
               ))}
             </ul>
