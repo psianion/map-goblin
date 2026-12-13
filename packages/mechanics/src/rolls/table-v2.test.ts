@@ -11,11 +11,11 @@ const DM: PlayerInfo = { identityId: 'dm', name: 'Deb', role: 'dm', connected: t
 /** rng pinned at 0.5: a d20 lands on 11, a d6 on 4. */
 const module = createRollsModule({ rng: () => 0.5 })
 
-function table(state: RollsState = { log: [] }) {
+function table(state: RollsState = { log: [] }, rolls = module) {
   const sent: ServerMessage[] = []
   let current = state
   const run = (who: PlayerInfo, action: string, payload: unknown) => {
-    const roles = module.commands[action]
+    const roles = rolls.commands[action]
     if (!roles?.includes(who.role)) return { code: 'unauthorized' }
     const ctx: ModuleContext<RollsState> = {
       campaignId: 'c1',
@@ -29,9 +29,15 @@ function table(state: RollsState = { log: [] }) {
       },
       broadcast: (msg) => sent.push(msg),
     }
-    return module.handler(action, payload, ctx)
+    return rolls.handler(action, payload, ctx)
   }
-  return { run, sent, state: () => current, view: (who: PlayerInfo) => module.redact!(current, { role: who.role, identityId: who.identityId }) }
+  return { run, sent, state: () => current, view: (who: PlayerInfo) => rolls.redact!(current, { role: who.role, identityId: who.identityId }) }
+}
+
+/** A rolls module whose dice come up `values`, one draw at a time. */
+const pinned = (...values: number[]) => {
+  let i = 0
+  return createRollsModule({ rng: () => values[i++ % values.length] })
 }
 
 describe('roll modes', () => {
@@ -213,5 +219,88 @@ describe('a request to all (F3)', () => {
     expect(t.run(DM, 'share-request', { requestId: id })).toBeUndefined()
     expect(t.view(ALICE).requests).toHaveLength(0)
     expect(t.view(BOB).requests).toHaveLength(0)
+  })
+})
+
+describe('dice rolls pass', () => {
+  it('a server roll marks a natural 20 or 1 and lists each term (A3, B1)', () => {
+    const t = table({ log: [] }, pinned(0.99, 0.5, 0))
+    t.run(ALICE, 'roll', { formula: '1d20+1d4+3' })
+    t.run(ALICE, 'roll', { formula: '1d20' })
+    expect(t.state().log[0]).toMatchObject({ total: 26, nat: 20, breakdown: '20 + 3 + 3' })
+    expect(t.state().log[1]).toMatchObject({ total: 1, nat: 1 })
+  })
+
+  it('advantage keeps one d20 and carries the dropped one; without a single d20 it is ignored (B2)', () => {
+    const t = table({ log: [] }, pinned(0, 0.99))
+    t.run(ALICE, 'roll', { formula: '1d20+2', adv: 'adv' })
+    expect(t.state().log[0]).toMatchObject({ formula: '1d20+2 (adv)', total: 22, dropped: 1, nat: 20 })
+    t.run(ALICE, 'roll', { formula: '2d6', adv: 'adv' })
+    expect(t.state().log[1].formula).toBe('2d6')
+    expect(t.state().log[1].dropped).toBeUndefined()
+  })
+
+  it('a roll may say what it is, Initiative among them; the sheet notes are not rolls', () => {
+    const t = table()
+    t.run(ALICE, 'roll', { formula: '1d20+2', title: 'Initiative', kind: 'initiative' })
+    expect(t.state().log[0]).toMatchObject({ kind: 'initiative', title: 'Initiative' })
+    expect(t.run(ALICE, 'roll', { formula: '1d20', kind: 'sheet-hp' })).toMatchObject({ code: 'invalid-command' })
+  })
+
+  it('a blind roll cuts the natural die and the dropped die from its roller', () => {
+    const t = table({ log: [] }, pinned(0.99, 0))
+    t.run(ALICE, 'roll', { formula: '1d20', mode: 'blind', adv: 'adv' })
+    expect(t.view(DM).log[0]).toMatchObject({ nat: 20, dropped: 1 })
+    const [mine] = t.view(ALICE).log
+    expect(mine.nat).toBeUndefined()
+    expect(mine.dropped).toBeUndefined()
+  })
+
+  it('a server-rolled answer sets nat and dropped (A3, B2)', () => {
+    const t = table({ log: [] }, pinned(0, 0.99))
+    t.run(DM, 'request', { targets: ['alice'], label: 'Dexterity save', ability: 'dexterity', kind: 'save', dc: 13 })
+    const id = t.state().requests![0].id
+    t.run(ALICE, 'roll-result', { requestId: id, formula: '1d20+2', adv: 'adv' })
+    expect(t.state().log[0]).toMatchObject({ total: 22, nat: 20, dropped: 1, formula: '1d20+2 (adv)', mode: 'dm' })
+  })
+
+  it('a request carries its kind, and its answer line carries kind and subject (C1, D4)', () => {
+    const t = table()
+    t.run(DM, 'request', { label: 'Dexterity save', ability: 'dexterity', kind: 'save', dc: 13 })
+    t.run(DM, 'request', { label: 'Perception check', ability: 'perception', kind: 'check' })
+    t.run(DM, 'request', { label: 'Strength check', ability: 'strength', kind: 'check' })
+    const [save, perception, strength] = t.state().requests!
+    expect(save.kind).toBe('save')
+    expect(t.run(DM, 'request', { label: 'x', kind: 'attack' })).toMatchObject({ code: 'invalid-command' })
+    t.run(ALICE, 'roll-result', { requestId: save.id, total: 15 })
+    t.run(ALICE, 'roll-result', { requestId: perception.id, total: 9 })
+    t.run(ALICE, 'roll-result', { requestId: strength.id, formula: '1d20' })
+    expect(t.state().log.map((e) => [e.kind, e.subject])).toEqual([
+      ['save', 'Dexterity'],
+      ['skill', 'Perception'],
+      ['ability', 'Strength'],
+    ])
+  })
+
+  it('a player keeps saved rolls of their own and sees no one else\'s (B5, P7)', () => {
+    const t = table()
+    t.run(DM, 'saved-upsert', { id: 'dm1', name: 'Goblin attack', formula: '1d20+4' })
+    expect(t.run(ALICE, 'saved-upsert', { id: 'a1', name: 'Quarterstaff', formula: '1d20+5' })).toBeUndefined()
+    t.run(BOB, 'saved-upsert', { id: 'b1', name: 'Bow', formula: '1d20+6' })
+    expect(t.view(ALICE).saved).toEqual([{ id: 'a1', name: 'Quarterstaff', formula: '1d20+5', ownerId: 'alice' }])
+    expect(t.view(BOB).saved!.map((s) => s.id)).toEqual(['b1'])
+    // Another seat's row, or the DM's, is no row of yours to change or delete.
+    expect(t.run(ALICE, 'saved-upsert', { id: 'b1', name: 'Mine now', formula: '1d6' })).toMatchObject({ code: 'invalid-command' })
+    expect(t.run(ALICE, 'saved-delete', { id: 'dm1' })).toMatchObject({ code: 'invalid-command' })
+    expect(t.run(DM, 'saved-delete', { id: 'a1' })).toMatchObject({ code: 'invalid-command' })
+    expect(t.run(ALICE, 'saved-delete', { id: 'a1' })).toBeUndefined()
+    expect(t.state().saved!.map((s) => s.id)).toEqual(['dm1', 'b1'])
+  })
+
+  it('a player keeps at most 12 saved rolls', () => {
+    const t = table()
+    for (let i = 0; i < 12; i++) expect(t.run(ALICE, 'saved-upsert', { name: `Roll ${i}`, formula: '1d20' })).toBeUndefined()
+    expect(t.run(ALICE, 'saved-upsert', { name: 'One more', formula: '1d20' })).toMatchObject({ code: 'invalid-command' })
+    expect(t.run(BOB, 'saved-upsert', { name: 'Bob still can', formula: '1d20' })).toBeUndefined()
   })
 })

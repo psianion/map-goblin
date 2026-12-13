@@ -497,8 +497,8 @@ describe('the starting room the DM picks while setting up', () => {
     })
   })
 
-  /** Opens a table on `roomId` of `doc`, with one PC in the library to stand there. */
-  async function openOn(server: RunningServer, base: string, adminPass: string, doc: unknown, roomId: string) {
+  /** Opens a table on `start` of `doc` (a room id, or a point naming no level), with one PC in the library to stand there. */
+  async function openOn(server: RunningServer, base: string, adminPass: string, doc: unknown, start: string | { x: number; y: number }) {
     const campaign = await api(base, 'POST', '/api/campaigns', { token: adminPass, body: {} })
     const campaignId = campaign.body.campaignId as string
     const dmToken = campaign.body.token as string
@@ -510,7 +510,8 @@ describe('the starting room the DM picks while setting up', () => {
       },
       byScene: {},
     })
-    const started = await api(base, 'POST', '/api/sessions', { token: dmToken, body: { campaignId, startingRoom: { sceneId: mapId, roomId } } })
+    const pick = typeof start === 'string' ? { startingRoom: { sceneId: mapId, roomId: start } } : { sceneId: mapId, startingPoint: { sceneId: mapId, ...start } }
+    const started = await api(base, 'POST', '/api/sessions', { token: dmToken, body: { campaignId, ...pick } })
     expect(started.status).toBe(201)
     const triggers = server.stores.moduleState.get(campaignId, 'triggers') as
       | { byScene: Record<string, { startLevelId?: string }> }
@@ -546,6 +547,26 @@ describe('the starting room the DM picks while setting up', () => {
       // The 3 by 3 cells round the crypt's anchor, on its level; the party appears at Start.
       expect(opened.area).toMatchObject({ x1: opened.area!.x0 + 2, y1: opened.area!.y0 + 2, levelId: 'lv-cellar' })
       expect(opened.placed).toEqual([])
+    })
+  })
+
+  it('opens a two-level map started at its centre on Level 1, the last stored level, not the top floor', async () => {
+    await withServer(async ({ server, base, adminPass }) => {
+      const TOP_FIRST = {
+        ...ROOMED,
+        // Stored as the editor keeps them: top floor first, Level 1 last.
+        levels: [
+          { id: 'lv-upper', name: 'Second Floor' },
+          { id: 'lv-ground', name: 'First Floor' },
+        ],
+        layers: [
+          { ...MAP.layers[0], id: 'layer-2', levelId: 'lv-upper', rooms: [] },
+          { ...ROOMED.layers[0], levelId: 'lv-ground' },
+        ],
+      }
+      const opened = await openOn(server, base, adminPass, TOP_FIRST, { x: 5, y: 5 })
+      expect(opened.startLevelId).toBe('lv-ground')
+      expect(opened.area).toMatchObject({ levelId: 'lv-ground' })
     })
   })
 

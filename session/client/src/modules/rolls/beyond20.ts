@@ -17,7 +17,8 @@ import { dndBeyondAddress, ownPcOf, type TokenDef, type TokensState } from '@dnd
 import { type DetectedSheet, useDetectedSheet } from '../../session/detectedSheet'
 import { captureFromRoll } from '../../session/initiativeView'
 import { useSessionStore } from '../../session/store'
-import { requestAnsweredBy, useSheetAnswer } from './dice'
+import type { TriggersState } from '@dnd/mechanics/triggers'
+import { promptAnsweredBy, requestAnsweredBy } from './dice'
 import { cleanFacts } from './rollKinds'
 import { abilityKey, parseSheetCharacter, signed, type SheetCharacter } from './sheetCharacter'
 import { syncSheet } from './sheetLink'
@@ -631,19 +632,25 @@ const onRenderedRoll = (event: Event) => {
   if (!post) return
   const store = useSessionStore.getState()
   // A skill, ability check or save the DM asked for answers the request, and only that: the
-  // answer is its own line in the DM's log, so the roll is not posted a second time.
-  const asked =
-    store.you?.role === 'player'
-      ? requestAnsweredBy(store.session?.modules?.rolls as RollsState | undefined, store.you.identityId, post)
+  // answer is its own line in the DM's log, so the roll is not posted a second time. A trap's
+  // save or a room's check open on this seat is answered the same way (D2), its outcome a line
+  // of the trigger log.
+  const player = store.you?.role === 'player'
+  const sceneId = store.session?.activeSceneId ?? null
+  const asked = player ? requestAnsweredBy(store.session?.modules?.rolls as RollsState | undefined, store.you?.identityId, post) : undefined
+  const prompt =
+    player && !asked
+      ? promptAnsweredBy(store.session?.modules?.triggers as TriggersState | undefined, sceneId, store.you?.identityId, post)
       : undefined
-  if (asked && post.total !== undefined) {
-    store.sendCommand('rolls', 'roll-result', {
-      requestId: asked.id,
-      total: post.total,
-      ...(post.formula ? { formula: post.formula } : {}),
-      ...(post.breakdown ? { breakdown: post.breakdown } : {}),
-    })
-    useSheetAnswer.getState().set({ requestId: asked.id, total: post.total, ...(post.formula ? { formula: post.formula } : {}) })
+  const rolled = {
+    total: post.total,
+    ...(post.formula ? { formula: post.formula } : {}),
+    ...(post.breakdown ? { breakdown: post.breakdown } : {}),
+  }
+  if (asked) {
+    store.sendCommand('rolls', 'roll-result', { requestId: asked.id, ...rolled })
+  } else if (prompt && sceneId) {
+    store.sendCommand('triggers', 'roll-prompt', { sceneId, promptId: prompt.id, ...rolled })
   } else {
     store.sendCommand('rolls', 'post', post)
   }

@@ -163,6 +163,35 @@ class Mixer {
     });
   }
 
+  /**
+   * P3 — dice made here, no file: a rattle of a few short filtered clicks for the Rolling beat,
+   * or one soft click as the result settles. `soft` is someone else's roll. On the sounds bus,
+   * so the Sounds level and the DM's master switch hold; never starts the context itself.
+   */
+  dice(kind: 'rattle' | 'settle', soft: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.buses || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const clicks = kind === 'rattle' ? 5 : 1;
+    for (let i = 0; i < clicks; i++) {
+      const length = Math.floor(ctx.sampleRate * 0.035);
+      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let j = 0; j < length; j++) data[j] = (Math.random() * 2 - 1) * Math.pow(1 - j / length, 3);
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const band = ctx.createBiquadFilter();
+      band.type = 'bandpass';
+      band.frequency.value = 1700 + Math.random() * 1900;
+      band.Q.value = 1.2;
+      const env = ctx.createGain();
+      env.gain.value = (soft ? 0.1 : 0.28) * (kind === 'settle' ? 0.6 : 1 - i * 0.13);
+      src.connect(band).connect(env).connect(this.buses.sounds);
+      src.onended = () => env.disconnect();
+      src.start(now + i * 0.075 + Math.random() * 0.03);
+    }
+  }
+
   /** The Test button: the trap sound at the player's levels. A press, so it may load and unlock. */
   test(): void {
     this.unlock();

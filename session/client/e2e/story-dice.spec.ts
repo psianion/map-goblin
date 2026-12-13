@@ -2,18 +2,16 @@
 // (`hostSession`: a DM page at a live table; `joinAsPlayer(name)`: a second page seated as
 // that player). Unrun until step T.
 import type { Page } from '@playwright/test';
-import { dmCommands, expect, test } from './fixtures';
+import { expect, startTable, test } from './fixtures';
 
 /**
  * A player joins, picks the character of the same name in the lobby, and the DM starts the
  * table (table lobby pass): what is shown reaches a seat on the map, not one in the lobby.
  */
-async function seated(hostSession: { token: string }, joinAsPlayer: (name: string) => Promise<Page>, name: string): Promise<Page> {
+async function seated(hostSession: { page: Page }, joinAsPlayer: (name: string) => Promise<Page>, name: string): Promise<Page> {
   const player = await joinAsPlayer(name);
-  await player.getByTestId('lobby-pc').filter({ hasText: name }).click();
-  await expect(player.getByTestId('lobby-mine')).toHaveText(name);
-  await dmCommands(hostSession.token, [{ module: 'table', action: 'start', payload: { on: true } }]);
-  await expect(player.getByTestId('lobby')).toBeHidden({ timeout: 30_000 });
+  // Start from the DM's own page: a second connection on the DM's seat would take the seat from it.
+  await startTable(hostSession.page, player, name);
   return player;
 }
 
@@ -83,10 +81,17 @@ test.describe('@story story and dice', () => {
     await page.keyboard.press('8');
     await page.getByTestId('ask-dc').fill('14');
     await page.getByTestId('ask-send').click();
-    await expect(player.getByTestId('roll-prompt-title')).toHaveText('Perception check, DC 14');
-    await player.getByTestId('roll-prompt-mod').fill('3');
-    await player.getByTestId('roll-prompt-roll').click();
-    await expect(player.getByTestId('roll-prompt')).toBeHidden();
+    // The request is on the player's own portrait on the rail; the arrow unfolds the bonus in place.
+    await expect(player.getByTestId('pill-ask-title')).toHaveText('Perception check, DC 14');
+    // A request still owed when the page loads is on the portrait too.
+    await player.reload();
+    await expect(player.getByTestId('pill-ask-title')).toBeVisible();
+    await player.getByTestId('pill-unfold').click();
+    await player.getByTestId('pill-bonus').fill('3');
+    await player.getByTestId('pill-roll').click();
+    // The answer stays on the pill, with its verdict.
+    await expect(player.locator('[data-testid="roll-pill"][data-state="result"]')).toContainText('Sent to the DM');
+    await expect(player.getByTestId('pill-verdict')).toContainText('DC 14');
     await expect(page.getByTestId('request-result')).toHaveCount(1);
     await expect(page.getByTestId('request-result').first()).toContainText(/pass|fail/);
     await page.getByTestId('request-share').click();
@@ -116,9 +121,9 @@ test.describe('@story story and dice', () => {
   });
 });
 
-// Table fix pass F23 and F31: one prompt stack on the player's seat; ask-a-check in the strip.
-test.describe('@story the prompt stack', () => {
-  test('a check request and the initiative prompt stack without overlap', async ({ hostSession, joinAsPlayer }) => {
+// One pill on the player's own portrait: initiative is asked first, the open check comes back after it.
+test.describe('@story the roll pill', () => {
+  test('initiative is asked before an open check, and rolling it fills the tracker', async ({ hostSession, joinAsPlayer }) => {
     const player = await seated(hostSession, joinAsPlayer, 'Bram');
     const { page } = hostSession;
     // The player picked Bram in the lobby and Start put him on the map: a combatant of their own.
@@ -134,11 +139,16 @@ test.describe('@story the prompt stack', () => {
     await page.getByTestId('ask-send').click();
     await page.keyboard.press('4');
     await page.getByTestId('encounter-start').click();
-    const stack = player.getByTestId('prompt-stack');
-    await expect(stack.getByTestId('roll-prompt')).toBeVisible();
-    await expect(stack.getByTestId('initiative-prompt')).toBeVisible();
-    const a = (await stack.getByTestId('initiative-prompt').boundingBox())!;
-    const b = (await stack.getByTestId('roll-prompt').boundingBox())!;
-    expect(a.y + a.height).toBeLessThanOrEqual(b.y);
+    await expect(player.getByTestId('pill-ask-title')).toHaveText('Roll initiative');
+    await player.getByTestId('pill-roll').click();
+    await expect(player.locator('[data-testid="roll-pill"][data-state="result"]')).toContainText('Initiative');
+    const initiativeOf = () =>
+      player.evaluate((id) => {
+        const s = (window as unknown as { __sessionStore?: { getState(): { session: { modules: { initiative: { entries: { identityId?: string; initiative: number | null }[] } } } | null } } }).__sessionStore?.getState().session;
+        return s?.modules.initiative.entries.find((e) => e.identityId === id)?.initiative ?? null;
+      }, playerId);
+    await expect.poll(initiativeOf).not.toBeNull();
+    // The result holds, then the check that is still owed takes the pill back.
+    await expect(player.getByTestId('pill-ask-title')).toHaveText('Perception check', { timeout: 15_000 });
   });
 });

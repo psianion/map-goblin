@@ -23,6 +23,7 @@ import {
 } from '@dnd/core/src/engine/worldOverride';
 import { useStore } from '@dnd/core/src/store/store';
 import { freezeOf } from '@dnd/core/src/shared/freeze';
+import { groundLevelId } from '@dnd/core/src/shared/visionGate';
 import type { SkyFrame } from '@dnd/core/src/shared/sky';
 import { timeOfDayAt, type Environment } from '@dnd/core/src/shared/world';
 import {
@@ -77,7 +78,7 @@ function activeLevel(): string | null {
   const triggers = session?.modules?.triggers as TriggersState | undefined;
   const tokens = Object.values((session?.modules?.tokens as TokensState | undefined)?.byScene?.[sceneId] ?? {});
   const scene = sceneTriggersOf(triggers ?? { byScene: {} }, sceneId);
-  return viewedLevel(scene, tokens, you, levels[0]!.id);
+  return viewedLevel(scene, tokens, you, groundLevelId({ levels }));
 }
 
 /**

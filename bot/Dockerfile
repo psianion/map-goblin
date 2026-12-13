@@ -21,6 +21,8 @@ COPY bot/package.json ./bot/
 RUN pnpm install --frozen-lockfile --filter @dnd/bot...
 
 COPY bot ./bot
+# The dice grammar the bot shares with the table (@dnd/core's dice-format), run from source by tsx.
+COPY packages/core ./packages/core
 
 # Overridable, but the compose volume mounts here: the SQLite file lives in this directory.
 ENV BOT_DATA=/data

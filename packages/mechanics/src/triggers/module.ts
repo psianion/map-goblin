@@ -658,7 +658,7 @@ function rollPrompt(p: Payload, ctx: Ctx, deps: TriggerDeps): void {
   const rollFn = deps.rollFn ?? roll
   const now = (deps.now ?? Date.now)()
   const dc = prompt.dc ?? 0
-  const save = rollFn('1d20')
+  const save = promptRoll(p, rollFn)
   const success = save.total >= dc
   let damage: RollResult | undefined
   // A malformed formula must not crash the roll a player just asked to make: the save
@@ -682,7 +682,7 @@ function rollPrompt(p: Payload, ctx: Ctx, deps: TriggerDeps): void {
       text: rollOutcomeText(prompt, ctx, save, dc, success),
       toPlayers: false,
       forIdentityId: prompt.targetIdentityId ?? undefined,
-      detail: { save, ...(damage ? { damage } : {}), success, dc },
+      detail: { save, ...(damage ? { damage } : {}), success, dc, prompt: prompt.kind, ...(prompt.ability ? { ability: prompt.ability } : {}) },
     },
     now,
   )
@@ -701,10 +701,34 @@ function rollPrompt(p: Payload, ctx: Ctx, deps: TriggerDeps): void {
   setScene(ctx, sceneId, next)
 }
 
+/** A prompt's roll as it was made: rolled here, or a finished total from the sheet. */
+type PromptRoll = Pick<RollResult, 'total'> & Partial<Pick<RollResult, 'formula' | 'breakdown' | 'dropped' | 'nat'>>
+
+const PROMPT_BONUS_MAX = 40
+const PROMPT_TEXT_MAX = 100
+
+/**
+ * `roll-prompt {promptId, modifier?, adv?}` rolls a d20 with the seat's bonus here, advantage
+ * acting on it; `{promptId, total, formula?, breakdown?}` takes a total the sheet already rolled.
+ */
+function promptRoll(p: Payload, rollFn: typeof roll): PromptRoll {
+  if (p.total !== undefined) {
+    const total = num(p.total, 'total')
+    if (!Number.isInteger(total) || Math.abs(total) > 1000) bad('total must be a whole number within ±1000')
+    const formula = p.formula === undefined ? undefined : str(p.formula, 'formula', PROMPT_TEXT_MAX)
+    const breakdown = p.breakdown === undefined ? undefined : str(p.breakdown, 'breakdown', PROMPT_TEXT_MAX * 2)
+    return { total, ...(formula ? { formula } : {}), ...(breakdown ? { breakdown } : {}) }
+  }
+  const modifier = p.modifier === undefined ? 0 : num(p.modifier, 'modifier')
+  if (!Number.isInteger(modifier) || Math.abs(modifier) > PROMPT_BONUS_MAX) bad(`modifier must be a whole number within ±${PROMPT_BONUS_MAX}`)
+  const adv = p.adv === undefined || p.adv === null ? undefined : oneOf(p.adv, ['adv', 'dis'] as const, 'adv')
+  return rollFn(`1d20${modifier > 0 ? `+${modifier}` : modifier < 0 ? modifier : ''}`, undefined, adv)
+}
+
 function rollOutcomeText(
   prompt: TriggerPrompt,
   ctx: Ctx,
-  save: RollResult,
+  save: PromptRoll,
   dc: number,
   success: boolean,
 ): string {
@@ -713,7 +737,8 @@ function rollOutcomeText(
     : 'The DM'
   const word = prompt.kind === 'trap' ? 'save' : 'check'
   const ability = prompt.ability ? `${prompt.ability.toUpperCase()} ` : ''
-  return `${who}'s ${ability}${word}: ${save.total} vs DC ${dc} — ${success ? 'success' : 'failure'}`
+  const dice = [save.formula, save.breakdown].filter(Boolean).join(': ')
+  return `${who}'s ${ability}${word}: ${save.total} vs DC ${dc}, ${success ? 'success' : 'failure'}${dice ? ` (${dice})` : ''}`
 }
 
 function dismissPrompt(p: Payload, ctx: Ctx): void {

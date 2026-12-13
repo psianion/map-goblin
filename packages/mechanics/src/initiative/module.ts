@@ -221,6 +221,9 @@ function start(p: Payload, ctx: Ctx): void {
  * until the DM sets their numbers). HP arrives pre-rolled and lands inline — NPC pools stay
  * behind the screen via the module's existing redaction. Clamps at MAX_ENTRIES; never
  * throws for a full tracker, because breaking the trigger cascade helps nobody.
+ *
+ * `party` is the scene's claimed tokens ({tokenId, name, identityId}): each joins as its seat's
+ * `pc`, unrolled, unless its token is already in the fight, so every player is asked for a number.
  */
 function seed(p: Payload, ctx: Ctx): void {
   const state = ctx.state
@@ -228,8 +231,25 @@ function seed(p: Payload, ctx: Ctx): void {
   if (!sceneId) bad('no sceneId in the payload and no active scene')
   if (!Array.isArray(p.entries) || p.entries.length === 0) bad('seed needs a non-empty entries array')
 
+  const present = new Set(state.status === 'idle' ? [] : state.entries.flatMap((e) => (e.tokenId ? [e.tokenId] : [])))
+  const party = (Array.isArray(p.party) ? p.party : []).flatMap((v, i): InitiativeEntry[] => {
+    const o = obj(v, `party[${i}]`)
+    const tokenId = str(o.tokenId, `party[${i}].tokenId`, ID_MAX)
+    if (present.has(tokenId)) return []
+    present.add(tokenId)
+    return [
+      {
+        key: mintKey(),
+        name: str(o.name, `party[${i}].name`, NAME_MAX),
+        kind: 'pc',
+        tokenId,
+        identityId: str(o.identityId, `party[${i}].identityId`, ID_MAX),
+        initiative: null,
+      },
+    ]
+  })
   const already = state.status === 'idle' ? 0 : state.entries.length
-  const incoming = p.entries.slice(0, Math.max(0, MAX_ENTRIES - already)).map((v, i) => {
+  const monsters = p.entries.map((v, i) => {
     const o = obj(v, `entries[${i}]`)
     const hp = o.hp === undefined ? undefined : num(o.hp, `entries[${i}].hp`)
     const tokenId = o.tokenId === undefined ? undefined : str(o.tokenId, `entries[${i}].tokenId`, ID_MAX)
@@ -245,6 +265,7 @@ function seed(p: Payload, ctx: Ctx): void {
     }
     return entry
   })
+  const incoming = [...party, ...monsters].slice(0, Math.max(0, MAX_ENTRIES - already))
   if (incoming.length === 0) return
 
   if (state.status === 'idle') {

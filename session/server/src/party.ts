@@ -154,15 +154,22 @@ export function ensurePartyStart(
   at: { campaignId: string; sessionId: string; sceneId: string; broadcast?: DispatchContext['broadcast'] },
 ): void {
   const state = modules.readState(at.campaignId, 'tokens') as TokensState | undefined
-  if (state?.partyStart?.[at.sceneId]) return
+  const area = state?.partyStart?.[at.sceneId]
+  if (area?.levelId) return
   const map = vision.sceneMapOf(at.sceneId)
   if (!map) return
+  const levels = map.data.levels ?? []
+  // An area kept with no level on a map with several was laid here before areas took Level 1,
+  // so it stood on the top floor: it is laid again below.
+  if (area && levels.length <= 1) return
   const start = map.data.mapSettings?.partyStart
   const { frame } = map
   const point = start ?? (frame ? { x: (frame.minX + frame.maxX) / 2, y: (frame.minY + frame.maxY) / 2 } : null)
   if (!point) return
-  const levels = map.data.levels ?? []
-  const levelId = start?.levelId && levels.length > 1 && levels.some((l) => l.id === start.levelId) ? start.levelId : undefined
+  // With no level of its own the area is on Level 1, where a seat with no pick looks: the last
+  // stored level, as levels are stored top floor first (`groundLevelId`).
+  const levelId =
+    levels.length <= 1 ? undefined : start?.levelId && levels.some((l) => l.id === start.levelId) ? start.levelId : levels[levels.length - 1]!.id
 
   const scene = vision.visionOf(at.sceneId)
   const seen = new Map<string, boolean>()

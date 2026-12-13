@@ -2,12 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { RollsState } from '@dnd/mechanics/rolls';
 import { useDetectedSheet } from '../../session/detectedSheet';
-import { closeSheet, openSheet } from '../../shell/sheets/registry';
-import { BRAM, DM, def, seat, sent, token, tokensState } from '../tokens/playTestSeat';
+import { BRAM, DM, seat, sent, token, tokensState } from '../tokens/playTestSeat';
 import { CharacterSheet } from './CharacterSheet';
 import { PlayOverlays } from './PlayOverlays';
-import { InitiativePromptCard, PlayerRollBar, RollChips, RollPromptCard } from './PlayerRolls';
-import { beyond20State, owedRequests, useSheetAnswer } from './dice';
+import { PlayerRollBar, RollChips } from './PlayerRolls';
+import { beyond20State } from './dice';
 
 vi.mock('@dnd/ui/toast', () => ({ notify: { info: vi.fn(), error: vi.fn() } }));
 vi.mock('../../shell/findMyToken', () => ({ findMyToken: vi.fn(() => true) }));
@@ -37,82 +36,79 @@ describe('player roll bar', () => {
     seat({}, BRAM);
     render(<PlayerRollBar />);
     const bar = screen.getByTestId('player-roll-bar').className.split(' ');
-    for (const c of ['inset-x-3', 'w-fit', 'flex-wrap']) expect(bar).toContain(c);
-    for (const c of ['sm:left-1/2', 'sm:right-auto', 'sm:-translate-x-1/2', 'sm:flex-nowrap']) expect(bar).toContain(c);
+    for (const c of ['inset-x-3', 'w-fit']) expect(bar).toContain(c);
+    for (const c of ['sm:left-1/2', 'sm:right-auto', 'sm:-translate-x-1/2']) expect(bar).toContain(c);
     expect(bar).not.toContain('-translate-x-1/2');
+    const row = screen.getByTestId('roll-bar-d20').parentElement!.className.split(' ');
+    for (const c of ['flex-wrap', 'sm:flex-nowrap']) expect(row).toContain(c);
   });
 
-  it('only players get the bar and the prompt', () => {
+  it('only players get the bar', () => {
     seat({ rolls: asked }, DM);
     render(<PlayOverlays />);
     expect(screen.queryByTestId('player-roll-bar')).toBeNull();
   });
+
+  it('lights Adv and Dis only for a roll with one d20, and goes back to Normal after a roll (B2)', () => {
+    const spy = seat({}, BRAM);
+    render(<PlayerRollBar />);
+    const field = screen.getByTestId('roll-bar-formula');
+    const adv = () => screen.getByTestId('roll-bar-adv') as HTMLButtonElement;
+    expect(adv().disabled).toBe(false);
+    fireEvent.change(field, { target: { value: '2d6+3' } });
+    expect(adv().disabled).toBe(true);
+    fireEvent.change(field, { target: { value: '1d20+1d4+3' } });
+    expect(adv().disabled).toBe(false);
+    fireEvent.click(adv());
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(sent(spy).at(-1)).toEqual(['rolls', 'roll', { formula: '1d20+1d4+3', mode: 'public', adv: 'adv' }]);
+    expect(adv().getAttribute('aria-pressed')).not.toBe('true');
+    expect(screen.getByTestId('roll-bar-normal').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('says how it reads a formula, and offers a d100 (B1)', () => {
+    const spy = seat({}, BRAM);
+    render(<PlayerRollBar />);
+    fireEvent.change(screen.getByTestId('roll-bar-formula'), { target: { value: '1d20+1d4+3' } });
+    expect(screen.getByTestId('roll-bar-reads').textContent).toBe('Reads as 1d20 + 1d4 + 3');
+    fireEvent.change(screen.getByTestId('roll-bar-formula'), { target: { value: '1d20+' } });
+    expect(screen.getByTestId('roll-bar-reads').textContent).toBe('Not a roll yet');
+    fireEvent.click(screen.getByTestId('roll-bar-d100'));
+    expect(sent(spy)).toEqual([['rolls', 'roll', { formula: '1d100', mode: 'public' }]]);
+  });
+
+  it('keeps the player\'s own saved rolls: roll one, add one, take one away (B5)', () => {
+    const rolls: RollsState = { log: [], saved: [{ id: 's1', name: 'Quarterstaff', formula: '1d20+5', ownerId: BRAM.identityId }] };
+    const spy = seat({ rolls }, BRAM);
+    render(<PlayerRollBar />);
+    fireEvent.click(screen.getByTestId('roll-bar-saved'));
+    fireEvent.click(screen.getByLabelText('Save a roll with a name'));
+    fireEvent.change(screen.getByTestId('roll-bar-saved-name'), { target: { value: 'Moonbeam' } });
+    fireEvent.change(screen.getByTestId('roll-bar-saved-formula'), { target: { value: '2d10' } });
+    fireEvent.click(screen.getByTestId('roll-bar-saved-add'));
+    expect(sent(spy)).toEqual([
+      ['rolls', 'roll', { formula: '1d20+5', mode: 'public', title: 'Quarterstaff' }],
+      ['rolls', 'saved-upsert', { name: 'Moonbeam', formula: '2d10' }],
+    ]);
+    fireEvent.click(screen.getByLabelText('Save a roll with a name'));
+    fireEvent.click(screen.getByLabelText('Delete Quarterstaff'));
+    expect(sent(spy).at(-1)).toEqual(['rolls', 'saved-delete', { id: 's1' }]);
+  });
 });
 
-describe('roll prompt card', () => {
-  it('shows the DM’s request and sends the answer with the modifier', () => {
-    const spy = seat({ rolls: asked }, BRAM);
-    render(<RollPromptCard />);
-    expect(screen.getByTestId('roll-prompt-title').textContent).toBe('Perception check, DC 14');
-    fireEvent.change(screen.getByTestId('roll-prompt-mod'), { target: { value: '3' } });
-    fireEvent.click(screen.getByTestId('roll-prompt-roll'));
-    expect(sent(spy)).toEqual([['rolls', 'roll-result', { requestId: 'q1', formula: '1d20+3' }]]);
-  });
-
-  it('goes once this seat has answered', () => {
-    const answered: RollsState = {
-      ...asked,
-      requests: [{ ...asked.requests![0], results: [{ identityId: BRAM.identityId, playerName: 'Sam', total: 12, at: 1 }] }],
-    };
-    expect(owedRequests(answered, BRAM.identityId)).toEqual([]);
-    seat({ rolls: answered }, BRAM);
-    render(<RollPromptCard />);
-    expect(screen.queryByTestId('roll-prompt')).toBeNull();
-  });
-});
-
-describe('roll prompt card for a seat that follows a sheet', () => {
-  const linked = def({ id: 'd-nettle', name: 'Nettle', kind: 'pc', ownerIdentityId: BRAM.identityId, sheet: { name: 'Nettle', id: 'k1' } });
-
-  it('tells the sheet is the first way to answer, and keeps the typed modifier as the fallback', () => {
-    const spy = seat({ rolls: { ...asked, requests: [{ ...asked.requests![0], ability: 'perception' }] }, tokens: tokensState([], [linked]) }, BRAM);
-    render(<RollPromptCard />);
-    expect(screen.getByTestId('roll-prompt-sheet').textContent).toBe('Roll Perception on your sheet. It lands here.');
-    expect(screen.getByText('or roll here')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('roll-prompt-roll'));
-    expect(sent(spy)).toEqual([['rolls', 'roll-result', { requestId: 'q1', formula: '1d20' }]]);
-  });
-
-  it('is the card it always was for a seat with no sheet', () => {
-    seat({ rolls: asked, tokens: tokensState([], [def({ id: 'd2', name: 'Bram', kind: 'pc', ownerIdentityId: BRAM.identityId })]) }, BRAM);
-    render(<RollPromptCard />);
-    expect(screen.queryByTestId('roll-prompt-sheet')).toBeNull();
-    expect(screen.queryByText('or roll here')).toBeNull();
-  });
-
-  it('shows the total the sheet sent, then closes a moment later', () => {
-    vi.useFakeTimers();
-    try {
-      const answered: RollsState = {
-        ...asked,
-        requests: [{ ...asked.requests![0], results: [{ identityId: BRAM.identityId, playerName: 'Sam', total: 16, at: 1 }] }],
-      };
-      seat({ rolls: answered, tokens: tokensState([], [linked]) }, BRAM);
-      act(() => useSheetAnswer.getState().set({ requestId: 'q1', total: 16, formula: '1d20 + 5' }));
-      render(<RollPromptCard />);
-      expect(screen.getByTestId('roll-prompt-answer').textContent).toBe('16');
-      expect(screen.getByTestId('roll-prompt-answered').textContent).toContain('from your sheet');
-      expect(screen.getByTestId('roll-prompt-answered').textContent).toContain('Sent to the DM');
-      expect(screen.getByTestId('roll-prompt-answered').textContent).toContain('1d20 + 5');
-      act(() => {
-        vi.advanceTimersByTime(2300);
-      });
-      expect(screen.queryByTestId('roll-prompt-answered')).toBeNull();
-      expect(useSheetAnswer.getState().answer).toBeNull();
-    } finally {
-      vi.useRealTimers();
-      useSheetAnswer.setState({ answer: null });
-    }
+// M6: a request, a trap save and initiative are answered on the rail's pill; the old cards are gone.
+describe('the old prompt cards', () => {
+  it('no longer render, whatever the seat owes', () => {
+    seat(
+      {
+        rolls: asked,
+        initiative: { status: 'gathering', sceneId: 'scene-1', round: 0, turn: 0, entries: [{ key: 'e1', name: 'Bram', kind: 'pc', identityId: BRAM.identityId, initiative: null }], log: [] },
+        triggers: { byScene: { 'scene-1': { fired: {}, armed: {}, disabled: {}, lightOverrides: {}, lightEdits: {}, log: [], prompts: [{ id: 'p1', triggerId: 't', kind: 'trap', targetIdentityId: BRAM.identityId, text: 'Spikes', ability: 'dex', dc: 13, at: 1 }] } } },
+      },
+      BRAM,
+    );
+    render(<PlayOverlays />);
+    for (const id of ['prompt-stack', 'roll-prompt', 'initiative-prompt', 'trigger-prompt']) expect(screen.queryByTestId(id)).toBeNull();
   });
 });
 
@@ -130,6 +126,24 @@ describe('result chips', () => {
     });
     render(<RollChips />);
     expect(screen.getAllByTestId('roll-chip').map((c) => c.textContent)).toEqual(['17']);
+  });
+
+  it('say what was rolled and read the server\'s natural die, not the dice text (M4, A2, A3)', () => {
+    const now = Date.now();
+    seat({
+      tokens: tokensState([token({ id: 'b', ownerId: BRAM.identityId, kind: 'pc' })]),
+      rolls: {
+        log: [
+          { id: 'r1', at: now, identityId: BRAM.identityId, playerName: 'Sam', source: 'server', visibility: 'public', mode: 'public', total: 25, formula: '1d20+5', breakdown: '20 + 5', title: 'Longsword', nat: 20 },
+          { id: 'r2', at: now, identityId: BRAM.identityId, playerName: 'Sam', source: 'server', visibility: 'public', mode: 'public', total: 21, formula: '1d20+1', breakdown: '20 + 1' },
+        ],
+      },
+    });
+    render(<RollChips />);
+    const [nat, plain] = screen.getAllByTestId('roll-chip');
+    expect(nat!.textContent).toBe('25Longsword');
+    expect(nat!.getAttribute('data-nat')).toBe('20');
+    expect(plain!.getAttribute('data-nat')).toBeNull();
   });
 });
 
@@ -193,86 +207,5 @@ describe('Character sheet', () => {
     expect(screen.getByTestId('character-beyond20').getAttribute('data-live')).toBe('true');
     expect(screen.getByTestId('character-beyond20').querySelector('span')?.className).toContain('bg-text-2');
     useDetectedSheet.setState({ connected: false });
-  });
-});
-
-describe('initiative prompt card', () => {
-  const gathering = {
-    status: 'gathering',
-    sceneId: 'scene-1',
-    round: 0,
-    turn: 0,
-    entries: [{ key: 'e1', name: 'Bram', kind: 'pc', identityId: BRAM.identityId, initiative: null }],
-    log: [],
-  };
-
-  it('asks the player for their number and sets it, typed or from the last roll', () => {
-    const spy = seat(
-      {
-        initiative: gathering,
-        rolls: { log: [{ id: 'r', at: 1, identityId: BRAM.identityId, playerName: 'Sam', source: 'server', visibility: 'public', total: 15, title: 'Initiative' }] },
-      },
-      BRAM,
-    );
-    render(<InitiativePromptCard />);
-    fireEvent.click(screen.getByTestId('initiative-prompt-last'));
-    fireEvent.change(screen.getByTestId('initiative-prompt-value'), { target: { value: '12' } });
-    fireEvent.keyDown(screen.getByTestId('initiative-prompt-value'), { key: 'Enter' });
-    expect(sent(spy)).toEqual([
-      ['initiative', 'set', { key: 'e1', value: 15 }],
-      ['initiative', 'set', { key: 'e1', value: 12 }],
-    ]);
-  });
-
-  it('is gone once the entry has a number, and never shows for someone else’s', () => {
-    seat({ initiative: { ...gathering, entries: [{ ...gathering.entries[0], initiative: 9 }] } }, BRAM);
-    render(<InitiativePromptCard />);
-    expect(screen.queryByTestId('initiative-prompt')).toBeNull();
-    cleanup();
-    seat({ initiative: gathering }, DM);
-    render(<InitiativePromptCard />);
-    expect(screen.queryByTestId('initiative-prompt')).toBeNull();
-  });
-});
-
-// F23: the initiative prompt sat on top of the check card. Prompts now share one stack,
-// bottom-right on a player's seat, newest on top (initiative first: it is the one that waits on
-// the whole table).
-describe('the prompt stack (F23)', () => {
-  it('stacks a check request and the initiative prompt in one column, without overlap', () => {
-    seat(
-      {
-        rolls: asked,
-        initiative: {
-          status: 'gathering',
-          sceneId: 'scene-1',
-          round: 0,
-          turn: 0,
-          entries: [{ key: 'e1', name: 'Bram', kind: 'pc', identityId: BRAM.identityId, initiative: null }],
-          log: [],
-        },
-      },
-      BRAM,
-    );
-    render(<PlayOverlays />);
-    const stack = screen.getByTestId('prompt-stack');
-    const cards = [...stack.querySelectorAll('[role="dialog"]')].map((c) => c.getAttribute('data-testid'));
-    expect(cards).toEqual(['initiative-prompt', 'roll-prompt']);
-    // Neither card places itself: the stack does, so they cannot land on each other.
-    for (const card of stack.querySelectorAll('[role="dialog"]')) expect(card.className).not.toMatch(/\babsolute\b/);
-  });
-
-  it('stands clear of the open right-hand sheet, and comes back to the corner when it closes', () => {
-    seat({ rolls: asked }, BRAM);
-    render(<PlayOverlays />);
-    const stack = screen.getByTestId('prompt-stack');
-    expect(stack.className).toContain('right-3');
-    act(() => openSheet('character'));
-    // The sheet's frame is 20rem wide with the 4rem tab column beside it: the stack sits left of both.
-    expect(stack.className).toContain('right-[24.75rem]');
-    expect(stack.className).not.toMatch(/(^|\s)right-3(\s|$)/);
-    expect(screen.getByTestId('roll-prompt')).toBeTruthy();
-    act(() => closeSheet());
-    expect(stack.className).toContain('right-3');
   });
 });

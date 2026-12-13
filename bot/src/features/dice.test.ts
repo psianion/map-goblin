@@ -1,4 +1,8 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { DICE_MAX, FORMULA_REFUSED, TERMS_MAX } from '@dnd/core/src/shared/dice-format'
 import { rollExpression, rollReply, summarizeFaces } from './dice'
 import { cardText } from '../lib/card'
 
@@ -9,9 +13,9 @@ function sequence(...values: number[]): () => number {
 }
 
 describe('rollExpression', () => {
-  it('rolls a constant', () => {
-    const result = rollExpression('5')
-    expect(result).toMatchObject({ total: 5, terms: [{ label: '5', sign: 1, rolls: [], subtotal: 5 }] })
+  it('rolls a number beside the dice', () => {
+    const result = rollExpression('1d4+5', sequence(0))
+    expect(result).toMatchObject({ total: 6, terms: [{ label: '1d4', sign: 1, rolls: [1], subtotal: 1 }, { label: '5', sign: 1, rolls: [], subtotal: 5 }] })
   })
 
   it('rolls dM as 1dM', () => {
@@ -30,8 +34,8 @@ describe('rollExpression', () => {
   })
 
   it('leading minus negates the first term', () => {
-    const result = rollExpression('-4+10')
-    expect(result.total).toBe(6)
+    const result = rollExpression('-1d4+10', sequence(0))
+    expect(result.total).toBe(9)
     expect(result.terms[0].sign).toBe(-1)
   })
 
@@ -53,20 +57,33 @@ describe('rollExpression', () => {
     expect(result.isFail).toBe(false)
   })
 
-  it.each(['', '   ', '5++3', '2d', 'd', '2x6', 'AND', '2d6*3'])('rejects malformed expression %j', (expr) => {
-    expect(() => rollExpression(expr)).toThrowError(/user_input|read/)
+  it.each(['', '   ', '5++3', '2d', 'd', '2x6', 'AND', '2d6*3', '5', '1d1'])('refuses %j with the table\'s own words', (expr) => {
+    expect(() => rollExpression(expr)).toThrowError(FORMULA_REFUSED)
   })
 
-  it('caps dice count', () => {
-    expect(() => rollExpression('101d6')).toThrowError(/no more than 100/i)
+  // The shared parser's bounds, met and passed by one: what the table takes, the bot takes.
+  it('holds the table\'s bounds', () => {
+    expect(rollExpression(`${DICE_MAX}d6`, sequence(0)).total).toBe(DICE_MAX)
+    expect(() => rollExpression(`${DICE_MAX + 1}d6`)).toThrowError(FORMULA_REFUSED)
+    expect(rollExpression(Array(TERMS_MAX).fill('1d4').join('+'), sequence(0)).total).toBe(TERMS_MAX)
+    expect(() => rollExpression(Array(TERMS_MAX + 1).fill('1d4').join('+'))).toThrowError(FORMULA_REFUSED)
+    expect(rollExpression('1d1000', sequence(0)).total).toBe(1)
+    expect(() => rollExpression('1d1001')).toThrowError(FORMULA_REFUSED)
   })
 
-  it('caps die faces', () => {
-    expect(() => rollExpression('1d1001')).toThrowError(/no more than 1000/i)
-  })
-
-  it('caps expression length', () => {
-    expect(() => rollExpression('1'.repeat(101))).toThrowError(/100 characters/i)
+  it('keeps no dice grammar of its own in bot/src', () => {
+    const files: string[] = []
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name)
+        if (statSync(path).isDirectory()) walk(path)
+        else if (name.endsWith('.ts') && !name.endsWith('.test.ts')) files.push(path)
+      }
+    }
+    walk(fileURLToPath(new URL('..', import.meta.url)))
+    // A die pattern in a regex: digits, a d, digits.
+    const dicePattern = /\\d[*+]?\)?d\(?\\d/
+    expect(files.filter((f) => dicePattern.test(readFileSync(f, 'utf8')))).toEqual([])
   })
 
   it('is case-insensitive on the die marker', () => {

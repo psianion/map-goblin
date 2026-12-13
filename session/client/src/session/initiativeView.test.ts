@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { RollsState } from '@dnd/mechanics/rolls';
+import { BRAM, seat, sent } from '../modules/tokens/playTestSeat';
+import { useSessionStore } from './store';
 import type { InitiativeEntry, InitiativeState } from '@dnd/mechanics/initiative';
 import type { RollEvent } from '@dnd/mechanics/rolls';
 import type { Token, TokensState } from '@dnd/mechanics/tokens';
@@ -7,6 +10,7 @@ import {
   combatantCandidates,
   lastRollTotal,
   myPendingEntry,
+  rollInitiative,
 } from './initiativeView';
 
 const entry = (over: Partial<InitiativeEntry> = {}): InitiativeEntry => ({
@@ -190,5 +194,27 @@ describe('captureFromRoll', () => {
       ],
     });
     expect(captureFromRoll(both, 'me', { title: 'Initiative', total: 20 })?.key).toBe('a');
+  });
+});
+
+describe('rollInitiative (P6)', () => {
+  const lands = (event: RollEvent) =>
+    useSessionStore.setState((s) => {
+      const rolls = s.session!.modules.rolls as RollsState;
+      return { session: { ...s.session!, modules: { ...s.session!.modules, rolls: { ...rolls, log: [...rolls.log, event] } } } };
+    });
+  const roll = (over: Partial<RollEvent>): RollEvent => ({ id: 'r', at: 1, identityId: BRAM.identityId, playerName: 'Sam', source: 'server', visibility: 'public', ...over });
+
+  it('asks the server for a roll titled Initiative, then sets the entry from that roll alone', async () => {
+    const spy = seat({ rolls: { log: [] } }, BRAM);
+    rollInitiative('e1', '1d20+2', 'adv');
+    expect(sent(spy)).toEqual([['rolls', 'roll', { formula: '1d20+2', mode: 'public', title: 'Initiative', kind: 'initiative', adv: 'adv' }]]);
+    // Someone else's roll, and this seat's other rolls, are not the number.
+    lands(roll({ id: 'a', identityId: 'p-other', kind: 'initiative', total: 19 }));
+    lands(roll({ id: 'b', title: 'Stealth', total: 4 }));
+    lands(roll({ id: 'c', kind: 'initiative', title: 'Initiative', total: 15 }));
+    lands(roll({ id: 'd', kind: 'initiative', title: 'Initiative', total: 3 }));
+    await Promise.resolve();
+    expect(sent(spy).filter(([m]) => m === 'initiative')).toEqual([['initiative', 'set', { key: 'e1', value: 15 }]]);
   });
 });

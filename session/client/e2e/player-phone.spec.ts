@@ -36,7 +36,7 @@ test.describe('@player player shell', () => {
     const phone = await context.newPage();
     await phone.goto(`/join/${hostSession.inviteCode}?e2e=1`);
     await phone.locator('#player-name').fill('Yara');
-    await phone.getByRole('button', { name: 'Join' }).click();
+    await phone.getByRole('button', { name: /^(Take a seat|Join)$/ }).click();
     await startTable(hostSession.page, phone);
     await expect(phone.getByTestId('phone-bar')).toBeVisible({ timeout: 30_000 });
     // The mark tools attach once the engine is up: a press before then lands on nothing.
@@ -70,15 +70,15 @@ test.describe('@player player shell', () => {
   });
 });
 
-// Table fix pass section 4 at 390 by 844: the prompt stack, the status chips and the title card
+// Table fix pass section 4 at 390 by 844: the player's roll pill, the status chips and the title card
 // fit a phone, and nothing scrolls sideways.
 test.describe('@phone the fix pass at phone width', () => {
-  test('prompts stack inside the screen, chips show, and the page never scrolls sideways', async ({ hostSession, newContext }) => {
+  test('the roll pill sits inside the screen, chips show, and the page never scrolls sideways', async ({ hostSession, newContext }) => {
     const context = await newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     const phone = await context.newPage();
     await phone.goto(`/join/${hostSession.inviteCode}?e2e=1`);
     await phone.locator('#player-name').fill('Yara');
-    await phone.getByRole('button', { name: 'Join' }).click();
+    await phone.getByRole('button', { name: /^(Take a seat|Join)$/ }).click();
     await startTable(hostSession.page, phone);
     await assertMapLoaded(phone);
 
@@ -88,7 +88,8 @@ test.describe('@phone the fix pass at phone width', () => {
     await expect(phone.getByTestId('locked-chip')).toBeVisible();
     await page.keyboard.press('8');
     await page.getByTestId('ask-send').click();
-    const card = phone.getByTestId('prompt-stack').getByTestId('roll-prompt');
+    // No party rail on a phone: the request is on the player's own pill, bottom right.
+    const card = phone.getByTestId('phone-pill').getByTestId('roll-pill');
     await expect(card).toBeVisible();
     const box = (await card.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);

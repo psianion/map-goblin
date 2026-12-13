@@ -1,38 +1,62 @@
-import { cn } from '@dnd/ui';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useSessionStore } from '../../session/store';
-import { useSheet } from '../../shell/sheets/registry';
 import { UnderCurtain } from '../../renderer/curtain/UnderCurtain';
-import { InitiativePromptCard, PlayerRollBar, RollChips, RollPromptCard } from './PlayerRolls';
+import { PlayerRollBar, RollChips } from './PlayerRolls';
+import { RollPill } from './RollPill';
+import { useSeatPill, type PillSeat } from './rollPills';
 
-/** The on-map roll surfaces: result chips for every seat; for players the roll bar, the DM's roll prompt and the initiative prompt. */
+// Below Tailwind's `sm`, where the party rail is not shown.
+const PHONE = '(max-width: 639.98px)';
+const watchPhone = (onChange: () => void): (() => void) => {
+  const query = window.matchMedia?.(PHONE);
+  query?.addEventListener('change', onChange);
+  return () => query?.removeEventListener('change', onChange);
+};
+const isPhone = (): boolean => !!window.matchMedia?.(PHONE).matches;
+
+/**
+ * A phone has no party rail, so the player's own pill (a request, a trap save, initiative, and
+ * the result) stands where the prompt cards stood: bottom right, over an open sheet, inside the
+ * screen. The rail's copy of the seat plays the dice, so this one is quiet.
+ */
+function PhonePill({ identityId }: { identityId: string }) {
+  const seat = useMemo<PillSeat>(() => ({ ids: [identityId], dm: false }), [identityId]);
+  const { pill } = useSeatPill(seat, true);
+  // The roll bar wraps to more rows on a narrow screen, so the pill stands on the bar's top edge.
+  const [bottom, setBottom] = useState(80);
+  useEffect(() => {
+    const bar = document.querySelector<HTMLElement>('[data-testid="player-roll-bar"]');
+    const box = bar?.offsetParent;
+    if (!bar || !box) return;
+    const read = () => setBottom(box.clientHeight - bar.offsetTop + 8);
+    read();
+    const watch = new ResizeObserver(read);
+    watch.observe(bar);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, []);
+  if (!pill) return null;
+  return (
+    <div className="pointer-events-none absolute inset-x-3 z-40 flex justify-end" style={{ bottom }} data-testid="phone-pill" data-chrome>
+      <div className="pointer-events-auto min-w-0 max-w-full">
+        <RollPill pill={pill} d={46} bare />
+      </div>
+    </div>
+  );
+}
+
+/** The on-map roll surfaces: result chips for every seat; for players the roll bar. Requests are answered on the party rail, or on a phone on the player's own pill. */
 export function PlayOverlays() {
   const player = useSessionStore((s) => s.you?.role === 'player');
-  const sheetOpen = useSheet() !== null;
+  const me = useSessionStore((s) => s.you?.identityId);
+  const phone = useSyncExternalStore(watchPhone, isPhone);
   return (
     <>
       <UnderCurtain>
         <RollChips />
       </UnderCurtain>
-      {player && (
-        <>
-          <PlayerRollBar />
-          {/* F23: one prompt stack, bottom-right, so a check card and the initiative prompt
-              never land on each other. Initiative on top: the whole table waits on it. An open
-              sheet fills the right column (a 20rem frame beside the 4rem tab column), so the
-              stack stands clear of it; on a phone the sheet takes the width, so the stack
-              rides over it instead. */}
-          <div
-            className={cn(
-              'absolute bottom-20 z-30 flex max-w-[calc(100%-1.5rem)] flex-col items-end gap-2',
-              sheetOpen ? 'right-[24.75rem] max-sm:right-3 max-sm:z-40' : 'right-3',
-            )}
-            data-testid="prompt-stack"
-          >
-            <InitiativePromptCard />
-            <RollPromptCard />
-          </div>
-        </>
-      )}
+      {player && <PlayerRollBar />}
+      {player && phone && me && <PhonePill identityId={me} />}
     </>
   );
 }

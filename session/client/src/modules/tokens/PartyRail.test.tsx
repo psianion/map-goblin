@@ -1,6 +1,23 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
+import type { RollEvent, RollsState } from '@dnd/mechanics/rolls';
+import { useSessionStore } from '../../session/store';
+import { RESULT_MS, ROLLING_MS, resetArrivals } from '../rolls/rollPills';
+
+// How often each seat's pill is read: once per render of that seat.
+const pillReads = vi.hoisted(() => new Map<string, number>());
+vi.mock('../rolls/rollPills', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../rolls/rollPills')>();
+  return {
+    ...real,
+    useSeatPill: (seat: Parameters<typeof real.useSeatPill>[0]) => {
+      const key = seat.dm ? 'dm' : seat.ids.join(',');
+      pillReads.set(key, (pillReads.get(key) ?? 0) + 1);
+      return real.useSeatPill(seat);
+    },
+  };
+});
 import { openSheetNow } from '../../shell/sheets/registry';
 import { useTableShell } from '../../shell/tableShell';
 import { useTokenInteraction } from './drag';
@@ -185,5 +202,97 @@ describe('the party rail, for a player', () => {
     render(<PartyRail />);
     act(() => useTokenInteraction.getState().setRailPeek(BRAM.identityId));
     expect(screen.getByTestId('rail-pill').textContent).toContain('Nettle');
+  });
+});
+
+// Dice rolls pass: a roll shows on the roller's portrait (A1, R12, M1, M5, R11) and costs only that seat a render.
+describe('roll pills on the rail', () => {
+  const rolled = (identityId: string, over: Partial<RollEvent> = {}): RollEvent => ({
+    id: `r${Math.random().toString(36).slice(2)}`,
+    at: Date.now(),
+    identityId,
+    playerName: 'Someone',
+    source: 'server',
+    visibility: 'public',
+    mode: 'public',
+    title: 'Stealth',
+    formula: '1d20+3',
+    breakdown: '11 + 3',
+    total: 14,
+    ...over,
+  });
+  /** One roll lands, as the server's next frame would bring it. */
+  const lands = (event: RollEvent) =>
+    act(() =>
+      useSessionStore.setState((s) => {
+        const rolls = s.session!.modules.rolls as RollsState;
+        return { session: { ...s.session!, modules: { ...s.session!.modules, rolls: { ...rolls, log: [...rolls.log, event] } } } };
+      }),
+    );
+  const rollOn = (key: string) => document.querySelector<HTMLElement>(`[data-testid="rail-roll"][data-seat="${key}"]`);
+
+  beforeEach(() => {
+    resetArrivals();
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('opens on the roller\'s portrait, holds, folds, and leaves the total as a badge until the next roll', () => {
+    seat({ tokens: tokensState([nettle], [nettleDef, yaraDef]), table: TABLE, rolls: { log: [] } }, DM, PLAYERS);
+    render(<PartyRail />);
+    lands(rolled(BRAM.identityId));
+    expect(rollOn(BRAM.identityId)?.querySelector('[data-testid="roll-pill"]')?.getAttribute('data-state')).toBe('rolling');
+    act(() => void vi.advanceTimersByTime(ROLLING_MS));
+    expect(rollOn(BRAM.identityId)?.textContent).toContain('14');
+    expect(within(seatOf(BRAM.identityId)).queryByTestId('rail-badge')).toBeNull();
+    act(() => void vi.advanceTimersByTime(RESULT_MS));
+    expect(rollOn(BRAM.identityId)).toBeNull();
+    expect(within(seatOf(BRAM.identityId)).getByTestId('rail-badge').textContent).toBe('14');
+    // Still there a minute on: the badge stays until that seat rolls again.
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(within(seatOf(BRAM.identityId)).getByTestId('rail-badge').textContent).toBe('14');
+  });
+
+  it('M5: hovering a portrait with a roll showing does not swap it for the name pill', () => {
+    seat({ tokens: tokensState([nettle], [nettleDef, yaraDef]), table: TABLE, rolls: { log: [] } }, DM, PLAYERS);
+    render(<PartyRail />);
+    lands(rolled(BRAM.identityId));
+    act(() => void vi.advanceTimersByTime(ROLLING_MS));
+    fireEvent.pointerEnter(seatOf(BRAM.identityId));
+    expect(screen.queryByTestId('rail-pill')).toBeNull();
+    expect(rollOn(BRAM.identityId)).not.toBeNull();
+    // Once the roll folds, the name pill comes back under the same pointer.
+    act(() => void vi.advanceTimersByTime(RESULT_MS));
+    expect(screen.getByTestId('rail-pill').textContent).toContain('Nettle');
+  });
+
+  it('R11: the DM\'s portrait at the rail\'s foot carries the DM\'s own rolls, for a player too', () => {
+    seat({ tokens: tokensState([nettle], [nettleDef, yaraDef]), table: TABLE, rolls: { log: [] } }, BRAM, PLAYERS);
+    render(<PartyRail />);
+    expect(screen.getByTestId('rail-dm')).toBeTruthy();
+    lands(rolled(DM.identityId, { title: 'Scimitar', total: 6 }));
+    act(() => void vi.advanceTimersByTime(ROLLING_MS));
+    expect(rollOn('dm:')?.textContent).toContain('Scimitar');
+    expect(rollOn(BRAM.identityId)).toBeNull();
+  });
+
+  it('a roll from before the rail looked shows no pill, only its badge', () => {
+    seat({ tokens: tokensState([nettle], [nettleDef, yaraDef]), table: TABLE, rolls: { log: [rolled(BRAM.identityId, { total: 9 })] } }, DM, PLAYERS);
+    render(<PartyRail />);
+    expect(rollOn(BRAM.identityId)).toBeNull();
+    expect(within(seatOf(BRAM.identityId)).getByTestId('rail-badge').textContent).toBe('9');
+  });
+
+  it('speed guard: one roll re-renders only the roller\'s seat, in a party of 6', () => {
+    const party: PlayerInfo[] = Array.from({ length: 6 }, (_, i) => ({ identityId: `p-${i}`, name: `Player ${i}`, role: 'player', connected: true }));
+    seat({ tokens: tokensState([]), table: TABLE, rolls: { log: [] } }, DM, [DM, ...party]);
+    render(<PartyRail />);
+    pillReads.clear();
+    lands(rolled('p-3'));
+    expect([...pillReads.keys()]).toEqual(['p-3']);
+    // The beat turning into the result is that seat's own timer, not a render of the rest.
+    pillReads.clear();
+    act(() => void vi.advanceTimersByTime(ROLLING_MS));
+    expect([...pillReads.keys()]).toEqual(['p-3']);
   });
 });

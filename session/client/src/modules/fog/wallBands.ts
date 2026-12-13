@@ -1,6 +1,7 @@
 // Part 1 — the wall and rock band shapes of the level shown, the shapes the engine draws a wall's
-// band along, for the players' cloud to be cut by where a cleared cell touches one
-// (`discoveredWalls` in tierPlan). One source for each stretch of wall:
+// band along, for the players' cloud to be cut by where a cleared cell touches one, or lies half a
+// cell straight across a built wall's line (`discoveredWalls` in tierPlan). One source for each
+// stretch of wall:
 //
 //   - a pack kit's rock: the layer's saved rock lines (`DungeonLayer.rockLines`), each run with the
 //     half width it was laid at. A plateau cliff's own line is no wall, and a line saved without

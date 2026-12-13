@@ -57,7 +57,7 @@ function stepTurn(action: 'next' | 'previous'): void {
 /** `/`: focus the roll field on screen; the DM's lives in the Dice tab, so it opens first. */
 function focusRollField(): void {
   const focus = (): void => {
-    document.querySelector<HTMLInputElement>('[data-testid="manual-roll"]')?.focus();
+    document.querySelector<HTMLInputElement>('[data-roll-input]')?.focus();
   };
   if (roleNow() === 'dm' && useTableShell.getState().dockTab !== 'dice') {
     useTableShell.getState().pickDockTab('dice');

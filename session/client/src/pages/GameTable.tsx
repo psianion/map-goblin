@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { SheetLinkPrompt } from '../components/SheetLinkPrompt';
-import { TriggerPrompts } from '../components/TriggerPrompts';
 import { CrossingChips } from '../modules/crossings/CrossingChips';
 import { CrossingMenu } from '../modules/crossings/CrossingMenu';
 import { DoorCard } from '../modules/doors/DoorCard';
@@ -178,7 +177,6 @@ function Table({ frozen, role }: { frozen: boolean; role: ReturnType<typeof useR
         <ConnectionNotice />
         <TableToaster />
 
-        <TriggerPrompts />
         <SheetLinkPrompt />
       </main>
       <PauseOverlay />

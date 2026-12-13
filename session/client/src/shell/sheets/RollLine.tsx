@@ -15,7 +15,7 @@ import type { Entry } from '../logFeed';
 const Num = ({ children }: { children: ReactNode }) => <span className="font-mono font-semibold text-text">{children}</span>;
 
 /** A total, with the ring a natural 20 or a natural 1 earns it and the same words as its tooltip. */
-function Total({ value, nat }: { value: number | string; nat: SheetRoll['nat'] }) {
+export function Total({ value, nat }: { value: number | string; nat: SheetRoll['nat'] }) {
   if (!nat) return <Num>{value}</Num>;
   const words = nat === 20 ? 'Natural 20' : 'Natural 1';
   return (
@@ -29,9 +29,30 @@ function Total({ value, nat }: { value: number | string; nat: SheetRoll['nat'] }
   );
 }
 
+/**
+ * A3, B2: a roll's formula and dice as the log prints them, the d20 advantage dropped struck
+ * through before the one it kept. Shared with the log's plain lines.
+ */
+export function RolledDice({ formula, breakdown, dropped }: { formula?: string; breakdown?: string; dropped?: number }) {
+  if (!formula && !breakdown) return null;
+  return (
+    <span className="ml-1 font-mono text-text-3" data-testid="log-dice">
+      {formula}
+      {formula && breakdown && <>&nbsp; </>}
+      {dropped !== undefined && (
+        <>
+          <s aria-label={`dropped ${dropped}`}>{dropped}</s>{' '}
+        </>
+      )}
+      {breakdown}
+    </span>
+  );
+}
+
 /** The words of what was rolled, with the spell's level and concentration after it. */
 function Subject({ e, r, casts }: { e: Entry; r: SheetRoll; casts: boolean }) {
-  const label = rollLabel(r) ?? e.title;
+  // An answer to a request is named as the request was, with its DC.
+  const label = (r.asked && e.title) || (rollLabel(r) ?? e.title);
   const level = r.kind === 'spell' ? spellLevel(r.spell) : undefined;
   const bits = [label, level, r.kind === 'spell' && r.spell?.concentration ? 'concentration' : undefined].filter(Boolean);
   return (
@@ -196,7 +217,11 @@ export function RollLine({ e, time, canApply, onApply, canPin }: { e: Entry; tim
       </Mark>
       <span className="min-w-0 flex-1 break-words">
         {body}
-        {detail && r.kind !== 'sheet-hp' && <span className="ml-1 font-mono text-text-3">{detail}</span>}
+        {r.server ? (
+          <RolledDice formula={e.formula} breakdown={e.breakdown} dropped={r.dropped} />
+        ) : (
+          detail && r.kind !== 'sheet-hp' && <span className="ml-1 font-mono text-text-3">{detail}</span>
+        )}
         {r.character && r.character !== r.player && <span className="ml-1 text-text-3">{r.player}</span>}
         {e.whisper && r.kind !== 'sheet-hp' && MODE_TAG[r.mode] && <span className="ml-1 text-text-3">{MODE_TAG[r.mode]}</span>}
         {r.kind === 'shown' && r.card && <ShownCard e={e} card={r.card} character={r.character} canPin={canPin} />}

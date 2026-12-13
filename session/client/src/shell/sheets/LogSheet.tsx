@@ -5,7 +5,7 @@ import { markLogSeen, useLogEntries, type Entry } from '../logFeed';
 import { useSessionStore } from '../../session/store';
 import { DamagePanel } from './DamagePanel';
 import { closeSheet } from './registry';
-import { RollLine } from './RollLine';
+import { RolledDice, RollLine, Total } from './RollLine';
 import { SheetFrame } from './SheetFrame';
 
 type Filter = 'all' | Exclude<Entry['kind'], 'presence'>;
@@ -31,9 +31,18 @@ function Line({ e, dm, onApply }: { e: Entry; dm: boolean; onApply: (e: Entry) =
         {e.title}
         {e.text}
         {e.whisper && <Lock aria-label="Whisper" strokeWidth={1.75} className="mx-1 inline size-3 align-middle" />}
-        {e.total !== undefined && <span className="ml-1 font-mono font-semibold text-text">{e.total}</span>}
-        {(e.formula || e.breakdown) && (
-          <span className="ml-1 font-mono text-text-3">{[e.formula, e.breakdown].filter(Boolean).join(' = ')}</span>
+        {e.total !== undefined &&
+          (e.nat ? (
+            <span className="ml-1">
+              <Total value={e.total} nat={e.nat} />
+            </span>
+          ) : (
+            <span className="ml-1 font-mono font-semibold text-text">{e.total}</span>
+          ))}
+        {e.dropped !== undefined ? (
+          <RolledDice formula={e.formula} breakdown={e.breakdown} dropped={e.dropped} />
+        ) : (
+          (e.formula || e.breakdown) && <span className="ml-1 font-mono text-text-3">{[e.formula, e.breakdown].filter(Boolean).join(' = ')}</span>
         )}
         {e.description && <span className="mt-0.5 block whitespace-pre-wrap text-text-3">{e.description}</span>}
       </span>

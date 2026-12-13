@@ -18,6 +18,15 @@ export function firstLevelId(map: { levels?: readonly Pick<Level, 'id'>[] }): st
   return map.levels?.[0]?.id ?? '';
 }
 
+/**
+ * The map's Level 1 ('' on a map with none): where a table opens when nothing picks a level.
+ * Levels are stored top floor first and counted from the ground up (`L${count - index}` in the
+ * editor, "Level N" in the table's title), so it is the last entry, not `firstLevelId`.
+ */
+export function groundLevelId(map: { levels?: readonly Pick<Level, 'id'>[] }): string {
+  return map.levels?.at(-1)?.id ?? '';
+}
+
 /** The level a layer belongs to: its own when the map has it, else the first. */
 export function levelIdOf(map: { levels?: readonly Pick<Level, 'id'>[] }, layer: Pick<Layer, 'levelId'>): string {
   const levels = map.levels ?? [];
