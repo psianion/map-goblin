@@ -32,6 +32,7 @@ const PICTURES: { value: PictureChoice; label: string }[] = [
   { value: 'auto', label: 'Auto' },
   { value: 'sharp', label: 'Sharp' },
   { value: 'fast', label: 'Fast' },
+  { value: 'low', label: 'Low' },
 ];
 
 /** The View menu, top right: theme (light by default, dark one click away), UI scale, picture, sound, grid, diagnostics. */
