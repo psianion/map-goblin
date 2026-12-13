@@ -41,3 +41,5 @@ bot/data/
 bot/check-live/out/
 bot/check-live/*.json
 bot/test-output/
+/docs/
+.blender-toolkit/
