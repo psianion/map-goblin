@@ -64,6 +64,8 @@ export interface DuplicateOptions {
   /** Copy these snapshots (the clipboard) instead of looking `ids` up in `layers`. */
   children?: AnyChild[];
   label?: string;
+  /** Copies keep their names, and a copied group its name, without " (copy)" (Copy to level). */
+  keepNames?: boolean;
 }
 
 // ─── Lookups ─────────────────────────────────────────────
@@ -489,7 +491,8 @@ export function createSwapPropCommand(
 
 // ─── The one duplicate path ──────────────────────────────
 
-function childCentre(c: AnyChild): { x: number; y: number } | null {
+/** Where a child stands: its position, or the middle of its zone or outline box. */
+export function childCentre(c: AnyChild): { x: number; y: number } | null {
   if ('position' in c) return Array.isArray(c.position) ? { x: c.position[0], y: c.position[1] } : c.position;
   if (c.childType === 'zone') {
     const s = c.shape;
@@ -584,7 +587,7 @@ export function createDuplicateCommand(
     if (!copy) {
       copy = crypto.randomUUID();
       groupCopies.set(key, copy);
-      const record: ChildGroupInfo = { id: copy, name: `${info.name} (copy)` };
+      const record: ChildGroupInfo = { id: copy, name: opts.keepNames ? info.name : `${info.name} (copy)` };
       if (info.merged !== undefined) record.merged = info.merged;
       newGroups.set(target, [...(newGroups.get(target) ?? []), record]);
     }
@@ -594,7 +597,7 @@ export function createDuplicateCommand(
   const copyOf = (child: AnyChild, id: string, target: string): AnyChild => {
     const copy = structuredClone(child);
     copy.id = id;
-    copy.name = `${child.name} (copy)`;
+    if (!opts.keepNames) copy.name = `${child.name} (copy)`;
     // A copy of something locked comes out unlocked: it is a new thing to place.
     delete copy.locked;
     const gid = groupFor(child, target);

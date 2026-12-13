@@ -1,0 +1,559 @@
+// The party rail (plan 6): a column of portraits under the right column's tab buttons, hit
+// points as a ring, a pill on hover or focus, and for the DM a card on click. The pill and the
+// card sit in their own layer beside the rail, so the rail can scroll without clipping them.
+// Geometry is the mock's (`ring`, `marks`, `discInner`); every length that follows the chrome
+// around it (the tab column above, the dock or the zoom pill below, an open sheet beside) is
+// measured and written straight to the node, as the token card's `useBeside` does.
+
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { cn } from '@dnd/ui';
+import { Check, Dice5, ExternalLink, LocateFixed, MapPinPlus, SlidersHorizontal, UserRoundPlus } from '@dnd/ui/icons';
+import type { RollsState } from '@dnd/mechanics/rolls';
+import type { TokensState } from '@dnd/mechanics/tokens';
+import { frameWorldPoint } from '../../renderer/camera';
+import { useModuleState, useRole, useSessionStore } from '../../session/store';
+import { liveSceneKey, useRoster, useTable } from '../../shell/lobby/lobbyState';
+import { openSheet, useSheet } from '../../shell/sheets/registry';
+import { seatColour } from '../../shell/seatColour';
+import { isGuest } from '../../shell/top/roster';
+import { askSeatForRoll } from '../rolls/dice';
+import { BADGE_ICON } from './badgeIcons';
+import { CardAction, ConditionsSection, HeadText, HpShort, HpSection, Sec } from './cardParts';
+import { useTokenInteraction } from './drag';
+import {
+  ABILITY_ORDER,
+  classLine,
+  railEntries,
+  railMarks,
+  railSubject,
+  ringArcs,
+  seatRolls,
+  seenWords,
+  signedText,
+  since,
+  type RailEntry,
+} from './railData';
+import { sendTokens } from './play';
+import { ConditionMarks, Mark, RowButton } from './SheetMarks';
+import { badgeTip, deathSavesOf, deathSaveTip, isDown, overflowTip } from './tokenMarks';
+import { TokenPortrait } from './TokenPortrait';
+import { openTokensTab } from './tokensTabState';
+import { useEnter } from './useEnter';
+
+/** Where the tab column's centre sits from the right edge (`right-3`, `w-11`): the rail centres under it. */
+const COLUMN_CENTRE = 12 + 22;
+/** The scroller's own room around the discs, so the marks that stick out are not clipped. */
+const PAD = 8;
+/** The sheet in the right column: `right-16`, `w-80`; the pill and card open clear of it. */
+const SHEET_EDGE = 64 + 320 + 8;
+const GAP = 10;
+
+const hpWords = (e: RailEntry): string => {
+  const t = railSubject(e);
+  return t?.hp ? `${t.hp.current} of ${t.hp.max} hit points` : '';
+};
+
+/** The disc: plate, the hit point ring, the portrait and the marks a seat reads without opening anything. */
+function Disc({ entry, d, showHp, you }: { entry: RailEntry; d: number; showHp: boolean; you: boolean }) {
+  const t = railSubject(entry);
+  const away = !!entry.seat && !entry.seat.connected;
+  const empty = !t;
+  const offMap = !empty && !entry.token;
+  const arcs = showHp && t ? ringArcs(t) : null;
+  const down = showHp && !!t && isDown(t);
+  const { shown, more } = t ? railMarks(showHp ? t : { ...t, hp: undefined }) : { shown: [], more: [] };
+  const saves = showHp && t ? deathSavesOf(t) : null;
+  const markBox = cn('-mr-[5px] flex items-center justify-center rounded-pill border border-line-strong bg-panel text-text', d > 50 ? 'size-[19px]' : 'size-4');
+  return (
+    <>
+      <svg viewBox="0 0 60 60" aria-hidden className="absolute inset-0 size-full overflow-visible">
+        <circle cx="30" cy="30" r="27.5" strokeWidth="1" strokeDasharray={empty || offMap ? '4 4' : undefined} className={cn('fill-panel', empty || offMap ? 'stroke-line-strong' : 'stroke-line')} />
+        {arcs && (
+          <>
+            <circle cx="30" cy="30" r="24.5" strokeWidth="3" strokeDasharray={away ? '3 4' : undefined} className="fill-none stroke-panel-3" />
+            <circle
+              cx="30"
+              cy="30"
+              r="24.5"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeDasharray={arcs.arc}
+              strokeOpacity={arcs.empty ? 0 : undefined}
+              transform="rotate(-90 30 30)"
+              data-testid="rail-arc"
+              data-danger={arcs.danger || undefined}
+              className={cn('fill-none transition-[stroke-dasharray,stroke] duration-500 ease-out motion-reduce:transition-none', arcs.danger ? 'stroke-danger' : 'stroke-text-2')}
+            />
+            {arcs.temp && (
+              <circle cx="30" cy="30" r="29" strokeWidth="1.6" strokeLinecap="round" strokeDasharray={arcs.temp} transform="rotate(-90 30 30)" data-testid="rail-temp" className="fill-none stroke-text-3" />
+            )}
+          </>
+        )}
+      </svg>
+      {empty ? (
+        <span className="absolute inset-[15%] flex items-center justify-center text-text-3">
+          <UserRoundPlus aria-hidden strokeWidth={1.75} className="size-4" />
+        </span>
+      ) : (
+        <TokenPortrait
+          name={t.name}
+          assetId={t.imageAssetId}
+          ring={t.ring}
+          className={cn(
+            'absolute inset-[15%] text-xs font-semibold transition-transform duration-100 group-active/disc:scale-[.96]',
+            away && 'opacity-[.45] grayscale',
+            down && 'brightness-75 grayscale',
+            offMap && 'opacity-50',
+          )}
+        />
+      )}
+      {(shown.length > 0 || more.length > 0) && t && (
+        <span className="absolute -bottom-[3px] -left-[5px] z-[4] flex" data-testid="rail-marks">
+          {shown.map((key) => {
+            const Icon = BADGE_ICON[key];
+            return (
+              <Mark key={key} words={badgeTip(key, t)} className={markBox}>
+                <Icon aria-hidden strokeWidth={2} className="size-[11px]" />
+              </Mark>
+            );
+          })}
+          {more.length > 0 && (
+            <Mark words={overflowTip(more, t)} className={cn(markBox, 'font-mono text-[9px] font-medium')}>
+              +{more.length}
+            </Mark>
+          )}
+        </span>
+      )}
+      {saves && (
+        <Mark words={deathSaveTip(saves)} className="absolute -bottom-2 left-1/2 z-[4] -translate-x-1/2 gap-0.5 rounded-pill border border-line-strong bg-panel px-[5px] py-0.5">
+          <span aria-hidden data-testid="rail-saves" className="flex items-center gap-0.5">
+            {[0, 1, 2].map((i) => (
+              <span key={`p${i}`} className={cn('size-[5px] rounded-pill border', i < saves.passed ? 'border-text-2 bg-text-2' : 'border-text-3')} />
+            ))}
+            <span className="mx-px h-[7px] w-px bg-line-strong" />
+            {[0, 1, 2].map((i) => (
+              <span key={`f${i}`} className={cn('size-[5px] rounded-pill border', i < saves.failed ? 'border-danger bg-danger' : 'border-text-3')} />
+            ))}
+          </span>
+        </Mark>
+      )}
+      {offMap && (
+        <Mark words="Not on the map" className="absolute -right-1 -bottom-[3px] z-[4] size-[19px] rounded-pill border border-line-strong bg-panel">
+          <MapPinPlus aria-hidden strokeWidth={2} className="size-[11px]" />
+        </Mark>
+      )}
+      {you && (
+        <span className="absolute -top-1 -right-1 z-[4] rounded-pill bg-ink px-[5px] py-0.5 text-[9px] leading-none font-medium text-on-ink" data-testid="rail-you">
+          You
+        </span>
+      )}
+    </>
+  );
+}
+
+/** A number tile: the value large, its name small. */
+function Tile({ value, label }: { value: ReactNode; label: string }) {
+  return (
+    <div className="rounded-control border border-line px-0.5 pt-1.5 pb-[5px] text-center">
+      <b className="block font-mono text-sm leading-tight font-medium tabular-nums">{value}</b>
+      <span className="block text-[10px] whitespace-nowrap text-text-3">{label}</span>
+    </div>
+  );
+}
+
+/** The DM's card body (plan 6.3), top to bottom: who, hit points, numbers, abilities, conditions, rolls, actions. */
+function RailCardBody({ entry }: { entry: RailEntry }) {
+  const t = railSubject(entry)!;
+  const rolls = useModuleState<RollsState>('rolls');
+  const roster = useRoster();
+  const { ready } = useTable();
+  const readyKey = useSessionStore((s) => liveSceneKey(s.session));
+  const stats = t.sheet?.stats;
+  const seat = entry.seat;
+  const token = entry.token;
+  const defId = entry.def?.id ?? token?.defId;
+  const recent = seat ? seatRolls(rolls?.log, seat.identityId) : [];
+  const seen = seenWords(stats?.seen);
+  const casting = stats?.spellcasting ?? [];
+  return (
+    <>
+      <Sec testId="rail-card-who">
+        <div className="flex flex-wrap items-center gap-x-[7px] gap-y-1 text-xs text-text-2">
+          {seat ? (
+            <>
+              <span aria-hidden className="size-[9px] shrink-0 rounded-pill" style={{ backgroundColor: seatColour(seat.identityId) }} />
+              <span>
+                {seat.name}
+                {isGuest(seat, roster) && <span className="text-text-3"> · guest</span>}
+              </span>
+              {!seat.connected ? (
+                <span className="text-text-3">Away</span>
+              ) : readyKey && ready[seat.identityId] === readyKey ? (
+                <span className="inline-flex items-center gap-[3px] text-text-3">
+                  <Check aria-hidden strokeWidth={2} className="size-3.5" />
+                  Ready
+                </span>
+              ) : (
+                <span className="text-text-3">Loading</span>
+              )}
+            </>
+          ) : (
+            <span>No player holds this character.</span>
+          )}
+          {t.sheet?.syncedAt !== undefined && <span className="ml-auto text-[11px] text-text-3">Synced {since(t.sheet.syncedAt)}</span>}
+        </div>
+      </Sec>
+      <HpSection token={t} targets={token ? [token] : []} testId="rail-card" />
+      <Sec testId="rail-card-numbers">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(44px,1fr))] gap-[5px]">
+          {t.ac !== undefined && <Tile value={t.ac} label="AC" />}
+          {t.speed !== undefined && <Tile value={t.speed} label="Speed" />}
+          {t.passive !== undefined && <Tile value={t.passive} label="Passive" />}
+          {stats?.proficiency !== undefined && <Tile value={signedText(stats.proficiency)} label="Prof" />}
+          {casting.map((c) => (
+            <span key={c.name} className="contents">
+              {c.dc !== undefined && <Tile value={c.dc} label={casting.length > 1 ? `${c.name} DC` : 'Spell DC'} />}
+              {c.attack !== undefined && <Tile value={signedText(c.attack)} label={casting.length > 1 ? `${c.name} hit` : 'Spell hit'} />}
+            </span>
+          ))}
+        </div>
+        {!t.sheet &&
+          (t.ac === undefined && t.speed === undefined && t.passive === undefined ? (
+            <p className="text-xs text-text-3">No sheet linked, and no AC, speed or passive set on this token.</p>
+          ) : (
+            <p className="mt-2 text-xs text-text-3">No sheet linked. These are the numbers set on the token.</p>
+          ))}
+      </Sec>
+      {stats?.abilities && (
+        <Sec title="Abilities" testId="rail-card-abilities">
+          <div className="grid grid-cols-6 rounded-control border border-line">
+            {ABILITY_ORDER.map((key) => {
+              const a = stats.abilities?.[key];
+              return (
+                <div key={key} className="border-l border-line pt-[5px] pb-1 text-center first:border-l-0">
+                  <small className="block text-[10px] tracking-[.05em] text-text-3 uppercase">{key}</small>
+                  <b className="block font-mono text-[13px] leading-tight font-medium">{a ? signedText(a.mod) : '-'}</b>
+                  <span className="block font-mono text-[10.5px] leading-tight text-text-3">{a ? a.score : ''}</span>
+                </div>
+              );
+            })}
+          </div>
+        </Sec>
+      )}
+      <ConditionsSection token={t} targets={token ? [token] : []} defId={defId} testId="rail-card" />
+      {seat && (
+        <Sec title="Rolls" testId="rail-card-rolls">
+          {recent.length > 0 ? (
+            <div className="grid grid-cols-[1fr_auto_auto] gap-x-2.5 gap-y-1 text-xs text-text-2">
+              {recent.map((r) => (
+                <span key={r.id} className="contents">
+                  <span className="truncate">{r.what}</span>
+                  <b className="text-right font-mono font-medium text-text tabular-nums">{r.total}</b>
+                  <small className="text-right text-[11px] text-text-3">{since(r.at)}</small>
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-text-3">No rolls yet.</p>
+          )}
+          {seen.length > 0 && (
+            <p className="mt-2 text-[11.5px] leading-normal text-text-3" data-testid="rail-card-seen">
+              Bonuses seen: <span className="text-text-2">{seen.join(', ')}</span>
+            </p>
+          )}
+        </Sec>
+      )}
+      <Sec>
+        <div className="grid grid-cols-2 gap-1.5">
+          {token ? (
+            <CardAction icon={LocateFixed} data-testid="rail-card-find" onClick={() => frameWorldPoint(token.x, token.y)}>
+              Find on map
+            </CardAction>
+          ) : (
+            <CardAction icon={MapPinPlus} disabled={!entry.def} data-testid="rail-card-place" onClick={() => entry.def && sendTokens('place-pc', { defId: entry.def.id })}>
+              Put on the map
+            </CardAction>
+          )}
+          <CardAction icon={Dice5} disabled={!seat} data-testid="rail-card-ask" onClick={() => seat && askSeatForRoll(seat.identityId)}>
+            Ask for a roll
+          </CardAction>
+          <CardAction icon={ExternalLink} disabled={!t.sheet?.url} data-testid="rail-card-sheet" onClick={() => t.sheet?.url && window.open(t.sheet.url, '_blank', 'noopener')}>
+            Open sheet
+          </CardAction>
+          <CardAction
+            icon={SlidersHorizontal}
+            data-testid="rail-card-settings"
+            onClick={() => (seat ? openTokensTab('party', { seatId: seat.identityId, seatPanel: 'edit' }) : token && openTokensTab('map', { tokenId: token.id }))}
+          >
+            Token settings
+          </CardAction>
+        </div>
+      </Sec>
+    </>
+  );
+}
+
+/** The pill's text: the DM's full read, a player's short one, or an empty seat's words. */
+function PillText({ entry, dm }: { entry: RailEntry; dm: boolean }) {
+  const t = railSubject(entry);
+  if (!t) {
+    return (
+      <>
+        <b className="truncate text-[13px] font-medium text-text">{entry.seat?.name}</b>
+        <span className="truncate text-[11.5px] text-text-2">{dm ? 'No character. Click to choose.' : 'No character yet.'}</span>
+      </>
+    );
+  }
+  if (dm) return <HeadText token={t} />;
+  return (
+    <>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <b className="max-w-[62%] shrink-0 truncate text-[13px] font-medium text-text">{t.name}</b>
+        <span className="min-w-0 truncate text-[11px] text-text-3">{classLine(t)}</span>
+      </div>
+      <div className="flex items-center gap-2.5 text-[11.5px] text-text-2">
+        <HpShort token={t} />
+        <span className="truncate">
+          {entry.mine ? 'You' : (entry.seat?.name ?? 'No player')}
+          {entry.seat && !entry.seat.connected ? ', away' : ''}
+        </span>
+        <ConditionMarks token={t} />
+      </div>
+    </>
+  );
+}
+
+/** The pill beside a portrait, and under it the DM's card when it is open. */
+function Fly({
+  entry,
+  d,
+  dm,
+  open,
+  aside,
+  flyRef,
+  bodyRef,
+  onEnter,
+  onLeave,
+}: {
+  entry: RailEntry;
+  d: number;
+  dm: boolean;
+  open: boolean;
+  aside: number | null;
+  flyRef: RefObject<HTMLDivElement | null>;
+  bodyRef: RefObject<HTMLDivElement | null>;
+  onEnter: () => void;
+  onLeave: () => void;
+}) {
+  const pill = useRef<HTMLDivElement>(null);
+  useEnter(pill, entry.key, aside === null ? '12px 0' : '0 4px', 70);
+  useEnter(bodyRef, open ? entry.key : null);
+  const width = open ? 390 : dm ? 292 : 226;
+  return (
+    <div
+      ref={flyRef}
+      className="absolute z-0 flex flex-col gap-1.5"
+      style={{ right: aside ?? PAD, width, visibility: 'hidden' }}
+      data-testid="rail-fly"
+      data-chrome
+      onPointerEnter={onEnter}
+      onPointerLeave={onLeave}
+      onPointerDown={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+    >
+      <div
+        ref={pill}
+        className="flex shrink-0 flex-col justify-center gap-0.5 rounded-pill border border-line bg-panel pl-4 shadow"
+        style={{ height: d, paddingRight: aside === null ? d + 6 : 16 }}
+        data-testid="rail-pill"
+      >
+        <PillText entry={entry} dm={dm} />
+      </div>
+      {open && (
+        <div
+          ref={bodyRef}
+          className="overflow-y-auto overscroll-contain rounded-float border border-line bg-panel shadow-[var(--shadow-lg)]"
+          style={{ marginRight: aside === null ? d + 8 : 0 }}
+          data-testid="rail-card"
+        >
+          <RailCardBody entry={entry} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Mounted in GameTable for both roles; shown once the table has started, never on a phone. */
+export function PartyRail() {
+  const role = useRole();
+  const { started } = useTable();
+  if (!role || !started) return null;
+  return <Rail dm={role === 'dm'} />;
+}
+
+function Rail({ dm }: { dm: boolean }) {
+  const players = useRoster();
+  const tokens = useModuleState<TokensState>('tokens');
+  const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
+  const me = useSessionStore((s) => s.you?.identityId);
+  const railOpen = useTokenInteraction((s) => s.railOpen);
+  const railPeek = useTokenInteraction((s) => s.railPeek);
+  const sheet = useSheet();
+  const [hover, setHover] = useState<string | null>(null);
+  const d = dm ? 60 : 46;
+  const entries = railEntries(players, tokens, sceneId, me);
+  const open = dm ? entries.find((e) => e.key === railOpen && railSubject(e)) : undefined;
+  const active = open ?? entries.find((e) => e.key === railPeek) ?? (railOpen && dm ? undefined : entries.find((e) => e.key === hover));
+  const root = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const fly = useRef<HTMLDivElement | null>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const discs = useRef(new Map<string, HTMLElement>());
+  const leaving = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Right of the rail's own box, in its coordinates, where a pill opens clear of an open sheet.
+  const aside = sheet ? SHEET_EDGE - (COLUMN_CENTRE - d / 2 - PAD) : null;
+  const activeKey = active?.key ?? null;
+  const openKey = open?.key ?? null;
+
+  /** The latest `place`, for the list's scroll. */
+  const placeNow = useRef<() => void>(() => {});
+  const count = entries.length;
+
+  useLayoutEffect(() => {
+    /** Fits the rail between the tab column and the dock or zoom pill, then puts the pill beside its portrait. */
+    const place = () => {
+      const el = root.current;
+      const parent = el?.offsetParent as HTMLElement | null;
+      const list = scroller.current;
+      if (!el || !parent || !list) return;
+      const frame = parent.getBoundingClientRect();
+      const tabs = document.querySelector('[data-testid="sheet-tabs"]')?.getBoundingClientRect();
+      const floor = (document.querySelector('[data-testid="dock"]') ?? document.querySelector('[data-testid="zoom-pill"]'))?.getBoundingClientRect().top ?? frame.bottom;
+      const top = (tabs ? tabs.bottom : frame.top + 64) - frame.top + 12 - PAD;
+      el.style.top = `${top}px`;
+      list.style.maxHeight = `${Math.max(0, floor - frame.top - top - 12 + PAD)}px`;
+      // A true ramp at whichever edge the list is cut.
+      const cutTop = list.scrollTop > 0;
+      const cutBottom = list.scrollTop + list.clientHeight < list.scrollHeight - 1;
+      list.style.maskImage =
+        cutTop || cutBottom
+          ? `linear-gradient(to bottom, ${cutTop ? 'transparent 0, black 28px' : 'black 0'}, ${cutBottom ? 'black calc(100% - 28px), transparent 100%' : 'black 100%'})`
+          : '';
+      const f = fly.current;
+      const disc = activeKey ? discs.current.get(activeKey) : undefined;
+      if (!f || !disc) return;
+      f.style.top = `${disc.offsetTop - list.scrollTop}px`;
+      f.style.visibility = 'visible';
+      // The card always opens downward and scrolls inside itself once it runs out of room.
+      const card = body.current;
+      if (card && openKey) card.style.maxHeight = `${Math.max(160, floor - frame.top - top - (disc.offsetTop - list.scrollTop) - d - 6 - 8)}px`;
+    };
+    placeNow.current = place;
+    place();
+    window.addEventListener('resize', place);
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+    for (const id of ['sheet-tabs', 'dock', 'zoom-pill']) {
+      const el = document.querySelector(`[data-testid="${id}"]`);
+      if (el) watch?.observe(el);
+    }
+    if (scroller.current) watch?.observe(scroller.current);
+    return () => {
+      window.removeEventListener('resize', place);
+      watch?.disconnect();
+    };
+  }, [activeKey, openKey, d, count, sheet]);
+
+  const enter = (key: string) => {
+    clearTimeout(leaving.current);
+    setHover(key);
+    const token = entries.find((e) => e.key === key)?.token;
+    useTokenInteraction.getState().setHovered(token?.id ?? null, true);
+  };
+  const leave = () => {
+    clearTimeout(leaving.current);
+    leaving.current = setTimeout(() => {
+      setHover(null);
+      useTokenInteraction.getState().setHovered(null);
+    }, 80);
+  };
+  const pick = (e: RailEntry) => {
+    const ui = useTokenInteraction.getState();
+    if (dm) {
+      if (!railSubject(e)) {
+        if (e.seat) openTokensTab('party', { seatId: e.seat.identityId, seatPanel: 'pick' });
+        return;
+      }
+      if (ui.railOpen === e.key) return ui.setRailOpen(null);
+      // Opening the card selects the character's token, with no card beside it.
+      if (e.token) ui.select(e.token.id);
+      return ui.setRailOpen(e.key);
+    }
+    if (e.mine) return openSheet('character');
+    if (e.token) frameWorldPoint(e.token.x, e.token.y);
+  };
+
+  return (
+    <div
+      ref={root}
+      className="absolute z-20 max-sm:hidden"
+      style={{ right: COLUMN_CENTRE - d / 2 - PAD, width: d + PAD * 2 }}
+      data-testid="party-rail"
+      data-role={dm ? 'dm' : 'player'}
+      data-chrome
+    >
+      {active && (
+        <Fly
+          key={active.key}
+          entry={active}
+          d={d}
+          dm={dm}
+          open={active === open}
+          aside={aside}
+          flyRef={fly}
+          bodyRef={body}
+          onEnter={() => enter(active.key)}
+          onLeave={leave}
+        />
+      )}
+      <div
+        ref={scroller}
+        className="relative z-[1] flex flex-col overflow-y-auto [scrollbar-width:none]"
+        style={{ gap: GAP, padding: PAD }}
+        onScroll={() => placeNow.current()}
+      >
+        {entries.map((e) => {
+          const t = railSubject(e);
+          const showHp = !!t?.hp;
+          return (
+            <RowButton
+              key={e.key}
+              ref={(el: HTMLButtonElement | null) => {
+                if (el) discs.current.set(e.key, el);
+                else discs.current.delete(e.key);
+              }}
+              aria-expanded={dm ? railOpen === e.key : undefined}
+              data-testid="rail-seat"
+              data-key={e.key}
+              data-away={(e.seat && !e.seat.connected) || undefined}
+              data-down={(showHp && t && isDown(t)) || undefined}
+              data-empty={!t || undefined}
+              data-off-map={(t && !e.token) || undefined}
+              className="group/disc relative shrink-0 rounded-pill outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              style={{ width: d, height: d }}
+              onPointerEnter={() => enter(e.key)}
+              onPointerLeave={leave}
+              onFocus={() => enter(e.key)}
+              onBlur={leave}
+              onClick={() => pick(e)}
+            >
+              <span className="sr-only">
+                {t ? `${t.name}${showHp ? `, ${hpWords(e)}` : ''}` : `${e.seat?.name} has no character`}
+              </span>
+              <Disc entry={e} d={d} showHp={showHp} you={!dm && e.mine} />
+            </RowButton>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

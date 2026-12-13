@@ -147,7 +147,9 @@ interface Spr {
   position: { x: number; y: number };
   scale: { x: number; y: number };
 }
-const sprites = (c: Container) => c.children as unknown as Spr[];
+/** Every stone drawn, a stone cut at a door or a mitre read from the holder its mask cuts it in. */
+const sprites = (c: Container) =>
+  (c.children as unknown as (Spr & { label: string; children: Spr[] })[]).map((s) => (s.label === 'clipped-stone' ? s.children[0] : s));
 const style = (setId: string) => ({ wallTextureSetId: setId, wallTextureTint: '#ffffff', wallWidth: 0.5 }) as DungeonStyle;
 const wall = (id: string, points: [number, number][]): WallSegment =>
   ({ id, points, wallType: 'normal', direction: 'both', color: '#000000', roughness: 0 }) as WallSegment;

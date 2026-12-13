@@ -8,10 +8,12 @@ import { CONDITIONS, HP_MAX, type Condition } from '../initiative/types'
 import {
   ROOM_UNEXPLORED,
   SIZE_CELLS,
+  type AbilityKey,
   type Disposition,
   type HpVisibility,
   type Nameplate,
   type SceneVision,
+  type SheetStats,
   type Token,
   type TokenDef,
   type TokenEffect,
@@ -213,6 +215,7 @@ export function parseSheet(v: unknown): TokenSheet | undefined {
   const level = o.level === undefined ? undefined : quietly(() => parseSheetLevel(o.level))
   const race = o.race === undefined ? undefined : quietly(() => str(o.race, 'race', SHEET_RACE_MAX))
   const exhaustion = o.exhaustion === undefined ? undefined : quietly(() => parseExhaustion(o.exhaustion))
+  const stats = o.stats === undefined ? undefined : parseSheetStats(o.stats)
   return {
     name,
     ...(id ? { id } : {}),
@@ -222,6 +225,90 @@ export function parseSheet(v: unknown): TokenSheet | undefined {
     ...(level !== undefined ? { level } : {}),
     ...(race ? { race } : {}),
     ...(exhaustion !== undefined ? { exhaustion } : {}),
+    ...(stats ? { stats } : {}),
+  }
+}
+
+export const ABILITIES: readonly AbilityKey[] = ['str', 'dex', 'con', 'int', 'wis', 'cha']
+export const SPELLCASTING_MAX = 6
+export const SEEN_SKILLS_MAX = 30
+export const SEEN_NAME_MAX = 40
+
+/**
+ * The sheet's own numbers (`abilities`, `proficiency`, `spellcasting`), each part parsed on its
+ * own and dropped quietly when bad. Undefined when no part survives. `seen` is never taken
+ * here: it only comes from the character's rolls (`mergeSeen`).
+ */
+export function parseSheetStats(v: unknown): Omit<SheetStats, 'seen'> | undefined {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return undefined
+  const o = v as Record<string, unknown>
+  const abilities = o.abilities === undefined ? undefined : quietly(() => parseAbilities(o.abilities))
+  const proficiency = o.proficiency === undefined ? undefined : quietly(() => whole(o.proficiency, 'proficiency', 2, 6))
+  const spellcasting = o.spellcasting === undefined ? undefined : quietly(() => parseSpellcasting(o.spellcasting))
+  const out = {
+    ...(abilities ? { abilities } : {}),
+    ...(proficiency !== undefined ? { proficiency } : {}),
+    ...(spellcasting ? { spellcasting } : {}),
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+function parseAbilities(v: unknown): NonNullable<SheetStats['abilities']> {
+  const o = obj(v, 'abilities')
+  const out: NonNullable<SheetStats['abilities']> = {}
+  for (const [key, raw] of Object.entries(o)) {
+    const ability = oneOf(key, ABILITIES, 'abilities')
+    const a = obj(raw, `abilities.${key}`)
+    out[ability] = { score: whole(a.score, `abilities.${key}.score`, 1, 30), mod: whole(a.mod, `abilities.${key}.mod`, -5, 10) }
+  }
+  if (!Object.keys(out).length) bad('abilities must name at least one ability')
+  return out
+}
+
+function parseSpellcasting(v: unknown): NonNullable<SheetStats['spellcasting']> {
+  if (!Array.isArray(v) || v.length === 0 || v.length > SPELLCASTING_MAX) {
+    bad(`spellcasting must be an array of 1..${SPELLCASTING_MAX}`)
+  }
+  return v.map((raw, i) => {
+    const o = obj(raw, `spellcasting[${i}]`)
+    const dc = o.dc === undefined ? undefined : whole(o.dc, `spellcasting[${i}].dc`, 1, 40)
+    const attack = o.attack === undefined ? undefined : whole(o.attack, `spellcasting[${i}].attack`, -10, 30)
+    return {
+      name: str(o.name, `spellcasting[${i}].name`, SHEET_CLASS_NAME_MAX),
+      ...(dc !== undefined ? { dc } : {}),
+      ...(attack !== undefined ? { attack } : {}),
+    }
+  })
+}
+
+const seenBonus = (v: unknown, field: string) => whole(v, field, -20, 40)
+
+/**
+ * `seen` with one roll's bonuses laid over it: `{skill?: {name, bonus}, save?: {ability, bonus},
+ * initiative?}`, each part parsed on its own and dropped quietly when bad. A new skill past
+ * {@link SEEN_SKILLS_MAX} is dropped. Returns `seen` itself when nothing usable was given.
+ */
+export function mergeSeen(seen: SheetStats['seen'], v: unknown): SheetStats['seen'] {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return seen
+  const o = v as Record<string, unknown>
+  const skill = o.skill === undefined ? undefined : quietly(() => {
+    const s = obj(o.skill, 'seen.skill')
+    const name = str(typeof s.name === 'string' ? s.name.trim().toLowerCase() : s.name, 'seen.skill.name', SEEN_NAME_MAX)
+    return { name, bonus: seenBonus(s.bonus, 'seen.skill.bonus') }
+  })
+  const save = o.save === undefined ? undefined : quietly(() => {
+    const s = obj(o.save, 'seen.save')
+    return { ability: oneOf(s.ability, ABILITIES, 'seen.save.ability'), bonus: seenBonus(s.bonus, 'seen.save.bonus') }
+  })
+  const initiative = o.initiative === undefined ? undefined : quietly(() => seenBonus(o.initiative, 'seen.initiative'))
+  const skills = seen?.skills ?? {}
+  const roomFor = skill && (skill.name in skills || Object.keys(skills).length < SEEN_SKILLS_MAX)
+  if (!roomFor && !save && initiative === undefined) return seen
+  return {
+    ...seen,
+    ...(skill && roomFor ? { skills: { ...skills, [skill.name]: skill.bonus } } : {}),
+    ...(save ? { saves: { ...seen?.saves, [save.ability]: save.bonus } } : {}),
+    ...(initiative !== undefined ? { initiative } : {}),
   }
 }
 

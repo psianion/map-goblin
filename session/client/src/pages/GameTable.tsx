@@ -6,6 +6,7 @@ import { CrossingMenu } from '../modules/crossings/CrossingMenu';
 import { DoorCard } from '../modules/doors/DoorCard';
 import { LightCard } from '../modules/lights/LightCard';
 import { StoryOverlay } from '../modules/story/StoryOverlay';
+import { PartyRail } from '../modules/tokens/PartyRail';
 import { TokenMenu } from '../modules/tokens/TokenMenu';
 import { GameRenderer } from '../renderer/GameRenderer';
 import { UnderCurtain } from '../renderer/curtain/UnderCurtain';
@@ -42,7 +43,7 @@ import { resumeSeat, useRole, useSessionStore } from '../session/store';
 import { useRefusalToasts } from '../session/useRefusalToasts';
 import { useTriggerToasts } from '../session/useTriggerToasts';
 
-// The play side's registrations (Token type, Party and Character sheets, Beyond20).
+// The play side's registrations (Token type and Character sheets, Beyond20).
 import '../modules/initiative';
 import '../modules/rolls/beyond20';
 import '../modules/tokens';
@@ -128,10 +129,13 @@ export default function GameTable() {
 }
 
 function Table({ frozen, role }: { frozen: boolean; role: ReturnType<typeof useRole> }) {
+  // Clipped: the chrome floats inside the page and nothing is meant to scroll it. A pill
+  // sliding in past the right edge once made the page a pixel wider, so a scrollbar came
+  // and went and the map's canvas was resized (cleared) twice per hover.
   return (
     <div
       data-page="table"
-      className={`relative h-full bg-bg text-text transition-[filter] duration-200 ease-out motion-reduce:transition-none ${frozen ? 'grayscale' : ''}`}
+      className={`relative h-full overflow-hidden bg-bg text-text transition-[filter] duration-200 ease-out motion-reduce:transition-none ${frozen ? 'grayscale' : ''}`}
       inert={frozen}
       data-frozen={frozen || undefined}
     >
@@ -163,6 +167,7 @@ function Table({ frozen, role }: { frozen: boolean; role: ReturnType<typeof useR
         <TopRight />
         <CombatBar />
         <TabColumn />
+        <PartyRail />
         {role === 'dm' ? <Dock /> : <ZoomPill />}
         <SheetHost />
         <PhoneBar />

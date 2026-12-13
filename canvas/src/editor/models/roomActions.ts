@@ -8,6 +8,8 @@ import {
   AddLayerCommand,
   AddLevelCommand,
   CompositeCommand,
+  MergeRoomsCommand,
+  RemoveRoomCommand,
   SetRoomKeyCommand,
 } from '@/store/commands';
 import { undoManager } from '@/store/undoManager';
@@ -17,9 +19,9 @@ import { suggestDivides, suggestRooms } from '@dnd/core/src/shared/suggestRooms'
 import { roomContextOf } from '@dnd/core/src/shared/roomFloor';
 import { pointInRing, roomFace } from '@dnd/core/src/shared/roomUtils';
 import { emptyRoomKey, roomKeyOf } from '@dnd/core/src/shared/prep';
-import type { DungeonLayer, Layer, MapBuilderStore, Room, RoomKey, ThresholdSegment } from '@/store/types';
+import type { Command, DungeonLayer, Layer, MapBuilderStore, Room, RoomKey, ThresholdSegment } from '@/store/types';
 import { jumpToPoint } from './jumpTo';
-import { isKeyEmpty, SUGGEST_NOTHING } from './roomModel';
+import { byNumber, isKeyEmpty, SUGGEST_NOTHING } from './roomModel';
 
 export function activeDungeon(state: MapBuilderStore = useStore.getState()): DungeonLayer | null {
   const layer = state.layers.find((l) => l.id === state.ui.activeLayerId);
@@ -167,6 +169,54 @@ export function selectedRoomsByLayer(state: MapBuilderStore = useStore.getState(
     if (hit.length > 0) out.set(layer.id, hit);
   }
   return out;
+}
+
+/**
+ * The pair Merge acts on: exactly two rooms selected, both on one layer. The one first by
+ * number keeps its id (name, key, fog); the other folds into it. Null otherwise. Merging is
+ * pairs only: a group of merges re-derives the faces once, so later divide lines in a chain
+ * would be judged against faces that are already gone.
+ */
+export function mergePair(state: MapBuilderStore = useStore.getState()): { layerId: string; keep: Room; drop: Room } | null {
+  const byLayer = selectedRoomsByLayer(state);
+  if (byLayer.size !== 1) return null;
+  const [[layerId, ids]] = [...byLayer];
+  if (ids.length !== 2) return null;
+  const layer = state.layers.find((l) => l.id === layerId) as DungeonLayer;
+  const [keep, drop] = byNumber((layer.rooms ?? []).filter((r) => ids.includes(r.id)));
+  return { layerId, keep, drop };
+}
+
+/**
+ * Fold `dropId` into `keepId` as one undo step; the keeper is left selected. A wall between
+ * the two stays, so the folded room's side is then no room: a toast says so.
+ */
+export function mergeRooms(layerId: string, keepId: string, dropId: string): void {
+  const roomOf = (id: string) => (useStore.getState().layers.find((l) => l.id === layerId) as DungeonLayer | undefined)?.rooms?.find((r) => r.id === id);
+  const drop = roomOf(dropId);
+  undoManager.execute(new MergeRoomsCommand(layerId, keepId, dropId));
+  useStore.getState().setSelectedIds([keepId]);
+  const keep = roomOf(keepId);
+  if (drop && keep && !roomOf(dropId) && !pointInRing(drop.anchor[0], drop.anchor[1], roomFace(keep))) {
+    notify.info(`${drop.name || 'The other room'}'s space is still walled off from ${keep.name || 'this room'}, so it has no room now. Remove the wall between them to join it.`);
+  }
+}
+
+/** Delete these rooms (the floor stays) as one undo step and drop them from the selection. */
+export function deleteRooms(roomIds: readonly string[]): void {
+  const state = useStore.getState();
+  const cmds: Command[] = [];
+  const gone: string[] = [];
+  for (const id of roomIds) {
+    const layer = state.layers.find((l) => l.type === 'dungeon' && ((l as DungeonLayer).rooms ?? []).some((r) => r.id === id));
+    if (!layer) continue;
+    cmds.push(new RemoveRoomCommand(layer.id, id));
+    gone.push(id);
+  }
+  if (cmds.length === 0) return;
+  undoManager.execute(cmds.length === 1 ? cmds[0] : new CompositeCommand('Delete rooms', cmds));
+  const s = useStore.getState();
+  s.setSelectedIds(s.selection.selectedIds.filter((id) => !gone.includes(id)));
 }
 
 /** "Area N": one past the highest numbered area name on the layer. */

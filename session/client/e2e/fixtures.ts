@@ -118,11 +118,15 @@ export async function holdDmPass(page: Page, table: { campaignId: string; campai
   );
 }
 
-/** The DM walks in through the Host page: pick the campaign, it resumes on Invite, Enter table. */
+/** The DM walks in through the home page: the live campaign's Open table. */
 export async function enterAsDm(page: Page, table: { campaignName: string }): Promise<void> {
-  await page.goto('/host?e2e=1');
-  await page.getByRole('button', { name: table.campaignName }).click();
-  await page.getByTestId('enter-table').click();
+  await page.goto('/?e2e=1');
+  await page
+    .locator('[data-testid="home-continue"], [data-testid="campaign-row"]')
+    .filter({ hasText: table.campaignName })
+    .first()
+    .getByRole('button', { name: 'Open table' })
+    .click({ timeout: 30_000 });
   await expect(page.locator('[data-page="table"]')).toBeVisible();
   await expect(page.getByTestId('title-card')).toBeVisible({ timeout: 30_000 });
 }
@@ -130,9 +134,9 @@ export async function enterAsDm(page: Page, table: { campaignName: string }): Pr
 /** `/join/CODE` with a name, to the table. */
 export async function joinTable(page: Page, code: string, name: string): Promise<void> {
   await page.goto(`/join/${code}?e2e=1`);
-  await expect(page.getByText('Table found')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#player-name')).toBeVisible({ timeout: 30_000 });
   await page.locator('#player-name').fill(name);
-  await page.getByRole('button', { name: 'Join' }).click();
+  await page.getByRole('button', { name: /^(Take a seat|Join)$/ }).click();
   await expect(page.locator('[data-page="table"]')).toBeVisible({ timeout: 30_000 });
 }
 

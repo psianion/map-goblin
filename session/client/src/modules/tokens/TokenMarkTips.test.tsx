@@ -12,7 +12,7 @@ const tip = () => screen.getByTestId('token-mark-tips');
 
 beforeEach(() => {
   camera.at = { x: 100, y: 200 };
-  useTokenInteraction.setState({ selectedId: null, selectedIds: [], draggingId: null, hoveredId: 't1' });
+  useTokenInteraction.setState({ selectedId: null, selectedIds: [], draggingId: null, hoveredId: 't1', hoverFromRail: false });
 });
 afterEach(() => {
   cleanup();
@@ -63,5 +63,15 @@ describe('the words under a hovered token', () => {
     useTokenInteraction.setState({ selectedIds: ['t1'] });
     render(<TokenMarkTips />);
     expect(screen.queryByTestId('token-mark-tips')).toBeNull();
+  });
+
+  it('shows nothing for a hover that comes from a party rail portrait, and does for a pointer on the token', () => {
+    seat({ tokens: tokensState([token({ conditions: ['poisoned'] })]) }, DM);
+    useTokenInteraction.getState().setHovered('t1', true);
+    render(<TokenMarkTips />);
+    expect(screen.queryByTestId('token-mark-tips')).toBeNull();
+    expect(useTokenInteraction.getState().hoveredId).toBe('t1');
+    act(() => useTokenInteraction.getState().setHovered('t1'));
+    expect(tip().textContent).toContain('Poisoned');
   });
 });

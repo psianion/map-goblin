@@ -31,6 +31,13 @@ import {
   type TokenLayer,
 } from './drag';
 
+/** `Graphics.circle` takes its side count from the drawn radius, and tokens are drawn in cell units and scaled up by the zoom, so a fixed count keeps them round. */
+const ROUND_SIDES = 128;
+
+function roundCircle(g: Graphics, x: number, y: number, radius: number): Graphics {
+  return g.regularPoly(x, y, radius, ROUND_SIDES);
+}
+
 /** D11 — friendly green, neutral yellow, hostile red. */
 export const DISPOSITION_COLOR: Record<Disposition, number> = {
   friendly: 0x4ade80,
@@ -242,7 +249,7 @@ function conditionBadges(token: Token, r: number): Container | null {
   const d = r * 0.42;
   const disc = (): Container => {
     const badge = new Container();
-    badge.addChild(new Graphics().circle(0, 0, d / 2).fill({ color: 0x111827 }).stroke({ width: d * 0.08, color: 0xffffff }));
+    badge.addChild(roundCircle(new Graphics(), 0, 0, d / 2).fill({ color: 0x111827 }).stroke({ width: d * 0.08, color: 0xffffff }));
     return badge;
   };
   const slots = shown.length + (hidden.length > 0 ? 1 : 0);
@@ -270,7 +277,7 @@ function conditionBadges(token: Token, r: number): Container | null {
 function conditionDot(token: Token, r: number): Graphics | null {
   if (badgeKeys(token).every((key) => key === 'down')) return null;
   const d = r * 0.58;
-  const g = new Graphics().circle(0, 0, d / 2).fill({ color: 0xf5f5f5 }).stroke({ width: d * 0.19, color: 0x111827 });
+  const g = roundCircle(new Graphics(), 0, 0, d / 2).fill({ color: 0xf5f5f5 }).stroke({ width: d * 0.19, color: 0x111827 });
   g.position.set(0, -r * 0.8);
   g.label = 'conditions-far';
   return g;
@@ -295,7 +302,7 @@ function tempStrip(token: Token, r: number): Graphics | null {
 function downMark(r: number): Container {
   const mark = new Container();
   mark.label = 'down';
-  mark.addChild(new Graphics().circle(0, 0, r).fill({ color: 0x6b7280, alpha: 0.62 }));
+  mark.addChild(roundCircle(new Graphics(), 0, 0, r).fill({ color: 0x6b7280, alpha: 0.62 }));
   mark.addChild(glyphSprite('down', r * 0.9));
   return mark;
 }
@@ -305,7 +312,7 @@ function linkMark(r: number): Container {
   const d = r * 0.4;
   const mark = new Container();
   mark.label = 'sheet-link';
-  mark.addChild(new Graphics().circle(0, 0, d / 2).fill({ color: 0xf5f5f5 }));
+  mark.addChild(roundCircle(new Graphics(), 0, 0, d / 2).fill({ color: 0xf5f5f5 }));
   mark.addChild(glyphSprite('link', d * 0.64, 0x111827));
   mark.position.set(r * 0.98, 0);
   return mark;
@@ -319,7 +326,7 @@ function deathDots(token: Token, r: number, hasBar: boolean): Graphics | null {
   const gap = size * 2.4;
   const g = new Graphics();
   const dot = (x: number, filled: boolean, color: number) => {
-    g.circle(x, 0, size);
+    roundCircle(g, x, 0, size);
     if (filled) g.fill({ color });
     else g.stroke({ width: size * 0.4, color, alpha: 0.7 });
   };
@@ -337,7 +344,7 @@ function buildView(token: Token, isDm: boolean): View {
   const container = new Container();
   container.label = `token-${token.id}`;
 
-  const disc = new Graphics().circle(0, 0, r).fill({ color: 0x111827 });
+  const disc = roundCircle(new Graphics(), 0, 0, r).fill({ color: 0x111827 });
   container.addChild(disc);
 
   // Pack-sourced art (prep v2 encounters) wins over an uploaded portrait; a pack the table
@@ -345,7 +352,7 @@ function buildView(token: Token, isDm: boolean): View {
   // than rendering the magenta missing-texture fallback on a creature.
   const packAssetId = token.packAsset ? `${token.packAsset.packId}:${token.packAsset.assetId}` : null;
   if (packAssetId && getCatalogEntry(packAssetId)) {
-    const mask = new Graphics().circle(0, 0, r).fill({ color: 0xffffff });
+    const mask = roundCircle(new Graphics(), 0, 0, r).fill({ color: 0xffffff });
     container.addChild(mask);
     const texture = resolveTexture(packAssetId);
     const sprite = new Sprite(texture);
@@ -362,7 +369,7 @@ function buildView(token: Token, isDm: boolean): View {
       });
     }
   } else if (token.imageAssetId) {
-    const mask = new Graphics().circle(0, 0, r).fill({ color: 0xffffff });
+    const mask = roundCircle(new Graphics(), 0, 0, r).fill({ color: 0xffffff });
     container.addChild(mask);
     void loadTexture(token.imageAssetId).then((texture) => {
       if (!texture || container.destroyed) return;
@@ -385,9 +392,9 @@ function buildView(token: Token, isDm: boolean): View {
 
   // The ring (its own colour, else the disposition's), and a white inner ring when someone has
   // claimed it. A token whose ring is `none` draws neither.
-  if (color !== null) container.addChild(new Graphics().circle(0, 0, r).stroke({ width: r * 0.16, color }));
+  if (color !== null) container.addChild(roundCircle(new Graphics(), 0, 0, r).stroke({ width: r * 0.16, color }));
   if (token.ownerId && color !== null) {
-    container.addChild(new Graphics().circle(0, 0, r * 0.86).stroke({ width: r * 0.07, color: 0xffffff }));
+    container.addChild(roundCircle(new Graphics(), 0, 0, r * 0.86).stroke({ width: r * 0.07, color: 0xffffff }));
   }
 
   const look = tokenAppearance(token, isDm);
@@ -422,7 +429,7 @@ function buildView(token: Token, isDm: boolean): View {
   const nameplate = token.nameplate ?? 'hover';
   if (nameplate === 'never') label.visible = false;
 
-  const outline = new Graphics().circle(0, 0, r * 1.18).stroke({ width: r * 0.08, color: 0xffffff });
+  const outline = roundCircle(new Graphics(), 0, 0, r * 1.18).stroke({ width: r * 0.08, color: 0xffffff });
   outline.visible = false;
   container.addChild(outline);
 
@@ -447,7 +454,7 @@ function eyeSlash(r: number): Graphics {
   const stroke = { width: s * 0.22, color: 0xffffff } as const;
   const g = new Graphics();
   g.ellipse(0, 0, s, s * 0.6).stroke(stroke);
-  g.circle(0, 0, s * 0.25).stroke(stroke);
+  roundCircle(g, 0, 0, s * 0.25).stroke(stroke);
   g.moveTo(-s, s * 0.7).lineTo(s, -s * 0.7).stroke(stroke);
   g.position.set(r * 0.8, -r * 0.8);
   g.label = 'hidden-badge';

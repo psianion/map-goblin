@@ -36,7 +36,7 @@ import {
 import { writeCampaignExport } from './export'
 import { fetchSheetPicture, lookupHost, type FetchLike, type LookupLike } from './sheetPicture'
 import { slug, type Mirror } from './mirror'
-import { ensurePartyStart, fillTokenDefaults, reattachPc, storePartyStart } from './party'
+import { dropSeat, ensurePartyStart, fillTokenDefaults, reattachPc, storePartyStart } from './party'
 import { PROTOCOL_VERSION, SERVICE_IDENTITY_NAME } from './config'
 import {
   MAX_ASSET_BYTES,
@@ -226,6 +226,7 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
     return getViewState(deps, req, res, id)
   if (method === 'POST' && resource === 'identities' && id && sub === 'ban')
     return banIdentity(deps, req, res, id)
+  if (method === 'DELETE' && resource === 'identities' && id && !sub) return removeSeat(deps, req, res, id)
   if (method === 'POST' && resource === 'sessions' && id && sub === 'reset' && !sub2)
     return resetSession(deps, req, res, id)
   if (resource === 'sessions' && id && (method === 'DELETE' || (method === 'POST' && sub === 'end')))
@@ -1883,8 +1884,10 @@ function closeSession(
 /**
  * POST /api/sessions/:id/reset — DM only. Table reset: every module back to the session's Start
  * snapshot, PCs off the maps, then this session ends and a new one opens in the lobby under a
- * new invite code, on the scene Start was on. 409 when the table never started. The states, the
- * end and the new session land in one transaction; the sockets are told after it.
+ * new invite code, on the scene Start was on. Every saved player seat goes too, so the next group
+ * starts with none and every character is free to pick; a banned seat stays banned, and the DM's
+ * and the bot's seats stay. 409 when the table never started. The states, the seats, the end and
+ * the new session land in one transaction; the sockets are told after it.
  */
 function resetSession(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): void {
   const identity = requireSession(deps, req, res)
@@ -1905,6 +1908,9 @@ function resetSession(deps: HttpDeps, req: IncomingMessage, res: ServerResponse,
   const gone = scenesNamed(states).filter((sceneId) => !live.has(sceneId))
   const next = deps.stores.transaction(() => {
     deps.modules.restore({ campaignId, sessionId, sender: { role: 'dm', identityId: identity.id } }, states, gone)
+    for (const seat of deps.stores.identities.listByCampaign(campaignId)) {
+      if (seat.role === 'player' && seat.service === 0 && seat.banned === 0) deps.stores.identities.remove(seat.id)
+    }
     deps.stores.sessions.endSession(sessionId)
     const opened = startSession(deps.stores.sessions, campaignId)
     if (start.activeSceneId && live.has(start.activeSceneId)) deps.stores.sessions.setActiveScene(opened.id, start.activeSceneId)
@@ -2149,6 +2155,39 @@ function banIdentity(
   deps.stores.identities.ban(identityId)
   deps.sessionManager.disconnectIdentity(identityId)
   json(res, 200, { identityId, banned: true })
+}
+
+/**
+ * DELETE /api/identities/:id — the DM removes a saved player seat. Its character and that
+ * character's tokens go with it, any other token it held goes back to the DM, the row goes so its
+ * token is refused from then on, and a live table hangs up on it. Unlike a ban nothing stays behind: the person can join again by invite.
+ */
+function removeSeat(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, identityId: string): void {
+  const dm = requireSession(deps, req, res)
+  if (!dm) return
+
+  const target = deps.stores.identities.get(identityId)
+  if (!target || target.campaign_id !== dm.campaign_id) {
+    return json(res, 404, { error: 'no such identity' })
+  }
+  if (dm.role !== 'dm') return json(res, 403, { error: 'dm only' })
+  if (target.id === dm.id || target.role !== 'player' || target.service === 1) {
+    return json(res, 400, { error: 'only a player seat can be removed' })
+  }
+
+  const campaignId = target.campaign_id
+  const before = deps.stores.moduleState.get(campaignId, 'tokens') as TokensState | undefined
+  const after = before ? dropSeat(before, identityId) : before
+  deps.stores.transaction(() => {
+    if (after !== before) deps.stores.moduleState.put(campaignId, 'tokens', after)
+    deps.stores.identities.remove(identityId)
+  })
+  if (after !== before) {
+    const sessionId = deps.stores.sessions.getActiveByCampaign(campaignId)?.id ?? null
+    deps.modules.wroteOutside({ campaignId, sessionId }, 'tokens', 'seat-removed', before, after)
+  }
+  deps.sessionManager.removeSeat(campaignId, identityId)
+  json(res, 200, { identityId, removed: true })
 }
 
 // ─── Auth ─────────────────────────────────────────────────

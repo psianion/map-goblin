@@ -2,7 +2,10 @@
 // any. Click selects and brings the room into view, Shift-click adds the run of rows to the
 // last one clicked, Ctrl/Cmd-click adds or drops one row, double-click renames, drag
 // reorders (and, onto another area's rows or header, moves it there). A row's key button
-// opens that room's key, written or not. The second page is one room's key.
+// opens that room's key, written or not. With rooms selected the footer offers Merge (two
+// rooms on one layer) and Delete for them; a row's right-click does the same for that row,
+// and Delete or Backspace on a row removes the selected rooms (the floor stays). The second
+// page is one room's key.
 //
 // The drag is a pointer drag, not the browser's drag and drop: pressing a row and moving a
 // few px picks it up, the row or area header under the pointer shows where it would land,
@@ -13,7 +16,7 @@
 // room card's Open list and Key buttons set them.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, FileText, Flag, FolderPlus, GripVertical, ListOrdered, MoreHorizontal, Search, Star, Swords } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, FileText, Flag, FolderPlus, GripVertical, ListOrdered, Merge, MoreHorizontal, Search, Star, Swords, Trash2 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '@/store/store';
 import {
@@ -31,7 +34,8 @@ import { undoManager } from '@/store/undoManager';
 import { getEngineSingleton } from '@/engine/engineSingleton';
 import { roomKeyOf } from '@dnd/core/src/shared/prep';
 import type { Command, DungeonLayer, Room, RoomArea, ScenePrep } from '@/store/types';
-import { Caption, IconKeyButton, Input, cn } from '@dnd/ui';
+import { Caption, IconKeyButton, Input, SecondaryButton, cn } from '@dnd/ui';
+import { notify } from '@dnd/ui/toast';
 import { ContextMenu, type ContextMenuItem } from '@/editor/RowMenu';
 import { SheetFrame } from '@/editor/surfaces/SheetFrame';
 import {
@@ -45,7 +49,7 @@ import {
   roomMatches,
   sheetGroups,
 } from '@/editor/models/roomModel';
-import { newAreaFromSelection, openRoomKey, selectArea, selectRoom } from '@/editor/models/roomActions';
+import { deleteRooms, mergePair, mergeRooms, newAreaFromSelection, openRoomKey, selectArea, selectRoom } from '@/editor/models/roomActions';
 import { RoomKeyEditor } from './RoomKeyEditor';
 
 /** Pointer travel (px) after which a press on a row is a drag rather than a click. */
@@ -187,6 +191,12 @@ function RoomsList() {
   const keep = useCallback((room: Room) => roomMatches(room, roomKeyOf(prep, room.id), query), [prep, query]);
   const selectedRooms = dungeons.some((l) => (l.rooms ?? []).some((r) => selectedIds.includes(r.id)));
   const selectedCount = dungeons.reduce((n, l) => n + (l.rooms ?? []).filter((r) => selectedIds.includes(r.id)).length, 0);
+  /** The selected rooms of the level on show: what the footer's and a selected row's Delete remove. */
+  const shownSelected = dungeons.flatMap((l) => (l.rooms ?? []).filter((r) => selectedIds.includes(r.id)).map((r) => r.id));
+  /** A row's verbs act on the selected rooms when the row is among them, else on that row alone. */
+  const pickedFor = (room: Room) => (shownSelected.includes(room.id) ? shownSelected : [room.id]);
+  // Read on each render: the list re-renders whenever the selection or the layers change.
+  const pair = mergePair();
 
   const sheet = () => bodyRef.current?.closest('[data-sheet]') ?? null;
 
@@ -275,21 +285,39 @@ function RoomsList() {
     undoManager.execute(new SetPartyStartCommand({ x: Math.floor(at.x) + 0.5, y: Math.floor(at.y) + 0.5, ...(levelId ? { levelId } : {}) }));
   };
 
-  const roomMenu = (e: ReactMouseEvent, room: Room) => {
+  const roomMenu = (e: ReactMouseEvent, room: Room, layer: DungeonLayer) => {
     e.preventDefault();
+    // The menu acts on what is highlighted: a row outside the selection is selected alone first.
+    const s = useStore.getState();
+    const among = s.selection.selectedIds.includes(room.id);
+    if (!among) {
+      if (s.ui.activeLayerId !== layer.id) s.setActiveLayerId(layer.id);
+      s.setSelectedIds([room.id]);
+    }
+    const picked = among ? shownSelected : [room.id];
     const isStart = startId === room.id;
-    setMenu({
-      at: { x: e.clientX, y: e.clientY },
-      items: [
-        { label: 'Open room key', onSelect: () => openRoomKey(room.id) },
-        { label: 'Rename', onSelect: () => setRenaming(room.id) },
-        {
-          label: isStart ? 'Stop starting the table here' : 'Start the table here',
-          separatorBefore: true,
-          onSelect: () => undoManager.execute(new SetStartingRoomCommand(isStart ? null : room.id)),
-        },
-      ],
-    });
+    const items: ContextMenuItem[] = [
+      { label: 'Open room key', onSelect: () => openRoomKey(room.id) },
+      { label: 'Rename', onSelect: () => setRenaming(room.id) },
+    ];
+    // Two rooms selected on this row's layer: the right-clicked one keeps its id, as on the map.
+    const two = among ? mergePair() : null;
+    const other = two && two.layerId === layer.id ? (two.keep.id === room.id ? two.drop : two.keep) : null;
+    if (other) items.push({ label: `Merge with ${other.name || 'Unnamed room'}`, onSelect: () => mergeRooms(layer.id, room.id, other.id) });
+    items.push(
+      {
+        label: isStart ? 'Stop starting the table here' : 'Start the table here',
+        separatorBefore: true,
+        onSelect: () => undoManager.execute(new SetStartingRoomCommand(isStart ? null : room.id)),
+      },
+      {
+        label: picked.length > 1 ? `Delete ${picked.length} rooms` : 'Delete room',
+        separatorBefore: true,
+        danger: true,
+        onSelect: () => deleteRooms(picked),
+      },
+    );
+    setMenu({ at: { x: e.clientX, y: e.clientY }, items });
   };
 
   const areaMenu = (anchor: DOMRect, layer: DungeonLayer, area: RoomArea) => {
@@ -344,11 +372,34 @@ function RoomsList() {
       testId="shell-rooms-sheet"
       actions={actions}
       footer={
-        <p className={foot}>
-          {areaCount > 0
-            ? 'Click a room selects it on the map; click an area header selects the area and shows its card.'
-            : 'Click selects on the map. Double-click renames.'}
-        </p>
+        selectedCount >= 1 ? (
+          <div className={cn(foot, 'flex items-center')} data-testid="rooms-selection-bar">
+            <span>{selectedCount} selected</span>
+            <span className="ml-auto flex items-center gap-1.5">
+              <SecondaryButton
+                icon={Merge}
+                data-testid="rooms-merge"
+                data-tip={pair ? `Merge into ${pair.keep.name || 'Unnamed room'}` : 'Merge two selected rooms'}
+                onClick={() =>
+                  pair
+                    ? mergeRooms(pair.layerId, pair.keep.id, pair.drop.id)
+                    : notify.info('Select two rooms on one layer to merge them: Ctrl-click a second room in the list.')
+                }
+              >
+                Merge
+              </SecondaryButton>
+              <SecondaryButton icon={Trash2} data-testid="rooms-delete" data-tip="Delete the selected rooms. The floor stays." onClick={() => deleteRooms(shownSelected)}>
+                Delete
+              </SecondaryButton>
+            </span>
+          </div>
+        ) : (
+          <p className={foot}>
+            {areaCount > 0
+              ? 'Click a room selects it on the map; click an area header selects the area and shows its card.'
+              : 'Click selects on the map. Double-click renames. Right-click a room for more.'}
+          </p>
+        )
       }
     >
       <div ref={bodyRef} className={cn('flex flex-col gap-2 px-3 pt-2.5 pb-3', dragging && 'cursor-grabbing select-none')}>
@@ -430,8 +481,9 @@ function RoomsList() {
                             onClick={(e) => clickRow(e, room, layer)}
                             onDoubleClick={() => setRenaming(room.id)}
                             onRenameDone={() => setRenaming(null)}
-                            onContextMenu={(e) => roomMenu(e, room)}
+                            onContextMenu={(e) => roomMenu(e, room, layer)}
                             onOpenKey={() => openRoomKey(room.id)}
+                            onDelete={() => deleteRooms(pickedFor(room))}
                             onDragStart={(e) => {
                               if (e.button !== 0) return;
                               // Moves go to whatever is under the pointer (not this row), so the
@@ -517,6 +569,7 @@ function RoomRow({
   onRenameDone,
   onContextMenu,
   onOpenKey,
+  onDelete,
   onDragStart,
   onDragOver,
   onDrop,
@@ -535,6 +588,8 @@ function RoomRow({
   onRenameDone: () => void;
   onContextMenu: (e: ReactMouseEvent) => void;
   onOpenKey: () => void;
+  /** Delete or Backspace on the row. */
+  onDelete: () => void;
   /** A press on the row: the drag starts once the pointer has travelled. */
   onDragStart: (e: ReactPointerEvent<HTMLElement>) => void;
   /** The pointer moving over this row (during a drag: where it would land). */
@@ -596,6 +651,11 @@ function RoomRow({
               e.preventDefault();
               e.stopPropagation();
               onDoubleClick();
+            }
+            if (e.key === 'Delete' || e.key === 'Backspace') {
+              e.preventDefault();
+              e.stopPropagation();
+              onDelete();
             }
           }}
         >

@@ -728,7 +728,8 @@ describe('LayerWallLookCommand', () => {
     expect(child('pinned-floor').styleOverrides).toEqual({ floorColor: '#d6fff9' });
     expect(child('plain-floor').styleOverrides).toBeUndefined();
     const w = wallById('pinned-wall');
-    expect([w.textureSetId, w.textureTint, w.width]).toEqual([undefined, undefined, undefined]);
+    // A set change keeps the wall's own width.
+    expect([w.textureSetId, w.textureTint, w.width]).toEqual([undefined, undefined, 0.5]);
     // What the renderer draws the floor's outline and the wall with is the layer's set now.
     const layer = dungeonLayer();
     expect(resolveStyle(layer.style, child('pinned-floor').styleOverrides as Partial<DungeonStyle>).wallTextureSetId).toBe(
@@ -763,6 +764,27 @@ describe('LayerWallLookCommand', () => {
     });
     const w = wallById('pinned-wall');
     expect([w.textureSetId, w.textureTint, w.width]).toEqual(['GG_Cave_Ink', '#ffffff', 0.5]);
+  });
+
+  it('clears a drawn wall’s own width only with a width change, and undo puts it back', () => {
+    const layerId = dungeonLayer().id;
+    useStore.getState().addWall(layerId, wall('wide-wall', { width: 0.8 }));
+    const tint = new LayerWallLookCommand('test', layerId, { wallTextureTint: '#00ff00' });
+    tint.execute();
+    expect(wallById('pinned-wall').textureTint).toBeUndefined();
+    expect(wallById('pinned-wall').width).toBe(0.5);
+    expect(wallById('wide-wall').width).toBe(0.8);
+    tint.undo();
+    expect(wallById('pinned-wall').textureTint).toBe('#ffffff');
+    expect(wallById('wide-wall').width).toBe(0.8);
+
+    const width = new LayerWallLookCommand('test', layerId, { wallWidth: 0.3 });
+    width.execute();
+    expect(wallById('pinned-wall').width).toBeUndefined();
+    expect(wallById('wide-wall').width).toBeUndefined();
+    width.undo();
+    expect(wallById('pinned-wall').width).toBe(0.5);
+    expect(wallById('wide-wall').width).toBe(0.8);
   });
 });
 

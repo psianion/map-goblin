@@ -21,7 +21,7 @@ import { TERRAIN_PANEL_ID, type BackgroundLayer, type DungeonLayer, type ImageLa
 import { LayerStyleChangeCommand, PropertyCommand, TerrainAppearanceCommand } from '@/store/commands';
 import { undoManager } from '@/store/undoManager';
 import { SwatchPicker } from '@/editor/SwatchPicker';
-import { floorSetGroup } from '@/editor/models/assetStrip';
+import { floorSetGroup, textureStyle } from '@/editor/models/assetStrip';
 import { getEntriesByType } from '@dnd/core/src/assets/packCatalog';
 import { isFaceTile } from '@dnd/core/src/assets/materialKit';
 import { layerDeleteBlock } from '@dnd/core/src/store/layerCommands';
@@ -239,7 +239,7 @@ function BackgroundSection({ layer }: { layer: BackgroundLayer }) {
           name="Background texture"
           swatches={[
             { value: NO_TEXTURE, label: 'None', color: layer.backgroundColor },
-            ...textures.map((t) => ({ value: t.id, label: t.label, art: t.id, group: floorSetGroup(t.id) })),
+            ...textures.map((t) => ({ value: t.id, label: t.label, art: t.id, group: floorSetGroup(t.id), style: textureStyle(t.id) })),
           ]}
           value={layer.backgroundTexture ?? NO_TEXTURE}
           onPick={(v) => pickTexture(v === NO_TEXTURE ? null : v)}

@@ -3,7 +3,8 @@
 //
 // Every control acts on the picked room, area or level when one is picked, else on the
 // floors the strip targets (the picked floors, else the layer's), the way the dock always
-// has. Drags in a colour picker preview live and land as one undo step when it closes.
+// has. The wall set and tint go first to the wall in node mode, else the picked walls, as
+// their own. Drags in a colour picker preview live and land as one undo step when it closes.
 
 import { useMemo, useRef } from 'react';
 import { ChevronDown } from 'lucide-react';
@@ -48,6 +49,7 @@ import {
 } from '@/editor/models/assetStrip';
 import { lookGesture, resolvedLookOf, setLook, targetName, useLookTarget, type LookTarget } from '@/editor/models/roomLook';
 import { activeDungeonLayer } from './layerStyle';
+import { drawnWallLook, lookWalls, setWallsSet, wallTintGesture } from './wallLook';
 import { openAssets } from './openAssets';
 
 /** Tiles in a strip: the four the mockup shows, so the dock keeps its width across tools. */
@@ -230,8 +232,23 @@ export function FloorLook() {
 
 /* ── Wall ──────────────────────────────────────────────── */
 
+/** The first of the walls a wall look goes to (node mode's, else the picked), kept current; null with none. */
+function useLookWall() {
+  return useStore(
+    useShallow((s) => {
+      const walls = lookWalls(s);
+      if (walls.length === 0) return null;
+      const look = drawnWallLook(s, walls[0]);
+      return { ids: walls.map((w) => w.id).join(','), setId: look?.setId, tint: look?.tint };
+    }),
+  );
+}
+
 /** The wall tint, shown only when the walls are drawn from a set (a plain line has none to tint). */
 function WallTintTile({ layer }: { layer: DungeonLayer | null }) {
+  const wall = useLookWall();
+  const wallIds = wall?.ids;
+  const wallGesture = useMemo(() => (wallIds ? wallTintGesture(wallIds.split(',')) : null), [wallIds]);
   const target = useLookTarget();
   const scope = useStore(useShallow((s) => (target ? resolvedLookOf(s, target) : null)));
   const scopeGesture = useScopeGesture(target, 'wallTextureTint');
@@ -253,10 +270,15 @@ function WallTintTile({ layer }: { layer: DungeonLayer | null }) {
       }
     : null;
   // A level's tint tints the sets of its layers even when the level names no set itself.
-  const shows = target ? Boolean(scope?.wallTextureSetId) || target.kind === 'level' : Boolean(layer?.style.wallTextureSetId);
-  const gesture = scopeGesture ?? layerGesture;
+  // The wall in node mode or the picked walls first: their own set and tint, not the layer's.
+  const shows = wall
+    ? Boolean(wall.setId)
+    : target
+      ? Boolean(scope?.wallTextureSetId) || target.kind === 'level'
+      : Boolean(layer?.style.wallTextureSetId);
+  const gesture = wallGesture ?? scopeGesture ?? layerGesture;
   if (!shows || !gesture) return null;
-  const value = (target ? scope?.wallTextureTint : layer?.style.wallTextureTint) ?? '#ffffff';
+  const value = (wall ? wall.tint : target ? scope?.wallTextureTint : layer?.style.wallTextureTint) ?? '#ffffff';
   return <ColourTile name="Tint" value={value} gesture={gesture} testId="design-wall-tint" />;
 }
 
@@ -269,8 +291,9 @@ function WallSetStrip({ layer }: { layer: DungeonLayer | null }) {
   const recent = useStore((s) => s.assets.recentlyUsed);
   useStore((s) => s.packs.installedPacks);
   const target = useLookTarget();
+  const wall = useLookWall();
   const scopeSet = useStore((s) => (target ? resolvedLookOf(s, target)?.wallTextureSetId : undefined));
-  const current = target ? scopeSet || undefined : layer?.style.wallTextureSetId;
+  const current = wall ? wall.setId : target ? scopeSet || undefined : layer?.style.wallTextureSetId;
   const sets = wallSetCandidates(recent, current).slice(0, STRIP_TILES);
   return (
     <>
@@ -283,9 +306,11 @@ function WallSetStrip({ layer }: { layer: DungeonLayer | null }) {
             name={name}
             aria-label={name}
             active={set === current}
-            disabled={!layer && !target}
+            disabled={!layer && !target && !wall}
             onClick={() => {
-              if (target) setLook(target, { wallTextureSetId: set });
+              const walls = lookWalls(useStore.getState());
+              if (walls.length > 0) setWallsSet(walls, set);
+              else if (target) setLook(target, { wallTextureSetId: set });
               else if (layer) pickWallSet(layer, set);
             }}
           >

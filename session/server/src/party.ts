@@ -287,6 +287,64 @@ export function reattachPc(
 }
 
 /**
+ * A seat the DM removed takes its characters with it: each character it held leaves the library
+ * and the map, and every other token it held goes back to the DM. Returns the same state when
+ * the seat held nothing.
+ */
+export function dropSeat(state: TokensState, seatId: string): TokensState {
+  const own = new Set(
+    Object.values(state.library)
+      .filter((def) => def.kind === 'pc' && def.ownerIdentityId === seatId)
+      .map((def) => def.id),
+  )
+  if (own.size === 0) return releaseSeats(state, new Set([seatId]))
+  const library = Object.fromEntries(Object.entries(state.library).filter(([id]) => !own.has(id)))
+  const byScene: TokensState['byScene'] = {}
+  for (const [sceneId, tokens] of Object.entries(state.byScene)) {
+    byScene[sceneId] = Object.fromEntries(Object.entries(tokens).filter(([, token]) => token.defId === null || !own.has(token.defId)))
+  }
+  return releaseSeats({ ...state, library, byScene }, new Set([seatId]))
+}
+
+/**
+ * Seats that are gone let their characters go, the way `pc-release` does: each character they
+ * held stays in the library and on the map with no owner and no saved name, so anyone can pick
+ * it, and every other token they held goes back to the DM. With `all`, every seat lets go, and a
+ * character saved only for a name is freed too. Returns the same state when nothing changed.
+ */
+export function releaseSeats(state: TokensState, seats: ReadonlySet<string> | 'all'): TokensState {
+  const gone = (owner: string | null | undefined) => !!owner && (seats === 'all' || seats.has(owner))
+  const released = new Set(
+    Object.values(state.library)
+      .filter((def) => gone(def.ownerIdentityId) || (seats === 'all' && !!def.ownerName))
+      .map((def) => def.id),
+  )
+  let changed = false
+  const library = { ...state.library }
+  for (const id of released) {
+    const next = { ...library[id]! }
+    delete next.ownerIdentityId
+    delete next.ownerName
+    library[id] = next
+    changed = true
+  }
+  const byScene: TokensState['byScene'] = {}
+  for (const [sceneId, tokens] of Object.entries(state.byScene)) {
+    byScene[sceneId] = Object.fromEntries(
+      Object.entries(tokens).map(([id, token]) => {
+        if (!((token.defId !== null && released.has(token.defId)) || gone(token.ownerId))) return [id, token]
+        changed = true
+        const next = { ...token, ownerId: null }
+        delete next.ownerIdentityId
+        delete next.ownerName
+        return [id, next]
+      }),
+    )
+  }
+  return changed ? { ...state, library, byScene } : state
+}
+
+/**
  * Startup: every stored token def and placed token gets the table v2 fields it lacks
  * (`kind` npc, `nameplate` hover, `showHp` dm, no conditions or effects), so nothing past
  * this point meets a row written before them. Returns how many campaigns were rewritten.

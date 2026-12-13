@@ -416,15 +416,18 @@ export class AddWallCommand implements Command {
   readonly affectsRooms = true;
   private layerId: string;
   private wall: import('./types').WallSegment;
+  /** Where in the layer's draw order it goes: the end when absent. */
+  private index: number | undefined;
 
-  constructor(label: string, layerId: string, wall: import('./types').WallSegment) {
+  constructor(label: string, layerId: string, wall: import('./types').WallSegment, index?: number) {
     this.label = label;
     this.layerId = layerId;
     this.wall = structuredClone(wall);
+    this.index = index;
   }
 
   execute(): void {
-    useStore.getState().addWall(this.layerId, structuredClone(this.wall));
+    useStore.getState().addWall(this.layerId, structuredClone(this.wall), this.index);
   }
 
   undo(): void {
@@ -996,8 +999,10 @@ const SHAPE_WALL_KEYS = ['wallTextureSetId', 'wallTextureTint', 'wallWidth'] as 
  * a pinned wall look (a preset applied earlier pins the old one on everything)
  * would otherwise keep it, and the DM changes the wall settings and watches only
  * the walls without pins move. So every wall pin on the layer is cleared with the
- * change, and the layer's walls follow the layer again. Room, area and level looks
- * are a scope of their own and are left alone.
+ * change, and the layer's walls follow the layer again. A drawn wall's own width is
+ * the exception: it is cleared only by a width change, so a set or tint change keeps
+ * walls drawn at their own width. Room, area and level looks are a scope of their
+ * own and are left alone.
  */
 export class LayerWallLookCommand implements Command {
   readonly label: string;
@@ -1039,15 +1044,20 @@ export class LayerWallLookCommand implements Command {
       });
     }
 
+    // A drawn wall's own width goes only with a width change: a set or tint change keeps it.
+    const clearWidth = 'wallWidth' in this.patch;
     this.previousWallPins.clear();
     for (const wall of layer.standaloneWalls) {
-      if (wall.textureSetId === undefined && wall.textureTint === undefined && wall.width === undefined) continue;
-      this.previousWallPins.set(wall.id, {
-        textureSetId: wall.textureSetId,
-        textureTint: wall.textureTint,
-        width: wall.width,
+      const width = clearWidth && wall.width !== undefined;
+      if (wall.textureSetId === undefined && wall.textureTint === undefined && !width) continue;
+      const pins: WallPins = { textureSetId: wall.textureSetId, textureTint: wall.textureTint };
+      if (width) pins.width = wall.width;
+      this.previousWallPins.set(wall.id, pins);
+      state.updateWall(this.layerId, wall.id, {
+        textureSetId: undefined,
+        textureTint: undefined,
+        ...(width && { width: undefined }),
       });
-      state.updateWall(this.layerId, wall.id, { textureSetId: undefined, textureTint: undefined, width: undefined });
     }
 
     state.updateLayer(this.layerId, {

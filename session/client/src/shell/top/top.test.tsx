@@ -10,7 +10,8 @@ import { InviteButton, InviteCard } from './InviteCard';
 import { Presence } from './Presence';
 import { SceneSwitcher } from './SceneSwitcher';
 import { SessionMenu } from './SessionMenu';
-import { closeSheet, openSheetNow } from '../sheets/registry';
+import { openSheetNow } from '../sheets/registry';
+import { useTokensTab } from '../../modules/tokens/tokensTabState';
 import { TitleCard } from './TitleCard';
 import { AsPlayersButton } from './TopRight';
 import { useAsPlayers } from '../../modules/fog/asPlayers';
@@ -242,16 +243,18 @@ describe('SessionMenu', () => {
     byScene: { a: { t1: { id: 't1', name: 'Bram', x: 0, y: 0, ownerId: null }, t2: { id: 't2', name: 'Wolf', x: 1, y: 1, ownerId: 'p1' } } },
   };
 
-  it('names the token each player holds and opens the Party sheet to hand characters out', async () => {
+  it("names the token each player holds and opens the Tokens tab's Party view to hand characters out", async () => {
     useSessionStore.setState({ session: session([dm, pia], { tokens, table: { paused: false, movementLocked: false } }) });
+    useTokensTab.setState({ view: 'map', seatId: null, seatPanel: null, typeEditor: null });
     render(<SessionMenu />);
     fireEvent.click(screen.getByTestId('session-menu'));
     expect((await screen.findByTestId('seat-token-p1')).textContent).toBe('Wolf');
     expect(screen.queryByRole('combobox')).toBeNull();
     fireEvent.click(screen.getByTestId('open-party-seats'));
-    expect(openSheetNow()?.id).toBe('party');
+    expect(useTableShell.getState().dockTab).toBe('tokens');
+    expect(useTokensTab.getState().view).toBe('party');
+    expect(openSheetNow()).toBeNull();
     await waitFor(() => expect(screen.queryByTestId('session-popover')).toBeNull());
-    closeSheet();
   });
 
   it('pauses the table and locks movement through the table module', async () => {

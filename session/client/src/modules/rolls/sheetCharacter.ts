@@ -7,6 +7,7 @@
  */
 
 import { CONDITIONS } from '@dnd/mechanics/initiative';
+import type { AbilityKey, SheetStats } from '@dnd/mechanics/tokens';
 
 export interface SheetClass {
   name: string;
@@ -33,6 +34,8 @@ export interface SheetCharacter {
   /** The sheet's set, lower-cased and kept to the table's own names; `exhaustion` is in it
    *  while the level is above 0. */
   conditions: string[];
+  /** Abilities, proficiency and spell numbers, as `pc-link-sheet` (inside `sheet`) and `pc-sync-sheet` take them. */
+  stats?: Omit<SheetStats, 'seen'>;
 }
 
 const obj = (value: unknown): Record<string, unknown> =>
@@ -63,6 +66,62 @@ function classesOf(value: unknown): SheetClass[] | undefined {
 }
 
 const known: readonly string[] = CONDITIONS;
+
+/** "+3", "-1", "3" or 3 → 3; anything else, or outside `min..max`, is undefined. */
+export function signed(value: unknown, min: number, max: number): number | undefined {
+  const n = typeof value === 'string' && /^[+-]?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
+  return typeof n === 'number' && Number.isInteger(n) && n >= min && n <= max ? n : undefined;
+}
+
+export const ABILITY_KEYS: readonly AbilityKey[] = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
+
+/** "STR", "Strength" or "str" → `str`. */
+export function abilityKey(value: unknown): AbilityKey | undefined {
+  const key = typeof value === 'string' ? value.trim().slice(0, 3).toLowerCase() : '';
+  return (ABILITY_KEYS as readonly string[]).includes(key) ? (key as AbilityKey) : undefined;
+}
+
+/** `[["Strength", "STR", "10", "+0"], …]` → `{str: {score: 10, mod: 0}}`; a row that does not fit is left out. */
+function abilitiesOf(value: unknown): SheetStats['abilities'] {
+  if (!Array.isArray(value)) return undefined;
+  const out: NonNullable<SheetStats['abilities']> = {};
+  for (const row of value) {
+    if (!Array.isArray(row)) continue;
+    const key = abilityKey(row[1]) ?? abilityKey(row[0]);
+    const score = signed(row[2], 1, 30);
+    const mod = signed(row[3], -5, 10);
+    if (key && score !== undefined && mod !== undefined) out[key] = { score, mod };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** `spell_saves` and `spell_attacks`, each keyed by class name, → one entry per class that has either. */
+function spellcastingOf(c: Record<string, unknown>): SheetStats['spellcasting'] {
+  const saves = obj(c.spell_saves);
+  const attacks = obj(c.spell_attacks);
+  const out: NonNullable<SheetStats['spellcasting']> = [];
+  for (const raw of new Set([...Object.keys(saves), ...Object.keys(attacks)])) {
+    const name = text(raw, 40);
+    const dc = signed(saves[raw], 1, 40);
+    const attack = signed(attacks[raw], -10, 30);
+    if (!name || (dc === undefined && attack === undefined)) continue;
+    out.push({ name, ...(dc !== undefined ? { dc } : {}), ...(attack !== undefined ? { attack } : {}) });
+  }
+  return out.length ? out.slice(0, 6) : undefined;
+}
+
+/** The sheet's own numbers; each part left out on its own when it does not fit. */
+function statsOf(c: Record<string, unknown>): SheetCharacter['stats'] {
+  const abilities = abilitiesOf(c.abilities);
+  const proficiency = signed(c.proficiency, 2, 6);
+  const spellcasting = spellcastingOf(c);
+  const out = {
+    ...(abilities ? { abilities } : {}),
+    ...(proficiency !== undefined ? { proficiency } : {}),
+    ...(spellcasting ? { spellcasting } : {}),
+  };
+  return Object.keys(out).length ? out : undefined;
+}
 
 /** A PC's sheet, or undefined for anything else: a monster stat block must never reach a seat's character. */
 export function parseSheetCharacter(value: unknown): SheetCharacter | undefined {
@@ -97,6 +156,7 @@ export function parseSheetCharacter(value: unknown): SheetCharacter | undefined 
 
   const ac = whole(c.ac, 0, 99);
   const speed = whole(c.speed, 0, 999);
+  const stats = statsOf(c);
   return {
     sheet: {
       name,
@@ -112,6 +172,7 @@ export function parseSheetCharacter(value: unknown): SheetCharacter | undefined 
     ...(ac !== undefined ? { ac } : {}),
     ...(speed !== undefined ? { speed } : {}),
     conditions,
+    ...(stats ? { stats } : {}),
   };
 }
 

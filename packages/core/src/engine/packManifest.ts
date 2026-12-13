@@ -91,6 +91,8 @@ export interface DoorMeasure {
   walls?: string[]
   /** A frame's posts: their inner and outer faces, cells out from the tile's centre along its width. */
   post?: [number, number]
+  /** How deep the piece's paint is across the wall, cells: a frame's posts, a leaf's thickness. */
+  depth?: number
 }
 
 /** Where a band kit piece's joints are, as `CaveKitPiece` measures them. */

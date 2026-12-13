@@ -8,6 +8,7 @@ import { useDoorSelection } from '../modules/doors/selection';
 import { useInitiativeSelection } from '../modules/initiative/selection';
 import { useLightSelection } from '../modules/lights/selection';
 import { useTokenInteraction } from '../modules/tokens/drag';
+import { closeOpenCard } from '../modules/tokens/opener';
 import { useSessionStore } from '../session/store';
 import { showToast } from '../session/toasts';
 import { useActiveTool } from '../session/tools';
@@ -23,8 +24,11 @@ import { useTableShell } from './tableShell';
 const isTyping = (t: EventTarget | null): boolean =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-/** Focus inside an open sheet, on any control. Popovers are dialogs too, but not forms: not here. */
-const inSheet = (t: EventTarget | null): boolean => t instanceof Element && t.closest('[data-sheet]') !== null;
+/**
+ * Focus inside an open sheet or a form in the dock (`data-form`, the token type editor), on any
+ * control. Popovers are dialogs too, but not forms: not here.
+ */
+const inSheet = (t: EventTarget | null): boolean => t instanceof Element && t.closest('[data-sheet], [data-form]') !== null;
 
 const roleNow = (): Role | undefined => useSessionStore.getState().you?.role;
 
@@ -177,8 +181,8 @@ export const CAMERA_KEYS: readonly { key: string; label: string }[] = [
 ];
 
 /**
- * Esc, one step per press: the armed tool back to Select, then the on-map card, the sheet,
- * the dock body, and last the selection (door, light, token, combat row).
+ * Esc, one step per press: the armed tool back to Select, then the on-map card, the rail card or
+ * a token's card, the sheet, the dock body, and last the selection (door, light, token, combat row).
  */
 export function onEscape(): void {
   // An armed tool goes first: Esc while drawing a fog rectangle means "stop drawing", not
@@ -190,6 +194,8 @@ export function onEscape(): void {
   if (placing.placingDefId) return placing.setPlacing(null);
   const shell = useTableShell.getState();
   if (shell.card) return shell.closeCard();
+  // An open rail card or token card shuts before the sheet, the dock and the selection.
+  if (closeOpenCard()) return;
   if (openSheetNow()) return closeSheet();
   if (shell.dockTab) return shell.foldDock();
   const doors = useDoorSelection.getState();

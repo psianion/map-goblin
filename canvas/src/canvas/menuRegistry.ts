@@ -86,7 +86,8 @@ import {
 } from '@/shortcuts/defaultShortcuts'
 import { keyCaption } from '@/shortcuts/formatCombo'
 import { resolveSelection, type SelectionKind } from '@dnd/core/src/store/selectionResolve'
-import { wallCopyCommands } from '@dnd/core/src/store/duplicateSelection'
+import { DOOR_COPY_MESSAGE, wallCopyCommands } from '@dnd/core/src/store/duplicateSelection'
+import { createCopyToLevelCommand, levelTakesCopy } from '@dnd/core/src/store/copyToLevel'
 import { getChildBounds, getWallBounds, pickHereAt, pickKindOf } from '@dnd/core/src/engine/hitTest'
 import { shownAssetOf } from '@dnd/core/src/engine/subscribeToAssets'
 import { setPickHighlight } from './pickHighlight'
@@ -186,6 +187,44 @@ function moveToLayerRow(currentLayerId: string | null, extra: Partial<MenuSubmen
             onSelect: () => moveSelectionToLayer(l.id),
           }))
   return { ...extra, type: 'submenu', label: 'Move to layer', rows }
+}
+
+/**
+ * Copy the current selection to `levelIds` at the same place, one undo entry. The editor
+ * stays on its level and the selection stays as it was; a toast says where the copy went.
+ */
+function copySelectionToLevels(levelIds: string[]): void {
+  const store = useStore.getState()
+  const { command, levelIds: done, doorsSkipped } = createCopyToLevelCommand(store, store.selection.selectedIds, levelIds)
+  if (doorsSkipped > 0) notify.warning(DOOR_COPY_MESSAGE)
+  if (!command) return
+  undoManager.execute(command)
+  const name = store.levels.find((l) => l.id === done[0])?.name || 'Unnamed level'
+  notify.subtle(done.length === 1 ? `Copied to ${name}` : `Copied to ${done.length} levels`, { icon: 'copy' })
+}
+
+/**
+ * Copy to level ▸: the map's other levels, each greyed when it has no unlocked layer to take
+ * the copy; with three levels or more, All other levels after them. Greyed on a one-level map.
+ */
+function copyToLevelRow(extra: Partial<MenuSubmenuRow> = {}): MenuRow {
+  const store = useStore.getState()
+  const others = store.levels.filter((l) => l.id !== store.ui.activeLevelId)
+  const open = others.filter((l) => levelTakesCopy(store, l.id))
+  const rows: MenuRow[] = others.map((l) => ({
+    label: l.name || 'Unnamed level',
+    disabled: !open.includes(l),
+    onSelect: () => copySelectionToLevels([l.id]),
+  }))
+  if (store.levels.length >= 3) {
+    rows.push({
+      separatorBefore: true,
+      label: 'All other levels',
+      disabled: open.length === 0,
+      onSelect: () => copySelectionToLevels(open.map((l) => l.id)),
+    })
+  }
+  return { ...extra, type: 'submenu', label: 'Copy to level', disabled: others.length === 0, rows }
 }
 
 /** Run a prop command when there is one to run (the factories return null for a no-op). */
@@ -340,6 +379,7 @@ function sharedVerbs(ctx: ChildMenuContext): MenuRow[] {
       kbd: keyCaption('edit.duplicate'),
       onSelect: () => runSelectionVerb('duplicate'),
     },
+    copyToLevelRow(),
   ]
   // Every kind locks and hides on its own (a prop's own Lock sits in its toggles).
   rows.push(...lockHideRows().filter((r) => !(ctx.child.childType === 'asset' && 'label' in r && r.label === 'Lock')))
@@ -762,6 +802,9 @@ export function buildRoomMenu({ layer, room, selectedIds, world }: RoomMenuConte
     })
   }
 
+  // The selection's rooms, with their floors, walls and what stands in them.
+  rows.push(copyToLevelRow({ separatorBefore: true }))
+
   const areas = layer.areas ?? []
   const areaRows: MenuRow[] = areas.map((a: RoomArea) => ({
     label: a.name,
@@ -891,6 +934,7 @@ export function buildWallMenu({ layer, wall, world }: WallMenuContext): MenuRow[
   const rows: MenuRow[] = [{ type: 'header', label: 'Wall', sublabel }]
   rows.push(
     { separatorBefore: true, label: 'Duplicate', kbd: keyCaption('edit.duplicate'), onSelect: () => runSelectionVerb('duplicate') },
+    copyToLevelRow(),
     { label: 'Flip horizontal', kbd: keyCaption('edit.flipH'), onSelect: () => runSelectionVerb('flipH') },
     { label: 'Flip vertical', kbd: keyCaption('edit.flipV'), onSelect: () => runSelectionVerb('flipV') },
     { label: 'Rotate 90°', kbd: keyCaption('edit.rotate90'), onSelect: () => runSelectionVerb('rotate') },
@@ -1008,7 +1052,7 @@ export function buildMultiMenu(count: number, world?: { x: number; y: number }):
   return withPickHere(
     withGroupRows([
       { type: 'header', label: `${count} selected` },
-      ...(onlyDoors ? [] : [{ label: 'Duplicate', kbd: keyCaption('edit.duplicate'), onSelect: () => runSelectionVerb('duplicate') }]),
+      ...(onlyDoors ? [] : [{ label: 'Duplicate', kbd: keyCaption('edit.duplicate'), onSelect: () => runSelectionVerb('duplicate') }, copyToLevelRow()]),
       ...(flippable
         ? [
             { label: 'Flip horizontal', kbd: keyCaption('edit.flipH'), onSelect: () => runSelectionVerb('flipH') },

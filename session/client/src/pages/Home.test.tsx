@@ -19,6 +19,7 @@ vi.mock('../session/auth', () => ({
   fetchMapDoc: vi.fn(),
   listScenes: vi.fn(),
   refreshDmToken: vi.fn(),
+  removeSeat: vi.fn(),
   renewSeat: vi.fn(),
   startDiscordSignIn: vi.fn(),
   startSession: vi.fn(),
@@ -73,6 +74,7 @@ beforeEach(() => {
   vi.mocked(auth.listScenes).mockReset().mockResolvedValue({ scenes: [] });
   vi.mocked(auth.fetchMapDoc).mockReset();
   vi.mocked(auth.renewSeat).mockReset();
+  vi.mocked(auth.removeSeat).mockReset();
   vi.mocked(auth.startSession).mockReset();
   vi.mocked(auth.startDiscordSignIn).mockReset();
   connect.mockReset();
@@ -520,6 +522,126 @@ describe('Home, a campaign opened in place', () => {
     expect(kit!.textContent).toContain('No character yet');
     expect(screen.getByTestId('campaign-status').textContent).toBe('Played 3 days ago. 3 seats saved.');
     expect(screen.queryByTestId('campaign-seats-checking')).toBeNull();
+  });
+
+  it('removes a seat after asking in its own row; Keep puts the row back', async () => {
+    keepCampaign('c1', 'Barrow');
+    vi.mocked(auth.removeSeat).mockResolvedValue({ identityId: 'id-ana', removed: true });
+    serve({
+      [HERE]: {
+        dm: [
+          {
+            campaignId: 'c1',
+            state: 'idle',
+            campaignName: 'Barrow',
+            lastPlayedAt: Date.now() - 3 * DAY - 1000,
+            seats: [
+              { id: 'id-pim', name: 'Pim', characterName: 'Rook', atTable: true },
+              { id: 'id-ana', name: 'Ana', characterName: 'Mira', atTable: false },
+              // From a server before seats carried their ids: nothing to remove it by.
+              { name: 'Kit', atTable: false },
+            ],
+          },
+        ],
+        seats: [],
+      },
+    });
+    window.history.replaceState(null, '', '/campaign/c1');
+    render(<Routed />);
+    await waitFor(() => expect(screen.getAllByTestId('campaign-seat')).toHaveLength(3));
+    const [pim, ana, kit] = screen.getAllByTestId('campaign-seat');
+    expect(within(kit!).queryByTestId('campaign-seat-remove')).toBeNull();
+    expect(screen.getByTestId('campaign-seats').textContent).toContain('Removing a seat frees its character.');
+    const removeAna = within(ana!).getByRole('button', { name: "Remove Ana's seat" });
+    await waitFor(() => expect(removeAna).toHaveProperty('disabled', false));
+
+    // A seat at the table says so; Keep puts the row back as it was.
+    fireEvent.click(within(pim!).getByTestId('campaign-seat-remove'));
+    expect(pim!.textContent).toContain('At the table now. Remove?');
+    expect(document.activeElement).toBe(within(pim!).getByTestId('campaign-seat-keep'));
+    fireEvent.click(within(pim!).getByTestId('campaign-seat-keep'));
+    expect(pim!.textContent).toContain('At the table');
+    expect(within(pim!).queryByTestId('campaign-seat-confirm')).toBeNull();
+
+    // Escape puts it back too.
+    fireEvent.click(removeAna);
+    expect(ana!.textContent).toContain('Remove this seat?');
+    fireEvent.keyDown(within(ana!).getByTestId('campaign-seat-keep'), { key: 'Escape' });
+    expect(ana!.textContent).toContain('Seat saved');
+    expect(auth.removeSeat).not.toHaveBeenCalled();
+
+    fireEvent.click(within(ana!).getByTestId('campaign-seat-remove'));
+    fireEvent.click(within(ana!).getByTestId('campaign-seat-confirm'));
+    await waitFor(() => expect(screen.getAllByTestId('campaign-seat')).toHaveLength(2));
+    expect(auth.removeSeat).toHaveBeenCalledWith('id-ana', getDmToken('c1'));
+    expect(screen.getByTestId('campaign-seats').textContent).not.toContain('Ana plays Mira');
+    expect(screen.getByTestId('campaign-status').textContent).toBe('Played 3 days ago. 2 seats saved.');
+
+    // Back home and into the campaign again, without asking the server a second time.
+    act(() => {
+      window.history.pushState(null, '', '/');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(screen.queryByTestId('campaign-seats')).toBeNull();
+    act(() => openCampaign('c1'));
+    await waitFor(() => expect(screen.getAllByTestId('campaign-seat')).toHaveLength(2));
+    expect(screen.getByTestId('campaign-seats').textContent).not.toContain('Ana plays Mira');
+  });
+
+  it('a seat removed while at the table is no longer counted there', async () => {
+    keepCampaign('c1', 'Barrow');
+    vi.mocked(auth.removeSeat).mockResolvedValue({ identityId: 'id-pim', removed: true });
+    serve({
+      [HERE]: {
+        dm: [
+          {
+            campaignId: 'c1',
+            state: 'live',
+            campaignName: 'Barrow',
+            lastPlayedAt: null,
+            seats: [
+              { id: 'id-pim', name: 'Pim', atTable: true },
+              { id: 'id-ana', name: 'Ana', atTable: true },
+            ],
+            sessionId: 's9',
+            inviteCode: 'K7QW2M',
+            started: true,
+            atTable: ['Pim', 'Ana'],
+          },
+        ],
+        seats: [],
+      },
+    });
+    window.history.replaceState(null, '', '/campaign/c1');
+    render(<Routed />);
+    await waitFor(() => expect(screen.getByTestId('campaign-status').textContent).toBe('Live now, 2 at the table. 2 seats saved.'));
+    const [pim] = screen.getAllByTestId('campaign-seat');
+    const removePim = within(pim!).getByTestId('campaign-seat-remove');
+    await waitFor(() => expect(removePim).toHaveProperty('disabled', false));
+    fireEvent.click(removePim);
+    fireEvent.click(within(pim!).getByTestId('campaign-seat-confirm'));
+    await waitFor(() => expect(screen.getAllByTestId('campaign-seat')).toHaveLength(1));
+    expect(screen.getByTestId('campaign-status').textContent).toBe('Live now, 1 at the table. 1 seat saved.');
+  });
+
+  it('a seat the server would not remove stays, with the reason under its name', async () => {
+    keepCampaign('c1', 'Barrow');
+    vi.mocked(auth.removeSeat).mockRejectedValue(new Error('Could not reach the server. Check the address, and that it is running.'));
+    serve({
+      [HERE]: {
+        dm: [{ campaignId: 'c1', state: 'idle', campaignName: 'Barrow', lastPlayedAt: null, seats: [{ id: 'id-ana', name: 'Ana', atTable: false }] }],
+        seats: [],
+      },
+    });
+    window.history.replaceState(null, '', '/campaign/c1');
+    render(<Routed />);
+    const remove = await screen.findByRole('button', { name: "Remove Ana's seat" });
+    await waitFor(() => expect(remove).toHaveProperty('disabled', false));
+    fireEvent.click(remove);
+    fireEvent.click(screen.getByTestId('campaign-seat-confirm'));
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not reach the server.');
+    expect(screen.getAllByTestId('campaign-seat')).toHaveLength(1);
+    expect(screen.getByTestId('campaign-seat-remove')).toBeTruthy();
   });
 
   it('says so in a line when no seat is saved yet', async () => {

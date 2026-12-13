@@ -374,6 +374,32 @@ describe('tool settings', () => {
     expect(layer().style.wallWidth).toBe(0.5);
   });
 
+  it('wall Width under the Wall tool with nothing picked sets the next wall, leaving the map alone', () => {
+    st().setActiveTool('wall');
+    expect(settings.getSetting('wall.width')).toBe(0.5);
+    settings.setSetting('wall.width', 0.75);
+    expect(st().tools.settings.wallWidth).toBe(0.75);
+    expect(settings.getSetting('wall.width')).toBe(0.75);
+    expect(layer().style.wallWidth).toBe(0.5);
+    expect(wallOf('w1').width).toBeUndefined();
+    expect(undoManager.size()).toBe(0);
+  });
+
+  it('wall Width with drawn walls picked writes their width as one undo step', () => {
+    st().setActiveTool('wall');
+    useStore.setState((s) => {
+      s.selection.selectedIds = ['w1'];
+    });
+    settings.setSetting('wall.width', 0.75);
+    expect(wallOf('w1').width).toBe(0.75);
+    expect(settings.getSetting('wall.width')).toBe(0.75);
+    expect(layer().style.wallWidth).toBe(0.5);
+    expect(st().tools.settings.wallWidth).toBeUndefined();
+    expect(undoManager.size()).toBe(1);
+    undoManager.undo();
+    expect(wallOf('w1').width).toBeUndefined();
+  });
+
   it('Corner style writes the layer when nothing is picked, a picked wall when one is, undoably', () => {
     expect(settings.getSetting('wall.cornerStyle')).toBe('sharp');
     settings.setSetting('wall.cornerStyle', 'rounded');

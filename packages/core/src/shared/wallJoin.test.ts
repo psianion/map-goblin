@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { autoJoin, flipWall, joinPoints, joinRefusal, mergeWalls } from './wallJoin';
+import { autoJoin, cutWall, flipWall, joinPoints, joinRefusal, joinSnap, mergeWalls } from './wallJoin';
 import { useStore } from '../store/store';
 import { undoManager } from '../store/undoManager';
 import { MergeWallsCommand } from '../store/commands';
@@ -64,6 +64,11 @@ describe('when Merge is enabled', () => {
     expect(joinRefusal(a, wall('b', [[4, 0], [4, 4]], { wallType: 'window' }), style)).toBe('different types');
     expect(joinRefusal(a, wall('b', [[4, 0], [4, 4]], { textureSetId: 'GG_Palisade' }), style)).toBe('different sets');
     expect(joinRefusal(a, wall('b', [[4, 0], [4, 4]], { locked: true }), style)).toBe('one is locked');
+  });
+
+  it('needs the same width, own or the layer’s', () => {
+    expect(joinRefusal(a, wall('b', [[4, 0], [4, 4]], { width: 0.8 }), style)).toBe('different widths');
+    expect(joinRefusal(a, wall('b', [[4, 0], [4, 4]], { width: 0.5 }), style)).toBeNull();
   });
 
   it('refuses a one-sided wall that would face the other way once joined', () => {
@@ -139,6 +144,11 @@ describe('the Merge command', () => {
     expect(autoJoin(drawn, l.standaloneWalls, l.style)).toBeNull();
     expect(autoJoin({ ...drawn, wallType: 'window' }, [wall('b', [[4, 0], [4, 6]])], l.style)).toBeNull();
   });
+
+  it('auto-joins nothing to a wall of another width', () => {
+    const l = layer();
+    expect(autoJoin(wall('n', [[4, 6], [0, 6]], { width: 0.8 }), [wall('b', [[4, 0], [4, 6]])], l.style)).toBeNull();
+  });
 });
 
 describe('flipping a wall’s faces', () => {
@@ -164,5 +174,71 @@ describe('flipping a wall’s faces', () => {
     const flipped = flipWall(wall('w', [[0, 0], [4, 0]]));
     expect(Object.keys(flipped).sort()).toEqual(['direction', 'points']);
     expect(flipped.direction).toBe('both');
+  });
+});
+
+describe('cutting a wall in two (cutWall)', () => {
+  const ell = (over: Partial<WallSegment> = {}) => wall('w', [[0, 0], [4, 0], [4, 4]], { textureSetId: 'Set', width: 0.8, textureTint: '#123456', name: 'North', direction: 'left', ...over } as Partial<WallSegment>);
+
+  it('cuts mid-stretch at a new point, the first part keeping the id and both every field', () => {
+    const cut = cutWall(ell(), [2, 0.01], 'n')!;
+    expect(cut.a.points).toEqual([[0, 0], [2, 0]]);
+    expect(cut.b.points).toEqual([[2, 0], [4, 0], [4, 4]]);
+    expect(cut.a.id).toBe('w');
+    expect(cut.b.id).toBe('n');
+    for (const part of [cut.a, cut.b]) {
+      expect(part).toMatchObject({ textureSetId: 'Set', width: 0.8, textureTint: '#123456', name: 'North', direction: 'left', wallType: 'normal' });
+    }
+  });
+
+  it('cuts on a corner there, adding no point', () => {
+    const cut = cutWall(ell(), [4.0005, 0], 'n')!;
+    expect(cut.a.points).toEqual([[0, 0], [4, 0]]);
+    expect(cut.b.points).toEqual([[4, 0], [4, 4]]);
+  });
+
+  it('does nothing at either end, or on a loop', () => {
+    expect(cutWall(ell(), [0, 0], 'n')).toBeNull();
+    expect(cutWall(ell(), [4, 4], 'n')).toBeNull();
+    expect(cutWall(wall('r', [[0, 0], [4, 0], [4, 4], [0, 0]]), [2, 0], 'n')).toBeNull();
+  });
+
+  it('hands each part the edits and doors on it, moved onto it, so a merge puts them back', () => {
+    // 8 long: the cut at 2 leaves a quarter and three quarters.
+    const w = ell({ nodeEdits: [{ t: 0.125, rotate: 1 }, { t: 0.75, scale: 2 }], spanEdits: [{ t: 0.5, gap: 0.1 }], nodeInserts: [{ t: 0.1, pieceId: 'p' }] });
+    const cut = cutWall(w, [2, 0], 'n', [{ id: 'd1', position: [1, 0] }, { id: 'd2', position: [4, 2] }])!;
+    expect(cut.a.nodeEdits).toEqual([{ t: 0.5, rotate: 1 }]);
+    expect(cut.a.nodeInserts).toEqual([{ t: 0.4, pieceId: 'p' }]);
+    expect(cut.a.spanEdits).toBeUndefined();
+    expect(cut.b.nodeEdits).toEqual([{ t: 2 / 3, scale: 2 }]);
+    expect(cut.b.spanEdits).toEqual([{ t: 1 / 3, gap: 0.1 }]);
+    expect(cut.b.nodeInserts).toBeUndefined();
+    expect(cut.toB).toEqual(['d2']);
+    const merged = mergeWalls(cut.a, cut.b, style)!;
+    expect(merged.points).toEqual([[0, 0], [2, 0], [4, 0], [4, 4]]);
+    for (const [got, want] of [[merged.nodeEdits, w.nodeEdits], [merged.spanEdits, w.spanEdits], [merged.nodeInserts, w.nodeInserts]] as { t: number }[][][]) {
+      expect(got.map((e) => e.t)).toEqual(want.map((e) => expect.closeTo(e.t, 9)));
+    }
+  });
+});
+
+describe('snapping a dragged wall end so it joins (joinSnap)', () => {
+  const walls = [wall('me', [[0, 0], [3, 3]]), wall('a', [[5, 0], [5, 6]]), wall('loop', [[10, 0], [12, 0], [12, 2], [10, 0]]), wall('hidden', [[3.1, 3.1], [3.1, 6]], { visible: false })];
+  const rings: [number, number][][] = [[[20, 0], [30, 0], [30, 10], [20, 10]]];
+
+  it('takes the nearest free end of another wall in reach first', () => {
+    expect(joinSnap([5.2, 0.3], 'me', walls, rings, 0.5)).toEqual([5, 0]);
+  });
+
+  it('else the nearest point on another wall’s line or a floor ring’s outline', () => {
+    expect(joinSnap([5.3, 3], 'me', walls, rings, 0.5)).toEqual([5, 3]);
+    expect(joinSnap([11, 0.2], 'me', walls, rings, 0.5)).toEqual([11, 0]);
+    expect(joinSnap([25, 10.2], 'me', walls, rings, 0.5)).toEqual([25, 10]);
+    expect(joinSnap([19.8, 5], 'me', walls, rings, 0.5)).toEqual([20, 5]);
+  });
+
+  it('is null out of reach, and never snaps to its own wall or a hidden one', () => {
+    expect(joinSnap([6, 3], 'me', walls, rings, 0.5)).toBeNull();
+    expect(joinSnap([3, 3.05], 'me', walls, rings, 0.5)).toBeNull();
   });
 });

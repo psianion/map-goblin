@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSessionStore } from '../../session/store';
 import { BRAM, def, seat, sent, tokensState } from '../tokens/playTestSeat';
 import { parseSheetCharacter } from './sheetCharacter';
-import { SHEET_CHARACTER } from './beyond20.fixtures';
+import { SHEET_CHARACTER, SHEET_CHARACTER_STATS } from './beyond20.fixtures';
 import { clearConcentration, endConcentration, linkSheet, unlinkSheet } from './sheetLink';
 
 const character = parseSheetCharacter(SHEET_CHARACTER)!;
@@ -38,6 +38,14 @@ describe('the sheet commands', () => {
       },
     ]);
     expect((sent(spy)[0][2] as { sheet: { avatar: string } }).sheet.avatar).toBe(SHEET_CHARACTER.avatar);
+  });
+
+  it('links the sheet’s abilities, proficiency and spell numbers inside the sheet', () => {
+    const spy = seat({ tokens: tokensState([], []) }, BRAM);
+    fetchMock.mockResolvedValue({ ok: false, json: async () => ({}) });
+    const withStats = parseSheetCharacter(SHEET_CHARACTER_STATS)!;
+    linkSheet(withStats);
+    expect((sent(spy)[0][2] as { sheet: unknown }).sheet).toEqual({ ...withStats.sheet, stats: withStats.stats });
   });
 
   it('tells the DM who linked which sheet to which character, in the sheet note', () => {

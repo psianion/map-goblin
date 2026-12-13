@@ -638,6 +638,38 @@ describe('AssetPackManager.ensureAssetSets', () => {
     )
   })
 
+  it('finds a loose file kept in a folder by its own name, and fetches and stores it at its folder path', async () => {
+    const flat = makeSetManifest()
+    const foldered: PackManifest = {
+      ...flat,
+      files: {
+        'walls/stone/Fieldstone/GG_Fieldstone_Straight_3x1_A_3x1_A-hash1.webp': flat.files['GG_Fieldstone_Straight_3x1_A_3x1_A-hash1.webp'],
+        'walls/wood-and-plaster/GG_Palisade_Straight_3x1_A_3x1_A-hash2.webp': flat.files['GG_Palisade_Straight_3x1_A_3x1_A-hash2.webp'],
+        'floors/stone-slate_1x1_A-hash3.webp': flat.files['stone-slate_1x1_A-hash3.webp'],
+      },
+    }
+    const db = createMockDB([])
+    const mgr = new AssetPackManager({ cdnBaseUrl: 'https://cdn.example.com', packDB: db })
+    mgr['manifestCache'].set('dungeon-classic', foldered)
+    stubZeroDigest()
+    const fetched: string[] = []
+    stubFetchOk((url) => fetched.push(url))
+
+    await mgr.ensureAssetSets('dungeon-classic', ['GG_Palisade'])
+
+    expect(fetched).toEqual(['https://cdn.example.com/dungeon-classic/walls/wood-and-plaster/GG_Palisade_Straight_3x1_A_3x1_A-hash2.webp'])
+    expect(db.mergeAssetSetBlobs).toHaveBeenCalledWith(
+      'dungeon-classic',
+      expect.any(Map),
+      { GG_Palisade: ['walls/wood-and-plaster/GG_Palisade_Straight_3x1_A_3x1_A-hash2.webp'] },
+      { GG_Palisade: 3 },
+    )
+    // Each entry's texture comes from its own file, folder and all.
+    const index = mgr['fileIndex'](foldered)
+    expect(index.get('GG_Fieldstone_Straight_3x1_A_3x1_wall_A')).toBe('walls/stone/Fieldstone/GG_Fieldstone_Straight_3x1_A_3x1_A-hash1.webp')
+    expect(index.get('stone-slate_1x1_floor_A')).toBe('floors/stone-slate_1x1_A-hash3.webp')
+  })
+
   it('throws on checksum mismatch and never merges', async () => {
     const db = createMockDB([])
     db.getPackMeta = vi.fn().mockResolvedValue({

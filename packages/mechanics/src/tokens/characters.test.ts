@@ -558,6 +558,75 @@ describe('the D&D Beyond sheet link (pc-link-sheet, pc-sync-sheet, pc-unlink-she
     expect(unlinked.library.bram).toBe(both.library.bram)
     expect(run(both, P2, 'pc-update', { name: 'Not Thalia' }).next.library.bram).toBe(both.library.bram)
   })
+
+  describe('the sheet’s numbers (stats) and the bonuses seen in rolls', () => {
+    const STATS = {
+      abilities: { str: { score: 10, mod: 0 }, dex: { score: 18, mod: 4 } },
+      proficiency: 3,
+      spellcasting: [{ name: 'Wizard', dc: 15, attack: 7 }],
+    }
+    const withStats = () => harness().run(held(), P1, 'pc-link-sheet', { sheet: { ...SHEET, stats: STATS } }).next
+
+    it('links abilities, proficiency and spell numbers, each bad part dropped on its own', () => {
+      const { run } = harness()
+      expect(withStats().library.bram!.sheet!.stats).toEqual(STATS)
+      expect(withStats().byScene[SCENE]!.t1!.sheet!.stats).toEqual(STATS)
+      const half = run(held(), P1, 'pc-link-sheet', {
+        sheet: { ...SHEET, stats: { abilities: { str: { score: 40, mod: 0 } }, proficiency: 3, spellcasting: 'x' } },
+      })
+      expect(half.error).toBeUndefined()
+      expect(half.next.library.bram!.sheet!.stats).toEqual({ proficiency: 3 })
+      const none = run(held(), P1, 'pc-link-sheet', { sheet: { ...SHEET, stats: { proficiency: 9, seen: { initiative: 3 } } } })
+      expect(none.next.library.bram!.sheet!.stats).toBeUndefined()
+    })
+
+    it('syncs a part given and leaves the others; a bad part changes nothing and writes nothing', () => {
+      const { run } = harness()
+      const synced = run(withStats(), P1, 'pc-sync-sheet', { sheetId: SHEET.id, stats: { proficiency: 4 } }).next
+      expect(synced.library.bram!.sheet!.stats).toEqual({ ...STATS, proficiency: 4 })
+      const bad = run(synced, P1, 'pc-sync-sheet', { sheetId: SHEET.id, stats: { proficiency: 'x', spellcasting: [{ name: '' }] } })
+      expect(bad.error).toBeUndefined()
+      expect(bad.next).toBe(synced)
+      expect(run(synced, P1, 'pc-sync-sheet', { sheetId: SHEET.id, stats: { proficiency: 4 } }).next).toBe(synced)
+    })
+
+    it('merges seen bonuses one roll at a time, keeps them on a relink of the same sheet, drops them on another', () => {
+      const { run } = harness()
+      let s = withStats()
+      s = run(s, P1, 'pc-sync-sheet', { sheetId: SHEET.id, seen: { skill: { name: ' Stealth ', bonus: 7 } } }).next
+      s = run(s, P1, 'pc-sync-sheet', { sheetId: SHEET.id, seen: { save: { ability: 'dex', bonus: 7 } } }).next
+      s = run(s, P1, 'pc-sync-sheet', { sheetId: SHEET.id, seen: { initiative: 4 } }).next
+      const seen = { skills: { stealth: 7 }, saves: { dex: 7 }, initiative: 4 }
+      expect(s.library.bram!.sheet!.stats).toEqual({ ...STATS, seen })
+      expect(s.byScene[SCENE]!.t1!.sheet!.stats!.seen).toEqual(seen)
+      expect(run(s, P1, 'pc-sync-sheet', { sheetId: SHEET.id, seen: { save: { ability: 'luck', bonus: 1 } } }).next).toBe(s)
+      expect(run(s, P1, 'pc-sync-sheet', { sheetId: SHEET.id, seen: { initiative: 99 } }).next).toBe(s)
+      const relinked = run(s, P1, 'pc-link-sheet', { sheet: { ...SHEET, stats: { proficiency: 4 } } }).next
+      expect(relinked.library.bram!.sheet!.stats).toEqual({ proficiency: 4, seen })
+      const other = run(s, P1, 'pc-link-sheet', { sheet: { name: 'Grum', id: '999' }, replace: true }).next
+      expect(other.library.bram!.sheet!.stats).toBeUndefined()
+    })
+
+    it('keeps at most 30 seen skills', () => {
+      const { run } = harness()
+      let s = withStats()
+      for (let i = 0; i < 31; i++) s = run(s, P1, 'pc-sync-sheet', { sheetId: SHEET.id, seen: { skill: { name: `skill ${i}`, bonus: 1 } } }).next
+      expect(Object.keys(s.library.bram!.sheet!.stats!.seen!.skills!)).toHaveLength(30)
+    })
+
+    it('sends the numbers to the DM and the character’s own seat only', () => {
+      const { module } = harness()
+      const s = withStats()
+      expect(module.redact!(s, DM).library.bram!.sheet!.stats).toEqual(STATS)
+      expect(module.redact!(s, P1).library.bram!.sheet!.stats).toEqual(STATS)
+      expect(module.redact!(s, P1).byScene[SCENE]!.t1!.sheet!.stats).toEqual(STATS)
+      const third = module.redact!(s, P2)
+      expect(third.library.bram!.sheet).toMatchObject({ name: SHEET.name, id: SHEET.id })
+      expect(third.library.bram!.sheet!.stats).toBeUndefined()
+      expect(third.byScene[SCENE]!.t1!.sheet!.stats).toBeUndefined()
+      expect(s.library.bram!.sheet!.stats).toEqual(STATS)
+    })
+  })
 })
 
 describe('putting a character on the map (finishing pass 12.1)', () => {

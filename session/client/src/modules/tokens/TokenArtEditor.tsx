@@ -2,7 +2,7 @@
 // zoomed by wheel, pinch or slider, a ring colour, and the token as it reads on the map. Save
 // draws the crop at 512 px, uploads it, and hands the asset id and ring to the caller, which
 // sends `pc-update` or `library-upsert`. Used in the lobby, a player's own token card and the
-// DM's Token type sheet.
+// DM's Tokens tab, where it lies in a row to fit the dock.
 
 import { useEffect, useRef, useState } from 'react';
 import { PrimaryButton, SecondaryButton, SliderRow, Swatch, cn } from '@dnd/ui';
@@ -13,6 +13,8 @@ import { usePortrait, uploadArt } from './portrait';
 import { initials } from './TokenRenderer';
 
 const VIEW_PX = 208;
+/** The picture in the dock's row layout. */
+const ROW_VIEW_PX = 92;
 /** A medium token at the table's opening zoom. */
 const MAP_PX = 48;
 const TYPES = ['image/png', 'image/jpeg', 'image/webp'];
@@ -74,6 +76,9 @@ export function TokenArtEditor({
   onSave,
   onCancel,
   commitRef,
+  layout,
+  bare,
+  children,
 }: {
   name: string;
   imageAssetId: string | null;
@@ -85,12 +90,20 @@ export function TokenArtEditor({
   onCancel?: () => void;
   /** For a caller with a Save of its own: holds a function that uploads whatever is unsaved here and answers it, or null while nothing is. */
   commitRef?: { current: (() => Promise<TokenArt>) | null };
+  /** `row`: the dock's short shape, picture, ring and the caller's `children` side by side, Save at the end. */
+  layout?: 'row';
+  /** No Save or Cancel of its own: the caller's Save takes what is open here through `commitRef`. */
+  bare?: boolean;
+  children?: React.ReactNode;
 }) {
+  const viewPx = layout === 'row' ? ROW_VIEW_PX : VIEW_PX;
   const current = usePortrait(imageAssetId);
   const [picked, setPicked] = useState<Picture | null>(null);
   const [loaded, setLoaded] = useState<Picture | null>(null);
   const [crop, setCrop] = useState<Crop>(CENTRED);
-  const [ring, setRing] = useState(initialRing ?? defaultRing);
+  // Untouched, the ring follows `defaultRing` (a kind or player changed beside the editor).
+  const [chosenRing, setRing] = useState(initialRing);
+  const ring = chosenRing ?? defaultRing;
   // A new picture, or the old one moved: either way Save draws and uploads a new one.
   const [changed, setChanged] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -172,7 +185,7 @@ export function TokenArtEditor({
     all.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const after = [...all.values()];
     if (after.length === 1) {
-      move((c) => ({ ...c, x: c.x + (e.clientX - was.x) / VIEW_PX, y: c.y + (e.clientY - was.y) / VIEW_PX }));
+      move((c) => ({ ...c, x: c.x + (e.clientX - was.x) / viewPx, y: c.y + (e.clientY - was.y) / viewPx }));
       return;
     }
     // Two fingers: the spread zooms, the midpoint pans.
@@ -181,7 +194,7 @@ export function TokenArtEditor({
     const k = spread(after) / spread(before);
     const m0 = mid(before);
     const m1 = mid(after);
-    move((c) => ({ zoom: c.zoom * k, x: c.x + (m1.x - m0.x) / VIEW_PX, y: c.y + (m1.y - m0.y) / VIEW_PX }));
+    move((c) => ({ zoom: c.zoom * k, x: c.x + (m1.x - m0.x) / viewPx, y: c.y + (m1.y - m0.y) / viewPx }));
   };
   const onPointerUp = (e: React.PointerEvent) => {
     pointers.current.delete(e.pointerId);
@@ -223,63 +236,120 @@ export function TokenArtEditor({
     }
   };
 
+  const view = (
+    <div
+      ref={viewRef}
+      role="img"
+      aria-label={picture ? 'Token picture. Drag to move it, scroll or pinch to zoom.' : 'No picture yet'}
+      data-testid="token-art-view"
+      className={cn('touch-none rounded-pill', picture ? 'cursor-grab active:cursor-grabbing' : '')}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+    >
+      <Disc picture={picture} crop={crop} ring={ring} name={name} size={viewPx} className="shadow-e" />
+    </div>
+  );
+  const zoom = (
+    <SliderRow
+      label="Zoom"
+      className={layout === 'row' ? 'w-[104px]' : 'w-full'}
+      value={crop.zoom}
+      min={1}
+      max={MAX_ZOOM}
+      step={0.01}
+      disabled={!picture}
+      format={(z) => `${Math.round(z * 100)}%`}
+      onValueChange={(zoom) => move((c) => ({ ...c, zoom }))}
+    />
+  );
+  const pickButton = (
+    <SecondaryButton icon={ImagePlus} disabled={saving} className={layout === 'row' ? 'self-start' : undefined} data-testid="token-art-pick" onClick={() => fileRef.current?.click()}>
+      {picture ? 'Choose another picture' : 'Choose a picture'}
+    </SecondaryButton>
+  );
+  const fileInput = (
+    <input
+      ref={fileRef}
+      type="file"
+      accept={TYPES.join(',')}
+      className="hidden"
+      data-testid="token-art-file"
+      onChange={(e) => {
+        pick(e.target.files?.[0]);
+        e.target.value = '';
+      }}
+    />
+  );
+  const actions = bare ? null : (
+    <>
+      {onCancel && (
+        <SecondaryButton disabled={saving} onClick={onCancel}>
+          Cancel
+        </SecondaryButton>
+      )}
+      <PrimaryButton disabled={saving} data-testid="token-art-save" onClick={() => void save()}>
+        {saving ? 'Saving…' : 'Save'}
+      </PrimaryButton>
+    </>
+  );
+
+  const rings = (
+    <div className={cn('flex flex-col gap-1.5', layout === 'row' && 'w-[176px]')}>
+      <span className="text-[12px] text-text-2">Ring</span>
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Ring colour">
+        {RING_COLOURS.map((c) => (
+          <Swatch
+            key={c}
+            color={c}
+            label={`Ring ${c}`}
+            aria-pressed={ring === c}
+            data-testid={`token-art-ring-${c.slice(1)}`}
+            className={cn('rounded-pill', ring === c && 'ring-[1.5px] ring-ink ring-offset-2 ring-offset-panel')}
+            onClick={() => setRing(c)}
+          />
+        ))}
+        <Swatch
+          label="No ring"
+          aria-pressed={ring === NO_RING}
+          data-testid="token-art-ring-none"
+          className={cn('rounded-pill', ring === NO_RING && 'ring-[1.5px] ring-ink ring-offset-2 ring-offset-panel')}
+          style={{ backgroundImage: NO_RING_SLASH }}
+          onClick={() => setRing(NO_RING)}
+        />
+      </div>
+      {layout === 'row' && pickButton}
+    </div>
+  );
+
+  if (layout === 'row') {
+    return (
+      <div className="flex min-w-0 flex-1 items-start gap-5" data-testid="token-art-editor" data-layout="row">
+        <div className="flex shrink-0 flex-col items-center gap-1.5">
+          {view}
+          {zoom}
+        </div>
+        {rings}
+        {children}
+        {fileInput}
+        {actions && <div className="ml-auto flex shrink-0 flex-col justify-end gap-1.5 self-stretch">{actions}</div>}
+      </div>
+    );
+  }
+
   return (
     <div className="flex w-full max-w-[320px] flex-col gap-3" data-testid="token-art-editor">
       <div className="flex flex-col items-center gap-2">
-        <div
-          ref={viewRef}
-          role="img"
-          aria-label={picture ? 'Token picture. Drag to move it, scroll or pinch to zoom.' : 'No picture yet'}
-          data-testid="token-art-view"
-          className={cn('touch-none rounded-pill', picture ? 'cursor-grab active:cursor-grabbing' : '')}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
-        >
-          <Disc picture={picture} crop={crop} ring={ring} name={name} size={VIEW_PX} className="shadow-e" />
-        </div>
+        {view}
         <span className="text-[11px] text-text-3">
           {picture ? 'Drag to move. Scroll or pinch to zoom.' : 'PNG, JPEG or WebP.'}
         </span>
       </div>
 
-      <SliderRow
-        label="Zoom"
-        className="w-full"
-        value={crop.zoom}
-        min={1}
-        max={MAX_ZOOM}
-        step={0.01}
-        disabled={!picture}
-        format={(z) => `${Math.round(z * 100)}%`}
-        onValueChange={(zoom) => move((c) => ({ ...c, zoom }))}
-      />
+      {zoom}
 
-      <div className="flex flex-col gap-1.5">
-        <span className="text-[12px] text-text-2">Ring</span>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Ring colour">
-          {RING_COLOURS.map((c) => (
-            <Swatch
-              key={c}
-              color={c}
-              label={`Ring ${c}`}
-              aria-pressed={ring === c}
-              data-testid={`token-art-ring-${c.slice(1)}`}
-              className={cn('rounded-pill', ring === c && 'ring-[1.5px] ring-ink ring-offset-2 ring-offset-panel')}
-              onClick={() => setRing(c)}
-            />
-          ))}
-          <Swatch
-            label="No ring"
-            aria-pressed={ring === NO_RING}
-            data-testid="token-art-ring-none"
-            className={cn('rounded-pill', ring === NO_RING && 'ring-[1.5px] ring-ink ring-offset-2 ring-offset-panel')}
-            style={{ backgroundImage: NO_RING_SLASH }}
-            onClick={() => setRing(NO_RING)}
-          />
-        </div>
-      </div>
+      {rings}
 
       <div className="flex items-center gap-3">
         <div
@@ -292,33 +362,13 @@ export function TokenArtEditor({
         </div>
         <div className="flex min-w-0 flex-col gap-1">
           <span className="text-[12px] text-text-2">On the map</span>
-          <SecondaryButton icon={ImagePlus} disabled={saving} data-testid="token-art-pick" onClick={() => fileRef.current?.click()}>
-            {picture ? 'Choose another picture' : 'Choose a picture'}
-          </SecondaryButton>
+          {pickButton}
         </div>
-        <input
-          ref={fileRef}
-          type="file"
-          accept={TYPES.join(',')}
-          className="hidden"
-          data-testid="token-art-file"
-          onChange={(e) => {
-            pick(e.target.files?.[0]);
-            e.target.value = '';
-          }}
-        />
+        {fileInput}
       </div>
 
-      <div className="flex justify-end gap-1.5">
-        {onCancel && (
-          <SecondaryButton disabled={saving} onClick={onCancel}>
-            Cancel
-          </SecondaryButton>
-        )}
-        <PrimaryButton disabled={saving} data-testid="token-art-save" onClick={() => void save()}>
-          {saving ? 'Saving…' : 'Save'}
-        </PrimaryButton>
-      </div>
+      {children}
+      {actions && <div className="flex justify-end gap-1.5">{actions}</div>}
     </div>
   );
 }

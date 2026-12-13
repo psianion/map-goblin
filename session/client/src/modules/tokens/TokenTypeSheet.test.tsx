@@ -1,13 +1,18 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { notify } from '@dnd/ui/toast';
-import { TokenTypeSheet } from './TokenTypeSheet';
-import { PartySheet } from './PartySheet';
+import { TokenTypeEditor } from './TokenTypeSheet';
+import { readNewTokenDefaults, useNewTokenDefaults } from './play';
 import { uploadArt } from './portrait';
 import { BRAM, def, seat, sent, token, tokensState } from './playTestSeat';
 
 vi.mock('./portrait', () => ({ usePortrait: () => null, uploadArt: vi.fn(async () => 'new-art') }));
 vi.mock('./artCrop', async (orig) => ({ ...(await orig<typeof import('./artCrop')>()), encodeArt: vi.fn(async () => new Blob(['art'])) }));
+
+beforeEach(() => {
+  localStorage.clear();
+  useNewTokenDefaults.setState(readNewTokenDefaults());
+});
 
 afterEach(() => {
   cleanup();
@@ -30,18 +35,26 @@ function fakePictures() {
   URL.revokeObjectURL = () => {};
 }
 
-/** Opens the picture editor and chooses a picture, without pressing the editor's own Save. */
+/** Chooses a picture in the editor's picture column; the editor has no Save of its own here. */
 async function choosePicture() {
   fakePictures();
-  fireEvent.click(screen.getByTestId('token-type-art'));
   fireEvent.change(screen.getByTestId('token-art-file'), { target: { files: [new File(['x'], 'bram.png', { type: 'image/png' })] } });
   await screen.findByText('Choose another picture');
 }
 
-describe('Token type sheet', () => {
-  it('saves a new type with the stats, as one library-upsert', () => {
+describe('Token type editor', () => {
+  it('lies in the dock as a row: picture and ring in place, with no Save of the picture editor', () => {
+    seat({ tokens: tokensState([]) });
+    render(<TokenTypeEditor onDone={() => {}} />);
+    expect(screen.getByTestId('token-art-editor').getAttribute('data-layout')).toBe('row');
+    expect(screen.queryByTestId('token-art-save')).toBeNull();
+    expect(screen.getByTestId('token-type-editor').textContent).toContain('Starts from the values you used last time');
+  });
+
+  it('saves a new type with the stats, as one library-upsert, and goes back', () => {
     const spy = seat({ tokens: tokensState([]) });
-    render(<TokenTypeSheet />);
+    const done = vi.fn();
+    render(<TokenTypeEditor onDone={done} />);
     fireEvent.change(screen.getByTestId('token-type-name'), { target: { value: 'Ogre' } });
     fireEvent.click(screen.getByTestId('token-type-kind-monster'));
     fireEvent.change(screen.getByTestId('token-type-hp'), { target: { value: '59' } });
@@ -50,20 +63,70 @@ describe('Token type sheet', () => {
     const [[module, action, payload]] = sent(spy);
     expect([module, action]).toEqual(['tokens', 'library-upsert']);
     expect(payload).toMatchObject({ name: 'Ogre', kind: 'monster', hp: { max: 59 }, ac: 11, nameplate: 'hover', showHp: 'dm', sight: null, light: null });
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it('Back leaves without sending anything', () => {
+    const spy = seat({ tokens: tokensState([]) });
+    const done = vi.fn();
+    render(<TokenTypeEditor onDone={done} />);
+    fireEvent.change(screen.getByTestId('token-type-name'), { target: { value: 'Ogre' } });
+    fireEvent.click(screen.getByTestId('token-type-back'));
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it('edits an existing type in place and keeps its id', () => {
     const spy = seat({ tokens: tokensState([], [def({ id: 'd-bram', name: 'Bram', kind: 'pc', hp: { current: 20, max: 24 } })]) });
-    render(<TokenTypeSheet defId="d-bram" />);
+    render(<TokenTypeEditor defId="d-bram" onDone={() => {}} />);
     expect((screen.getByTestId('token-type-name') as HTMLInputElement).value).toBe('Bram');
+    expect(screen.getByTestId('token-type-editor').textContent).toContain('PC type');
     fireEvent.change(screen.getByTestId('token-type-hp'), { target: { value: '30' } });
     fireEvent.click(screen.getByTestId('token-type-save'));
     expect(sent(spy)[0][2]).toMatchObject({ id: 'd-bram', kind: 'pc', hp: { max: 30, current: 20 } });
   });
 
-  it('keeps a picture chosen in the open editor when only the sheet Save is pressed', async () => {
+  it('a new token starts from the size, nameplate and HP bar the last saved one used, and they survive a reload', () => {
+    const spy = seat({ tokens: tokensState([], [def({ id: 'd-sage', name: 'Sage', kind: 'npc', size: 'large', disposition: 'friendly', nameplate: 'always', showHp: 'all' })]) });
+    render(<TokenTypeEditor defId="d-sage" onDone={() => {}} />);
+    fireEvent.click(screen.getByTestId('token-type-save'));
+    // An existing type keeps its stored disposition.
+    expect(sent(spy)[0][2]).not.toHaveProperty('disposition');
+    const saved = { size: 'large', nameplate: 'always', showHp: 'all' };
+    expect(JSON.parse(localStorage.getItem('gg.table.newTokenDefaults') ?? '{}')).toEqual(saved);
+    // A reload reads them back from this device.
+    useNewTokenDefaults.setState({ size: 'medium', nameplate: 'hover', showHp: 'dm' });
+    useNewTokenDefaults.setState(readNewTokenDefaults());
+    cleanup();
+    spy.mockClear();
+    render(<TokenTypeEditor onDone={() => {}} />);
+    fireEvent.change(screen.getByTestId('token-type-name'), { target: { value: 'Pilgrim' } });
+    fireEvent.click(screen.getByTestId('token-type-save'));
+    // The disposition is not remembered: a new NPC is neutral.
+    expect(sent(spy)[0][2]).toMatchObject({ name: 'Pilgrim', kind: 'npc', disposition: 'neutral', ...saved });
+  });
+
+  it("a new token's disposition follows its kind: PC friendly, NPC neutral, monster hostile", () => {
+    const spy = seat({ tokens: tokensState([]) });
+    for (const [kind, disposition] of [['pc', 'friendly'], ['npc', 'neutral'], ['monster', 'hostile']] as const) {
+      spy.mockClear();
+      render(<TokenTypeEditor onDone={() => {}} />);
+      fireEvent.change(screen.getByTestId('token-type-name'), { target: { value: 'Someone' } });
+      fireEvent.click(screen.getByTestId(`token-type-kind-${kind}`));
+      fireEvent.click(screen.getByTestId('token-type-save'));
+      expect(sent(spy)[0][2]).toMatchObject({ kind, disposition });
+      cleanup();
+    }
+  });
+
+  it('reads nothing it does not know from the saved defaults, and no disposition', () => {
+    localStorage.setItem('gg.table.newTokenDefaults', JSON.stringify({ size: 'colossal', nameplate: 'always', disposition: 'friendly' }));
+    expect(readNewTokenDefaults()).toEqual({ size: 'medium', nameplate: 'always', showHp: 'dm' });
+  });
+
+  it('keeps a picture chosen in the editor when Save is pressed', async () => {
     const spy = seat({ tokens: tokensState([], [def({ id: 'd-bram', name: 'Bram', kind: 'pc', imageAssetId: null })]) });
-    render(<TokenTypeSheet defId="d-bram" />);
+    render(<TokenTypeEditor defId="d-bram" onDone={() => {}} />);
     await choosePicture();
     fireEvent.click(screen.getByTestId('token-type-save'));
     await waitFor(() => expect(sent(spy)).toHaveLength(1));
@@ -71,10 +134,9 @@ describe('Token type sheet', () => {
     expect(sent(spy)[0]).toEqual(['tokens', 'library-upsert', expect.objectContaining({ id: 'd-bram', imageAssetId: 'new-art' })]);
   });
 
-  it('keeps a ring change made in the open editor when only the sheet Save is pressed', async () => {
+  it('keeps a ring change made in the editor when Save is pressed', async () => {
     const spy = seat({ tokens: tokensState([], [def({ id: 'd-bram', name: 'Bram', kind: 'pc', imageAssetId: 'old-art' })]) });
-    render(<TokenTypeSheet defId="d-bram" />);
-    fireEvent.click(screen.getByTestId('token-type-art'));
+    render(<TokenTypeEditor defId="d-bram" onDone={() => {}} />);
     fireEvent.click(screen.getByTestId('token-art-ring-none'));
     fireEvent.click(screen.getByTestId('token-type-save'));
     await waitFor(() => expect(sent(spy)).toHaveLength(1));
@@ -82,11 +144,11 @@ describe('Token type sheet', () => {
     expect(sent(spy)[0][2]).toMatchObject({ id: 'd-bram', imageAssetId: 'old-art', ring: 'none' });
   });
 
-  it('shows Saving and disables the sheet Save while the picture uploads', async () => {
+  it('shows Saving and disables Save while the picture uploads', async () => {
     let finish: (id: string) => void = () => {};
     vi.mocked(uploadArt).mockImplementation(() => new Promise<string>((resolve) => (finish = resolve)));
     const spy = seat({ tokens: tokensState([], [def({ id: 'd-bram', name: 'Bram', kind: 'pc', imageAssetId: null })]) });
-    render(<TokenTypeSheet defId="d-bram" />);
+    render(<TokenTypeEditor defId="d-bram" onDone={() => {}} />);
     await choosePicture();
     fireEvent.click(screen.getByTestId('token-type-save'));
     await waitFor(() => expect(screen.getByTestId('token-type-save').textContent).toBe('Saving…'));
@@ -101,7 +163,7 @@ describe('Token type sheet', () => {
     vi.mocked(uploadArt).mockRejectedValue(new Error('Upload failed (500).'));
     const error = vi.spyOn(notify, 'error').mockImplementation(() => '');
     const spy = seat({ tokens: tokensState([], [def({ id: 'd-bram', name: 'Bram', kind: 'pc', imageAssetId: null })]) });
-    render(<TokenTypeSheet defId="d-bram" />);
+    render(<TokenTypeEditor defId="d-bram" onDone={() => {}} />);
     await choosePicture();
     fireEvent.click(screen.getByTestId('token-type-save'));
     await waitFor(() => expect(error).toHaveBeenCalledWith('Upload failed (500).'));
@@ -110,12 +172,11 @@ describe('Token type sheet', () => {
     error.mockRestore();
   });
 
-  it('deletes a type only after the in-sheet confirm, and says tokens on the map stay', () => {
+  it('deletes a type only after the in-place confirm, and says tokens on the map stay', () => {
     const spy = seat({ tokens: tokensState([token({ id: 'g1', defId: 'gob', name: 'Goblin 1' })], [def({ id: 'gob', name: 'Goblin', kind: 'monster' })]) });
-    render(<TokenTypeSheet defId="gob" />);
-    const trash = screen.getByTestId('token-type-delete');
-    expect(trash.getAttribute('aria-label')).toBe('Delete token type');
-    fireEvent.click(trash);
+    const done = vi.fn();
+    render(<TokenTypeEditor defId="gob" onDone={done} />);
+    fireEvent.click(screen.getByTestId('token-type-delete'));
     expect(sent(spy)).toEqual([]);
     expect(screen.getByTestId('token-type-delete-confirm').textContent).toContain('Tokens already on the map stay there');
     fireEvent.click(screen.getByTestId('token-type-delete-keep'));
@@ -124,11 +185,12 @@ describe('Token type sheet', () => {
     fireEvent.click(screen.getByTestId('token-type-delete'));
     fireEvent.click(screen.getByTestId('token-type-delete-confirm-yes'));
     expect(sent(spy)).toEqual([['tokens', 'library-delete', { id: 'gob' }]]);
+    expect(done).toHaveBeenCalledTimes(1);
   });
 
   it("names the player and what they lose before deleting a player's character", () => {
     const spy = seat({ tokens: tokensState([], [def({ id: 'd-bram', name: 'Bram', kind: 'pc', ownerIdentityId: BRAM.identityId, ownerName: 'Old name' })]) });
-    render(<TokenTypeSheet defId="d-bram" />);
+    render(<TokenTypeEditor defId="d-bram" onDone={() => {}} />);
     fireEvent.click(screen.getByTestId('token-type-delete'));
     expect(screen.getByTestId('token-type-delete-confirm').textContent).toContain(
       'Delete Bram? Sam plays this character: the D&D Beyond link and rejoin-by-name are lost. Tokens already on the map stay there.',
@@ -138,45 +200,23 @@ describe('Token type sheet', () => {
 
   it('names a player who is not at the table by the name the character keeps', () => {
     seat({ tokens: tokensState([], [def({ id: 'd-nettle', name: 'Nettle', kind: 'pc', ownerIdentityId: 'p-gone', ownerName: 'Mira' })]) });
-    render(<TokenTypeSheet defId="d-nettle" />);
+    render(<TokenTypeEditor defId="d-nettle" onDone={() => {}} />);
     fireEvent.click(screen.getByTestId('token-type-delete'));
     expect(screen.getByTestId('token-type-delete-confirm').textContent).toContain('Delete Nettle? Mira plays this character');
   });
 
   it('offers no delete on a new type', () => {
     seat({ tokens: tokensState([]) });
-    render(<TokenTypeSheet />);
+    render(<TokenTypeEditor onDone={() => {}} />);
     expect(screen.queryByTestId('token-type-delete')).toBeNull();
   });
 
   it('refuses to save without a name', () => {
     const spy = seat({ tokens: tokensState([]) });
-    render(<TokenTypeSheet />);
+    const done = vi.fn();
+    render(<TokenTypeEditor onDone={done} />);
     fireEvent.click(screen.getByTestId('token-type-save'));
     expect(spy).not.toHaveBeenCalled();
-  });
-});
-
-describe('Party sheet', () => {
-  it('lists the PCs on the scene with their player, HP and conditions', () => {
-    seat({
-      tokens: tokensState([
-        token({ id: 'b', name: 'Bram', kind: 'pc', ownerId: BRAM.identityId, hp: { current: 6, max: 24 }, ac: 16, conditions: ['poisoned'] }),
-        token({ id: 'g', name: 'Goblin' }),
-      ]),
-    });
-    render(<PartySheet />);
-    const rows = screen.getAllByTestId('party-row');
-    expect(rows).toHaveLength(1);
-    expect(rows[0].textContent).toContain('Bram');
-    expect(rows[0].textContent).toContain('Sam');
-    expect(rows[0].textContent).toContain('Poisoned');
-    expect(screen.getByTestId('party-hp').textContent).toBe('6/24');
-  });
-
-  it('says so when there is no party yet', () => {
-    seat({ tokens: tokensState([]) });
-    render(<PartySheet />);
-    expect(screen.getByTestId('party-sheet').textContent).toContain('No player characters');
+    expect(done).not.toHaveBeenCalled();
   });
 });

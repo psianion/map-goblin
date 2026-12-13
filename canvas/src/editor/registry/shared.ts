@@ -6,6 +6,7 @@
 import { GitCommitHorizontal, Spline } from 'lucide-react';
 import { z } from 'zod';
 import { resolveSelection } from '@dnd/core/src/store/selectionResolve';
+import { drawnWallEditId } from '@dnd/core/src/engine/wallNodeOverlay';
 import { defineSetting } from './define';
 
 export const gridSnap = defineSetting<boolean>({
@@ -118,7 +119,7 @@ export const editNodeMode = defineSetting<boolean>({
         store.setState((d) => {
           d.tools.pathNodeEditId = path.child.id;
         });
-      } else if (picked.walls[0]) state.setNodeEditWall(picked.walls[0].wall.id);
+      } else if (picked.walls[0]) state.setNodeEditWall(drawnWallEditId(picked.walls[0].layer, picked.walls[0].wall.id));
     },
   },
 });

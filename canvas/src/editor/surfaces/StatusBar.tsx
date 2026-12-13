@@ -17,6 +17,7 @@ import { unionChildBounds } from '@dnd/core/src/engine/hitTest';
 import { isOwnPiece } from '@dnd/core/src/shared/doorwaySeal';
 import { labelMiss, subscribeLabelMiss } from '@dnd/core/src/engine/tools/TextTool';
 import { doorHoverLine, subscribeDoorHoverLine } from '@dnd/core/src/engine/tools/DoorTool';
+import { subscribeWallCutNote, wallCutNote } from '@/canvas/wallNodeEdit';
 import { GridPopover } from './GridPopover';
 import { PreviewPopover } from './PreviewPopover';
 import { useActiveTool } from './hooks';
@@ -102,6 +103,8 @@ export function StatusBar() {
   const miss = useSyncExternalStore(subscribeLabelMiss, labelMiss, () => null);
   // While the Door tool hovers where a click would place a door, what kind of door it would be.
   const doorLine = useSyncExternalStore(subscribeDoorHoverLine, doorHoverLine, () => null);
+  // An Alt+click cut a wall node edit refused says why, for a few seconds.
+  const cutNote = useSyncExternalStore(subscribeWallCutNote, wallCutNote, () => null);
   const flyout = useShell((s) => s.flyout !== null);
   const { zoom, ruler } = useLiveView();
   // What is picked, measured: the box round every picked child, as it draws.
@@ -119,6 +122,7 @@ export function StatusBar() {
   else if (ruler) hint = { label: 'Measure', segments: [{ text: ruler }] };
   else if (miss && tool?.engine.includes('text')) hint = { label: 'Label', segments: [{ text: miss }] };
   else if (doorLine && tool?.engine.includes('door')) hint = { label: 'Door', segments: [{ text: doorLine }] };
+  else if (node && cutNote) hint = { label: node.label, segments: [{ text: `${node.label} ·` }, { text: cutNote }] };
   else if (node) hint = { label: node.label, segments: [{ text: `${node.label} ·` }, ...node.segments] };
   else if (!tool || flyout) hint = { label: '', segments: [{ text: 'Pick a tool' }] };
 

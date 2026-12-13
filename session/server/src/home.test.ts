@@ -202,10 +202,10 @@ describe('POST /api/home', () => {
           state: 'idle',
           campaignName: 'Cragmaw',
           lastPlayedAt: last,
-          // No table running: nobody is at it.
+          // No table running: nobody is at it. Each seat carries its id, for the DM to remove it by.
           seats: [
-            { name: 'Bob', characterName: 'Rook', atTable: false },
-            { name: 'Ann', characterName: 'Wren', atTable: false },
+            { id: bob.identityId, name: 'Bob', characterName: 'Rook', atTable: false },
+            { id: ann.identityId, name: 'Ann', characterName: 'Wren', atTable: false },
           ],
         },
       ])
@@ -365,7 +365,7 @@ describe('POST /api/home', () => {
       const { campaignId, dmToken } = await campaign(base, adminPass, 'Cragmaw')
       const table = await open(base, campaignId, dmToken)
       const bob = await seat(base, table.inviteCode, 'Bob')
-      await seat(base, table.inviteCode, 'Cal')
+      const cal = await seat(base, table.inviteCode, 'Cal')
       const rex = await seat(base, table.inviteCode, 'Rex')
       await api(base, 'POST', `/api/identities/${rex.identityId}/ban`, { token: dmToken })
       const bot = await api(base, 'POST', `/api/campaigns/${campaignId}/service-token`, { token: adminPass, body: { role: 'player' } })
@@ -382,8 +382,8 @@ describe('POST /api/home', () => {
         const live = body.dm[0]!
         expect(live).toMatchObject({ state: 'live', atTable: ['Bob'] })
         expect('seats' in live && [...live.seats].sort((a, b) => a.name.localeCompare(b.name))).toEqual([
-          { name: 'Bob', atTable: true },
-          { name: 'Cal', atTable: false },
+          { id: bob.identityId, name: 'Bob', atTable: true },
+          { id: cal.identityId, name: 'Cal', atTable: false },
         ])
         // A refused token is still answered with nothing but `expired`.
         expect(body.dm[1]).toEqual({ campaignId, state: 'expired' })

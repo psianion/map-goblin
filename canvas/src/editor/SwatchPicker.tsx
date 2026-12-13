@@ -1,12 +1,18 @@
 // A choice between pieces of art, shown as pictures rather than a list of names: a wrapping
 // row of thumbnail tiles, each with its name under it and a ring round the picked one, in runs
-// under small headings where the choices are grouped, scrolling past a few rows; or, where
-// a dock has no room for the row, the picked tile alone opening the row. The dock's columns and
+// under small headings that fold where the choices are grouped, the words a heading says left off
+// the names under it; scrolling past a few rows in a dock column or a popover (a card scrolls as a
+// whole); or,
+// where a dock has no room for the row, the picked tile alone opening the row. A style that comes
+// in several colours is one tile, whose colours open on a row under it. The dock's columns and
 // the cards' fields that pick art or a texture all draw through here.
 
 import { useState } from 'react';
-import { Caption, Popover, PopoverContent, PopoverTrigger, Tile } from '@dnd/ui';
+import { Popover, PopoverContent, PopoverTrigger, Tile } from '@dnd/ui';
 import { PackThumbnailCanvas } from './PackThumbnailCanvas';
+import { groupStyles, nameUnder, shownMember, type StyleCell, type StyleName } from './models/styleGroups';
+import { FoldHeading, STYLE_GRID, StyleColours, StyleTile, WRAP_NAMES } from './StyleSwatches';
+import { lastStyleColour, rememberStyleColour, setHeadingFolded, useFoldedHeadings } from './viewPrefs';
 
 export interface Swatch {
   value: string;
@@ -24,6 +30,11 @@ export interface Swatch {
    * sit together under it. Tiles with none come first, in a run with no heading.
    */
   group?: string;
+  /**
+   * The style and colour its name reads as (`parseStyleName`): the colours of one style share one
+   * tile, which opens a row of colour swatches under it. None, or a style's only colour: a tile of its own.
+   */
+  style?: StyleName | null;
 }
 
 interface SwatchPickerProps {
@@ -45,10 +56,6 @@ interface SwatchPickerProps {
    */
   twoLines?: boolean;
 }
-
-/** A tile's name on up to three lines, broken between words. */
-const TWO_LINES =
-  '[&_[data-slot=tile-name]]:line-clamp-3 [&_[data-slot=tile-name]]:whitespace-normal [&_[data-slot=tile-name]]:break-words [&_[data-slot=tile-name]]:text-center [&_[data-slot=tile-name]]:leading-[1.2]';
 
 /** A swatch's picture, or nothing for a plain named tile. */
 function Thumb({ swatch }: { swatch: Swatch }) {
@@ -87,21 +94,37 @@ const SCROLL = 'max-h-[232px] overflow-x-hidden overflow-y-auto p-0.5 -m-0.5';
  * moves, never the card or the page. A stable ref, so it runs on opening only, not on every pick.
  */
 function revealPicked(box: HTMLDivElement | null): void {
-  const on = box?.querySelector<HTMLElement>('[data-swatch][aria-pressed="true"]');
+  const on = box?.querySelector<HTMLElement>('[data-swatch][aria-pressed="true"], [data-swatch-style][aria-pressed="true"]');
   if (!box || !on) return;
   const b = box.getBoundingClientRect();
   const t = on.getBoundingClientRect();
   if (t.top < b.top || t.bottom > b.bottom) box.scrollTop += t.top - b.top - (b.height - t.height) / 2;
 }
 
+const styleOf = (s: Swatch) => s.style;
+
 export function SwatchPicker({ label, name, swatches, value, onPick, compact = false, twoLines = false }: SwatchPickerProps) {
   const [open, setOpen] = useState(false);
-  const tile = (s: Swatch) => (
+  // The style whose colours are open under it: the picked one's, to begin with, and again whenever
+  // the pick moves to another style (a card drawn afresh by the pick still shows its colours).
+  const pickedStyle = swatches.find((s) => s.value === value)?.style?.key ?? null;
+  const [openStyle, setOpenStyle] = useState<string | null>(pickedStyle);
+  const [seenStyle, setSeenStyle] = useState<string | null>(pickedStyle);
+  if (seenStyle !== pickedStyle) {
+    setSeenStyle(pickedStyle);
+    if (pickedStyle) setOpenStyle(pickedStyle);
+  }
+  const folds = useFoldedHeadings();
+  // Under headings and styles, names wrap, so A and B, A1 and A2 always read.
+  const wrap = twoLines || swatches.some((s) => s.group || s.style) ? WRAP_NAMES : undefined;
+  // A card scrolls as a whole: its pickers draw every row. A popover or a dock column keeps a scroller.
+  const scroll = compact || !label ? SCROLL : '';
+  const tile = (s: Swatch, heading?: string) => (
     <Tile
       key={s.value}
-      name={s.label}
+      name={heading ? nameUnder(s.label, heading) : s.label}
       title={s.title ?? s.label}
-      className={twoLines ? TWO_LINES : undefined}
+      className={wrap}
       aria-label={s.label}
       active={s.value === value}
       color={s.color}
@@ -114,18 +137,68 @@ export function SwatchPicker({ label, name, swatches, value, onPick, compact = f
       <Thumb swatch={s} />
     </Tile>
   );
+  const cell = (c: StyleCell<Swatch>, heading?: string) => {
+    if (c.kind === 'one') return [tile(c.item, heading)];
+    const picked = c.members.some((m) => m.item.value === value);
+    const shown = shownMember(c.members, (s) => s.value, value, lastStyleColour(c.key));
+    const expanded = openStyle === c.key;
+    return [
+      <StyleTile
+        key={c.key}
+        styleKey={c.key}
+        style={c.style}
+        name={nameUnder(c.style, heading)}
+        art={shown.item.art}
+        count={c.members.length}
+        active={picked}
+        expanded={expanded}
+        onClick={() => {
+          // A second click on the picked style folds its colours away; any other picks it in the colour shown.
+          setOpenStyle(expanded && picked ? null : c.key);
+          rememberStyleColour(c.key, shown.colour);
+          if (shown.item.value !== value) onPick(shown.item.value);
+        }}
+      />,
+      expanded ? (
+        <StyleColours
+          key={`${c.key}:colours`}
+          style={c.style}
+          colours={c.members.map((m) => ({ value: m.item.value, colour: m.colour, art: m.item.art }))}
+          value={value}
+          onPick={(v) => {
+            setOpen(false);
+            rememberStyleColour(c.key, c.members.find((m) => m.item.value === v)?.colour ?? '');
+            onPick(v);
+          }}
+        />
+      ) : null,
+    ];
+  };
+  /** A run's tiles: styles packed on a grid their colour rows can span, else a wrapping row. */
+  const body = (list: readonly Swatch[], heading?: string) => {
+    const cells = groupStyles(list, styleOf);
+    return cells.some((c) => c.kind === 'style') ? (
+      <div className={STYLE_GRID}>{cells.flatMap((c) => cell(c, heading))}</div>
+    ) : (
+      <div className="flex flex-wrap gap-1.5">{list.map((s) => tile(s, heading))}</div>
+    );
+  };
   const tiles = swatches.some((s) => s.group) ? (
-    <div ref={revealPicked} role="group" aria-label={name} data-composite="swatches" className={`flex flex-col gap-2 ${SCROLL}`}>
-      {runsOf(swatches).map((run, i) => (
-        <div key={`${run.group ?? ''}:${i}`} data-swatch-group={run.group ?? ''} className="flex flex-col gap-1">
-          {run.group ? <Caption>{run.group}</Caption> : null}
-          <div className="flex flex-wrap gap-1.5">{run.swatches.map(tile)}</div>
-        </div>
-      ))}
+    <div ref={revealPicked} role="group" aria-label={name} data-composite="swatches" className={`flex flex-col gap-2 ${scroll}`}>
+      {runsOf(swatches).map((run, i) => {
+        const foldId = `${name}:${run.group ?? ''}`;
+        const shut = !!run.group && folds.has(foldId);
+        return (
+          <div key={`${run.group ?? ''}:${i}`} data-swatch-group={run.group ?? ''} className="flex flex-col gap-1">
+            {run.group ? <FoldHeading title={run.group} open={!shut} onToggle={() => setHeadingFolded(foldId, !shut)} /> : null}
+            {shut ? null : body(run.swatches, run.group)}
+          </div>
+        );
+      })}
     </div>
   ) : (
-    <div ref={revealPicked} role="group" aria-label={name} data-composite="swatches" className={`flex flex-wrap gap-1.5 ${SCROLL}`}>
-      {swatches.map(tile)}
+    <div ref={revealPicked} role="group" aria-label={name} data-composite="swatches" className={scroll}>
+      {body(swatches)}
     </div>
   );
   if (compact) {
@@ -134,12 +207,13 @@ export function SwatchPicker({ label, name, swatches, value, onPick, compact = f
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
           render={
-            <Tile name={picked.label} title={`${name}: ${picked.title ?? picked.label}`} className={twoLines ? TWO_LINES : undefined} aria-label={`${name}: ${picked.label}`} data-swatch-picked={picked.value}>
+            <Tile name={picked.label} title={`${name}: ${picked.title ?? picked.label}`} className={wrap} aria-label={`${name}: ${picked.label}`} data-swatch-picked={picked.value}>
               <Thumb swatch={picked} />
             </Tile>
           }
         />
-        <PopoverContent side="top" align="start" className="w-auto max-w-[488px]">
+        {/* A grid of styles takes its columns from its width, so it gets the whole width at once. */}
+        <PopoverContent side="top" align="start" className={swatches.some((s) => s.style) ? 'w-[488px] max-w-[calc(100vw-24px)]' : 'w-auto max-w-[488px]'}>
           {tiles}
         </PopoverContent>
       </Popover>

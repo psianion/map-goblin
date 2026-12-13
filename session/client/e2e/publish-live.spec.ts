@@ -51,6 +51,7 @@ test.describe('@publish canvas publish reaches the live table', () => {
     await expect.poll(() => clearedCells(page)).toBeGreaterThan(0);
     const cleared = await clearedCells(page);
     await page.keyboard.press('3');
+    await page.getByTestId('tokens-view-library').click();
     await page.getByTestId('tokens-filter-pc').click();
     await expect(page.getByTestId('token-tile')).toHaveCount(2);
     await expect(page.getByTestId('token-tile-count').first()).toHaveText('1');
@@ -92,6 +93,7 @@ test.describe('@publish canvas publish reaches the live table', () => {
     await expect(page.getByTestId('fog-switch')).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(() => clearedCells(page)).toBe(cleared);
     await page.keyboard.press('3');
+    await page.getByTestId('tokens-view-library').click();
     await page.getByTestId('tokens-filter-pc').click();
     await expect(page.getByTestId('token-tile-count').first()).toHaveText('1');
 

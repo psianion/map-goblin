@@ -30,16 +30,14 @@ beforeEach(() => {
 });
 
 describe('sheet column', () => {
-  it('gives the DM Party and Log, and opens each as a sheet', () => {
+  it('gives the DM Log and no Party tab (the party rail took its place), and opens Log as a sheet', () => {
     render(
       <>
         <TabColumn />
         <SheetHost />
       </>,
     );
-    fireEvent.click(screen.getByTestId('sheet-tab-party'));
-    expect(openSheetNow()?.id).toBe('party');
-    expect(screen.getByTestId('party-sheet')).toBeTruthy();
+    expect(screen.queryByTestId('sheet-tab-party')).toBeNull();
     fireEvent.click(screen.getByTestId('sheet-tab-log'));
     expect(openSheetNow()?.id).toBe('log');
     expect(screen.getByTestId('log-sheet')).toBeTruthy();

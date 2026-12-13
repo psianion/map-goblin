@@ -5,10 +5,12 @@ import { INITIAL_STATE } from '@dnd/mechanics/initiative'
 import type { StoryState } from '@dnd/mechanics/story'
 import type { Token, TokensState } from '@dnd/mechanics/tokens'
 import type { StartState } from '../db/stores'
+import { releaseSeats } from '../party'
 
 /**
  * Every module as it stood at Start, except: no PC token on any scene, with today's library kept
- * so no character is lost; no fight; nothing on show; and no `table` slice, which the new session
+ * so no character is lost, but every character and token freed from its seat, since the reset
+ * clears the saved seats; no fight; nothing on show; and no `table` slice, which the new session
  * syncs from its own row.
  */
 export function startStates(start: StartState, tokensNow: TokensState | undefined): Record<string, unknown> {
@@ -24,7 +26,7 @@ export function startStates(start: StartState, tokensNow: TokensState | undefine
     for (const [sceneId, onScene] of Object.entries(tokens.byScene)) {
       byScene[sceneId] = Object.fromEntries(Object.entries(onScene).filter(([, t]) => !isPc(t)))
     }
-    states.tokens = { ...tokens, library, byScene }
+    states.tokens = releaseSeats({ ...tokens, library, byScene }, 'all')
   }
   const story = modules.story as StoryState | undefined
   if (story) states.story = { ...story, shown: null, titleCard: null }

@@ -67,6 +67,8 @@ import {
   sheetConditions,
   parseLight,
   parseSheet,
+  parseSheetStats,
+  mergeSeen,
   parseSight,
   parseSpeed,
   parsePassive,
@@ -253,7 +255,7 @@ export function tokensModule(
           visible[id] = trimmed
         }
         for (const [id, token] of Object.entries(visible)) {
-          const kept = withoutHp(token, viewer, token.ownerId)
+          const kept = withoutStats(withoutHp(token, viewer, token.ownerId), viewer, token.ownerId)
           if (kept === token) continue
           dropped = true
           visible[id] = kept
@@ -286,12 +288,20 @@ function withoutHp<T extends TokenDef>(token: T, viewer: Viewer, ownerId: string
   return cut
 }
 
+/** The sheet's numbers (`sheet.stats`) go to the DM and the character's own seat only. */
+function withoutStats<T extends TokenDef>(token: T, viewer: Viewer, ownerId: string | null | undefined): T {
+  if (!token.sheet?.stats || (ownerId != null && ownerId === viewer.identityId)) return token
+  const sheet = { ...token.sheet }
+  delete sheet.stats
+  return { ...token, sheet }
+}
+
 /** The library under the same `showHp` rule, a PC def's owner standing in for a token's. */
 function redactLibrary(library: TokensState['library'], viewer: Viewer): TokensState['library'] {
   let touched = false
   const out: TokensState['library'] = {}
   for (const [id, def] of Object.entries(library)) {
-    const kept = withoutHp(def, viewer, def.ownerIdentityId)
+    const kept = withoutStats(withoutHp(def, viewer, def.ownerIdentityId), viewer, def.ownerIdentityId)
     if (kept !== def) touched = true
     out[id] = kept
   }
@@ -1164,7 +1174,10 @@ function pcLinkSheet(p: Payload, ctx: Ctx, tableOf: TableOf): void {
   const same = def?.sheet?.id === parsed.id
   // What the sheet last said of conditions; a relink of the same sheet that says nothing keeps it.
   const conditions = taken.conditions ?? (same ? def?.sheet?.conditions : undefined)
-  const sheet: TokenSheet = { ...parsed, ...(conditions ? { conditions } : {}), syncedAt: Date.now() }
+  // A relink of the same sheet keeps the bonuses seen in its rolls; another sheet starts bare.
+  const seen = same ? def?.sheet?.stats?.seen : undefined
+  const stats = parsed.stats || seen ? { ...parsed.stats, ...(seen ? { seen } : {}) } : undefined
+  const sheet: TokenSheet = { ...parsed, ...(conditions ? { conditions } : {}), ...(stats ? { stats } : {}), syncedAt: Date.now() }
   const fields = clearedBySheet({ ...taken, sheet })
   if (def) {
     if (def.sheet && !same) {
@@ -1194,6 +1207,10 @@ function pcSyncSheet(p: Payload, ctx: Ctx): void {
   if (p.exhaustion !== undefined) sheet.exhaustion = parseExhaustion(p.exhaustion)
   if (p.classes !== undefined) sheet.classes = parseClasses(p.classes)
   if (p.level !== undefined) sheet.level = parseSheetLevel(p.level)
+  // Each part given replaces the stored one; a bad part is dropped. Seen bonuses merge in.
+  const given = p.stats === undefined ? undefined : parseSheetStats(p.stats)
+  const seen = p.seen === undefined ? sheet.stats?.seen : mergeSeen(sheet.stats?.seen, p.seen)
+  if (given || seen !== sheet.stats?.seen) sheet.stats = { ...sheet.stats, ...given, ...(seen ? { seen } : {}) }
   const fields: Partial<TokenDef> = { ...sheetFields(p), sheet }
   if (fields.conditions) sheet.conditions = fields.conditions
   if (p.concentration !== undefined) {

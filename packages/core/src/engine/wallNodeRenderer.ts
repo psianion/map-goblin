@@ -24,7 +24,7 @@ import { bandPiecesFor, kitTransitions } from '../assets/caveWallKit';
 import { ringOpeningGaps } from '../shared/caveFloor';
 import { cutRun, transitionAt } from './caveTransitions';
 import type { WalkPlacement } from './caveWalk';
-import { findWallJoints, type JointSpine } from './wallJoints';
+import { findWallJoints, findWallMeetings, type EndCut, type JointSpine } from './wallJoints';
 import { doorKitFor } from '../assets/doorKits';
 import {
   bandFillColor,
@@ -49,7 +49,9 @@ import {
   pieceWorldLength,
   isClosedSpine,
   endingPose,
+  junctionCornerStyle,
   DEFAULT_WALL_OVERLAP,
+  type WallClip,
   type WallPieceSpec,
   type WallNode,
 } from './wallLayout';
@@ -255,7 +257,8 @@ function placeNodes(
     const [sx, sy] = nodeSpriteScale(node, spec, wallWidth);
     sprite.scale.set(node.mirror ? -sx : sx, sy);
     sprite.tint = tint;
-    if (mask) drawStoneClip(mask, node, (spec.lengthPx * sx) / 2, (spec.thicknessPx * sy) / 2);
+    // A corner or end cap cut out of a door's opening is masked over its whole tile.
+    if (mask) drawStoneClip(mask, node, ...stoneHalves(node, spec, wallWidth));
     at++;
   }
   return at;
@@ -584,6 +587,294 @@ export function withoutDoorGaps(
 }
 
 /**
+ * How far a continuous set's band runs on past a door gap's edge, cells: under the frame post
+ * standing there, so the post's soft painted edge never shows floor between it and the wall.
+ */
+export const GAP_TUCK = 0.01;
+
+/**
+ * A door's opening in a wall of a continuous set: along the door's stretch from `a` (unit `u`),
+ * `s0` to `s1` (the gap tucked `GAP_TUCK` under its posts), and `h` either side of the line, half
+ * the width of the wall the door hangs on. `host` names that wall (its id, or `ring:{i}`).
+ */
+export interface DoorBox {
+  ax: number;
+  ay: number;
+  ux: number;
+  uy: number;
+  s0: number;
+  s1: number;
+  h: number;
+  host?: string;
+}
+
+/** The opening (`DoorBox`) each of `gaps` makes in a wall `wallWidth` wide laid along `spine`. */
+export function doorBoxes(gaps: readonly DoorGap[], spine: readonly [number, number][], closed: boolean, wallWidth: number, host?: string): DoorBox[] {
+  if (gaps.length === 0) return [];
+  const n = closed && isClosedSpine(spine as [number, number][]) ? spine.length - 1 : spine.length;
+  const segs = closed ? n : n - 1;
+  const dirAt = (k: number): [number, number] | null => {
+    const [a, b] = [spine[k], spine[(k + 1) % n]];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return L > 1e-9 ? [(b[0] - a[0]) / L, (b[1] - a[1]) / L] : null;
+  };
+  const boxes: DoorBox[] = [];
+  for (const g of gaps) {
+    let best = { d: Infinity, k: -1, s: 0 };
+    for (let k = 0; k < segs; k++) {
+      const u = dirAt(k);
+      if (!u) continue;
+      const a = spine[k];
+      const L = Math.hypot(spine[(k + 1) % n][0] - a[0], spine[(k + 1) % n][1] - a[1]);
+      const s = Math.max(0, Math.min(L, (g.position[0] - a[0]) * u[0] + (g.position[1] - a[1]) * u[1]));
+      const d = Math.hypot(g.position[0] - a[0] - u[0] * s, g.position[1] - a[1] - u[1] * s);
+      if (d < best.d) best = { d, k, s };
+    }
+    if (best.k < 0 || best.d > wallWidth) continue;
+    const u = dirAt(best.k)!;
+    const a = spine[best.k];
+    const half = g.width / 2;
+    // Not held off a corner: the opening wins over the join and the leg round it.
+    const s0 = best.s - half + GAP_TUCK;
+    const s1 = best.s + half - GAP_TUCK;
+    if (s1 > s0) boxes.push({ ax: a[0], ay: a[1], ux: u[0], uy: u[1], s0, s1, h: wallWidth / 2, ...(host !== undefined && { host }) });
+  }
+  return boxes;
+}
+
+/**
+ * Half a stone's drawn length and thickness, cells: its box. A corner or an end cap has no
+ * content rect and is drawn as its whole padded tile, taken as square.
+ */
+function stoneHalves(node: WallNode, spec: WallPieceSpec, wallWidth: number): [number, number] {
+  const [sx, sy] = nodeSpriteScale(node, spec, wallWidth);
+  const padded = spec.role === 'corner' || spec.role === 'ending';
+  return [(spec.lengthPx * sx) / 2, ((padded ? spec.lengthPx : spec.thicknessPx) * sy) / 2];
+}
+
+/** Below this area (cells²) what a stone's box keeps under its clips draws nothing. */
+const EMPTY_AREA = 1e-6;
+
+/** Whether a stone's box (`halves` about its pose) keeps any area under `clips`. */
+function keepsArea(node: WallNode, [halfLen, halfThick]: [number, number], clips: readonly WallClip[]): boolean {
+  const ux = Math.cos(node.angle);
+  const uy = Math.sin(node.angle);
+  let poly: [number, number][] = [[halfLen, halfThick], [-halfLen, halfThick], [-halfLen, -halfThick], [halfLen, -halfThick]].map(([p, q]): [number, number] => [
+    node.x + ux * p - uy * q,
+    node.y + uy * p + ux * q,
+  ]);
+  for (const c of clips) {
+    const side = ([x, y]: [number, number]) => (x - c.x) * c.nx + (y - c.y) * c.ny;
+    const out: [number, number][] = [];
+    for (let k = 0; k < poly.length; k++) {
+      const p = poly[k];
+      const q = poly[(k + 1) % poly.length];
+      const sp = side(p);
+      const sq = side(q);
+      if (sp >= 0) out.push(p);
+      if (sp >= 0 !== sq >= 0) {
+        const f = sp / (sp - sq);
+        out.push([p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f]);
+      }
+    }
+    poly = out;
+    if (poly.length < 3) return false;
+  }
+  let area = 0;
+  for (let k = 0; k < poly.length; k++) {
+    const [x0, y0] = poly[k];
+    const [x1, y1] = poly[(k + 1) % poly.length];
+    area += x0 * y1 - x1 * y0;
+  }
+  return Math.abs(area) / 2 > EMPTY_AREA;
+}
+
+/**
+ * Cut a continuous set's run (`nodes`, laid along `spine`) at each door opening on it (`gaps`),
+ * and out of every other door's opening on the layer it reaches into (`others`, `doorBoxes`).
+ *
+ * A continuous set is one band along each stretch, so its stones are not moved or squeezed to
+ * clear a door the way `withoutDoorGaps` shuffles hand-set masonry: each stone the opening
+ * crosses is cut on the opening's edge, a half-plane clip drawn by the stone's mask, and kept on
+ * each side that still shows. The band therefore runs right up to the gap's edge (the posts'
+ * outer faces), tucked `GAP_TUCK` under them, on every width and every slant, and nothing else
+ * is left in the opening.
+ *
+ * The opening wins over everything else too: a corner join, the leg round a corner, another wall
+ * ending on the corner or on the door's wall. Any other stone whose box reaches into the opening
+ * (the gap along the door's line, the door's wall's width across it) is cut out of it and kept
+ * everywhere else, as up to four pieces under half-planes: beyond either edge, and beside the
+ * opening on either side of its line. A stone that reaches no opening comes back as itself.
+ */
+export function clipDoorGaps(
+  nodes: WallNode[],
+  gaps: readonly DoorGap[],
+  spine: readonly [number, number][],
+  closed: boolean,
+  specById: Map<string, WallPieceSpec>,
+  wallWidth: number,
+  others: readonly DoorBox[] = [],
+): WallNode[] {
+  const own = doorBoxes(gaps, spine, closed, wallWidth);
+  const cuts = others.length ? [...own, ...others] : own;
+  if (cuts.length === 0) return nodes;
+
+  const out: WallNode[] = [];
+  for (const node of nodes) {
+    const spec = specById.get(node.pieceId);
+    if (!spec) {
+      out.push(node);
+      continue;
+    }
+    const halves = stoneHalves(node, spec, wallWidth);
+    const half = (pieceWorldLength(spec, wallWidth) * node.scale * node.sizeScale) / 2;
+    const reach = Math.hypot(halves[0], halves[1]);
+    const cos = Math.cos(node.angle);
+    const sin = Math.sin(node.angle);
+    let pieces = [node];
+    for (const c of cuts) {
+      const along = (node.x - c.ax) * c.ux + (node.y - c.ay) * c.uy;
+      const across = -(node.x - c.ax) * c.uy + (node.y - c.ay) * c.ux;
+      // A stone lying along the opening's own line: cut on its two edges.
+      if (node.kind !== 'corner' && Math.abs(cos * c.uy - sin * c.ux) <= 1e-3 && Math.abs(across) <= wallWidth / 4) {
+        if (along + half <= c.s0 || along - half >= c.s1) continue;
+        const next: WallNode[] = [];
+        for (const p of pieces) {
+          // A piece already cut by another opening (a door on a drawn wall laid over a ring's
+          // edge cuts both) keeps only what still shows.
+          const keep = (q: WallNode) => p === node || keepsArea(q, halves, q.clips!);
+          if (along - half < c.s0 - 1e-6) {
+            const q = { ...p, clips: [...(p.clips ?? []), { x: c.ax + c.ux * c.s0, y: c.ay + c.uy * c.s0, nx: -c.ux, ny: -c.uy }] };
+            if (keep(q)) next.push(q);
+          }
+          if (along + half > c.s1 + 1e-6) {
+            const q = { ...p, clips: [...(p.clips ?? []), { x: c.ax + c.ux * c.s1, y: c.ay + c.uy * c.s1, nx: c.ux, ny: c.uy }] };
+            if (keep(q)) next.push(q);
+          }
+        }
+        pieces = next;
+        continue;
+      }
+      // Any other stone: out of the box only, where its box reaches in.
+      if (along + reach <= c.s0 || along - reach >= c.s1 || Math.abs(across) - reach >= c.h) continue;
+      const near: WallClip = { x: c.ax + c.ux * c.s0, y: c.ay + c.uy * c.s0, nx: -c.ux, ny: -c.uy };
+      const far: WallClip = { x: c.ax + c.ux * c.s1, y: c.ay + c.uy * c.s1, nx: c.ux, ny: c.uy };
+      const inside: WallClip[] = [
+        { ...near, nx: c.ux, ny: c.uy },
+        { ...far, nx: -c.ux, ny: -c.uy },
+      ];
+      const box: WallClip[] = [
+        ...inside,
+        { x: c.ax + c.uy * c.h, y: c.ay - c.ux * c.h, nx: -c.uy, ny: c.ux },
+        { x: c.ax - c.uy * c.h, y: c.ay + c.ux * c.h, nx: c.uy, ny: -c.ux },
+      ];
+      const sides: WallClip[][] = [
+        [near],
+        [far],
+        [...inside, { x: c.ax - c.uy * c.h, y: c.ay + c.ux * c.h, nx: -c.uy, ny: c.ux }],
+        [...inside, { x: c.ax + c.uy * c.h, y: c.ay - c.ux * c.h, nx: c.uy, ny: -c.ux }],
+      ];
+      const next: WallNode[] = [];
+      for (const p of pieces) {
+        const clips = p.clips ?? [];
+        if (!keepsArea(p, halves, [...clips, ...box])) {
+          next.push(p);
+          continue;
+        }
+        for (const side of sides) {
+          const cut = [...clips, ...side];
+          if (keepsArea(p, halves, cut)) next.push({ ...p, clips: cut });
+        }
+      }
+      pieces = next;
+    }
+    out.push(...pieces);
+  }
+  return out;
+}
+
+/** Whether a stone's box (`halves` about its pose) lies wholly inside every one of `clips`. */
+function boxWithin(node: WallNode, [halfLen, halfThick]: [number, number], clips: readonly WallClip[]): boolean {
+  const ux = Math.cos(node.angle);
+  const uy = Math.sin(node.angle);
+  for (const [p, q] of [[halfLen, halfThick], [-halfLen, halfThick], [-halfLen, -halfThick], [halfLen, -halfThick]]) {
+    const x = node.x + ux * p - uy * q;
+    const y = node.y + uy * p + ux * q;
+    if (clips.some((c) => (x - c.x) * c.nx + (y - c.y) * c.ny < -1e-9)) return false;
+  }
+  return true;
+}
+
+/**
+ * A continuous run carried on past its end by `cut.extend`, to fill the corner it makes with the
+ * wall it meets: copies of its end stone, laid on along the end's way out, each tucked under the
+ * last as the run's own stones are. None of the run's own stones moves.
+ */
+function runOn(nodes: WallNode[], cut: EndCut, specById: Map<string, WallPieceSpec>, wallWidth: number): WallNode[] {
+  let at = -1;
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    if (n.kind !== 'straight' || !specById.has(n.pieceId)) continue;
+    if (at < 0 || (cut.end === 1 ? n.t > nodes[at].t : n.t < nodes[at].t)) at = i;
+  }
+  if (at < 0) return nodes;
+  const stone = nodes[at];
+  const [halfLen, halfThick] = stoneHalves(stone, specById.get(stone.pieceId)!, wallWidth);
+  const along = Math.abs(Math.cos(stone.angle) * cut.dx + Math.sin(stone.angle) * cut.dy);
+  // How far past the end the end stone already reaches, and how far it has to.
+  const reaches = (stone.x - cut.x) * cut.dx + (stone.y - cut.y) * cut.dy + halfLen * along + halfThick * Math.sqrt(Math.max(0, 1 - along * along));
+  const short = cut.extend + wallWidth * 0.1 - reaches;
+  if (short <= 0) return nodes;
+  const step = 2 * halfLen * (1 - DEFAULT_WALL_OVERLAP);
+  const copies: WallNode[] = [];
+  for (let k = 1; copies.length < 8; k++) {
+    const shift = Math.min(k * step, short);
+    copies.push({ ...stone, x: stone.x + cut.dx * shift, y: stone.y + cut.dy * shift, clips: undefined });
+    if (shift >= short) break;
+  }
+  const out = [...nodes];
+  out.splice(cut.end === 1 ? at + 1 : at, 0, ...(cut.end === 1 ? copies : copies.reverse()));
+  return out;
+}
+
+/**
+ * A drawn wall's art where its ends meet other walls (`findWallMeetings`): near each meeting,
+ * what lies outside the cut's `keep` is taken away. Stones are cut exactly on the cut's lines, the
+ * half-plane clips `clipDoorGaps` draws, and one with nothing left is left out; nothing is squeezed
+ * or moved. A continuous set's run is carried on to fill a corner first (`runOn`).
+ */
+export function cutAtEnds(nodes: WallNode[], cuts: readonly EndCut[], specById: Map<string, WallPieceSpec>, wallWidth: number, continuous: boolean): WallNode[] {
+  let out = nodes;
+  for (const cut of cuts) {
+    if (continuous && cut.extend > 0) out = runOn(out, cut, specById, wallWidth);
+    const next: WallNode[] = [];
+    for (const node of out) {
+      const spec = specById.get(node.pieceId);
+      if (!spec) {
+        next.push(node);
+        continue;
+      }
+      const halves = stoneHalves(node, spec, wallWidth);
+      if (Math.hypot(node.x - cut.x, node.y - cut.y) > cut.reach + Math.hypot(halves[0], halves[1])) {
+        next.push(node);
+        continue;
+      }
+      if (cut.keep.some((k) => boxWithin(node, halves, k))) {
+        next.push(node);
+        continue;
+      }
+      const clips = node.clips ?? [];
+      for (const k of cut.keep) {
+        const kept = [...clips, ...k];
+        if (keepsArea(node, halves, kept)) next.push({ ...node, clips: kept });
+      }
+    }
+    out = next;
+  }
+  return out;
+}
+
+/**
  * The end caps either side of each opening (`gaps`) in a wall of a continuous set (`set`) whose
  * doors have no jambs of their own (no door kit for `setId`): the set's own end piece, as a wall
  * wears at a free end, on each side of the opening that still has wall, facing into it. None for
@@ -710,7 +1001,12 @@ function jointSpecs(setId: string): Map<'tee' | 'cross', WallPieceSpec> {
   return out;
 }
 
-/** A joint piece to lay where two walls meet, in the look of the wall it is found from. */
+/**
+ * A joint piece to lay where two walls meet, in the look of the wall it is found from.
+ * `width` is the width across the piece's own x-arm (a tee's bar, the wall ended on; a
+ * cross's first wall); `stretch` is the other wall's width over it, so the piece's other
+ * arm comes out at that wall's width.
+ */
 interface LaidJoint {
   spec: WallPieceSpec;
   set: ResolvedSet;
@@ -718,7 +1014,29 @@ interface LaidJoint {
   y: number;
   angle: number;
   width: number;
+  stretch: number;
   tint: string;
+  /** A tee at a turn of the wall it ends on: only the ending wall's side is laid (`WallJoint.half`). */
+  half?: boolean;
+}
+
+/** Half tees' textures, by piece and kept width (see `halfTeeTexture`). */
+const halfTees = new Map<string, { tex: Texture; src: Texture }>();
+
+/**
+ * A tee's texture cut to the part a half tee lays: the rows on the stem's side of the bar's
+ * centre line (the tile's middle row; the stem is +y as authored), and `halfPx` either side of
+ * the stem's centre along the bar. Anchored at (0.5, 0), it lands where that part of the whole
+ * piece does.
+ */
+function halfTeeTexture(id: string, full: Texture, halfPx: number): Texture {
+  const key = `${id}|${Math.round(halfPx * 100)}`;
+  const hit = halfTees.get(key);
+  if (hit && hit.src === full) return hit.tex;
+  const f = full.frame;
+  const tex = new Texture({ source: full.source, frame: new Rectangle(f.x + f.width / 2 - halfPx, f.y + f.height / 2, 2 * halfPx, f.height / 2) });
+  halfTees.set(key, { tex, src: full });
+  return tex;
 }
 
 /**
@@ -886,25 +1204,10 @@ export function likeEdgeRuns<L extends Pick<WallLook, 'setId' | 'width' | 'tint'
   return runs;
 }
 
-/**
- * Render walls as composed sprite nodes.
- * No wallTextureSetId means invisible walls, same as before.
- */
-export function renderNodeWalls(
-  wallsContainer: Container,
-  polygons: Polygon[],
-  standaloneWalls: WallSegment[],
-  style: DungeonStyle,
-  doorGaps: DoorGap[] = [],
-  /** Hand edits for floor rings, keyed by ring index. */
-  floorEdits: Record<string, WallEdits> = {},
-  options: RenderNodeWallsOptions = {},
-): void {
-  // A standalone wall may pin its own set — see `WallSegment.textureSetId`. It only
-  // ever does so to hold the look it already had when a preset moved the layer on,
-  // so in practice every run shares one set and this cache is hit every time.
+/** The sets walls are laid with, resolved once each (see `ResolvedSet`): null for no set, or one with no pieces. */
+function setResolver(): (id: string | undefined) => ResolvedSet | null {
   const specCache = new Map<string, ResolvedSet | null>();
-  const specsFor = (id: string | undefined): ResolvedSet | null => {
+  return (id) => {
     if (!id) return null;
     const hit = specCache.get(id);
     if (hit !== undefined) return hit;
@@ -923,6 +1226,26 @@ export function renderNodeWalls(
     specCache.set(id, resolved);
     return resolved;
   };
+}
+
+/**
+ * Render walls as composed sprite nodes.
+ * No wallTextureSetId means invisible walls, same as before.
+ */
+export function renderNodeWalls(
+  wallsContainer: Container,
+  polygons: Polygon[],
+  standaloneWalls: WallSegment[],
+  style: DungeonStyle,
+  doorGaps: DoorGap[] = [],
+  /** Hand edits for floor rings, keyed by ring index. */
+  floorEdits: Record<string, WallEdits> = {},
+  options: RenderNodeWallsOptions = {},
+): void {
+  // A standalone wall may pin its own set — see `WallSegment.textureSetId`. It only
+  // ever does so to hold the look it already had when a preset moved the layer on,
+  // so in practice every run shares one set and this cache is hit every time.
+  const specsFor = setResolver();
   const tintOf = (hex: string): number => parseInt(hex.replace('#', ''), 16) || 0xffffff;
   // Art that carries its own colour is drawn as it is: a tint would multiply it dark.
   const stoneTint = (set: ResolvedSet, hex: string): number => (set.colored ? 0xffffff : tintOf(hex));
@@ -980,6 +1303,29 @@ export function renderNodeWalls(
       ringGaps.push(...plan.ringGaps);
     }
   }
+
+  // Every door's opening in a wall of a continuous set, worked out once: an opening clears the
+  // art of every other wall that reaches into it too, so each wall is handed the others' (clipDoorGaps).
+  const openings: DoorBox[] = [];
+  if (doorGaps.length > 0) {
+    for (const wall of standaloneWalls) {
+      if (wall.points.length < 2) continue;
+      const look = standaloneWallLook(wall, style);
+      if (bandFor(look.setId) || !specsFor(look.setId)?.continuous) continue;
+      openings.push(...doorBoxes(doorGaps.filter((g) => g.wallId === wall.id), wall.points, isClosedSpine(wall.points), look.width, wall.id));
+    }
+    polygons.forEach((poly, i) => {
+      if (poly.length < 3) return;
+      const edges = options.edgeStyles?.[i];
+      for (const g of doorGaps) {
+        if (g.ring !== i) continue;
+        const look = styleWallLook(edges && edges.length === poly.length ? edges[nearestEdge(poly, g.position[0], g.position[1])] : (options.ringStyles?.[i] ?? style));
+        if (bandFor(look.setId) || !specsFor(look.setId)?.continuous) continue;
+        openings.push(...doorBoxes([g], poly, true, look.width, `ring:${i}`));
+      }
+    });
+  }
+  const othersThan = (host: string): DoorBox[] => (openings.length ? openings.filter((b) => b.host !== host) : openings);
 
   const parts = options.marks ? markParts(options.marks) : null;
   if (parts) {
@@ -1074,17 +1420,14 @@ export function renderNodeWalls(
         cornerStyle,
         continuous: set.continuous,
       });
-      const nodes = withoutDoorGaps(
-        applyWallEdits(auto, withoutNodeOffsets(floorEdits[String(i)]), undefined, {
-          pieces: set.specs,
-          wallWidth,
-          cornerStyle,
-        }),
-        ringDoorGaps,
-        set.specById,
+      const edited = applyWallEdits(auto, withoutNodeOffsets(floorEdits[String(i)]), undefined, {
+        pieces: set.specs,
         wallWidth,
-        ringSideEnds(poly),
-      );
+        cornerStyle,
+      });
+      const nodes = set.continuous
+        ? clipDoorGaps(edited, ringDoorGaps, ring, true, set.specById, wallWidth, othersThan(`ring:${i}`))
+        : withoutDoorGaps(edited, ringDoorGaps, set.specById, wallWidth, ringSideEnds(poly));
       const byTint = new Map<string, WallNode[]>();
       for (const node of nodes) {
         const tint = looks[nearestEdge(poly, node.x, node.y)].tint;
@@ -1153,7 +1496,9 @@ export function renderNodeWalls(
       });
       place(
         wallsContainer,
-        withoutDoorGaps(auto, ringDoorGaps, set.specById, w, [points[0], points[points.length - 1]]),
+        set.continuous
+          ? clipDoorGaps(auto, ringDoorGaps, laid, false, set.specById, w, othersThan(`ring:${i}`))
+          : withoutDoorGaps(auto, ringDoorGaps, set.specById, w, [points[0], points[points.length - 1]]),
         set.specById,
         w,
         stoneTint(set, look.tint),
@@ -1217,7 +1562,12 @@ export function renderNodeWalls(
     const gaps = doorGaps.filter((g) => g.ring === i);
     place(
       wallsContainer,
-      [...withoutDoorGaps(nodes, gaps, set.specById, wallWidth, ringSideEnds(poly)), ...gapEndings(gaps, ring, true, set, look.setId, wallWidth)],
+      [
+        ...(set.continuous
+          ? clipDoorGaps(nodes, gaps, ring, true, set.specById, wallWidth, othersThan(`ring:${i}`))
+          : withoutDoorGaps(nodes, gaps, set.specById, wallWidth, ringSideEnds(poly))),
+        ...gapEndings(gaps, ring, true, set, look.setId, wallWidth),
+      ],
       set.specById,
       wallWidth,
       stoneTint(set, look.tint),
@@ -1225,7 +1575,7 @@ export function renderNodeWalls(
     );
   }
 
-  const joints = planJoints();
+  const joints = planJoints(polygons, standaloneWalls, style, doorGaps, options, specsFor, bandFor);
 
   for (const wall of standaloneWalls) {
     if (wall.points.length < 2) continue;
@@ -1259,34 +1609,45 @@ export function renderNodeWalls(
     const set = specsFor(look.setId);
     if (!set) continue;
     const w = look.width;
-    const auto = layoutWall(wall.points, closed, set.specs, {
+    // Auto-layout first, then the DM's manual adjustments on top. Walls with no
+    // edits — the common case — pass straight through. A continuous set's run is
+    // edited as its line (`isLineEditedSet`), so an offset stored on one of its
+    // stones is left from before that, and its art stays on the line. A wall run on
+    // past an end where it meets another (`LongerEnd`) is laid on that longer line,
+    // its seed still its own so its stones keep their picks.
+    const longer = joints.longer.get(wall.id);
+    const own = set.continuous ? withoutNodeOffsets(wall) : wall;
+    const { points: line, edits } = longer && !closed ? onLongerLine(wall.points, own, longer) : { points: wall.points, edits: own };
+    const auto = layoutWall(line, closed, set.specs, {
       wallWidth: w,
       seed: seedForPoints(wall.points),
       cornerStyle: look.corner,
       continuous: set.continuous,
     });
-    // Auto-layout first, then the DM's manual adjustments on top. Walls with no
-    // edits — the common case — pass straight through.
-    const edited = applyWallEdits(auto, wall, undefined, { pieces: set.specs, wallWidth: w, cornerStyle: look.corner });
-    // A wall that ends on another under a tee piece draws no cap at that end.
+    const edited = applyWallEdits(auto, edits, undefined, { pieces: set.specs, wallWidth: w, cornerStyle: look.corner });
+    // A wall that ends on another, under a tee piece or cut where they meet, draws no cap at that end.
     const capless = joints.capless.get(wall.id);
-    const nodes = capless
+    const uncapped = capless
       ? edited.filter((n) => !(n.kind === 'ending' && ((capless.has(0) && n.t === 0) || (capless.has(1) && n.t === 1))))
       : edited;
+    const cuts = joints.cuts.get(wall.id);
+    const nodes = cuts ? cutAtEnds(uncapped, cuts, set.specById, w, set.continuous) : uncapped;
     const gaps = doorGaps.filter((g) => g.wallId === wall.id);
     place(
       parts && group !== 'solid' ? parts[group] : wallsContainer,
       // A ring has no ends to hold a nudged stone inside — both "ends" are the
       // same seam point, so clamping to them would drag it there.
       [
-        ...withoutDoorGaps(
-          nodes,
-          gaps,
-          set.specById,
-          w,
-          closed ? undefined : [wall.points[0], wall.points[wall.points.length - 1]],
-        ),
-        ...gapEndings(gaps, wall.points, closed, set, look.setId, w),
+        ...(set.continuous
+          ? clipDoorGaps(nodes, gaps, line, closed, set.specById, w, othersThan(wall.id))
+          : withoutDoorGaps(
+              nodes,
+              gaps,
+              set.specById,
+              w,
+              closed ? undefined : [line[0], line[line.length - 1]],
+            )),
+        ...gapEndings(gaps, line, closed, set, look.setId, w),
       ],
       set.specById,
       w,
@@ -1295,8 +1656,8 @@ export function renderNodeWalls(
     );
   }
 
-  // Joint pieces go on last, above both walls they join. They are not nodes: nothing
-  // edits, drags or swaps them, and neither wall is cut beneath them.
+  // Joint pieces go on last, above both walls they join, and so do the corner pieces laid where
+  // two walls' ends meet. They are not nodes: nothing edits, drags or swaps them.
   for (const joint of joints.laid) {
     const node: WallNode = {
       t: 0,
@@ -1304,67 +1665,258 @@ export function renderNodeWalls(
       y: joint.y,
       angle: joint.angle,
       pieceId: joint.spec.id,
-      scale: 1,
+      scale: joint.stretch,
       sizeScale: 1,
       kind: 'corner',
     };
+    const at = pools.get(wallsContainer) ?? 0;
     place(wallsContainer, [node], new Map([[joint.spec.id, joint.spec]]), joint.width, stoneTint(joint.set, joint.tint));
+    if (joint.half && (pools.get(wallsContainer) ?? 0) > at) {
+      // Cropped in place: the same pose and scales as the whole piece, so the part kept lands
+      // where it would have. A pooled sprite takes its texture and anchor afresh wherever it is
+      // laid next, so the crop never carries over.
+      const sprite = wallsContainer.children[at] as Sprite;
+      const [sx] = nodeSpriteScale(node, joint.spec, joint.width);
+      const t = joint.width * joint.stretch;
+      const T = joint.width;
+      const full = sprite.texture;
+      const halfPx = Math.min(full.frame.width / 2, (t / 2 + (T - t) / 4) / sx);
+      sprite.texture = halfTeeTexture(joint.spec.id, full, halfPx);
+      sprite.anchor.set(0.5, 0);
+    }
   }
 
   if (parts) parts.lines.stroke({ color: MARK_INK, width: MARK_STROKE, alpha: 0.9 });
   for (const [target, count] of pools) trimTo(target, count);
+}
 
-  /**
-   * Where solid drawn walls of a continuous set that ships joint pieces meet each other
-   * or a floor ring's outline (findWallJoints), and which wall ends lose their cap to a
-   * tee. Nothing to do, and nothing searched, on a layer without such a wall.
-   */
-  function planJoints(): { laid: LaidJoint[]; capless: Map<string, Set<0 | 1>> } {
-    const none = { laid: [], capless: new Map<string, Set<0 | 1>>() };
-    const spines: JointSpine[] = [];
-    const owners: { wallId?: string; tint: string }[] = [];
-    for (const wall of standaloneWalls) {
-      if (wall.points.length < 2 || wallTypeGroup(wall.wallType) !== 'solid') continue;
-      const look = standaloneWallLook(wall, style);
-      if (!look.setId || bandFor(look.setId)) continue;
-      const set = specsFor(look.setId);
-      if (!set?.continuous || set.joints.size === 0) continue;
-      spines.push({ points: wall.points, setId: look.setId, width: look.width, closed: isClosedSpine(wall.points) });
-      owners.push({ wallId: wall.id, tint: look.tint });
-    }
-    if (spines.length === 0) return none;
-    polygons.forEach((poly, i) => {
-      if (poly.length < 3) return;
-      const edges = options.edgeStyles?.[i];
-      const looks =
-        edges && edges.length === poly.length
-          ? edges.map((s) => styleWallLook(s))
-          : [styleWallLook(options.ringStyles?.[i] ?? style)];
-      // A ring whose edges differ in set or width is laid as separate runs: no one spine.
-      if (!looks.every((l) => l.setId === looks[0].setId && l.width === looks[0].width)) return;
-      const { setId, width, tint } = looks[0];
-      if (!setId || bandFor(setId)) return;
-      spines.push({ points: poly, setId, width, closed: true, ring: true });
-      owners.push({ tint });
-    });
-
-    const laid: LaidJoint[] = [];
-    const capless = new Map<string, Set<0 | 1>>();
-    for (const joint of findWallJoints(spines, doorGaps)) {
-      const { setId, width } = spines[joint.spine];
-      const set = specsFor(setId);
-      const spec = set?.joints.get(joint.kind);
-      if (!set || !spec) continue;
-      laid.push({ spec, set, x: joint.x, y: joint.y, angle: joint.angle, width, tint: owners[joint.spine].tint });
-      const wallId = owners[joint.spine].wallId;
-      if (joint.kind === 'tee' && joint.end !== undefined && wallId) {
-        const ends = capless.get(wallId) ?? new Set<0 | 1>();
-        ends.add(joint.end);
-        capless.set(wallId, ends);
-      }
-    }
-    return { laid, capless };
+/**
+ * Where solid drawn walls of a continuous set that ships joint pieces meet each other
+ * or a floor ring's outline (findWallJoints), and which wall ends lose their cap to a
+ * tee. Then where every other solid drawn wall laid in stones meets a wall (findWallMeetings):
+ * the cuts its ends take, and the corner pieces laid where two of one look share an end.
+ * Nothing to do, and nothing searched, on a layer without such a wall. `longer` names the walls
+ * laid on a line run on past an end (`LongerEnd`).
+ */
+function planJoints(
+  polygons: Polygon[],
+  standaloneWalls: WallSegment[],
+  style: DungeonStyle,
+  doorGaps: DoorGap[],
+  options: RenderNodeWallsOptions,
+  specsFor: (id: string | undefined) => ResolvedSet | null,
+  bandFor: (id: string | undefined) => unknown,
+): { laid: LaidJoint[]; capless: Map<string, Set<0 | 1>>; cuts: Map<string, EndCut[]>; longer: Map<string, LongerEnd[]> } {
+  const none = { laid: [], capless: new Map<string, Set<0 | 1>>(), cuts: new Map<string, EndCut[]>(), longer: new Map<string, LongerEnd[]>() };
+  const spines: JointSpine[] = [];
+  const owners: { wallId?: string; tint: string }[] = [];
+  const meets: JointSpine[] = [];
+  const meetOwners: { wallId?: string; tint: string; corner?: CornerStyle }[] = [];
+  for (const wall of standaloneWalls) {
+    if (wall.points.length < 2 || wallTypeGroup(wall.wallType) !== 'solid') continue;
+    const look = standaloneWallLook(wall, style);
+    if (!look.setId || bandFor(look.setId)) continue;
+    const set = specsFor(look.setId);
+    if (!set) continue;
+    const spine: JointSpine = { points: wall.points, setId: look.setId, width: look.width, closed: isClosedSpine(wall.points) };
+    meets.push(spine);
+    meetOwners.push({ wallId: wall.id, tint: look.tint, corner: look.corner });
+    if (!set.continuous || set.joints.size === 0) continue;
+    spines.push(spine);
+    owners.push({ wallId: wall.id, tint: look.tint });
   }
+  if (meets.length === 0) return none;
+  polygons.forEach((poly, i) => {
+    if (poly.length < 3) return;
+    const edges = options.edgeStyles?.[i];
+    const looks =
+      edges && edges.length === poly.length
+        ? edges.map((s) => styleWallLook(s))
+        : [styleWallLook(options.ringStyles?.[i] ?? style)];
+    const stone = (l: WallLook): boolean => !!l.setId && !bandFor(l.setId) && !!specsFor(l.setId);
+    // A ring whose edges differ in set or width is laid as separate runs: no one spine for a
+    // joint, and a wall ends on the edge it meets at that edge's own width.
+    if (!looks.every((l) => l.setId === looks[0].setId && l.width === looks[0].width)) {
+      const edgeWidths = looks.map((l) => (stone(l) ? l.width : null));
+      if (edgeWidths.some((v) => v !== null)) {
+        meets.push({ points: poly, setId: '', width: 0, closed: true, ring: true, edgeWidths });
+        meetOwners.push({ tint: '' });
+      }
+      return;
+    }
+    const { setId, width, tint } = looks[0];
+    if (!setId || bandFor(setId)) return;
+    const ring: JointSpine = { points: poly, setId, width, closed: true, ring: true };
+    spines.push(ring);
+    owners.push({ tint });
+    if (!stone(looks[0])) return;
+    meets.push(ring);
+    meetOwners.push({ tint });
+  });
+
+  const laid: LaidJoint[] = [];
+  const capless = new Map<string, Set<0 | 1>>();
+  for (const joint of spines.some((s) => !s.ring) ? findWallJoints(spines, doorGaps) : []) {
+    const { setId } = spines[joint.spine];
+    const set = specsFor(setId);
+    const spec = set?.joints.get(joint.kind);
+    if (!set || !spec) continue;
+    // A tee's bar is the wall ended on, its stem the ending wall; a cross lies along its first wall.
+    const [bar, stem] = joint.kind === 'tee' ? [joint.other, joint.spine] : [joint.spine, joint.other];
+    const width = spines[bar].width;
+    const stretch = spines[stem].width / width;
+    laid.push({ spec, set, x: joint.x, y: joint.y, angle: joint.angle, width, stretch, tint: owners[joint.spine].tint, half: joint.half });
+    const wallId = owners[joint.spine].wallId;
+    if (joint.kind === 'tee' && joint.end !== undefined && wallId) {
+      const ends = capless.get(wallId) ?? new Set<0 | 1>();
+      ends.add(joint.end);
+      capless.set(wallId, ends);
+    }
+  }
+
+  const cuts = new Map<string, EndCut[]>();
+  const dropCap = (wallId: string, end: 0 | 1): void => {
+    const ends = capless.get(wallId) ?? new Set<0 | 1>();
+    ends.add(end);
+    capless.set(wallId, ends);
+  };
+  const longer = new Map<string, LongerEnd[]>();
+  const runOnLine = (wallId: string, end: 0 | 1, by: number): void => {
+    longer.set(wallId, [...(longer.get(wallId) ?? []), { end, by }]);
+  };
+  const take = (cut: EndCut): void => {
+    const wallId = meetOwners[cut.spine].wallId!;
+    if (cut.lengthen) {
+      // The thicker of two walls sharing an end runs on as its own line would, its end look at the
+      // outer corner, and is cut there only where the thinner one's face slants across it. A
+      // hand-set wall cannot run on stone by stone: it stays as it was, without its cap.
+      if (!specsFor(meets[cut.spine].setId)?.continuous) {
+        dropCap(wallId, cut.end);
+        return;
+      }
+      runOnLine(wallId, cut.end, cut.extend);
+      // Square on, the face is the new end itself: cutting there would only thin the end piece's edge.
+      const [face] = cut.keep[0];
+      if (Math.abs(face.nx * cut.dx + face.ny * cut.dy) < 1 - 1e-9) cuts.set(wallId, [...(cuts.get(wallId) ?? []), { ...cut, extend: 0 }]);
+      return;
+    }
+    cuts.set(wallId, [...(cuts.get(wallId) ?? []), cut]);
+    dropCap(wallId, cut.end);
+  };
+  // An end a tee already took keeps its tee.
+  const meetIndex = new Map(meetOwners.map((o, i) => [o.wallId, i]));
+  const teed = new Set<string>();
+  for (const [wallId, ends] of capless) for (const end of ends) teed.add(`${meetIndex.get(wallId)}:${end}`);
+  const meetings = findWallMeetings(meets, doorGaps, teed);
+  for (const cut of meetings.cuts) take(cut);
+
+  for (const m of meetings.corners) {
+    const set = specsFor(meets[m.a].setId);
+    if (!set) continue;
+    const width = meets[m.a].width;
+    const [ownerA, ownerB] = [meetOwners[m.a], meetOwners[m.b]];
+    // Laid as one wall drawn through the point would be: in along the wall that ends there, out
+    // along the one that starts there. A faced set's two walls drawn opposite ways carry their
+    // decorated sides on opposite sides, so no one wall's corner fits them: they are mitred.
+    const aFirst = m.endA === 1 || m.endB === 0;
+    const oneWay = m.endA !== m.endB;
+    const [wayIn, wayOut] = aFirst ? [m.wayA, m.wayB] : [m.wayB, m.wayA];
+    const piece =
+      set.faced && !oneWay
+        ? null
+        : cornerPiece(set, width, junctionCornerStyle(ownerA.corner ?? 'sharp', ownerB.corner ?? 'sharp'), m.x, m.y, wayIn, [-wayOut[0], -wayOut[1]]);
+    if (piece) {
+      const spec = set.specById.get(piece.pieceId)!;
+      laid.push({ spec, set, x: piece.x, y: piece.y, angle: piece.angle, width, stretch: 1, tint: ownerA.tint });
+      dropCap(ownerA.wallId!, m.endA);
+      dropCap(ownerB.wallId!, m.endB);
+      // A corner piece of a continuous set: the runs stop where its arms begin, as one wall's do.
+      if (set.continuous && piece.kind === 'corner') {
+        const reach = pieceWorldLength(spec, width) / 2;
+        for (const [s, end, [dx, dy]] of [[m.a, m.endA, m.wayA], [m.b, m.endB, m.wayB]] as const) {
+          take({ spine: s, end, x: m.x, y: m.y, dx, dy, reach: reach + 2 * width, keep: [[{ x: m.x - dx * reach, y: m.y - dy * reach, nx: -dx, ny: -dy }]], extend: 0 });
+        }
+      }
+      continue;
+    }
+    if (!set.continuous) {
+      // Hand-set stones running straight on through the point: no corner stone, only no caps.
+      dropCap(ownerA.wallId!, m.endA);
+      dropCap(ownerB.wallId!, m.endB);
+      continue;
+    }
+    if (Math.acos(Math.min(1, Math.max(-1, -(m.wayA[0] * m.wayB[0] + m.wayA[1] * m.wayB[1])))) < STRAIGHT_ON) {
+      // Straight on: the wall drawn first runs on under the other's first piece by a piece's tuck,
+      // as one wall's pieces lap, so the two meet at an ordinary seam rather than butting end to end.
+      const shortest = Math.min(...set.specs.filter((p) => p.role === 'straight').map((p) => pieceWorldLength(p, width)));
+      runOnLine(ownerA.wallId!, m.endA, shortest * DEFAULT_WALL_OVERLAP);
+      dropCap(ownerA.wallId!, m.endA);
+      dropCap(ownerB.wallId!, m.endB);
+      continue;
+    }
+    if (m.mitre) for (const cut of m.mitre) take(cut);
+  }
+  return { laid, capless, cuts, longer };
+}
+
+/**
+ * Where drawn wall `wallId`'s ends meet other walls, as `renderNodeWalls` lays it with the same
+ * arguments: the ends that draw no cap, and the cuts its art takes. For its node handles, so
+ * none is shown on a stone that is not drawn.
+ */
+export function drawnWallEnds(
+  polygons: Polygon[],
+  standaloneWalls: WallSegment[],
+  style: DungeonStyle,
+  doorGaps: DoorGap[],
+  options: Pick<RenderNodeWallsOptions, 'ringStyles' | 'edgeStyles'>,
+  wallId: string,
+): { capless?: Set<0 | 1>; cuts?: EndCut[] } {
+  const plan = planJoints(polygons, standaloneWalls, style, doorGaps, options, setResolver(), (id) => !!id && isBandSet(id));
+  return { capless: plan.capless.get(wallId), cuts: plan.cuts.get(wallId) };
+}
+
+/** A turn gentler than this (radians) is a wall running straight on, as wallLayout's STRAIGHT_EPS. */
+const STRAIGHT_ON = 20 * (Math.PI / 180);
+
+/** A drawn wall laid on its line run on past end `end` by `by` cells (`planJoints`): its stones, edits and end look go with the line. */
+interface LongerEnd {
+  end: 0 | 1;
+  by: number;
+}
+
+/**
+ * A wall's points, and its hand edits, on its line run on past its ends (`longer`): the end
+ * points moved on along their stretch, and each edit's `t` moved so it stays on its stone.
+ */
+function onLongerLine(points: [number, number][], edits: WallEdits | undefined, longer: readonly LongerEnd[]): { points: [number, number][]; edits: WallEdits | undefined } {
+  const by = (end: 0 | 1) => longer.reduce((s, l) => (l.end === end ? s + l.by : s), 0);
+  const [b0, b1] = [by(0), by(1)];
+  const out = points.map(([x, y]): [number, number] => [x, y]);
+  const on = (i: number, j: number, d: number) => {
+    const L = Math.hypot(points[i][0] - points[j][0], points[i][1] - points[j][1]);
+    if (L > 1e-9) out[i] = [points[i][0] + ((points[i][0] - points[j][0]) / L) * d, points[i][1] + ((points[i][1] - points[j][1]) / L) * d];
+  };
+  if (b0 > 0) on(0, 1, b0);
+  if (b1 > 0) on(points.length - 1, points.length - 2, b1);
+  if (!edits) return { points: out, edits };
+  let total = 0;
+  for (let i = 1; i < points.length; i++) total += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  const t = (v: number) => (total > 0 ? (v * total + b0) / (total + b0 + b1) : v);
+  const move = <E extends { t: number }>(list: E[] | undefined) => list?.map((e) => ({ ...e, t: t(e.t) }));
+  return { points: out, edits: { nodeEdits: move(edits.nodeEdits), spanEdits: move(edits.spanEdits), nodeInserts: move(edits.nodeInserts) } };
+}
+
+/**
+ * The piece one wall of `set` lays where it turns through (x, y), coming in along `wayIn` and
+ * going out along `wayOut`: an authored corner, or a cover stone. Null where it lays none there,
+ * a mitre or a run going straight on. Found by laying such a wall: the same choice, the same pose.
+ */
+function cornerPiece(set: ResolvedSet, width: number, cornerStyle: CornerStyle, x: number, y: number, wayIn: readonly [number, number], wayOut: readonly [number, number]): WallNode | null {
+  const L = 2 * Math.max(width, ...set.specs.map((p) => pieceWorldLength(p, width))) + width;
+  const pts: [number, number][] = [[x - wayIn[0] * L, y - wayIn[1] * L], [x, y], [x + wayOut[0] * L, y + wayOut[1] * L]];
+  const nodes = layoutWall(pts, false, set.specs, { wallWidth: width, seed: seedForPoints(pts), cornerStyle, continuous: set.continuous });
+  return nodes.find((n) => (n.kind === 'corner' || n.kind === 'fan') && Math.abs(n.x - x) < 1e-9 && Math.abs(n.y - y) < 1e-9) ?? null;
 }
 
 /** The index of the ring edge (vertex `e` to `e + 1`) nearest the point. */

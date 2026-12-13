@@ -56,7 +56,10 @@ import { JOIN_REACH } from '../../shared/doorwayJoins';
  */
 const SNAP_THRESHOLD = 1.5;
 
-/** A pointer this near a wall is on it: the door runs along it before anything else is tried. */
+/**
+ * A pointer this near a wall is on it: the door runs along it before anything else is tried.
+ * The raw pointer also counts as on a wall anywhere over its drawn width, if that is wider.
+ */
 const ON_WALL_REACH = 0.25;
 
 /**
@@ -73,8 +76,10 @@ const CAVE_ROCK_REACH = 0.6;
 const MIN_SPAN = 4;
 
 /**
- * Where a placement click puts its door, in order: along a wall the pointer is on
- * (`ON_WALL_REACH`); else across the gap between two walls (`spanBetweenWalls`, as wide
+ * Where a placement click puts its door, in order: across a cave's opening or an erased
+ * mouth the pointer is over; else along the wall the raw (unsnapped) pointer is over, within
+ * the larger of `ON_WALL_REACH` and half the wall's drawn width, at the snapped point's place
+ * along it; else along a wall the snapped point is on (`ON_WALL_REACH`); else across the gap between two walls (`spanBetweenWalls`, as wide
  * as the gap, up to the larger of `MIN_SPAN` and the Width setting); else along any wall
  * within `ALONG_REACH`; else along a drawn wall within `SNAP_THRESHOLD`; else free on open
  * floor. "Along" only takes a wall long enough for the style's narrowest door: a shorter
@@ -87,7 +92,7 @@ type Placement =
   | { kind: 'bridge'; wall: ResolvedWall }
   | { kind: 'free' };
 
-function placementAt(point: Point, walls: ResolvedWall[], layer: DungeonLayer): Placement {
+function placementAt(point: Point, walls: ResolvedWall[], layer: DungeonLayer, raw: Point = point): Placement {
   const settings = useStore.getState().tools.settings;
   if (settings.doorFreestanding) return { kind: 'free' };
   const at: [number, number] = [point.x, point.y];
@@ -107,6 +112,17 @@ function placementAt(point: Point, walls: ResolvedWall[], layer: DungeonLayer): 
     const snap = snapToNearestWall(at, list, reach);
     return snap ? { kind: 'along', snap } : null;
   };
+  // The raw pointer over a wall's drawn body is on that wall, however far the grid snap moved
+  // it: the door runs along the wall nearest the pointer, stepping with the snapped point.
+  const rawAt: [number, number] = [raw.x, raw.y];
+  let over: { wall: ResolvedWall; distance: number } | null = null;
+  for (const w of holds) {
+    // A floor edge's drawn width is its ring's or room's, not the resolved wall's own field.
+    const hit = snapToNearestWall(rawAt, [w], Math.max(ON_WALL_REACH, wallWidthOf(wallSetOf(w, layer), layer.style.wallWidth) / 2));
+    if (hit && (!over || hit.distance < over.distance)) over = { wall: w, distance: hit.distance };
+  }
+  const overSnap = over && snapToNearestWall(at, [over.wall], Infinity);
+  if (overSnap) return { kind: 'along', snap: overSnap };
   // A cave's rock lies out from its edge, so a click on the rock is a click on that wall.
   const onWall = along(holds, ON_WALL_REACH) ?? along(holds.filter((w) => w.kind === 'cave'), CAVE_ROCK_REACH);
   if (onWall) return onWall;
@@ -627,7 +643,7 @@ export class DoorTool implements DrawingTool {
     // hovers at all, so it could not place a door by any number of taps.
     // The leaf the ghost has been promising lands on release: along a wall, across a
     // gap, or free on a piece of its own.
-    this.pendingLeaf = this.planAt(activeLayer, point, allWalls);
+    this.pendingLeaf = this.planAt(activeLayer, point, allWalls, raw);
     if (!this.pendingLeaf) {
       this.clearGhost();
       return;
@@ -841,8 +857,8 @@ export class DoorTool implements DrawingTool {
    * What a click at `point` would place, by `placementAt`'s order. One source for
    * the ghost and the commit — the preview is the placement, rendered early.
    */
-  private planAt(layer: DungeonLayer, point: Point, walls: ResolvedWall[]): DoorPlan | null {
-    const placement = placementAt(point, walls, layer);
+  private planAt(layer: DungeonLayer, point: Point, walls: ResolvedWall[], raw?: Point): DoorPlan | null {
+    const placement = placementAt(point, walls, layer, raw);
     this.snapResult = placement.kind === 'along' ? placement.snap : null;
     const plan = this.placementPlan(layer, point, walls, placement);
     return plan && { ...plan, placement: placement.kind };
@@ -1025,12 +1041,12 @@ export class DoorTool implements DrawingTool {
    * shows on the next pointer move. Add one if the panel ever needs to redraw
    * the ghost with the cursor parked.
    */
-  private updateGhost(layer: DungeonLayer, point: Point): void {
+  private updateGhost(layer: DungeonLayer, point: Point, raw?: Point): void {
     // Over a placed door the click selects rather than places, and during a
     // slide the door itself is tracking the cursor: either way a placement
     // ghost would be a lie. Open floor shows the free-standing door.
     const walls = this.hoveredDoorId || this.dragFrom || layer.locked ? null : doorSnapWalls(layer);
-    const plan = walls && this.planAt(layer, point, walls);
+    const plan = walls && this.planAt(layer, point, walls, raw);
     if (!walls || !plan) {
       this.clearGhost();
       return;
@@ -1147,7 +1163,7 @@ export class DoorTool implements DrawingTool {
 
     // On a cliff edge the Opening style shows the cave mouth a click would make.
     if (!this.hoveredDoorId && this.updateEntranceGhost(activeLayer, point)) return;
-    this.updateGhost(activeLayer, point);
+    this.updateGhost(activeLayer, point, raw);
   }
 
   /**

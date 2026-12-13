@@ -1,28 +1,34 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useTableShell } from '../../shell/tableShell';
 import { useTokenInteraction } from './drag';
 import { TokenCards } from './TokenCard';
-import { BRAM, DM, seat, sent, token, tokensState } from './playTestSeat';
+import { useTokensTab } from './tokensTabState';
+import { BRAM, DM, YARA, seat, sent, token, tokensState } from './playTestSeat';
 
-beforeEach(() => useTokenInteraction.setState({ selectedId: null, selectedIds: [], draggingId: null }));
+beforeEach(() => useTokenInteraction.setState({ selectedId: null, selectedIds: [], draggingId: null, cardOpen: false, railOpen: null }));
 afterEach(cleanup);
 
 const ogre = token({ id: 'ogre', name: 'Ogre', hp: { current: 40, max: 59 }, ac: 11 });
 const bram = token({ id: 'bram', name: 'Bram', kind: 'pc', ownerId: BRAM.identityId, hp: { current: 9, max: 24 }, conditions: ['prone'] });
+const yara = token({ id: 'yara', name: 'Yara', kind: 'pc', ownerId: YARA.identityId });
 
 describe('token card', () => {
-  it('shows nothing until a token is picked', () => {
+  it('shows nothing until a token is opened, and nothing for a token only selected', () => {
     seat({ tokens: tokensState([ogre]) });
+    useTokenInteraction.getState().select('ogre');
     render(<TokenCards />);
     expect(screen.queryByTestId('token-card')).toBeNull();
   });
 
-  it('shows name, kind, HP and AC, and damages and heals the token', () => {
+  it('shows name, kind, HP and AC in the pill, and damages and heals the token', () => {
     const spy = seat({ tokens: tokensState([ogre]) });
-    useTokenInteraction.getState().select('ogre');
+    useTokenInteraction.getState().openCard('ogre');
     render(<TokenCards />);
     expect(screen.getByTestId('token-card-kind').textContent).toBe('Monster');
-    expect(screen.getByTestId('token-card-hp').textContent).toBe('40 / 59 HP');
+    expect(screen.getByTestId('token-card').textContent).toContain('40/59');
+    expect(screen.getByTestId('token-card').textContent).toContain('AC11');
+    expect(screen.getByTestId('token-card-hp').textContent).toBe('40 / 59');
     fireEvent.change(screen.getByTestId('token-card-amount'), { target: { value: '7' } });
     fireEvent.click(screen.getByTestId('token-card-damage'));
     fireEvent.change(screen.getByTestId('token-card-amount'), { target: { value: '3' } });
@@ -33,13 +39,14 @@ describe('token card', () => {
     ]);
   });
 
-  it('adds a condition from the catalogue, hides, adds to combat and deletes', () => {
+  it('adds a condition from the catalogue, hides, adds to the fight and deletes', () => {
     const spy = seat({ tokens: tokensState([ogre]), initiative: { status: 'idle', sceneId: null, round: 0, turn: 0, entries: [], log: [] } });
-    useTokenInteraction.getState().select('ogre');
+    useTokenInteraction.getState().openCard('ogre');
     render(<TokenCards />);
     fireEvent.click(screen.getByTestId('token-card-condition-add'));
     fireEvent.click(screen.getByTestId('token-card-condition-restrained'));
     fireEvent.click(screen.getByTestId('token-card-hide'));
+    expect(screen.getByTestId('token-card-add-combat').textContent).toBe('Add to the fight');
     fireEvent.click(screen.getByTestId('token-card-add-combat'));
     fireEvent.click(screen.getByTestId('token-card-delete'));
     expect(sent(spy)).toEqual([
@@ -51,27 +58,67 @@ describe('token card', () => {
     expect(useTokenInteraction.getState().selectedId).toBeNull();
   });
 
+  it('keeps play actions only: no Owner, Nameplate, HP bar, Level or Frame', () => {
+    seat({ tokens: tokensState([ogre]) });
+    useTokenInteraction.getState().openCard('ogre');
+    render(<TokenCards />);
+    const card = screen.getByTestId('token-card');
+    for (const gone of ['Owner', 'Nameplate', 'HP bar', 'Level', 'Frame', 'Edit token type']) {
+      expect(card.textContent).not.toContain(gone);
+      expect(screen.queryByLabelText(gone)).toBeNull();
+    }
+  });
+
+  it('Token settings opens the Tokens tab on the map view with this token picked; Close shuts the card', () => {
+    seat({ tokens: tokensState([ogre]) });
+    useTokenInteraction.getState().openCard('ogre');
+    render(<TokenCards />);
+    fireEvent.click(screen.getByTestId('token-card-settings'));
+    expect(useTokensTab.getState().view).toBe('map');
+    expect(useTableShell.getState().dockTab).toBe('tokens');
+    expect(useTokenInteraction.getState()).toMatchObject({ selectedId: 'ogre', cardOpen: false });
+    cleanup();
+    useTokenInteraction.getState().openCard('ogre');
+    render(<TokenCards />);
+    fireEvent.click(screen.getByTestId('token-card-close'));
+    expect(useTokenInteraction.getState().cardOpen).toBe(false);
+  });
+
   it('a condition already on shows as a chip and a click takes it off', () => {
     const spy = seat({ tokens: tokensState([bram]) });
-    useTokenInteraction.getState().select('bram');
+    useTokenInteraction.getState().openCard('bram');
     render(<TokenCards />);
     fireEvent.click(screen.getByTestId('token-card-condition-prone'));
     expect(sent(spy)).toEqual([['tokens', 'set-condition', { targets: ['bram'], name: 'prone', on: false }]]);
   });
 
-  it('a player gets Claim on an unclaimed token and Edit my token on their own character', async () => {
-    const spy = seat({ tokens: tokensState([ogre, bram]) }, BRAM);
-    useTokenInteraction.getState().select('ogre');
-    const { rerender } = render(<TokenCards />);
-    fireEvent.click(screen.getByTestId('token-card-claim'));
-    expect(sent(spy)).toEqual([['tokens', 'claim', { id: 'ogre' }]]);
-    useTokenInteraction.getState().select('bram');
-    rerender(<TokenCards />);
+  it('a player gets their own card only: Edit my token unfolds in place and saves; no Claim, no Held by', async () => {
+    const spy = seat({ tokens: tokensState([ogre, bram, yara]) }, BRAM);
+    for (const id of ['ogre', 'yara']) {
+      useTokenInteraction.getState().openCard(id);
+      render(<TokenCards />);
+      expect(screen.queryByTestId('token-card')).toBeNull();
+      cleanup();
+    }
+    useTokenInteraction.getState().openCard('bram');
+    render(<TokenCards />);
     expect(screen.queryByTestId('token-card-claim')).toBeNull();
+    expect(screen.queryByTestId('token-art-editor')).toBeNull();
     fireEvent.click(screen.getByTestId('token-card-edit-mine'));
+    expect(screen.queryByTestId('token-card-edit-mine')).toBeNull();
+    // The same card, wider: the editor is inside it, not in a second box.
+    expect(screen.getByTestId('token-card').contains(screen.getByTestId('token-art-editor'))).toBe(true);
     fireEvent.click(screen.getByTestId('token-art-ring-none'));
     fireEvent.click(screen.getByTestId('token-art-save'));
-    await waitFor(() => expect(sent(spy)[1]).toEqual(['tokens', 'pc-update', { imageAssetId: null, ring: 'none' }]));
+    await waitFor(() => expect(sent(spy)[0]).toEqual(['tokens', 'pc-update', { imageAssetId: null, ring: 'none' }]));
+  });
+
+  it('never shows during a drag', () => {
+    seat({ tokens: tokensState([ogre]) });
+    useTokenInteraction.getState().openCard('ogre');
+    useTokenInteraction.setState({ draggingId: 'ogre' });
+    render(<TokenCards />);
+    expect(screen.queryByTestId('token-card')).toBeNull();
   });
 });
 
@@ -79,8 +126,10 @@ describe('group card', () => {
   it('opens for two or more, damages all with half on save, and sets conditions on all', () => {
     const spy = seat({ tokens: tokensState([ogre, bram]) }, DM);
     useTokenInteraction.getState().selectMany(['ogre', 'bram']);
+    useTokenInteraction.getState().setCardOpen(true);
     render(<TokenCards />);
-    expect(screen.getByTestId('group-card')).toBeTruthy();
+    expect(screen.getByTestId('group-card').textContent).toContain('2 selected');
+    expect(screen.getByTestId('group-card').textContent).toContain('Ogre, Bram');
     fireEvent.change(screen.getByTestId('group-card-amount'), { target: { value: '9' } });
     fireEvent.click(screen.getByRole('switch', { hidden: true }));
     fireEvent.click(screen.getByTestId('group-card-damage'));

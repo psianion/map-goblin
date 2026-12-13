@@ -12,7 +12,12 @@ import {
   seedTestWallSets,
   resetAssetPackManager,
   seedCaveBandPack,
+  seedPack,
 } from '@dnd/core/src/testing/seedCatalog';
+import { getAssetPackManager } from '@dnd/core/src/engine/assetPackInstance';
+import type { ManifestEntry } from '@dnd/core/src/engine/assetPackManager';
+import { resolveDoors, resolveWalls } from '@dnd/core/src/shared/wallResolve';
+import { editNodeMode } from '@/editor/registry/shared';
 import { setNotify } from '@dnd/core/src/store/notify';
 import { currentWallNodes } from '@/engine/wallNodeOverlay';
 import { createDungeonLayer } from '@/store/factories';
@@ -26,6 +31,9 @@ import {
   endNodeDrag,
   cancelNodeDrag,
   isDraggingNode,
+  cutWallAt,
+  wallCutAt,
+  wallCutNote,
 } from './wallNodeEdit';
 import type { DungeonLayer } from '@/store/types';
 import type { Polygon } from '@/types/geometry';
@@ -868,6 +876,249 @@ describe('locked/hidden layer blocks node edits (F6)', () => {
 
     expect(useStore.getState().ui.canUndo).toBe(false);
     expect(layer().children).toEqual(before);
+  });
+});
+
+// A continuous set (Forgotten Adventures' wood and stone walls) is laid as one run along each
+// side, with no hand-placed stones: a drawn wall of one is edited as its line, as a cave
+// wall is, so dragging a handle moves the wall itself and not just its art.
+describe('a drawn wall of a continuous set', () => {
+  const LINE: [number, number][] = [[0, 20], [10, 20], [10, 30]];
+  const drawn = () => layer().standaloneWalls.find((w) => w.id === 'lw')!;
+
+  beforeEach(() => {
+    seedTestWallSets(['GG_Line'], 'test-line');
+    const cache = (getAssetPackManager() as unknown as { manifestCache: Map<string, { entries: Record<string, ManifestEntry> }> }).manifestCache;
+    const entries = cache.get('test-line')!.entries;
+    seedPack('test-line', Object.fromEntries(Object.entries(entries).map(([k, e]) => [k, { ...e, tags: [...(e.tags ?? []), 'continuous'] }])));
+    const l = layer();
+    useStore.getState().updateLayer(l.id, { style: { ...l.style, wallTextureSetId: 'GG_Test' } } as Partial<DungeonLayer>);
+    useStore.getState().addWall(l.id, {
+      id: 'lw',
+      points: LINE.map(([x, y]): [number, number] => [x, y]),
+      wallType: 'normal',
+      direction: 'both',
+      color: '#000000',
+      width: 0.5,
+      roughness: 0,
+      textureSetId: 'GG_Line',
+    });
+  });
+
+  it('opens its line on a double-click, one handle per corner', () => {
+    expect(toggleNodeEditAt({ x: 5, y: 20 })).toBe(true);
+    expect(useStore.getState().tools.nodeEditWallId).toBe('spine:lw');
+    expect(currentWallNodes().map((n) => [n.x, n.y])).toEqual(LINE);
+  });
+
+  it('opens its line from the dock Node mode switch too', () => {
+    useStore.getState().setSelectedIds(['lw']);
+    editNodeMode.bind!.write(useStore, true);
+    expect(useStore.getState().tools.nodeEditWallId).toBe('spine:lw');
+  });
+
+  it('moves the line on a drag, writes no stone offsets, and lands one undo step', () => {
+    toggleNodeEditAt({ x: 5, y: 20 });
+    const corner = currentWallNodes()[1].t;
+    beginNodeDrag([corner]);
+    nudgeWallNode([corner], 1, 0);
+    nudgeWallNode([corner], 1, 0);
+    endNodeDrag();
+    expect(drawn().points).toEqual([[0, 20], [12, 20], [10, 30]]);
+    expect(drawn().nodeEdits).toBeUndefined();
+    undoManager.undo();
+    expect(drawn().points).toEqual(LINE);
+    expect(undoManager.canUndo()).toBe(false);
+  });
+
+  it('puts the line back on a cancelled drag', () => {
+    toggleNodeEditAt({ x: 5, y: 20 });
+    const corner = currentWallNodes()[1].t;
+    beginNodeDrag([corner]);
+    nudgeWallNode([corner], 0, -2);
+    cancelNodeDrag();
+    expect(drawn().points).toEqual(LINE);
+    expect(undoManager.canUndo()).toBe(false);
+  });
+
+  // A door near the corner used to stay where it was stored and be projected onto whichever
+  // stretch came nearest: after this drag that is the other leg of the wall.
+  it('carries a door on a moved stretch with it, at the same place along it, in the same undo step', () => {
+    const l = layer();
+    useStore.getState().addChild(l.id, {
+      id: 'd1', name: 'Door', childType: 'door', visible: true, wallId: 'lw',
+      position: [9, 20], angle: 0, width: 1, style: 'single', state: 'closed', isSecret: false,
+    } as unknown as DungeonLayer['children'][number]);
+    const doorAt = () => {
+      const lay = layer();
+      return resolveDoors(lay, resolveWalls(lay)).find((d) => d.door.id === 'd1')!;
+    };
+    toggleNodeEditAt({ x: 5, y: 20 });
+    const corner = currentWallNodes()[1].t;
+    beginNodeDrag([corner]);
+    nudgeWallNode([corner], 0, -1);
+    nudgeWallNode([corner], 0, -1);
+    endNodeDrag();
+    const moved = doorAt();
+    expect(moved.position[0]).toBeCloseTo(9, 6);
+    expect(moved.position[1]).toBeCloseTo(18.2, 6);
+    expect(moved.angle).toBeCloseTo(Math.atan2(-2, 10), 6);
+    undoManager.undo();
+    expect(drawn().points).toEqual(LINE);
+    expect(doorAt().position).toEqual([9, 20]);
+  });
+
+  describe('an end of the line dragged near another wall', () => {
+    const ZOOM = 20; // a handle's reach is half a cell
+    beforeEach(() => {
+      useStore.getState().addWall(layer().id, {
+        id: 'ow', points: [[12, 25], [16, 25]], wallType: 'normal', direction: 'both', color: '#000000', width: 0.5, roughness: 0,
+      });
+      toggleNodeEditAt({ x: 5, y: 20 });
+    });
+    const dragEnd = (dx: number, dy: number, corner = 2) => {
+      const t = currentWallNodes()[corner].t;
+      beginNodeDrag([t]);
+      nudgeWallNode([t], dx / 2, dy / 2, ZOOM);
+      nudgeWallNode([t], dx / 2, dy / 2, ZOOM);
+      endNodeDrag();
+      return drawn().points[corner];
+    };
+
+    it('snaps onto the other wall’s end within a handle’s reach', () => {
+      expect(dragEnd(2.2, -4.8)).toEqual([12, 25]);
+    });
+
+    it('else onto the other wall’s line, or a floor ring’s outline', () => {
+      expect(dragEnd(4, -4.7)).toEqual([14, 25]);
+      undoManager.undo();
+      useStore.getState().updateLayer(layer().id, { mergedFloor: [[[20, 28], [30, 28], [30, 34], [20, 34]]] } as Partial<DungeonLayer>);
+      expect(dragEnd(10.3, 1)).toEqual([20, 31]);
+    });
+
+    it('moves freely out of reach, and never snaps a middle corner', () => {
+      const free = dragEnd(2.2, -3.8);
+      expect(free[0]).toBeCloseTo(12.2, 9);
+      expect(free[1]).toBeCloseTo(26.2, 9);
+      undoManager.undo();
+      const middle = dragEnd(2, 5.2, 1);
+      expect(middle[0]).toBeCloseTo(12, 9);
+      expect(middle[1]).toBeCloseTo(25.2, 9);
+    });
+  });
+
+  describe('Alt+click cuts it', () => {
+    const ZOOM = 20;
+    const at = (x: number, y: number) => ({ x, y });
+    const addDoor = (id: string, position: [number, number]) =>
+      useStore.getState().addChild(layer().id, {
+        id, name: 'Door', childType: 'door', visible: true, wallId: 'lw',
+        position, angle: 0, width: 1, style: 'single', state: 'closed', isSecret: false,
+      } as unknown as DungeonLayer['children'][number]);
+    const wallIds = () => layer().standaloneWalls.map((w) => w.id);
+    beforeEach(() => {
+      toggleNodeEditAt({ x: 5, y: 20 });
+    });
+
+    it('in two at the pointer on the line, one undo step, the door on the second part going with it', () => {
+      addDoor('d1', [2, 20]);
+      addDoor('d2', [10, 26]);
+      expect(cutWallAt(at(5, 20.1), at(5, 20.1), ZOOM)).toBe(true);
+      const ids = wallIds();
+      const second = layer().standaloneWalls[ids.indexOf('lw') + 1];
+      expect(drawn().points).toEqual([[0, 20], [5, 20]]);
+      expect(second.points).toEqual([[5, 20], [10, 20], [10, 30]]);
+      expect(second).toMatchObject({ textureSetId: 'GG_Line', width: 0.5, wallType: 'normal' });
+      const door = (id: string) => layer().children.find((c) => c.id === id) as unknown as { wallId: string };
+      expect(door('d1').wallId).toBe('lw');
+      expect(door('d2').wallId).toBe(second.id);
+      // Node mode stays on the first part.
+      expect(useStore.getState().tools.nodeEditWallId).toBe('spine:lw');
+      undoManager.undo();
+      expect(wallIds()).toEqual(['lw']);
+      expect(drawn().points).toEqual(LINE);
+      expect(door('d2').wallId).toBe('lw');
+      expect(undoManager.canUndo()).toBe(false);
+    });
+
+    it('on a corner of the line within a handle’s reach, adding no point', () => {
+      // The pointer clear of the corner's handle, the snap a little nearer it.
+      expect(wallCutAt(at(9.4, 20), at(9.6, 20), ZOOM)).toMatchObject({ x: 10, y: 20 });
+      cutWallAt(at(9.4, 20), at(9.6, 20), ZOOM);
+      expect(drawn().points).toEqual([[0, 20], [10, 20]]);
+      expect(layer().standaloneWalls[1].points).toEqual([[10, 20], [10, 30]]);
+    });
+
+    it('not on a handle, off the line, or at an end of it', () => {
+      expect(wallCutAt(at(10.1, 20), at(10.1, 20), ZOOM)).toBeNull();
+      expect(wallCutAt(at(5, 22), at(5, 22), ZOOM)).toBeNull();
+      expect(wallCutAt(at(0.6, 20), at(0, 20), ZOOM)).toBeNull();
+      expect(cutWallAt(at(5, 22), at(5, 22), ZOOM)).toBe(false);
+      expect(wallIds()).toEqual(['lw']);
+    });
+
+    it('refuses a closed wall, with no tick and a note on the status line', () => {
+      useStore.getState().addWall(layer().id, {
+        id: 'loop', points: [[0, 50], [6, 50], [6, 56], [0, 50]], wallType: 'normal', direction: 'both', color: '#000000', width: 0.5, roughness: 0, textureSetId: 'GG_Line',
+      });
+      useStore.getState().setNodeEditWall('spine:loop');
+      expect(wallCutAt(at(3, 50), at(3, 50), ZOOM)).toBeNull();
+      expect(cutWallAt(at(3, 50), at(3, 50), ZOOM)).toBe(true);
+      expect(wallCutNote()).toBe("can't cut a closed wall");
+      expect(layer().standaloneWalls.find((w) => w.id === 'loop')!.points).toHaveLength(4);
+      expect(undoManager.canUndo()).toBe(false);
+    });
+
+    it('refuses a locked wall, or a cut inside a door, saying why on the status line', () => {
+      useStore.getState().updateWall(layer().id, 'lw', { locked: true });
+      expect(cutWallAt(at(5, 20), at(5, 20), ZOOM)).toBe(true);
+      expect(wallCutNote()).toBe('this wall is locked');
+      useStore.getState().updateWall(layer().id, 'lw', { locked: false });
+      addDoor('d1', [5, 20]);
+      cutWallAt(at(5.3, 20), at(5.3, 20), ZOOM);
+      expect(wallCutNote()).toBe("can't cut inside a door");
+      expect(wallIds()).toEqual(['lw']);
+      expect(drawn().points).toEqual(LINE);
+      expect(undoManager.canUndo()).toBe(false);
+    });
+  });
+
+  // A set that is neither a cave kit nor continuous keeps its hand-placed stones.
+  it('leaves a stone wall to per-stone offsets', () => {
+    useStore.getState().addWall(layer().id, {
+      id: 'sw', points: [[0, 40], [10, 40]], wallType: 'normal', direction: 'both', color: '#000000', width: 0.5, roughness: 0,
+    });
+    toggleNodeEditAt({ x: 5, y: 40 });
+    expect(useStore.getState().tools.nodeEditWallId).toBe('sw');
+    const nodes = currentWallNodes();
+    const t = nodes[Math.floor(nodes.length / 2)].t;
+    beginNodeDrag([t]);
+    nudgeWallNode([t], 0.3, 0.2);
+    endNodeDrag();
+    const sw = layer().standaloneWalls.find((w) => w.id === 'sw')!;
+    expect(sw.points).toEqual([[0, 40], [10, 40]]);
+    expect(sw.nodeEdits?.some((e) => e.dx === 0.3 && e.dy === 0.2)).toBe(true);
+  });
+});
+
+describe('a hand-set wall ending on another', () => {
+  it('shows no handle for its cap there, nor for a stone the cut leaves nothing of', () => {
+    seed();
+    useStore.getState().addWall(layer().id, {
+      id: 'bar', points: [[0, 40], [10, 40]], wallType: 'normal', direction: 'both', color: '#000000', width: 0.5, roughness: 0,
+    });
+    useStore.getState().addWall(layer().id, {
+      id: 'stem', points: [[5, 46], [5, 40]], wallType: 'normal', direction: 'both', color: '#000000', width: 0.5, roughness: 0,
+    });
+    useStore.getState().setNodeEditWall('stem');
+    const nodes = currentWallNodes();
+    // The free end keeps its cap's handle; the end on the bar has none.
+    expect(nodes.filter((n) => n.kind === 'ending').map((n) => n.t)).toEqual([0]);
+    // A stone laid wholly inside the bar's band is left out, and its handle with it.
+    useStore.getState().updateWall(layer().id, 'stem', { nodeInserts: [{ t: 0.995, pieceId: nodes[1].pieceId, scale: 0.05 }] });
+    expect(currentWallNodes().some((n) => n.kind === 'inserted')).toBe(false);
+    useStore.getState().updateWall(layer().id, 'stem', { nodeInserts: [{ t: 0.5, pieceId: nodes[1].pieceId, scale: 0.05 }] });
+    expect(currentWallNodes().some((n) => n.kind === 'inserted')).toBe(true);
   });
 });
 

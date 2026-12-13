@@ -26,6 +26,7 @@ import {
   OVERLONG_ROLL,
   SAVE_ROLL,
   SHEET_CHARACTER,
+  SHEET_CHARACTER_STATS,
   SHORTSWORD_ATTACK,
   SHOWN_ACTION,
   SHOWN_ITEM,
@@ -893,6 +894,37 @@ describe('a character that follows a sheet', () => {
     fire(from(SHOWN_SPELL as typeof NAT20_SPELL_ATTACK, 'k-con'));
     fire(NAT20_SPELL_ATTACK);
     expect(syncs(spy)).toHaveLength(1);
+  });
+
+  it('syncs the sheet’s abilities, proficiency and spell numbers with the rest', () => {
+    const spy = seat({ tokens: tokensState([], [linked('k-stats')]) }, BRAM);
+    document.dispatchEvent(new CustomEvent('Beyond20_UpdateHP', { detail: [{ action: 'hp-update', character: { ...SHEET_CHARACTER_STATS, id: 'k-stats' } }, 'Nettle', 22, 22, 0] }));
+    expect(syncs(spy)[0][2]).toMatchObject({
+      sheetId: 'k-stats',
+      stats: { proficiency: 2, spellcasting: [{ name: 'Wizard', dc: 11, attack: 3 }], abilities: { dex: { score: 18, mod: 4 } } },
+    });
+  });
+
+  it('keeps the bonus a skill, save or initiative roll showed, whispered too, from the linked sheet only', () => {
+    const fire = (request: Record<string, unknown>, id: string, whisper = 0) =>
+      document.dispatchEvent(
+        new CustomEvent('Beyond20_RenderedRoll', {
+          detail: sheetRoll({ ...request, whisper, character: { ...SHEET_CHARACTER, id } }, { whisper, attack_rolls: [{ total: 12, discarded: false }] }),
+        }),
+      );
+    const spy = seat({ tokens: tokensState([], [linked('k-seen')]) }, BRAM);
+    fire({ type: 'skill', skill: 'Sleight of Hand', ability: 'DEX', modifier: '+7' }, 'k-seen');
+    fire({ type: 'saving-throw', name: 'Dexterity Saving Throw', ability: 'DEX', modifier: '+6' }, 'k-seen', 1);
+    fire({ type: 'initiative', initiative: 4 }, 'k-seen', 3);
+    // No modifier, a roll of another kind, and another sheet keep nothing.
+    fire({ type: 'skill', skill: 'Stealth' }, 'k-seen');
+    fire({ type: 'ability', name: 'Strength Check', ability: 'STR', modifier: '+1' }, 'k-seen');
+    fire({ type: 'skill', skill: 'Stealth', modifier: '+7' }, 'k-other');
+    expect(syncs(spy).map((s) => s[2])).toEqual([
+      { sheetId: 'k-seen', seen: { skill: { name: 'sleight of hand', bonus: 7 } } },
+      { sheetId: 'k-seen', seen: { save: { ability: 'dex', bonus: 6 } } },
+      { sheetId: 'k-seen', seen: { initiative: 4 } },
+    ]);
   });
 
   it('fills the initiative tracker by the roll kind, whatever the roll was titled', () => {

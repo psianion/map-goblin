@@ -17,12 +17,14 @@ import {
   type WallNode,
   type WallPieceSpec,
 } from './wallLayout';
-import { buildPieceSpecs, facedRings, isContinuousSet, isFacedSet, seedForPoints } from './wallNodeRenderer';
+import { buildPieceSpecs, cutAtEnds, drawnWallEnds, facedRings, isContinuousSet, isFacedSet, seedForPoints } from './wallNodeRenderer';
 import { isBandSet } from '../assets/packCatalog';
+import { doorGaps } from './doorGaps';
+import { resolveDoors, resolveWalls } from '../shared/wallResolve';
 import { blockedLayerReason } from './tools/layerGuard';
 import { notify } from '../shared/notify';
-import { strokeRopeDash, drawNodeHandle, drawEditDim } from './overlayDraw';
-import { ringLook, standaloneWallLook } from '../shared/wallLook';
+import { strokeRopeDash, drawNodeHandle, drawEditDim, drawCutTick } from './overlayDraw';
+import { edgeStyles, ringLook, ringStyles, standaloneWallLook } from '../shared/wallLook';
 import { layerDrawStyle, layerLevelLook } from './levelLook';
 
 /**
@@ -33,7 +35,15 @@ import { layerDrawStyle, layerLevelLook } from './levelLook';
  * coin flip. Visual sizes live in overlayDraw.ts, shared with the shape
  * outline handles.
  */
-const PICK_RADIUS_PX = 10;
+export const PICK_RADIUS_PX = 10;
+
+/** Where an Alt+click would cut the wall in node mode, drawn as a tick across its line; null for none. */
+let cutTick: { x: number; y: number; angle: number } | null = null;
+
+/** Show the cut tick at a point of the wall's line (its way there `angle`), or hide it with null. */
+export function setWallCutTick(tick: { x: number; y: number; angle: number } | null): void {
+  cutTick = tick;
+}
 
 let overlay: Graphics | null = null;
 let lastSignature = '';
@@ -96,6 +106,20 @@ function suffixIndex(id: string, prefix: string): number | null {
  */
 export const SPINE_WALL_PREFIX = 'spine:';
 
+/**
+ * Whether a drawn wall on set `setId` is edited as its line (a `spine:` run) rather than stone by
+ * stone: a cave band kit, walked along the line, or a continuous set, laid as one run along each
+ * side. Neither has stones of its own to move, so a drag of either moves the wall itself.
+ */
+export function isLineEditedSet(setId: string | undefined): boolean {
+  return isBandSet(setId) || isContinuousSet(setId);
+}
+
+/** The node-edit id for drawn wall `wallId` on `layer`: its line (`spine:`) where its set is edited as one, else the wall's own id. */
+export function drawnWallEditId(layer: DungeonLayer, wallId: string): string {
+  return isLineEditedSet(wallRunSetId(layer, wallId)) ? `${SPINE_WALL_PREFIX}${wallId}` : wallId;
+}
+
 /** The drawn wall a `spine:` id names, or null for any other id. */
 export function spineWallId(wallId: string): string | null {
   return wallId.startsWith(SPINE_WALL_PREFIX) && wallId.length > SPINE_WALL_PREFIX.length
@@ -131,9 +155,9 @@ interface RunBase {
  * - `stones` — a WallSegment or a floor ring. Its wall is composed out of a wall
  *   texture set's pieces along the spine, and hand edits are a `WallEdits` patch
  *   keyed by `t`.
- * - `spine` — a drawn wall on a cave band kit (see SPINE_WALL_PREFIX). Handles
- *   are the polyline's own corners; moving one moves the wall, and the live
- *   band re-lays along it.
+ * - `spine` — a drawn wall on a cave band kit or a continuous set (see
+ *   SPINE_WALL_PREFIX, `isLineEditedSet`). Handles are the polyline's own
+ *   corners; moving one moves the wall, and its art re-lays along it.
  */
 export type EditableRun =
   | (RunBase & { kind: 'stones'; edits: WallEdits | undefined })
@@ -204,7 +228,9 @@ function activeWall(): EditableRun | null {
     width: look.width,
     setId: look.setId,
     corner: look.corner,
-    edits: wall,
+    // Same view the renderer takes: a continuous set's stones are laid on the line, so an
+    // offset stored against one is not drawn, and the handles must not honour it either.
+    edits: isContinuousSet(look.setId) ? withoutNodeOffsets(wall) : wall,
   };
 }
 
@@ -351,7 +377,25 @@ export function currentWallNodes(): WallNode[] {
   });
   // The same fill the renderer applies, or the handles would not sit on the
   // stones the wall actually shows.
-  return applyWallEdits(auto, run.edits, undefined, { pieces: specs, wallWidth: run.width, cornerStyle: run.corner });
+  const nodes = applyWallEdits(auto, run.edits, undefined, { pieces: specs, wallWidth: run.width, cornerStyle: run.corner });
+  if (floorRingIndex(run.id) !== null) return nodes;
+  // A drawn wall whose end meets another wall draws no cap there and leaves out a stone the cut
+  // leaves nothing of (`drawnWallEnds`): no handle for either.
+  const { layer } = run;
+  const walls = resolveWalls(layer);
+  const ends = drawnWallEnds(
+    layer.mergedFloor ?? [],
+    layer.standaloneWalls.filter((w) => w.visible !== false),
+    layerDrawStyle(layer),
+    doorGaps(layer, resolveDoors(layer, walls).filter((d) => d.door.visible), walls),
+    { ringStyles: ringStyles(layer, layerLevelLook(layer)), edgeStyles: edgeStyles(layer, layerLevelLook(layer)) },
+    run.id,
+  );
+  const capless = ends.capless;
+  const uncapped = capless ? nodes.filter((n) => !(n.kind === 'ending' && ((capless.has(0) && n.t === 0) || (capless.has(1) && n.t === 1)))) : nodes;
+  if (!ends.cuts) return uncapped;
+  const kept = new Set(cutAtEnds(uncapped, ends.cuts, new Map(specs.map((s) => [s.id, s])), run.width, false).map((n) => n.t));
+  return uncapped.filter((n) => kept.has(n.t));
 }
 
 /**
@@ -393,6 +437,7 @@ export function renderWallNodeHandles(
         JSON.stringify(found.edits?.nodeEdits ?? []),
         JSON.stringify(found.edits?.spanEdits ?? []),
         JSON.stringify(found.edits?.nodeInserts ?? []),
+        cutTick ? `${cutTick.x.toFixed(4)},${cutTick.y.toFixed(4)}` : '',
       ].join('|')
     : '';
   if (signature === lastSignature) return;
@@ -430,6 +475,7 @@ export function renderWallNodeHandles(
       hollow: inGroup,
     });
   }
+  if (cutTick) drawCutTick(overlay, cutTick.x, cutTick.y, cutTick.angle, zoom);
 
   // The top keys ride next to the selected stone — the status bar carries the
   // full map, this is the glanceable reminder at the point of action.

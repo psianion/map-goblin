@@ -98,20 +98,46 @@ export const tableFlags = (state: TableState | undefined): TableState => ({
   movementLocked: state?.movementLocked === true,
 });
 
-/** What the Tokens tab's "new token" defaults hand to the Token type sheet and to a drop. */
+/** What a new token type starts as: the values the last saved one used, kept on this device. */
 export interface NewTokenDefaults {
   size: TokenSize;
-  disposition: Disposition;
   nameplate: Nameplate;
   showHp: HpVisibility;
 }
 
-export const useNewTokenDefaults = create<NewTokenDefaults & { set: (patch: Partial<NewTokenDefaults>) => void }>()((set) => ({
-  size: 'medium',
-  disposition: 'hostile',
-  nameplate: 'hover',
-  showHp: 'dm',
-  set: (patch) => set(patch),
+/** A new token's disposition follows its kind; it is never remembered. */
+export const KIND_DISPOSITION: Record<TokenKind, Disposition> = { pc: 'friendly', npc: 'neutral', monster: 'hostile' };
+
+const DEFAULTS_KEY = 'gg.table.newTokenDefaults';
+const FIRST_DEFAULTS: NewTokenDefaults = { size: 'medium', nameplate: 'hover', showHp: 'dm' };
+
+/** The saved defaults, each value checked against its labels; anything unknown starts fresh. */
+export function readNewTokenDefaults(): NewTokenDefaults {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DEFAULTS_KEY) ?? '{}') as Partial<Record<keyof NewTokenDefaults, string>>;
+    const pick = <K extends string>(value: string | undefined, labels: Record<K, string>, fallback: K): K =>
+      value !== undefined && value in labels ? (value as K) : fallback;
+    return {
+      size: pick(saved.size, SIZE_LABEL, FIRST_DEFAULTS.size),
+      nameplate: pick(saved.nameplate, NAMEPLATE_LABEL, FIRST_DEFAULTS.nameplate),
+      showHp: pick(saved.showHp, HP_LABEL, FIRST_DEFAULTS.showHp),
+    };
+  } catch {
+    return FIRST_DEFAULTS;
+  }
+}
+
+export const useNewTokenDefaults = create<NewTokenDefaults & { set: (patch: Partial<NewTokenDefaults>) => void }>()((set, get) => ({
+  ...readNewTokenDefaults(),
+  set: (patch) => {
+    set(patch);
+    const { size, nameplate, showHp } = get();
+    try {
+      localStorage.setItem(DEFAULTS_KEY, JSON.stringify({ size, nameplate, showHp }));
+    } catch {
+      /* private mode: the values last the session */
+    }
+  },
 }));
 
 /** The value string a whole-number field holds, '' when the field is unset. */

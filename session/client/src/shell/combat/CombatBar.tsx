@@ -1,11 +1,24 @@
 import { FloatBox, IconKeyButton, PrimaryButton, cn } from '@dnd/ui';
 import { ChevronLeft } from '@dnd/ui/icons';
+import type { TokensState } from '@dnd/mechanics/tokens';
 import { useCombatBar } from '../../modules/initiative/useCombatBar';
 import { useTokenInteraction } from '../../modules/tokens/drag';
-import { useRole } from '../../session/store';
+import { openTokenCard } from '../../modules/tokens/opener';
+import { sceneTokens } from '../../modules/tokens/play';
+import { useRole, useSessionStore } from '../../session/store';
 import { useReplaying } from '../../replay/replaying';
 import { TokenPortrait } from '../../modules/tokens/TokenPortrait';
 import { seatColour } from '../seatColour';
+
+/** A combatant picked from the bar: one token selected, then the opener, as a click on it. */
+function pickCombatant(tokenId: string): void {
+  const session = useSessionStore.getState().session;
+  const token = sceneTokens(session?.modules.tokens as TokensState | undefined, session?.activeSceneId).find((t) => t.id === tokenId);
+  if (!token) return useTokenInteraction.getState().select(tokenId);
+  const { selectedIds, select } = useTokenInteraction.getState();
+  if (selectedIds.length !== 1 || selectedIds[0] !== tokenId) select(tokenId);
+  openTokenCard(token);
+}
 
 /**
  * Board 3 and 5: top centre while an encounter runs on this scene. Portrait chips in turn
@@ -43,13 +56,13 @@ export function CombatBar() {
             style={c.identityId ? { boxShadow: `0 0 0 2px ${seatColour(c.identityId)}` } : undefined}
           >
             {dm && c.tokenId ? (
-              // The DM picks a combatant from the bar: it selects that token, for damage and effects.
+              // The DM picks a combatant from the bar: the one opener opens what a click on its token would.
               <button
                 type="button"
                 aria-label={`Select ${c.name}`}
                 data-testid="combat-chip-select"
                 className="block rounded-pill"
-                onClick={() => useTokenInteraction.getState().select(c.tokenId)}
+                onClick={() => pickCombatant(c.tokenId!)}
               >
                 <TokenPortrait name={c.name} assetId={c.imageAssetId} ring={c.ring} className={c.current ? 'size-10' : 'size-8'} />
               </button>

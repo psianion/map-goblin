@@ -51,6 +51,26 @@ describe('PackManifestSchema', () => {
     expect(parsed.entries['crate_1_1x1_object_A']!.family).toBe('crate');
   });
 
+  it('keeps door and stairs kit pieces, and keys the schema does not name', () => {
+    const base = Object.values(VALID_MANIFEST.entries)[0];
+    const leaf = { kit: 'oak', label: 'Oak', part: 'leaf', walls: ['GG_Fieldstone', 'GG_Brick'] };
+    const frame = { kit: 'oak', label: 'Oak', part: 'frame', post: [0.4, 0.55], depth: 0.4 };
+    const stairs = { kit: 'stone', label: 'Stone', wide: 1, run: 2, painted: [0.1, 0, 0.9, 2], default: true };
+    const parsed = PackManifestSchema.parse({
+      ...VALID_MANIFEST,
+      entries: {
+        oak_leaf: { ...base, type: 'door', door: leaf },
+        oak_frame: { ...base, type: 'door', door: frame },
+        stone_stairs: { ...base, type: 'object', stairs },
+        odd: { ...base, futureKey: { any: 'thing' } },
+      },
+    });
+    expect(parsed.entries['oak_leaf']!.door).toEqual(leaf);
+    expect(parsed.entries['oak_frame']!.door).toEqual(frame);
+    expect(parsed.entries['stone_stairs']!.stairs).toEqual(stairs);
+    expect(parsed.entries['odd']).toHaveProperty('futureKey', { any: 'thing' });
+  });
+
   it('rejects entry with invalid type', () => {
     const bad = {
       ...VALID_MANIFEST,

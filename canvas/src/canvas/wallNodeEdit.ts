@@ -1,5 +1,5 @@
 import { useStore } from '@/store/store';
-import { UpdateWallCommand, UpdateFloorWallEditsCommand } from '@/store/commands';
+import { UpdateWallCommand, UpdateFloorWallEditsCommand, UpdateChildCommand, CompositeCommand, AddWallCommand } from '@/store/commands';
 import { undoManager } from '@/store/undoManager';
 import {
   mergeNodeEdit,
@@ -19,8 +19,11 @@ import {
   wallRunSetId,
   spineCornerIndex,
   spineWallId,
+  drawnWallEditId,
+  setWallCutTick,
+  wallNodeAt,
   FLOOR_WALL_PREFIX,
-  SPINE_WALL_PREFIX,
+  PICK_RADIUS_PX,
   type EditableRun,
 } from '@/engine/wallNodeOverlay';
 import {
@@ -35,9 +38,12 @@ import { toggleShapeNodeEditAt } from '@dnd/core/src/engine/shapeNodeEdit';
 import { ringLook, standaloneWallLook } from '@dnd/core/src/shared/wallLook';
 import { layerDrawStyle, layerLevelLook } from '@dnd/core/src/engine/levelLook';
 import { notify } from '@dnd/core/src/shared/notify';
+import { doorOpeningCuts, resolveDoors, resolveWalls } from '@dnd/core/src/shared/wallResolve';
+import { doorsOnWall } from '@dnd/core/src/shared/wallTransform';
+import { cutWall, joinSnap } from '@dnd/core/src/shared/wallJoin';
 import { snapToNearestWall } from '@/shared/wallSnap';
 import { isLayerEffectivelyVisible } from '@/store/selectors';
-import type { DungeonLayer } from '@/store/types';
+import type { AnyChild, DungeonLayer, WallSegment } from '@/store/types';
 import type { WallNodeEdit, WallNodeInsert, WallEdits } from '@/shared/types';
 import type { Point } from '@/types/geometry';
 
@@ -115,12 +121,11 @@ export function toggleNodeEditAt(world: Point): boolean {
     id = bandWallHit.wallId;
   }
 
-  // A drawn wall on a cave kit has no stones: its rock is walked along the
-  // wall's own line on every redraw. Its editor is that line's corners (see
-  // SPINE_WALL_PREFIX) — not the floor outline, which is a different wall.
-  if (id && floorRingIndex(id) === null && isBandSet(wallRunSetId(layer, id))) {
-    id = `${SPINE_WALL_PREFIX}${id}`;
-  }
+  // A drawn wall on a cave kit or a continuous set has no stones of its own:
+  // its art is laid along the wall's own line on every redraw. Its editor is
+  // that line's corners (see SPINE_WALL_PREFIX) — not the floor outline, which
+  // is a different wall.
+  if (id && floorRingIndex(id) === null) id = drawnWallEditId(layer, id);
 
   const next = id && id !== state.tools.nodeEditWallId ? id : null;
   // A wall was aimed at but this layer has no stones to show — refuse here,
@@ -457,6 +462,123 @@ export function handleNodeKey(key: string, t: number): boolean {
   }
 }
 
+// ─── Cut: Alt+click on the wall's line ────────────────────────────────
+
+/** How long a refused cut's note stays on the status line, ms. */
+export const CUT_NOTE_MS = 2000;
+
+/** Why the last Alt+click cut nothing, said on the status line while it shows; null otherwise. */
+let cutNote: string | null = null;
+let cutNoteTimer: ReturnType<typeof setTimeout> | null = null;
+const cutNoteListeners = new Set<() => void>();
+
+export function wallCutNote(): string | null {
+  return cutNote;
+}
+
+/** Called whenever `wallCutNote()` changes. Returns the unsubscribe. */
+export function subscribeWallCutNote(fn: () => void): () => void {
+  cutNoteListeners.add(fn);
+  return () => cutNoteListeners.delete(fn);
+}
+
+function setCutNote(next: string | null): void {
+  if (cutNoteTimer) clearTimeout(cutNoteTimer);
+  cutNoteTimer = next ? setTimeout(() => setCutNote(null), CUT_NOTE_MS) : null;
+  if (cutNote === next) return;
+  cutNote = next;
+  for (const fn of cutNoteListeners) fn();
+}
+
+/** The drawn wall node mode is on, as its line or its stones, with its layer; null on a floor edge or none. */
+function editedDrawnWall(): { layer: DungeonLayer; wall: WallSegment } | null {
+  const state = useStore.getState();
+  const id = state.tools.nodeEditWallId;
+  if (!id || floorRingIndex(id) !== null) return null;
+  const wallId = spineWallId(id) ?? id;
+  const layer = state.layers.find((l): l is DungeonLayer => l.type === 'dungeon' && l.id === state.ui.activeLayerId);
+  const wall = layer?.standaloneWalls.find((w) => w.id === wallId);
+  return layer && wall && wall.points.length >= 2 ? { layer, wall } : null;
+}
+
+/**
+ * Where an Alt+click at `world` would cut the wall node mode is on: with the pointer over the
+ * wall's line and on no handle, the pointer as the editor's snap leaves it (`snapped`) projected
+ * onto the line, or the line's corner within a handle's reach of that. Null anywhere else, at
+ * either end of the line, and on a loop, where a cut does nothing.
+ */
+export function wallCutAt(world: Point, snapped: Point, zoom: number): { x: number; y: number; angle: number } | null {
+  const found = editedDrawnWall();
+  if (!found || isClosedSpine(found.wall.points)) return null;
+  return cutPointOn(found, world, snapped, zoom);
+}
+
+/** `wallCutAt` on any drawn wall, a closed one too. */
+function cutPointOn(found: { layer: DungeonLayer; wall: WallSegment }, world: Point, snapped: Point, zoom: number): { x: number; y: number; angle: number } | null {
+  if (wallNodeAt(world, zoom)) return null;
+  const { layer, wall } = found;
+  const reach = PICK_RADIUS_PX / (zoom > 0 ? zoom : 1);
+  const over = Math.max(reach, standaloneWallLook(wall, layerDrawStyle(layer)).width / 2);
+  if (!snapToNearestWall([world.x, world.y], [wall], over)) return null;
+  const on = snapToNearestWall([snapped.x, snapped.y], [wall], Infinity);
+  if (!on) return null;
+  const corner = wall.points.find(([x, y]) => Math.hypot(x - on.position[0], y - on.position[1]) <= reach);
+  const [x, y] = corner ?? on.position;
+  const ends = isClosedSpine(wall.points) ? [] : [wall.points[0], wall.points[wall.points.length - 1]];
+  if (ends.some(([ex, ey]) => Math.hypot(ex - x, ey - y) < 1e-9)) return null;
+  return { x, y, angle: on.angle };
+}
+
+/** Show the cut tick where an Alt+click would cut (`wallCutAt`) while Alt is held; hide it otherwise. */
+export function updateWallCutTick(world: Point | null, snapped: Point | null, zoom: number, alt: boolean): void {
+  setWallCutTick(alt && world && snapped ? wallCutAt(world, snapped, zoom) : null);
+}
+
+/**
+ * Alt+click in node mode: cut the wall in two where `wallCutAt` puts the cut (`cutWall`). The
+ * first part keeps the wall's id and node mode stays on it; the second goes right after it in
+ * the layer's order, and the doors standing on it go with it. One undo step for it all.
+ * Refused with a note on the status line on a closed wall, a locked wall or layer, and inside a
+ * door's opening. True when the press was on the wall's line, cut or not.
+ */
+export function cutWallAt(world: Point, snapped: Point, zoom: number): boolean {
+  const found = editedDrawnWall();
+  if (!found) return false;
+  if (isClosedSpine(found.wall.points)) {
+    if (!cutPointOn(found, world, snapped, zoom)) return false;
+    setCutNote("can't cut a closed wall");
+    return true;
+  }
+  const at = wallCutAt(world, snapped, zoom);
+  if (!at) return false;
+  const { layer, wall } = found;
+  if (layer.locked || wall.locked) {
+    setCutNote('this wall is locked');
+    return true;
+  }
+  if (!activeEditableRun()) return true;
+  const walls = resolveWalls(layer);
+  const openings = resolveDoors(layer, walls).flatMap((d) => doorOpeningCuts(d, walls)).filter((c) => c.wallId === wall.id);
+  if (openings.some((c) => Math.hypot(c.position[0] - at.x, c.position[1] - at.y) < c.width / 2)) {
+    setCutNote("can't cut inside a door");
+    return true;
+  }
+  const cut = cutWall(wall, [at.x, at.y], crypto.randomUUID(), doorsOnWall(layer, wall.id).map((d) => ({ id: d.id, position: d.position })));
+  if (!cut) return true;
+  const fields = (w: WallSegment): Partial<WallSegment> => ({ points: w.points, nodeEdits: w.nodeEdits, spanEdits: w.spanEdits, nodeInserts: w.nodeInserts });
+  const index = layer.standaloneWalls.findIndex((w) => w.id === wall.id);
+  undoManager.execute(
+    new CompositeCommand('Cut wall', [
+      new UpdateWallCommand(layer.id, wall.id, fields(wall), fields(cut.a)),
+      new AddWallCommand('Cut wall', layer.id, cut.b, index + 1),
+      ...cut.toB.map((id) => new UpdateChildCommand('Move door', layer.id, id, { wallId: wall.id } as Partial<AnyChild>, { wallId: cut.b.id } as Partial<AnyChild>)),
+    ]),
+  );
+  useStore.getState().selectNode(null);
+  setWallCutTick(null);
+  return true;
+}
+
 // ─── Drag: one undo entry per gesture, not per frame ──────────────────
 //
 // A drag emits a pointermove every few pixels. Pushing a command per move made
@@ -469,6 +591,60 @@ let dragWallId: string | null = null;
 /** A drawn cave wall's line at press, and the corners the drag moves. */
 let spineBefore: [number, number][] | null = null;
 let spineCorners: number[] = [];
+/** How far the drag has moved those corners from where they were at press. */
+let spineShift: [number, number] = [0, 0];
+/** The doors on that line at press: see `doorsAlong`. */
+let spineDoors: SpineDoor[] = [];
+
+/** A door on a line being dragged: its stored position at press, and the stretch it sits on and how far along it. */
+interface SpineDoor {
+  id: string;
+  position: [number, number];
+  stretch: number;
+  along: number;
+}
+
+/**
+ * The doors hung on drawn wall `wallId`, each with the stretch of the line it sits on as resolved
+ * now and how far along that stretch (0 to 1). A door stores only a position and projects onto
+ * its wall, so a corner drag that turned a stretch left it behind, or put it on a neighbouring
+ * stretch it came nearer to; carried by these instead, it keeps its place along its own.
+ */
+function doorsAlong(layer: DungeonLayer, wallId: string, points: [number, number][]): SpineDoor[] {
+  const doors = doorsOnWall(layer, wallId);
+  if (doors.length === 0) return [];
+  const resolved = resolveDoors(layer, resolveWalls(layer));
+  const out: SpineDoor[] = [];
+  for (const door of doors) {
+    const r = resolved.find((d) => d.door.id === door.id);
+    if (!r || r.detached) continue;
+    let best = { stretch: 0, along: 0, dist: Infinity };
+    for (let i = 0; i < points.length - 1; i++) {
+      const [ax, ay] = points[i];
+      const [bx, by] = points[i + 1];
+      const len2 = (bx - ax) ** 2 + (by - ay) ** 2;
+      const along = len2 > 0 ? Math.min(1, Math.max(0, ((r.position[0] - ax) * (bx - ax) + (r.position[1] - ay) * (by - ay)) / len2)) : 0;
+      const dist = Math.hypot(ax + (bx - ax) * along - r.position[0], ay + (by - ay) * along - r.position[1]);
+      if (dist < best.dist) best = { stretch: i, along, dist };
+    }
+    out.push({ id: door.id, position: [door.position[0], door.position[1]], stretch: best.stretch, along: best.along });
+  }
+  return out;
+}
+
+/** Where each of `doors` sits on line `points`: the same place along its stretch. */
+function carriedDoors(doors: SpineDoor[], points: [number, number][]): { id: string; position: [number, number] }[] {
+  return doors.map((d) => {
+    const [ax, ay] = points[d.stretch];
+    const [bx, by] = points[d.stretch + 1];
+    return { id: d.id, position: [ax + (bx - ax) * d.along, ay + (by - ay) * d.along] };
+  });
+}
+
+/** Write each door's position back as it was at press. */
+function putDoorsBack(layerId: string, doors: SpineDoor[]): void {
+  for (const d of doors) useStore.getState().updateChild(layerId, d.id, { position: d.position });
+}
 /** The layer the drag began on — rewindDrag resolves against this, not
  *  whatever the active layer happens to be at cancel/release time. */
 let dragLayerId: string | null = null;
@@ -486,6 +662,8 @@ export function beginNodeDrag(ts: number[] = []): void {
   if (run.kind === 'spine') {
     spineBefore = run.wall.points.map(([x, y]): [number, number] => [x, y]);
     spineCorners = [...new Set(ts.map((t) => spineCornerIndex(t, run.wall.points)))];
+    spineShift = [0, 0];
+    spineDoors = doorsAlong(run.layer, run.wall.id, run.wall.points);
     return;
   }
   const ring = floorRingIndex(run.id);
@@ -503,8 +681,12 @@ export function beginNodeDrag(ts: number[] = []): void {
  * Takes the whole selection rather than one node so a group move is one write:
  * merging them one at a time would read `run.edits` back from a store that the
  * previous merge in the same frame had already moved on from.
+ *
+ * `zoom` (screen px per world unit), when given, lets a line's first or last corner dragged
+ * alone snap onto another wall within a handle's reach (`joinSnap`), so a wall pulled away
+ * can be put back on the join.
  */
-export function nudgeWallNode(ts: number[], dx: number, dy: number): void {
+export function nudgeWallNode(ts: number[], dx: number, dy: number, zoom?: number): void {
   if (dx === 0 && dy === 0) return;
   if (isDraggingRingStone()) {
     updateRingStoneDrag(dx, dy);
@@ -514,9 +696,19 @@ export function nudgeWallNode(ts: number[], dx: number, dy: number): void {
   const run = activeEditableRun();
   if (!run || floorRingIndex(run.id) !== null) return;
   if (run.kind === 'spine') {
-    useStore.getState().updateWall(run.layer.id, run.wall.id, {
-      points: movedCorners(run.wall.points, spineCorners, dx, dy),
-    });
+    // Moved from where the line was at press, so a snap does not carry into the next move.
+    if (spineBefore) spineShift = [spineShift[0] + dx, spineShift[1] + dy];
+    const [sx, sy] = spineBefore ? spineShift : [dx, dy];
+    let points = movedCorners(spineBefore ?? run.wall.points, spineCorners, sx, sy);
+    const end = spineCorners.length === 1 && !run.closed && (spineCorners[0] === 0 || spineCorners[0] === points.length - 1) ? spineCorners[0] : -1;
+    if (end >= 0 && zoom && zoom > 0) {
+      const snap = joinSnap(points[end], run.wall.id, run.layer.standaloneWalls, run.layer.mergedFloor ?? [], PICK_RADIUS_PX / zoom);
+      if (snap) points = points.map((p, i): [number, number] => (i === end ? snap : p));
+    }
+    useStore.getState().updateWall(run.layer.id, run.wall.id, { points });
+    for (const d of carriedDoors(spineDoors, points)) {
+      useStore.getState().updateChild(run.layer.id, d.id, { position: d.position });
+    }
     return;
   }
   let nodeEdits = run.edits?.nodeEdits;
@@ -583,13 +775,19 @@ export function cancelNodeDrag(): void {
   dragLayerId = null;
   dragBefore = undefined;
   const spinePoints = spineBefore;
+  const doors = spineDoors;
   spineBefore = null;
   spineCorners = [];
+  spineShift = [0, 0];
+  spineDoors = [];
   const spineOf = wallId ? spineWallId(wallId) : null;
   if (spineOf !== null) {
     // Same rule as rewindDrag: put the line back on the layer the drag began
     // on, whatever has happened to it since.
-    if (spinePoints && layerId) useStore.getState().updateWall(layerId, spineOf, { points: spinePoints });
+    if (spinePoints && layerId) {
+      useStore.getState().updateWall(layerId, spineOf, { points: spinePoints });
+      putDoorsBack(layerId, doors);
+    }
     return;
   }
   if (isDraggingRingStone()) {
@@ -609,8 +807,11 @@ export function endNodeDrag(): void {
   const before = dragBefore;
   dragBefore = undefined;
   const spinePoints = spineBefore;
+  const doors = spineDoors;
   spineBefore = null;
   spineCorners = [];
+  spineShift = [0, 0];
+  spineDoors = [];
   const spineOf = wallId ? spineWallId(wallId) : null;
   if (spineOf !== null) {
     if (!spinePoints || !layerId) return;
@@ -622,13 +823,17 @@ export function endNodeDrag(): void {
     // Blocked mid-drag: put the line back rather than land an edit with no undo.
     if (!activeEditableRun()) {
       useStore.getState().updateWall(layerId, spineOf, { points: spinePoints });
+      putDoorsBack(layerId, doors);
       return;
     }
     // The store already holds `after`; execute() re-applying it is harmless,
-    // and the command is what undo walks back.
-    undoManager.execute(
-      new UpdateWallCommand(layerId, spineOf, { points: spinePoints }, { points: after }),
+    // and the command is what undo walks back. The doors carried with the line
+    // land in the same step.
+    const line = new UpdateWallCommand(layerId, spineOf, { points: spinePoints }, { points: after });
+    const carried = carriedDoors(doors, after).map(
+      (d, i) => new UpdateChildCommand('Move door', layerId, d.id, { position: doors[i].position }, { position: d.position }),
     );
+    undoManager.execute(carried.length ? new CompositeCommand('Move wall', [line, ...carried]) : line);
     return;
   }
   if (isDraggingRingStone()) {

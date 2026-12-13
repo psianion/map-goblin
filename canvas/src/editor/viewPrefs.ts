@@ -497,10 +497,93 @@ export function useLightIcons(): boolean {
   return useSyncExternalStore(subscribeLightIcons, getLightIcons, () => true);
 }
 
+// ── Art pickers: folded headings, a style's last colour ───
+
+export const FOLDED_HEADINGS_KEY = 'mapbuilder-folded-headings';
+export const STYLE_COLOURS_KEY = 'mapbuilder-style-colours';
+
+const foldListeners = new Set<() => void>();
+let folded: ReadonlySet<string> | null = null;
+
+/**
+ * The picker headings this browser folded shut, each as `<picker>:<heading>`. Every heading is
+ * open until folded; a fold stays until it is opened again.
+ */
+export function getFoldedHeadings(): ReadonlySet<string> {
+  if (folded === null) {
+    try {
+      const raw: unknown = JSON.parse(localStorage.getItem(FOLDED_HEADINGS_KEY) ?? '[]');
+      folded = new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []);
+    } catch {
+      folded = new Set();
+    }
+  }
+  return folded;
+}
+
+export function setHeadingFolded(id: string, shut: boolean): void {
+  const now = getFoldedHeadings();
+  if (now.has(id) === shut) return;
+  const next = new Set(now);
+  if (shut) next.add(id);
+  else next.delete(id);
+  folded = next;
+  try {
+    localStorage.setItem(FOLDED_HEADINGS_KEY, JSON.stringify([...next]));
+  } catch {
+    /* private mode: the folds last the session */
+  }
+  for (const l of foldListeners) l();
+}
+
+function subscribeFolds(listener: () => void): () => void {
+  foldListeners.add(listener);
+  return () => foldListeners.delete(listener);
+}
+
+const NO_FOLDS: ReadonlySet<string> = new Set();
+
+export function useFoldedHeadings(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribeFolds, getFoldedHeadings, () => NO_FOLDS);
+}
+
+let styleColours: Record<string, string> | null = null;
+
+function readStyleColours(): Record<string, string> {
+  if (styleColours === null) {
+    try {
+      const raw: unknown = JSON.parse(localStorage.getItem(STYLE_COLOURS_KEY) ?? '{}');
+      styleColours = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, string>) : {};
+    } catch {
+      styleColours = {};
+    }
+  }
+  return styleColours;
+}
+
+/** The colour last picked for a style (see `StyleName.key`), by its name (Light, Earthy). */
+export function lastStyleColour(styleKey: string): string | undefined {
+  const v = readStyleColours()[styleKey];
+  return typeof v === 'string' ? v : undefined;
+}
+
+export function rememberStyleColour(styleKey: string, colour: string): void {
+  const now = readStyleColours();
+  if (now[styleKey] === colour) return;
+  styleColours = { ...now, [styleKey]: colour };
+  try {
+    localStorage.setItem(STYLE_COLOURS_KEY, JSON.stringify(styleColours));
+  } catch {
+    /* private mode: remembered for the session */
+  }
+}
+
 /** Tests only: forget the cached values so the next read goes back to storage. */
 export function resetViewPrefsForTests(): void {
   preview = null;
   lightIcons = null;
+  folded = null;
+  styleColours = null;
   lastTime = 'day';
   stopFocusMode?.();
   stopFocusMode = null;

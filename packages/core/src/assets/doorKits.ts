@@ -10,7 +10,12 @@
 // thick as a door whatever the wall is doing, and what follows the wall is the
 // jamb, which always fills the wall's full depth. The cave is the exception: its
 // leaf is as deep as the band's rock and is sized with it (`kitAt`), and it
-// swings about the jamb rock's centre rather than the jamb's face.
+// swings about the jamb rock's centre rather than the jamb's face. A pack's
+// painted door (`whole`) follows the wall's depth: in a composed wall its frame's
+// posts reach exactly across the wall (`wholeDoorScale`) while keeping their
+// painted width along it (`doorPostDepth`), and its leaf thickens with the wall
+// in the art's own proportion; in cave rock and free-standing it keeps its
+// painted size.
 //
 // Everything here is cells and radians, and pure, so the geometry is testable
 // without a GPU; doorRenderer.ts turns it into sprites.
@@ -66,6 +71,8 @@ export interface DoorKit {
 export interface DoorFrameArt {
   entryId: string;
   post: [number, number];
+  /** How deep its posts are painted across the one-cell tile, cells: the entry's measure, else `POST_PAINT`. */
+  depth: number;
 }
 
 /**
@@ -84,9 +91,33 @@ export function wholeDoorFrame(art: WholeDoorArt, width: number): DoorFrameArt |
   return (width > 1.5 ? art.double : art.frame) ?? art.frame ?? art.double;
 }
 
+/** How far across its one-cell tile a whole-leaf frame's post is painted, cells, where its entry does not measure it. */
+export const POST_PAINT = 0.35;
+
+/** The wall a door stands in, as its depth needs it: its width, and the test for a band set (cave rock). */
+export interface DoorWallDepth {
+  width: number;
+  /** packCatalog's `isBandSet`, passed in: packCatalog reaches this module through the pack manager. */
+  isBand: (setId: string) => boolean;
+}
+
+/**
+ * How much a pack's whole-leaf door's posts are stretched across its wall, so the posts of `frame`
+ * (the frame the door uses, `wholeDoorFrame`) are as deep as the wall: the wall's width over the
+ * frame's painted depth in a composed wall (a wall set that is not a band set); 1, its painted
+ * size, in cave rock, free-standing, where no width is given, or with no frame. The posts' depth
+ * across the wall and the leaf's thickness follow it; the posts' width along the wall stays as
+ * painted (`doorPostDepth`).
+ */
+export function wholeDoorScale(frame: DoorFrameArt | undefined, wallSetId: string | undefined, wall: DoorWallDepth | undefined, detached = false): number {
+  if (!frame || detached || !wall?.width || !wallSetId || wall.isBand(wallSetId)) return 1;
+  return wall.width / frame.depth;
+}
+
 /**
  * How far a whole-leaf door's frame post stands out past each edge of its opening, cells: its
- * frame's post, outer face less inner. None for a door built any other way, or with no frame.
+ * frame's post, outer face less inner, as painted, whatever the wall's width. None for a door
+ * built any other way, or with no frame.
  */
 export function doorPostDepth(door: Pick<DoorChild, 'style' | 'kit' | 'width'>, wallSetId: string | undefined): number {
   const kit = doorKitOf(door, wallSetId);
@@ -118,7 +149,7 @@ const KIT_BY_WALL_SET: Record<string, BuiltInDoorKitId> = {
   GG_Cave_Ink: 'cave',
 };
 
-/** The leaf's paint across a whole-leaf tile, cells: what the leaf is hung by as `pin` hangs it. */
+/** The leaf's paint across a whole-leaf tile, cells, where its entry does not measure it: what the leaf is hung by as `pin` hangs it. */
 const WHOLE_LEAF_THICKNESS = 0.25;
 
 const packKitsMemo = new WeakMap<object, { kits: DoorKit[]; byWall: Map<string, DoorKit> }>();
@@ -131,22 +162,26 @@ function packKits(): { kits: DoorKit[]; byWall: Map<string, DoorKit> } {
   const { entries, stamp } = getDoorKitEntries();
   const hit = packKitsMemo.get(stamp);
   if (hit) return hit;
-  const byId = new Map<string, { label: string; art: Partial<WholeDoorArt>; walls: Set<string> }>();
+  const byId = new Map<string, { label: string; art: Partial<WholeDoorArt>; walls: Set<string>; thickness: number }>();
   for (const e of entries) {
     const d = e.door!;
     if (Object.prototype.hasOwnProperty.call(KITS, d.kit)) continue;
     let k = byId.get(d.kit);
-    if (!k) byId.set(d.kit, (k = { label: d.label, art: {}, walls: new Set() }));
+    if (!k) byId.set(d.kit, (k = { label: d.label, art: {}, walls: new Set(), thickness: WHOLE_LEAF_THICKNESS }));
     for (const w of d.walls ?? []) k.walls.add(w);
-    if (d.part === 'leaf') k.art.leaf ??= e.id;
-    else if (d.post) k.art[d.part === 'frame' ? 'frame' : 'double'] ??= { entryId: e.id, post: d.post };
+    if (d.part === 'leaf') {
+      if (!k.art.leaf) {
+        k.art.leaf = e.id;
+        k.thickness = d.depth ?? WHOLE_LEAF_THICKNESS;
+      }
+    } else if (d.post) k.art[d.part === 'frame' ? 'frame' : 'double'] ??= { entryId: e.id, post: d.post, depth: d.depth ?? POST_PAINT };
   }
   const kits: DoorKit[] = [];
   const byWall = new Map<string, DoorKit>();
   for (const [id, k] of byId) {
     if (!k.art.leaf) continue;
     const kit: DoorKit = {
-      id, label: k.label, thickness: WHOLE_LEAF_THICKNESS, hingeLength: 0, latchLength: 0, tileLength: 1, sliceCells: 1, hang: 'whole',
+      id, label: k.label, thickness: k.thickness, hingeLength: 0, latchLength: 0, tileLength: 1, sliceCells: 1, hang: 'whole',
       tint: '#ffffff', jamb: { kind: 'posts' }, whole: k.art as WholeDoorArt,
     };
     kits.push(kit);

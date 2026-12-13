@@ -23,8 +23,10 @@ import {
   nudgeWallNode,
   endNodeDrag,
   cancelNodeDrag,
+  cutWallAt,
   isDraggingNode,
   toggleNodeEditAt,
+  updateWallCutTick,
 } from './wallNodeEdit';
 import { canvasKeysAllowed } from '@/shortcuts/keyGuard';
 import { outlineHitAt } from '@/engine/shapeNodeOverlay';
@@ -185,6 +187,8 @@ export function useCanvasInput(
     let nodeDragLast: Point | null = null;
     /** Where an outline vertex/edge drag began, for the edge-drag offset. */
     let outlineDragStart: Point | null = null;
+    /** The pointer in wall node mode, for the cut tick when Alt goes down or up without a move. */
+    let cutTickWorld: Point | null = null;
 
     /**
      * Push the dimension readout at the last known cursor. Called after every
@@ -252,6 +256,8 @@ export function useCanvasInput(
           beginNodeDrag(draggingNodeTs);
           return;
         }
+        // Alt+click on the wall's line, off every handle, cuts the wall there.
+        if (e.altKey && cutWallAt(rawWorld, applyMiddleware(rawWorld), engine.stage().scale.x)) return;
         // Clicking away from any handle clears the selection but stays in mode.
         // Consume the click: falling through to the tools would object-select
         // the stone under the cursor, and the drag that follows a missed joint
@@ -339,10 +345,14 @@ export function useCanvasInput(
       if (draggingNodeTs.length > 0 && nodeDragLast) {
         const w = engine.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
         // One delta for every picked stone, so a group keeps its shape.
-        nudgeWallNode(draggingNodeTs, w.x - nodeDragLast.x, w.y - nodeDragLast.y);
+        nudgeWallNode(draggingNodeTs, w.x - nodeDragLast.x, w.y - nodeDragLast.y, engine.stage().scale.x);
         nodeDragLast = w;
         return;
       }
+
+      // In wall node mode, with Alt held, the tick where a click would cut the wall.
+      cutTickWorld = useStore.getState().tools.nodeEditWallId ? engine.screenToWorld(e.clientX - rect.left, e.clientY - rect.top) : null;
+      updateWallCutTick(cutTickWorld, cutTickWorld && applyMiddleware(cutTickWorld), engine.stage().scale.x, e.altKey);
 
       // Outline vertex/edge/tangent drag — the floor and its walls follow live.
       if (isDraggingOutline() && outlineDragStart) {
@@ -520,8 +530,13 @@ export function useCanvasInput(
     // Enter commits a chain, Escape cancels it, and a tool shortcut switches
     // away from it — all of them retire the preview the readout is measuring.
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') updateWallCutTick(cutTickWorld, cutTickWorld && applyMiddleware(cutTickWorld), engine.stage().scale.x, true);
       handleKeyDown(e);
       syncHud();
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') updateWallCutTick(null, null, engine.stage().scale.x, false);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -652,6 +667,8 @@ export function useCanvasInput(
 
     const containerEl = containerRef.current;
     const onPointerLeave = () => {
+      cutTickWorld = null;
+      updateWallCutTick(null, null, engine.stage().scale.x, false);
       cursorWorldPosition.current = null;
       _dimensionHud?.hide();
       _snapIndicator?.hide();
@@ -729,6 +746,7 @@ export function useCanvasInput(
     canvasEl.addEventListener('dragover', onDragOver);
     canvasEl.addEventListener('drop', onDrop as unknown as EventListener);
     document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keyup', onKeyUp);
     document.addEventListener('paste', onPaste as unknown as EventListener);
     containerEl?.addEventListener('pointerleave', onPointerLeave);
     activeToolKeyRef.current = (e) => _toolManager?.onKeyDown(e) ?? false;
@@ -752,6 +770,7 @@ export function useCanvasInput(
       canvasEl.removeEventListener('dragover', onDragOver);
       canvasEl.removeEventListener('drop', onDrop as unknown as EventListener);
       document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keyup', onKeyUp);
       document.removeEventListener('paste', onPaste as unknown as EventListener);
       containerEl?.removeEventListener('pointerleave', onPointerLeave);
     };

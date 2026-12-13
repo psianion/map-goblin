@@ -7,6 +7,7 @@ import { isValidFormula } from '@dnd/mechanics/dice';
 import type { RollEvent, RollMode, RollPost, RollRequest, RollsState } from '@dnd/mechanics/rolls';
 import type { Token, TokensState } from '@dnd/mechanics/tokens';
 import { useSessionStore } from '../../session/store';
+import { useTableShell } from '../../shell/tableShell';
 
 export const sendRolls = (action: string, payload: unknown): void =>
   useSessionStore.getState().sendCommand('rolls', action, payload);
@@ -69,6 +70,18 @@ export const CHECKS: readonly { id: string; label: string }[] = [
 ];
 
 export const checkLabel = (id: string): string => CHECKS.find((c) => c.id === id)?.label ?? id;
+
+/** Who Ask players for a check goes to: null for every player, else these identity ids. */
+export const useAskTargets = create<{ targets: string[] | null; set: (targets: string[] | null) => void }>()((set) => ({
+  targets: null,
+  set: (targets) => set({ targets }),
+}));
+
+/** Opens the Dice tab with this seat as the only target of Ask players for a check. */
+export function askSeatForRoll(identityId: string): void {
+  useAskTargets.getState().set([identityId]);
+  useTableShell.setState({ dockTab: 'dice', lastDockTab: 'dice' });
+}
 
 /** "Perception check, DC 14". */
 export const requestTitle = (r: Pick<RollRequest, 'label' | 'dc'>): string => (r.dc === undefined ? r.label : `${r.label}, DC ${r.dc}`);

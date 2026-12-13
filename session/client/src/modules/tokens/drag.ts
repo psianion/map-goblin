@@ -32,6 +32,7 @@ import { isToolActive } from '../../session/tools';
 import { doorRefusal, type LiveDoor } from '../doors/doors';
 import { judgeDragHop } from '../crossings/live';
 import { useCrossingChips } from '../crossings/chips';
+import { openTokenCard } from './opener';
 
 /** What the renderer exposes to the input layer. */
 export interface TokenLayer {
@@ -67,13 +68,30 @@ interface TokenInteraction {
   selectedIds: string[];
   /** The token under the pointer, for `nameplate: 'hover'`. */
   hoveredId: string | null;
+  /** The hover came from a party rail portrait, not the map: its pill names the marks, so the map's mark tips stay away. */
+  hoverFromRail: boolean;
   /** The next placement lands hidden (Alt held on the drop, or the Tokens tab's arm). */
   placeHidden: boolean;
+  /**
+   * The selection's card is open (M1, M2): only a click that did not move a token opens it,
+   * through the one opener (`opener.ts`). Selecting alone leaves it shut; a drag that moves shuts it.
+   */
+  cardOpen: boolean;
+  /** The party rail entry whose card is open (the DM's), by rail key. One card at a time: never with `cardOpen`. */
+  railOpen: string | null;
+  /** The rail entry whose pill shows for a moment (a player clicked a friend's token). */
+  railPeek: string | null;
   select: (id: string | null) => void;
   /** Shift+click: add the token to the selection, or take it out if it is in. */
   toggleSelected: (id: string) => void;
   selectMany: (ids: string[]) => void;
-  setHovered: (id: string | null) => void;
+  /** Selects the token and opens its card; the rail card shuts. */
+  openCard: (id: string) => void;
+  setCardOpen: (open: boolean) => void;
+  /** Opens a rail card (or shuts it with null); the token card shuts. */
+  setRailOpen: (key: string | null) => void;
+  setRailPeek: (key: string | null) => void;
+  setHovered: (id: string | null, fromRail?: boolean) => void;
   setPlacing: (defId: string | null, hidden?: boolean) => void;
   setDraggingId: (id: string | null) => void;
 }
@@ -86,16 +104,24 @@ export const useTokenInteraction = create<TokenInteraction>()((set, get) => ({
   draggingId: null,
   selectedIds: [],
   hoveredId: null,
+  hoverFromRail: false,
   placeHidden: false,
-  select: (selectedId) => set({ selectedId, selectedIds: selectedId ? [selectedId] : [] }),
+  cardOpen: false,
+  railOpen: null,
+  railPeek: null,
+  select: (selectedId) => set({ selectedId, selectedIds: selectedId ? [selectedId] : [], cardOpen: false }),
   toggleSelected: (id) => {
     const had = get().selectedIds;
     const selectedIds = had.includes(id) ? had.filter((x) => x !== id) : [...had, id];
-    set({ selectedIds, selectedId: selectedIds.at(-1) ?? null });
+    set({ selectedIds, selectedId: selectedIds.at(-1) ?? null, cardOpen: false });
   },
-  selectMany: (ids) => set({ selectedIds: ids, selectedId: ids.at(-1) ?? null }),
-  setHovered: (hoveredId) => {
-    if (get().hoveredId !== hoveredId) set({ hoveredId });
+  selectMany: (ids) => set({ selectedIds: ids, selectedId: ids.at(-1) ?? null, cardOpen: false }),
+  openCard: (id) => set({ selectedId: id, selectedIds: [id], cardOpen: true, railOpen: null }),
+  setCardOpen: (cardOpen) => set(cardOpen ? { cardOpen, railOpen: null } : { cardOpen }),
+  setRailOpen: (railOpen) => set(railOpen ? { railOpen, cardOpen: false } : { railOpen }),
+  setRailPeek: (railPeek) => set({ railPeek }),
+  setHovered: (hoveredId, hoverFromRail = false) => {
+    if (get().hoveredId !== hoveredId || get().hoverFromRail !== hoverFromRail) set({ hoveredId, hoverFromRail });
   },
   setPlacing: (placingDefId, hidden = false) => set({ placingDefId, placeHidden: placingDefId ? hidden : false }),
   setDraggingId: (draggingId) => set({ draggingId }),
@@ -196,7 +222,7 @@ export function tokenRefusal(message: string, doors: readonly LiveDoor[] = []): 
  * away, with the way out (the DM hands it over).
  */
 export function dragRefusal(token: Token, players: readonly PlayerInfo[] = []): string {
-  if (token.ownerId === null) return 'Claim this token to move it.';
+  if (token.ownerId === null) return 'Only the DM can move this token.';
   const owner = players.find((p) => p.identityId === token.ownerId);
   if (owner?.connected) return `${owner.name} is holding that token.`;
   return owner
@@ -255,6 +281,8 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     moved: boolean;
     group: string;
   } | null = null;
+  /** The token a plain press began on, until the pointer lifts. */
+  let press: string | null = null;
 
   /**
    * The whole gesture, kept until the server has answered the drop.
@@ -343,16 +371,24 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
 
     const token = hitTest(layer.tokens(), x, y);
     if (!token) {
-      if (!e.shiftKey) select(null);
+      // A press on the bare map shuts the rail card too.
+      if (!e.shiftKey) {
+        select(null);
+        useTokenInteraction.getState().setRailOpen(null);
+      }
       return; // empty map: let the pan handler have the gesture
     }
-    // Shift+click builds a group selection (the group card) and never starts a drag.
+    // Shift+click builds a group selection and opens the group card; it never starts a drag.
     if (e.shiftKey) {
       toggleSelected(token.id);
+      if (useTokenInteraction.getState().selectedIds.length >= 2) openTokenCard(token);
       claim(e);
       return;
     }
-    select(token.id);
+    // Pressing the token already picked keeps its card as it is until the press ends.
+    const { selectedIds } = useTokenInteraction.getState();
+    if (selectedIds.length !== 1 || selectedIds[0] !== token.id) select(token.id);
+    press = token.id;
     claim(e);
 
     const { you, session } = useSessionStore.getState();
@@ -406,6 +442,8 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     const { id, group } = drag;
     drag.x = x;
     drag.y = y;
+    // M1: a drag that moves opens nothing and shuts the card it had.
+    if (!drag.moved && useTokenInteraction.getState().cardOpen) useTokenInteraction.getState().setCardOpen(false);
     drag.moved = true;
     layer.placeAt(id, x, y);
     // Streamed: the server may hold these steps back from its database; the drop is not.
@@ -415,6 +453,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
   /** A crossing refused the move: let go of the token and put it back where it was picked up. */
   const refuseDrag = (e: PointerEvent): void => {
     if (!drag || !gesture) return;
+    press = null;
     layer.setDragging(drag.id, false);
     useTokenInteraction.getState().setDraggingId(null);
     drag = null;
@@ -423,6 +462,15 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
   };
 
   const onUp = (e: PointerEvent) => {
+    // M2: a press that ends on the token it began on, without moving it, is a click: the one
+    // opener decides what opens. That holds for a token this seat may not drag too.
+    const pressed = press;
+    press = null;
+    if (pressed && !drag?.moved) {
+      const { x, y } = worldOf(e);
+      const token = hitTest(layer.tokens(), x, y);
+      if (token?.id === pressed) openTokenCard(token);
+    }
     if (!drag) return;
     claim(e);
     // The throttle may have dropped the last move — the drop is always sent.
@@ -438,6 +486,12 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     }
     drag = null;
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+  };
+
+  /** A cancelled press is never a click. */
+  const onCancel = (e: PointerEvent) => {
+    press = null;
+    onUp(e);
   };
 
   // Table v2 (board 12) — a library tile dragged onto the map places its def where it drops;
@@ -460,7 +514,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
   canvas.addEventListener('pointerdown', onDown, true);
   canvas.addEventListener('pointermove', onMove, true);
   canvas.addEventListener('pointerup', onUp, true);
-  canvas.addEventListener('pointercancel', onUp, true);
+  canvas.addEventListener('pointercancel', onCancel, true);
   canvas.addEventListener('dragover', onDragOver);
   canvas.addEventListener('drop', onDrop);
   return () => {
@@ -470,6 +524,6 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     canvas.removeEventListener('pointerdown', onDown, true);
     canvas.removeEventListener('pointermove', onMove, true);
     canvas.removeEventListener('pointerup', onUp, true);
-    canvas.removeEventListener('pointercancel', onUp, true);
+    canvas.removeEventListener('pointercancel', onCancel, true);
   };
 }

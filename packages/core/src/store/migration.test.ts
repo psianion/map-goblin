@@ -178,6 +178,23 @@ describe('migrateToLatest', () => {
     }
   })
 
+  it("keeps a wall's own width in a file saved at 3.11", () => {
+    const base = { points: [[0, 0], [4, 0]], wallType: 'normal', direction: 'both', color: '#000', roughness: 0 }
+    const saved = {
+      ...V2_BASE,
+      version: '3.11',
+      layers: [
+        {
+          type: 'dungeon', id: 'l1', name: 'L1', visible: true, locked: false, opacity: 1,
+          children: [], standaloneWalls: [{ ...base, id: 'own', width: 0.3 }, { ...base, id: 'bare' }], mergedFloor: null, style: { wallWidth: 1 }, sublayerVisibility: {},
+        },
+      ],
+    }
+    const result = migrateToLatest(saved as unknown as Parameters<typeof migrateToLatest>[0])
+    const loaded = (result.layers[0] as unknown as { standaloneWalls: Record<string, unknown>[] }).standaloneWalls
+    expect(loaded.map((w) => w.width)).toEqual([0.3, undefined])
+  })
+
   it('throws for unknown version', () => {
     const badData = { ...V2_BASE, version: '0.9' }
     expect(() => migrateToLatest(badData)).toThrow(/unknown map format version/i)

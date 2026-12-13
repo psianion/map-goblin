@@ -69,7 +69,7 @@ describe('the Auto step-down rule', () => {
     expect(run([...quiet, loaded(s(8)), loaded(s(9)), loaded(s(10))]).steps).toEqual([1.5]);
   });
 
-  it('ignores the windows in the five seconds after a step, then steps 2 → 1.5 → 1 and no further', () => {
+  it('ignores the windows in the five seconds after a step, then steps 2 → 1.5 → 1 → 0.75 → 0.5 and no further', () => {
     let state = startRule(0);
     const steps: number[] = [];
     let resolution = 2;
@@ -83,14 +83,27 @@ describe('the Auto step-down rule', () => {
         expect(run([slow(s(i + 1), { resolution }), slow(s(i + 2), { resolution }), slow(s(i + 3), { resolution })], state).steps).toEqual([]);
       }
     }
-    expect(steps).toEqual([1.5, 1]);
+    expect(steps).toEqual([1.5, 1, 0.75, 0.5]);
     expect(QUIET_MS).toBe(5000);
   });
 
-  it('never steps a 1x screen', () => {
-    const windows = Array.from({ length: 20 }, (_, i) => slow(s(i + 1), { resolution: 1 }));
+  it('steps down to 0.5 and no further', () => {
+    expect(nextResolution(2)).toBe(1.5);
+    expect(nextResolution(1.5)).toBe(1);
+    expect(nextResolution(1)).toBe(0.75);
+    expect(nextResolution(0.75)).toBe(0.5);
+    expect(nextResolution(0.5)).toBeNull();
+  });
+
+  it('steps a 1x screen to 0.75 after three slow windows', () => {
+    expect(run([slow(s(1), { resolution: 1 }), slow(s(2), { resolution: 1 })]).steps).toEqual([]);
+    const windows = Array.from({ length: 3 }, (_, i) => slow(s(i + 1), { resolution: 1 }));
+    expect(run(windows).steps).toEqual([0.75]);
+  });
+
+  it('never steps a table already at 0.5', () => {
+    const windows = Array.from({ length: 20 }, (_, i) => slow(s(i + 1), { resolution: 0.5 }));
     expect(run(windows).steps).toEqual([]);
-    expect(nextResolution(1)).toBeNull();
   });
 
   it('steps a 1.25x screen straight to 1', () => {
@@ -140,8 +153,8 @@ describe('mountPictureQuality', () => {
     expect(t.listeners.size).toBe(0);
   });
 
-  it('never steps on Sharp or Fast', () => {
-    for (const choice of ['sharp', 'fast'] as const) {
+  it('never steps on Sharp, Fast or Low', () => {
+    for (const choice of ['sharp', 'fast', 'low'] as const) {
       applyPictureChoice(choice);
       const t = fakeEngine();
       const unmount = mountPictureQuality(t.engine, { watch: true });
@@ -180,6 +193,9 @@ describe('the picture choice', () => {
     expect(readPictureChoice()).toBe('fast');
     applyPictureChoice('sharp');
     expect(readPictureChoice()).toBe('sharp');
+    applyPictureChoice('low');
+    expect(localStorage.getItem('gg.table.picture')).toBe('low');
+    expect(readPictureChoice()).toBe('low');
   });
 
   it('reads anything unknown as Auto', () => {
@@ -187,9 +203,10 @@ describe('the picture choice', () => {
     expect(readPictureChoice()).toBe('auto');
   });
 
-  it('caps Sharp and Auto at 2, Fast at 1', () => {
+  it('caps Sharp and Auto at 2, Fast at 1, Low at 0.5', () => {
     expect(capFor('sharp')).toBe(2);
     expect(capFor('auto')).toBe(2);
     expect(capFor('fast')).toBe(1);
+    expect(capFor('low')).toBe(0.5);
   });
 });

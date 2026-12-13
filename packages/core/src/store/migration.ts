@@ -433,7 +433,7 @@ function dropRetiredFields(data: SerializedMapData): SerializedMapData {
       }),
     }
   }
-  if (Array.isArray(result.layers) && result.layers.some(hasDrawTimeWidths)) {
+  if (savedBeforeOwnWidths(data.version) && Array.isArray(result.layers) && result.layers.some(hasDrawTimeWidths)) {
     result = {
       ...result,
       layers: result.layers.map((layer) => {
@@ -516,12 +516,18 @@ function hasMaskedLight(layer: unknown): boolean {
  * Walls used to copy the layer's `style.wallWidth` when drawn or imported, so the Width
  * control never reached them. A width is now only ever written as a preset pin, and a
  * preset pins the tint beside it, so a width with no look pin next to it is one of those
- * copies: dropped, the wall follows its layer again.
+ * copies: dropped, the wall follows its layer again. Only in a file saved before 3.11: since
+ * then a wall may carry a width of its own, set on the wall or drawn at the Wall tool's Width.
  */
 function hasDrawTimeWidth(wall: unknown): boolean {
   if (!wall || typeof wall !== 'object') return false
   const w = wall as { width?: unknown; textureSetId?: unknown; textureTint?: unknown }
   return w.width !== undefined && w.textureSetId === undefined && w.textureTint === undefined
+}
+
+/** Whether a file of this version may still hold draw-time width copies (`hasDrawTimeWidth`). */
+function savedBeforeOwnWidths(version: SerializedMapData['version']): boolean {
+  return SUPPORTED_VERSIONS.indexOf(version) < SUPPORTED_VERSIONS.indexOf('3.11')
 }
 
 function hasDrawTimeWidths(layer: unknown): boolean {

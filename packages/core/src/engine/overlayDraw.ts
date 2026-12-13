@@ -139,6 +139,24 @@ export function drawTangentArm(
   g.stroke({ color: OVERLAY_INK, width: 1.25 / z, alpha: HANDLE_BORDER_ALPHA });
 }
 
+/** How far a cut tick reaches either side of the line, screen px: a little past a handle's half. */
+const CUT_TICK_HALF_PX = 8;
+
+/**
+ * Where a wall would be cut: a short tick across its line at (x, y), the line running at
+ * `angle`. Ink under white like the tangent arm, so it reads as handle furniture, not geometry.
+ */
+export function drawCutTick(g: Graphics, x: number, y: number, angle: number, zoom: number): void {
+  const z = zoom > 0 ? zoom : 1;
+  const h = CUT_TICK_HALF_PX / z;
+  const [nx, ny] = [-Math.sin(angle) * h, Math.cos(angle) * h];
+  for (const [color, width, alpha] of [[OVERLAY_INK, 4 / z, OVERLAY_INK_ALPHA], [OVERLAY_WHITE, 1.5 / z, 1]] as const) {
+    g.moveTo(x - nx, y - ny);
+    g.lineTo(x + nx, y + ny);
+    g.stroke({ color, width, alpha });
+  }
+}
+
 /** The caption grey of the design system (text-3, light), the midpoint handle's ring. */
 const MIDPOINT_RING = 0x6b6b6b;
 

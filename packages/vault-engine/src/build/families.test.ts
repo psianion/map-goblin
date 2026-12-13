@@ -87,6 +87,23 @@ describe('rewriteManifest', () => {
     expect(await readFile(join(packDir, 'cat_10_d_1x1_A-11112222.webp'), 'utf-8')).toBe('webp bytes');
   });
 
+  it('keeps a door kit piece and a stairs piece as they were', async () => {
+    const door = { ...entry('door', 'oak_leaf'), door: { kit: 'oak', label: 'Oak', part: 'leaf', walls: ['GG_Fieldstone'] } };
+    const stairs = {
+      ...entry('object', 'stone_stairs'),
+      stairs: { kit: 'stone', label: 'Stone', wide: 1, run: 2, painted: [0.1, 0, 0.9, 2], colour: 'grey' },
+    };
+    const withKits = { ...MANIFEST, entries: { ...MANIFEST.entries, oak_leaf: door, stone_stairs: stairs } };
+    await rm(join(packDir, 'pack-deadbeef.json'));
+    await writeFile(join(packDir, 'pack-deadbeef.json'), JSON.stringify(withKits, null, 2));
+
+    const name = await rewriteManifest(packDir, addFamilies, '0.1.2');
+    const written = JSON.parse(await readFile(join(packDir, name), 'utf-8')) as PackManifest;
+    expect(written.entries['oak_leaf']).toEqual(door);
+    // An object entry gains its family; its stairs stay as they were.
+    expect(written.entries['stone_stairs']).toEqual({ ...stairs, family: 'stone_stairs' });
+  });
+
   it('is stable: running it again on its own output keeps the same name', async () => {
     const first = await rewriteManifest(packDir, addFamilies, '0.1.2');
     const second = await rewriteManifest(packDir, addFamilies, '0.1.2');

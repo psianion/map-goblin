@@ -3,7 +3,7 @@
 // shell changes. Imported once, from GameTable.
 import { BookOpen, Clapperboard, CloudFog, CloudSun, Dice5, Map as MapIcon, Swords, Users, Volume2 } from '@dnd/ui/icons';
 import { registerDockTab } from './registry';
-import { TokensBody, TokensStrip } from '../../modules/tokens/TokensTab';
+import { TokensTab } from '../../modules/tokens/TokensTab';
 import { tokensContext } from '../../modules/tokens/play';
 import { EncounterBody, EncounterStrip } from '../../modules/initiative/EncounterTab';
 import { encounterContext, encounterOnMap } from '../../modules/initiative/encounterDock';
@@ -37,7 +37,7 @@ const onScene = (): string | null => {
 
 registerDockTab({ id: 'fog', title: 'Fog', icon: CloudFog, key: '1', height: 'sm', layout: 'full', Body: FogBody, context: onScene, onMap: () => mountFogOverlayWhenReady() });
 registerDockTab({ id: 'map', title: 'Map', icon: MapIcon, key: '2', Body: MapBody, Strip: MapStrip, context: onScene, onMap: mapOnMap });
-registerDockTab({ id: 'tokens', title: 'Tokens', icon: Users, key: '3', Body: TokensBody, Strip: TokensStrip, context: tokensContext });
+registerDockTab({ id: 'tokens', title: 'Tokens', icon: Users, key: '3', layout: 'full', Body: TokensTab, context: tokensContext });
 registerDockTab({ id: 'encounter', title: 'Encounter', icon: Swords, key: '4', Body: EncounterBody, Strip: EncounterStrip, context: encounterContext, onMap: encounterOnMap });
 registerDockTab({ id: 'story', title: 'Story', icon: BookOpen, key: '5', height: 'sm', Body: StoryBody, Strip: StoryStrip });
 registerDockTab({ id: 'world', title: 'Sky', icon: CloudSun, key: '6', height: 'sm', Body: WorldBody, context: onScene });

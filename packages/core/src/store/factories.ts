@@ -150,7 +150,6 @@ export function createDefaultState(): MapBuilderState {
         regularPolygon: { sides: 6 },
         wallType: 'normal' as const,
         wallDirection: 'both' as const,
-        wallWidth: 0.5,
         continuousPlacement: false,
         lightDefaults: {
           color: '#ffdd88',

@@ -6,15 +6,16 @@ import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
  * How sharp the table's canvas draws, chosen per device in View → Picture. Every full-screen
  * pass costs four times as much at 2x as at 1x, so a weak laptop on a Retina screen runs the
  * table far smoother a step down. Auto starts sharp and steps down by itself when the table
- * keeps running slow; Sharp and Fast hold one level.
+ * keeps running slow, past 1x down to 0.5x. Sharp (the top), Fast (1x) and Low (0.5x, for the
+ * weakest devices) each hold one level.
  */
-export const PICTURE_CHOICES = ['auto', 'sharp', 'fast'] as const;
+export const PICTURE_CHOICES = ['auto', 'sharp', 'fast', 'low'] as const;
 export type PictureChoice = (typeof PICTURE_CHOICES)[number];
 
 /** Sharpness never goes above this in any mode. */
 export const TOP_RESOLUTION = 2;
 /** Where Auto may step down to, highest first. */
-const STEPS = [1.5, 1] as const;
+const STEPS = [1.5, 1, 0.75, 0.5] as const;
 
 const KEY = 'gg.table.picture';
 const listeners = new Set<() => void>();
@@ -46,8 +47,9 @@ export function usePictureChoice(): PictureChoice {
   return useSyncExternalStore(onPictureChoice, readPictureChoice, () => 'auto' as PictureChoice);
 }
 
-/** The cap a choice starts at: Fast draws at 1x, Sharp and Auto at the top. */
+/** The cap a choice starts at: Low draws at 0.5x, Fast at 1x, Sharp and Auto at the top. */
 export function capFor(choice: PictureChoice): number {
+  if (choice === 'low') return 0.5;
   return choice === 'fast' ? 1 : TOP_RESOLUTION;
 }
 
@@ -88,7 +90,7 @@ export function startRule(mapRev: number): RuleState {
   return { streak: 0, quietUntil: -Infinity, mapRev };
 }
 
-/** The next level down from `resolution`, or null when there is none (a 1x screen never steps). */
+/** The next level down from `resolution`, or null when there is none (0.5x is the floor). */
 export function nextResolution(resolution: number): number | null {
   for (const step of STEPS) if (step < resolution) return step;
   return null;

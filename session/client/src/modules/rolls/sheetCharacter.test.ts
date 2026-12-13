@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SHEET_CHARACTER } from './beyond20.fixtures';
+import { SHEET_CHARACTER, SHEET_CHARACTER_STATS } from './beyond20.fixtures';
 import { parseSheetCharacter, sheetSummary } from './sheetCharacter';
 
 describe('parseSheetCharacter', () => {
@@ -69,6 +69,36 @@ describe('parseSheetCharacter', () => {
 
   it('takes the level from the classes when the sheet gives none', () => {
     expect(parseSheetCharacter({ ...SHEET_CHARACTER, level: undefined, classes: { Fighter: '3', Wizard: '2' } })?.sheet.level).toBe(5);
+  });
+
+  it('reads abilities, proficiency and spell numbers off the sheet', () => {
+    expect(parseSheetCharacter(SHEET_CHARACTER_STATS)?.stats).toEqual({
+      abilities: {
+        str: { score: 8, mod: -1 },
+        dex: { score: 18, mod: 4 },
+        con: { score: 14, mod: 2 },
+        int: { score: 12, mod: 1 },
+        wis: { score: 13, mod: 1 },
+        cha: { score: 10, mod: 0 },
+      },
+      proficiency: 2,
+      spellcasting: [{ name: 'Wizard', dc: 11, attack: 3 }],
+    });
+    expect(parseSheetCharacter(SHEET_CHARACTER)?.stats).toBeUndefined();
+  });
+
+  it('leaves out each sheet number that does not fit, and never throws', () => {
+    const c = parseSheetCharacter({
+      ...SHEET_CHARACTER,
+      abilities: [['Strength', 'STR', 'ten', '+0'], ['Luck', 'LCK', '10', '+0'], 'x', ['Wisdom', 'WIS', '13', '+1']],
+      proficiency: '+9',
+      spell_saves: { Cleric: 'high' },
+      spell_attacks: 'x',
+    });
+    expect(c?.stats).toEqual({ abilities: { wis: { score: 13, mod: 1 } } });
+    for (const junk of [null, 7, 'x', {}, [[]]]) {
+      expect(parseSheetCharacter({ ...SHEET_CHARACTER, abilities: junk, proficiency: junk, spell_saves: junk })?.stats).toBeUndefined();
+    }
   });
 });
 

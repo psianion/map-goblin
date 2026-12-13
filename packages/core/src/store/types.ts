@@ -502,11 +502,12 @@ export interface ToolSettings {
   regularPolygon: { sides: number };
   wallType: WallType;
   wallDirection: WallDirection;
-  /** A wall drawn to another's free end joins it (same set and type). Absent = on. */
+  /** A wall drawn to another's free end joins it (same set, type and width). Absent = on. */
   wallAutoJoin?: boolean;
   /** Clicked points, or a freehand stroke dragged out. Absent = points. */
   wallDraw?: 'points' | 'freehand';
-  wallWidth: number;
+  /** The width the Wall tool draws its next wall at, cells. Absent = the layer's. */
+  wallWidth?: number;
   continuousPlacement: boolean;
   lightDefaults: LightDefaults;
   scatterBrush: ScatterBrushSettings;

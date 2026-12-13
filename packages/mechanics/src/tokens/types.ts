@@ -58,6 +58,22 @@ export interface TokenSheet {
   conditions?: string[]
   /** When the link was made or a sync last wrote, in ms since the epoch; set by the server. */
   syncedAt?: number
+  /** Sent to the DM and the character's own seat only. */
+  stats?: SheetStats
+}
+
+export type AbilityKey = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'
+
+/** Numbers off the linked sheet and its rolls. Display only, never recomputed, never trusted. */
+export interface SheetStats {
+  /** As the sheet sent them: score 1..30, mod -5..10. */
+  abilities?: Partial<Record<AbilityKey, { score: number; mod: number }>>
+  /** 2..6. */
+  proficiency?: number
+  /** Per casting class, at most 6: name ≤ 40, dc 1..40, attack -10..30. */
+  spellcasting?: { name: string; dc?: number; attack?: number }[]
+  /** Bonuses seen in the character's own rolls. Skill names lower-cased, ≤ 40, at most 30; values -20..40. */
+  seen?: { skills?: Record<string, number>; saves?: Partial<Record<AbilityKey, number>>; initiative?: number }
 }
 
 /** Library entry (campaign-scoped). */

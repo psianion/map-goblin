@@ -1,7 +1,8 @@
 // Table reset over a real server: Reset map puts the live scene back to its map as published and
 // the table back in the lobby; the first Start saves a snapshot that a later Start does not
 // replace; Reset session puts every module back to that snapshot without the PCs, ends the
-// session and opens a new one under a new code.
+// session and opens a new one under a new code. Removing a saved seat, one at a time or all of
+// them by Reset session, frees its character and refuses its token.
 
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,6 +10,7 @@ import { join } from 'node:path'
 import { once } from 'node:events'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
+import type { HomeResponse } from '@dnd/core/src/shared/home'
 import type { StoredScenePrep as ScenePrep, TriggerDef } from '@dnd/core/src/shared/prep'
 import type { AnyChild, DungeonLayer, Room, SerializedMapData } from '@dnd/core/src/store/types'
 import type { DoorsState } from '@dnd/mechanics/doors'
@@ -237,7 +239,12 @@ async function table(server: RunningServer) {
       .filter((row) => row.kind === 'write')
       .map((row) => JSON.parse(row.body) as { module: string; action: string })
   }
-  return { server, campaignId, dmToken, playerToken, sessionId, opened, dm, player, state, onScene, start, setUp, play, writes }
+  const playerId = (player.frames.find((m) => m.type === 'session-state')!.you as { identityId: string }).identityId
+  /** What the table home tells the DM about this campaign, and the player's seat as it stands. */
+  const home = async () =>
+    (await call(server, 'POST', '/api/home', { body: { dm: [{ campaignId, token: dmToken }], seats: [{ campaignId, token: playerToken }] } }))
+      .body as unknown as HomeResponse
+  return { server, campaignId, dmToken, playerToken, playerId, sessionId, opened, dm, player, state, onScene, start, setUp, play, writes, home }
 }
 
 // ── Reset map ──────────────────────────────────────────────────────────────────
@@ -435,6 +442,64 @@ describe('Reset session (POST /api/sessions/:id/reset)', () => {
       const doors = createSceneMaps(t.server.stores).sceneMapOf(SCENE)!.doors.map((d) => d.id)
       expect(doors).toEqual(['door-b'])
       expect(t.server.stores.sessions.get(reset.body.sessionId as string)!.active_scene_id).toBe(SCENE)
+    })
+  })
+
+  it('clears every saved player seat and frees their characters', async () => {
+    await withTable(async (t) => {
+      await t.start()
+      expect((await t.home()).dm[0]).toMatchObject({ seats: [{ id: t.playerId, name: 'Pim' }] })
+
+      expect((await call(t.server, 'POST', `/api/sessions/${t.sessionId}/reset`, { token: t.dmToken })).status).toBe(200)
+      const answer = await t.home()
+      expect(answer.dm[0]).toMatchObject({ state: 'live', seats: [] })
+      // The old player's token is refused from now on.
+      expect(answer.seats).toEqual([{ campaignId: t.campaignId, state: 'expired' }])
+      const pcs = Object.values(t.state<TokensState>('tokens').library).filter((def) => def.kind === 'pc')
+      expect(pcs).toHaveLength(1)
+      expect(pcs[0]!.ownerIdentityId).toBeUndefined()
+      expect(pcs[0]!.ownerName).toBeUndefined()
+    })
+  })
+})
+
+// ── Remove a seat ──────────────────────────────────────────────────────────────
+
+describe('Remove a seat (DELETE /api/identities/:id)', () => {
+  it("is the DM's, for a player seat only", async () => {
+    await withTable(async (t) => {
+      expect((await call(t.server, 'DELETE', `/api/identities/${t.playerId}`, { token: t.playerToken })).status).toBe(403)
+      expect((await call(t.server, 'DELETE', '/api/identities/nobody', { token: t.dmToken })).status).toBe(404)
+      expect((await call(t.server, 'DELETE', '/api/identities/dm-1', { token: t.dmToken })).status).toBe(400)
+      expect(t.server.stores.identities.get(t.playerId)).toBeDefined()
+    })
+  })
+
+  it('removes the character, hangs up on the seat, refuses its token and drops it from the lists', async () => {
+    await withTable(async (t) => {
+      await t.start()
+      const seen = t.dm.frames.length
+      const removed = await call(t.server, 'DELETE', `/api/identities/${t.playerId}`, { token: t.dmToken })
+      expect(removed).toEqual({ status: 200, body: { identityId: t.playerId, removed: true } })
+
+      // The character leaves the library and the map with it.
+      expect(Object.values(t.state<TokensState>('tokens').library).filter((def) => def.kind === 'pc')).toHaveLength(0)
+      expect(t.onScene().filter((tok) => tok.kind === 'pc')).toHaveLength(0)
+
+      // The seat is told and hung up on; the DM's roster no longer lists it.
+      await t.player.until(() => t.player.frames.some((m) => m.type === 'error' && m.code === 'banned'))
+      await t.dm.until(() =>
+        t.dm.frames.slice(seen).some(
+          (m) =>
+            m.type === 'session-state' &&
+            !(m.state as { players: { identityId: string }[] }).players.some((p) => p.identityId === t.playerId),
+        ),
+      )
+
+      // Its token is refused, and the DM's home lists no seats.
+      const answer = await t.home()
+      expect(answer.seats).toEqual([{ campaignId: t.campaignId, state: 'expired' }])
+      expect(answer.dm[0]).toMatchObject({ state: 'live', seats: [] })
     })
   })
 })

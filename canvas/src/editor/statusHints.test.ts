@@ -23,25 +23,30 @@ describe('editHint', () => {
   });
 
   describe('wall', () => {
-    it('leaves a stone wall reading exactly as it did', () => {
+    it('gives a drawn stone wall its key map and the cut', () => {
       const h = hintFor({ nodeEditWallId: 'wall-1', ...selected });
       expect(h?.kind).toBe('wall');
       expect(h?.label).toBe('Editing wall');
-      expect(h?.text).toBe('[ ] rotate · - + size · , . gap · Tab piece · { } insert · Del remove · Esc done');
+      expect(h?.text).toBe('[ ] rotate · - + size · , . gap · Tab piece · { } insert · Del remove · Alt+click cuts the wall · Esc done');
     });
 
     it('asks for a stone when none is picked', () => {
       expect(hintFor({ nodeEditWallId: 'wall-1' })?.text).toBe(
-        'click a stone · Shift+click groups · double-click elsewhere exits',
+        'click a stone · Shift+click groups · Alt+click cuts the wall · double-click elsewhere exits',
       );
+    });
+
+    it('leaves a floor edge reading exactly as it did: it is never cut', () => {
+      expect(hintFor({ nodeEditWallId: 'floor:0', ...selected })?.text).toBe('[ ] rotate · - + size · , . gap · Tab piece · { } insert · Del remove · Esc done');
+      expect(hintFor({ nodeEditWallId: 'floor:0' })?.text).toBe('click a stone · Shift+click groups · double-click elsewhere exits');
     });
 
     it('marks the keys apart from the words around them', () => {
       const h = hintFor({ nodeEditWallId: 'wall-1', ...selected });
       const keys = h?.segments.filter((s) => s.key).map((s) => s.text);
-      expect(keys).toEqual(['[', ']', '-', '+', ',', '.', 'Tab', '{', '}', 'Del', 'Esc']);
+      expect(keys).toEqual(['[', ']', '-', '+', ',', '.', 'Tab', '{', '}', 'Del', 'Alt', 'Esc']);
       const none = hintFor({ nodeEditWallId: 'wall-1' });
-      expect(none?.segments.filter((s) => s.key).map((s) => s.text)).toEqual(['Shift']);
+      expect(none?.segments.filter((s) => s.key).map((s) => s.text)).toEqual(['Shift', 'Alt']);
     });
 
     it('wins over an outline edit left open underneath', () => {
@@ -49,14 +54,14 @@ describe('editHint', () => {
     });
   });
 
-  describe('drawn cave wall', () => {
+  describe('drawn wall edited as its line', () => {
     const id = SPINE_WALL_PREFIX + 'w1';
-    it('says the line is being edited and the rock follows, with no stone or floor keys', () => {
+    it('says the line is being edited and the wall follows, with no stone or floor keys', () => {
       const none = hintFor({ nodeEditWallId: id });
-      expect(none?.label).toBe('Editing cave wall');
-      expect(none?.text).toBe('drag a corner of the line, the rock follows · Esc done');
+      expect(none?.label).toBe('Editing wall line');
+      expect(none?.text).toBe('drag a corner of the line, the wall follows · Alt+click cuts the wall · Esc done');
       const picked = hintFor({ nodeEditWallId: id, ...selected });
-      expect(picked?.text).toBe('drag the corner, the rock follows · Del removes it · Esc done');
+      expect(picked?.text).toBe('drag the corner, the wall follows · Del removes it · Alt+click cuts the wall · Esc done');
       for (const h of [none, picked]) {
         expect(h?.text).not.toMatch(/rotate|floor|outline|joint/);
       }

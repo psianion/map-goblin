@@ -22,6 +22,7 @@ import {
   rollFormula,
   sendRolls,
   tokenOfSeat,
+  useAskTargets,
   useDiceSettings,
   verdict,
   type Advantage,
@@ -90,7 +91,7 @@ export function DiceBody() {
 /** F31: asking for a check is the strip's first column, so the short dock never scrolls it. */
 export function AskCheck() {
   const players = useSessionStore((s) => s.session?.players ?? NO_PLAYERS).filter((p) => p.role === 'player');
-  const [targets, setTargets] = useState<string[] | null>(null);
+  const { targets, set: setTargets } = useAskTargets();
   const [check, setCheck] = useState('perception');
   const [dc, setDc] = useState('');
 

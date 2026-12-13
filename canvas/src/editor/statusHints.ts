@@ -49,16 +49,23 @@ function hint(kind: EditHintKind, label: string, source: string): EditHint {
 
 // Built once, so a status bar that re-reads the same mode gets the same object back.
 const HINTS = {
-  // A drawn wall on a cave kit: its rock is walked along the wall's own line, so
-  // the line's corners are what moves.
-  spineNode: hint('band', 'Editing cave wall', 'drag the corner, the rock follows · <Del> removes it · <Esc> done'),
-  spineNone: hint('band', 'Editing cave wall', 'drag a corner of the line, the rock follows · <Esc> done'),
+  // A drawn wall on a cave kit or a continuous set: its art is laid along the
+  // wall's own line, so the line's corners are what moves.
+  spineNode: hint('band', 'Editing wall line', 'drag the corner, the wall follows · <Del> removes it · <Alt>+click cuts the wall · <Esc> done'),
+  spineNone: hint('band', 'Editing wall line', 'drag a corner of the line, the wall follows · <Alt>+click cuts the wall · <Esc> done'),
   wallNode: hint(
     'wall',
     'Editing wall',
     '<[> <]> rotate · <-> <+> size · <,> <.> gap · <Tab> piece · <{> <}> insert · <Del> remove · <Esc> done',
   ),
   wallNone: hint('wall', 'Editing wall', 'click a stone · <Shift>+click groups · double-click elsewhere exits'),
+  // A drawn wall's stones (not a floor edge's): its line can be cut too.
+  drawnNode: hint(
+    'wall',
+    'Editing wall',
+    '<[> <]> rotate · <-> <+> size · <,> <.> gap · <Tab> piece · <{> <}> insert · <Del> remove · <Alt>+click cuts the wall · <Esc> done',
+  ),
+  drawnNone: hint('wall', 'Editing wall', 'click a stone · <Shift>+click groups · <Alt>+click cuts the wall · double-click elsewhere exits'),
   outline: hint(
     'outline',
     'Node mode',
@@ -76,7 +83,9 @@ export function editHint(tools: EditHintTools): EditHint | null {
   // `spine:<wallId>`, see SPINE_WALL_PREFIX in wallNodeOverlay.ts. Read off the id
   // so this stays pure.
   if (wallId?.startsWith('spine:')) return nodeSelected ? HINTS.spineNode : HINTS.spineNone;
-  if (wallId) return nodeSelected ? HINTS.wallNode : HINTS.wallNone;
+  // `floor:<ring>`, see FLOOR_WALL_PREFIX: a floor's edge, which is never cut.
+  if (wallId?.startsWith('floor:')) return nodeSelected ? HINTS.wallNode : HINTS.wallNone;
+  if (wallId) return nodeSelected ? HINTS.drawnNode : HINTS.drawnNone;
   if (tools.shapeNodeEditId) return HINTS.outline;
   return null;
 }

@@ -78,6 +78,9 @@ function DmRefusal({ refusal, onAnotherAccount }: { refusal: NonNullable<SignInR
   );
 }
 
+/** Where someone without access asks for it while hosting is in closed beta. */
+const DISCORD_INVITE = 'https://discord.gg/xVsU34sW2h';
+
 const LABEL = 'flex flex-col gap-1.5 text-[12px] text-text-2';
 const FIELD = cn('h-11 rounded-control border-line-strong px-3 text-[14px]', FOCUS);
 
@@ -243,8 +246,12 @@ export default function HostSetup() {
                 }}
               >
                 <p className="m-0 text-[12px] leading-[1.5] text-text-3">
-                  The game server prints an admin pass the first time it starts (<code className="font-mono">docker compose logs game-server</code>). It is only
-                  asked for once: this browser keeps a DM pass per campaign for 30 days.
+                  Hosting is in closed beta.{' '}
+                  <a href={DISCORD_INVITE} target="_blank" rel="noreferrer" data-testid="host-beta-discord" className={cn('rounded-key text-text underline', FOCUS)}>
+                    Join the Good Goblin Discord
+                  </a>{' '}
+                  to get access and run your own games. Already have an admin pass? It is only asked for once: this browser keeps a DM pass per campaign for 30
+                  days.
                 </p>
                 <label className={LABEL} htmlFor="server-url">
                   Server address

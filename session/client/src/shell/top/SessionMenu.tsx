@@ -22,7 +22,7 @@ import { seatColour } from '../seatColour';
 import { useInviteCode } from './inviteCode';
 import { DiscordAvatar } from './DiscordAvatar';
 import { isGuest, withoutSupersededSeats } from './roster';
-import { openSheet } from '../sheets/registry';
+import { openTokensTab } from '../../modules/tokens/tokensTabState';
 import { exportCampaign, leaveTable, setTableSwitch, type TableSwitches } from './sessionActions';
 import { ResetSessionDialog } from './ResetDialogs';
 
@@ -34,7 +34,7 @@ function sceneTokens(state: TokensState | undefined, sceneId: string | null): To
   return scene ? Object.values(scene).filter((t): t is Token => !!t && typeof t.id === 'string') : [];
 }
 
-/** Who is here, and for the DM the token each player holds; characters are handed out in the Party sheet. */
+/** Who is here, and for the DM the token each player holds; characters are handed out in the Tokens tab's Party view. */
 function Roster({ dm }: { dm: boolean }) {
   const roster = useSessionStore((s) => s.session?.players ?? NO_PLAYERS);
   const youId = useSessionStore((s) => s.you?.identityId);
@@ -337,7 +337,7 @@ export function SessionMenu() {
           <Caption>At the table</Caption>
           <Roster dm={dm} />
           {dm && (
-            <Button variant="outline" size="sm" className="self-start" data-testid="open-party-seats" onClick={() => { setOpen(false); openSheet('party'); }}>
+            <Button variant="outline" size="sm" className="self-start" data-testid="open-party-seats" onClick={() => { setOpen(false); openTokensTab('party'); }}>
               Hand out characters
             </Button>
           )}

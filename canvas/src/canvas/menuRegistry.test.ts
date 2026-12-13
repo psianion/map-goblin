@@ -326,6 +326,7 @@ describe('buildMultiMenu', () => {
     expect(labels(buildMultiMenu(2))).toEqual([
       '2 selected',
       'Duplicate',
+      'Copy to level',
       'Align',
       'Distribute',
       'Lock all',
@@ -359,6 +360,7 @@ describe('buildMultiMenu', () => {
     expect(labels(buildMultiMenu(2))).toEqual([
       '2 selected',
       'Duplicate',
+      'Copy to level',
       'Flip horizontal',
       'Flip vertical',
       'Rotate 90°',
@@ -515,9 +517,9 @@ describe('buildRoomMenu / buildAreaMenu', () => {
     useStore.getState().setRooms(layer().id, rooms());
   });
 
-  it('a room menu: header, Rename, Open key, Split here, Add to area, Delete room last', () => {
+  it('a room menu: header, Rename, Open key, Split here, Copy to level, Add to area, Delete room last', () => {
     const rows = buildRoomMenu(roomCtx('r1'));
-    expect(labels(rows)).toEqual(['1 · Hall', 'Rename', 'Open key', 'Split here', 'Add to area', 'Delete room']);
+    expect(labels(rows)).toEqual(['1 · Hall', 'Rename', 'Open key', 'Split here', 'Copy to level', 'Add to area', 'Delete room']);
     expect((rows.at(-1) as { danger?: boolean }).danger).toBe(true);
   });
 
@@ -557,7 +559,7 @@ describe('buildRoomMenu / buildAreaMenu', () => {
   });
 
   it('Add to area ▸ New area groups the selected rooms; the area menu renames and removes it', async () => {
-    const add = buildRoomMenu(roomCtx('r1', ['r1', 'r2'])).find((r) => 'type' in r && r.type === 'submenu') as { rows: MenuRow[] };
+    const add = buildRoomMenu(roomCtx('r1', ['r1', 'r2'])).find((r) => 'type' in r && r.type === 'submenu' && r.label === 'Add to area') as { rows: MenuRow[] };
     row(add.rows, 'New area')!.onSelect();
     const area = layer().areas![0];
     expect(area.name).toBe('Area 1');
@@ -703,6 +705,7 @@ describe('prop menus', () => {
       'Blocks light',
       'Lock',
       'Duplicate',
+      'Copy to level',
       'Hide',
       'Move to layer',
       'Delete',
