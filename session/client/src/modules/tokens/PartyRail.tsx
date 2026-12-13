@@ -413,10 +413,11 @@ function PillSlot({ seatKey, pill, d, layer, hooks }: { seatKey: string; pill: P
   const shown = pill ?? (held !== folded ? held : null);
   const on = !!shown;
 
+  // `layer` too: a pill owed when the rail mounts has no element until its layer exists.
   useLayoutEffect(() => {
     hooks.pill(seatKey, on ? ref.current : null);
     hooks.showing(seatKey, on);
-  }, [on, seatKey, hooks]);
+  }, [on, seatKey, hooks, layer]);
   useLayoutEffect(() => () => hooks.showing(seatKey, false), [seatKey, hooks]);
 
   const live = !!pill;

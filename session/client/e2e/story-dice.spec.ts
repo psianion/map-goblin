@@ -83,6 +83,9 @@ test.describe('@story story and dice', () => {
     await page.getByTestId('ask-send').click();
     // The request is on the player's own portrait on the rail; the arrow unfolds the bonus in place.
     await expect(player.getByTestId('pill-ask-title')).toHaveText('Perception check, DC 14');
+    // A request still owed when the page loads is on the portrait too.
+    await player.reload();
+    await expect(player.getByTestId('pill-ask-title')).toBeVisible();
     await player.getByTestId('pill-unfold').click();
     await player.getByTestId('pill-bonus').fill('3');
     await player.getByTestId('pill-roll').click();
