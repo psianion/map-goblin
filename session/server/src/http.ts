@@ -1840,7 +1840,9 @@ async function openSession(deps: HttpDeps, req: IncomingMessage, res: ServerResp
     }
     const map = deps.vision.sceneMapOf(point.sceneId)
     const levels = map?.data.levels ?? []
-    const levelId = levels.length > 1 && levels.some((l) => l.id === point!.levelId) ? point.levelId : undefined
+    // A point naming no level (the map's centre) opens on Level 1: levels are stored top floor
+    // first, so that is the last entry, not `levels[0]` (`groundLevelId`).
+    const levelId = levels.length <= 1 ? undefined : levels.some((l) => l.id === point!.levelId) ? point.levelId : levels[levels.length - 1]!.id
     if (levelId) deps.modules.dispatch('triggers', 'set-start-level', { sceneId: point.sceneId, levelId }, ctx)
     storePartyStart(deps.modules, { campaignId, sessionId: session.id, sceneId: point.sceneId, centre: point, levelId, dmId: dm.id })
   }

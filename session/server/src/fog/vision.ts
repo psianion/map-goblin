@@ -48,7 +48,7 @@ import {
 } from '@dnd/mechanics/tokens'
 import type { CrossingsState } from '@dnd/mechanics/crossings'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the Lighting pass's level rules, pure
-import { firstLevelId, onLevel } from '@dnd/core/src/shared/visionGate'
+import { firstLevelId, groundLevelId, onLevel } from '@dnd/core/src/shared/visionGate'
 import type { Viewer } from '@dnd/mechanics/contract'
 import type { MapDelta } from '@dnd/core/src/shared/protocol'
 import type { SerializedMapData } from '@dnd/core/src/store/types'
@@ -416,8 +416,7 @@ export function createVision(stores: Stores): Vision {
       const computed = compute(sceneId)
       const levels = computed?.map.data.levels ?? []
       if (!computed || levels.length <= 1) return null
-      const first = firstLevelId(computed.map.data)
-      const viewed = viewedLevel(computed.triggers, Object.values(computed.tokens), viewer, first)
+      const viewed = viewedLevel(computed.triggers, Object.values(computed.tokens), viewer, groundLevelId(computed.map.data))
       return (levelId) => onLevel(computed.map.data, { levelId }, viewed)
     },
   }

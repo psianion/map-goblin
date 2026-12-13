@@ -12,6 +12,8 @@
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { SceneGraph } from '@dnd/core/src/engine/sceneGraph';
 import { isDoubleClick } from '@dnd/core/src/engine/tools/DrawingTool';
+import { layersOnLevel } from '@dnd/core/src/shared/visionGate';
+import { shownLevelId } from '@dnd/core/src/store/selectors';
 import { useStore } from '@dnd/core/src/store/store';
 import type { TokensState } from '@dnd/mechanics/tokens';
 import { useSessionStore } from '../../session/store';
@@ -25,6 +27,12 @@ import { notify } from '@dnd/ui/toast';
 
 const send = (action: string, payload: unknown): void =>
   useSessionStore.getState().sendCommand('triggers', action, payload);
+
+/** The shown level's layers: a light or light prop on another floor takes no press. */
+function shownLayers() {
+  const state = useStore.getState();
+  return layersOnLevel(state, state.layers, shownLevelId(state));
+}
 
 /** Screen px a press must travel before a click-to-select counts as a drag instead. */
 const DRAG_SLOP_PX = 3;
@@ -57,7 +65,7 @@ export function mountLightsEditor(engine: RenderEngine, sceneGraph: SceneGraph):
     const over =
       !isToolActive() &&
       !useAsPlayers.getState().on &&
-      lightPropAt(useStore.getState().layers, engine.screenToWorld(e.clientX - rect.left, e.clientY - rect.top)) !== null;
+      lightPropAt(shownLayers(), engine.screenToWorld(e.clientX - rect.left, e.clientY - rect.top)) !== null;
     if (over && !pointing) {
       canvas.style.cursor = 'pointer';
       pointing = true;
@@ -106,7 +114,7 @@ export function mountLightsEditor(engine: RenderEngine, sceneGraph: SceneGraph):
     if (!canvas.contains(e.target as Node)) return; // the popover's own controls, the rail, …
     const rect = canvas.getBoundingClientRect();
     const local = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-    const hit = lightAt(useStore.getState().layers, local);
+    const hit = lightAt(shownLayers(), local);
     if (!hit) {
       onPropPress(e, local);
       return;
@@ -161,7 +169,7 @@ export function mountLightsEditor(engine: RenderEngine, sceneGraph: SceneGraph):
    */
   function onPropPress(e: PointerEvent, local: { x: number; y: number }): void {
     const world = engine.screenToWorld(local.x, local.y);
-    const prop = lightPropAt(useStore.getState().layers, world);
+    const prop = lightPropAt(shownLayers(), world);
     if (!prop) {
       lastPropClick = null;
       return;

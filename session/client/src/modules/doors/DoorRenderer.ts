@@ -16,6 +16,7 @@ import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { SceneGraph } from '@dnd/core/src/engine/sceneGraph';
 import { isDoubleClick } from '@dnd/core/src/engine/tools/DrawingTool';
 import { resolveDoors, resolveWalls } from '@dnd/core/src/shared/wallResolve';
+import { isOnShownLevel, shownLevelId } from '@dnd/core/src/store/selectors';
 import { useStore } from '@dnd/core/src/store/store';
 import type { DoorsState } from '@dnd/mechanics/doors';
 import {
@@ -199,9 +200,11 @@ export function mountDoorLayer(engine: RenderEngine, sceneGraph: SceneGraph): ()
     for (const child of art.removeChildren()) child.destroy({ children: true });
     if (useSessionStore.getState().you?.role === 'dm') return;
 
-    const cell = useStore.getState().grid.snapDivision || 1;
-    for (const dungeon of useStore.getState().layers) {
-      if (dungeon.type !== 'dungeon') continue;
+    const state = useStore.getState();
+    const cell = state.grid.snapDivision || 1;
+    for (const dungeon of state.layers) {
+      // Another level's doors are not on this floor, as core leaves them out of the world copy.
+      if (dungeon.type !== 'dungeon' || !isOnShownLevel(state, dungeon)) continue;
       // The layer holds only the doors this seat was sent, so the resolve is already the
       // held set — the same list the marks below are drawn from.
       const resolved = resolveDoors(dungeon, resolveWalls(dungeon)).filter((d) => d.door.visible);
@@ -214,7 +217,14 @@ export function mountDoorLayer(engine: RenderEngine, sceneGraph: SceneGraph): ()
     // open, close or lock (the server refuses every command on one), so it gets no mark and
     // no click target. `doors` is the overlay's list, not the scene's — the lighting lane
     // reads `liveSceneDoors()` for that.
-    doors = liveSceneDoors().filter(({ door }) => door.style !== 'archway');
+    // Only the shown level's doors get a mark and a click target.
+    const state = useStore.getState();
+    const shown = new Set(
+      state.layers.flatMap((l) =>
+        l.type === 'dungeon' && isOnShownLevel(state, l) ? l.children.filter((c) => c.childType === 'door').map((c) => c.id) : [],
+      ),
+    );
+    doors = liveSceneDoors().filter(({ door }) => door.style !== 'archway' && shown.has(door.id));
     const selectedId = useDoorSelection.getState().selectedId;
     const now = performance.now();
 
@@ -319,10 +329,19 @@ export function mountDoorLayer(engine: RenderEngine, sceneGraph: SceneGraph): ()
   const unsubTextures = getAssetPackManager().subscribeTextures(() => {
     artStale = true;
   });
+  // The seat's level can change with nothing else changing (worldSync sets it), so it is watched here.
+  let drawnLevel = shownLevelId(useStore.getState());
 
   const tick = () => {
     layer.position.copyFrom(world.position);
     layer.scale.copyFrom(world.scale);
+    const level = shownLevelId(useStore.getState());
+    if (level !== drawnLevel) {
+      drawnLevel = level;
+      artStale = false;
+      drawArt();
+      draw();
+    }
     if (artStale) {
       artStale = false;
       drawArt();

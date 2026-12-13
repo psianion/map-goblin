@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useStore } from '@dnd/core/src/store/store';
 import { shownLevelId } from '@dnd/core/src/store/selectors';
+import { layersOnLevel } from '@dnd/core/src/shared/visionGate';
 import { sceneTriggersOf, type TriggersState } from '@dnd/mechanics/triggers';
 import type { TriggerCondition } from '@dnd/core/src/shared/prep';
 import { Button, Caption, Chip, Seg, SliderRow, Switch, SwitchRow } from '@dnd/ui';
@@ -49,7 +50,7 @@ const card = 'flex w-36 shrink-0 flex-col gap-1 rounded-control border border-li
 export function MapBody() {
   const family = useMapFamily((s) => s.family);
   const labelsHidden = useStore((s) => s.ui.labelsHidden);
-  const lightsCount = useStore((s) => mapLights(s.layers).length);
+  const lightsCount = useStore((s) => mapLights(layersOnLevel(s, s.layers, shownLevelId(s))).length);
   const doors = useLiveDoors();
   return (
     <div className="flex flex-col gap-2" data-testid="map-body">
@@ -212,7 +213,10 @@ function LightTile({ hit }: { hit: LightHit }) {
 
 function LightsStrip() {
   const layers = useStore((s) => s.layers);
-  const lights = useMemo(() => mapLights(layers), [layers]);
+  const levels = useStore((s) => s.levels);
+  // The shown level's lights only: another floor's are not on this map.
+  const levelId = useStore((s) => shownLevelId(s));
+  const lights = useMemo(() => mapLights(layersOnLevel({ levels }, layers, levelId)), [layers, levels, levelId]);
   if (lights.length === 0) return <p className="text-xs text-text-3">No lights on this map.</p>;
   return (
     <ul className="flex gap-2" data-testid="map-lights">
@@ -264,12 +268,13 @@ function TriggersStrip() {
 
 function LevelsStrip() {
   const levels = useStore((s) => s.levels);
+  // The level the DM's own map is on (worldSync installs it), start level included.
+  const mine = useStore((s) => shownLevelId(s));
   const state = useModuleState<TriggersState>('triggers');
   const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
   const roster = useSessionStore((s) => s.session?.players ?? NO_PLAYERS);
   if (levels.length < 2) return <p className="text-xs text-text-3">This map has one level.</p>;
   const scene = state && sceneId ? sceneTriggersOf(state, sceneId) : undefined;
-  const mine = scene?.dmLevelId ?? levels[0]!.id;
   const seats = withoutSupersededSeats(roster).filter((p) => p.role !== 'dm');
   return (
     <ul className="flex gap-2" data-testid="map-levels">
