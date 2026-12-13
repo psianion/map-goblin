@@ -129,10 +129,13 @@ export default function GameTable() {
 }
 
 function Table({ frozen, role }: { frozen: boolean; role: ReturnType<typeof useRole> }) {
+  // Clipped: the chrome floats inside the page and nothing is meant to scroll it. A pill
+  // sliding in past the right edge once made the page a pixel wider, so a scrollbar came
+  // and went and the map's canvas was resized (cleared) twice per hover.
   return (
     <div
       data-page="table"
-      className={`relative h-full bg-bg text-text transition-[filter] duration-200 ease-out motion-reduce:transition-none ${frozen ? 'grayscale' : ''}`}
+      className={`relative h-full overflow-hidden bg-bg text-text transition-[filter] duration-200 ease-out motion-reduce:transition-none ${frozen ? 'grayscale' : ''}`}
       inert={frozen}
       data-frozen={frozen || undefined}
     >

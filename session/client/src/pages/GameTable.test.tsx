@@ -60,6 +60,17 @@ describe('the table page before its session arrives', () => {
   });
 });
 
+describe('the table page’s own box', () => {
+  // A pill sliding in past the window's edge must not widen the document: a scrollbar coming
+  // and going resizes the map's canvas, which clears it.
+  it('clips whatever pokes out of it', () => {
+    seat({ table: { ...TABLE_INITIAL }, tokens: tokensState([]) }, BRAM, [DM, BRAM]);
+    const { container } = render(<GameTable />);
+    const page = container.querySelector('[data-page="table"]');
+    expect(page?.classList.contains('overflow-hidden')).toBe(true);
+  });
+});
+
 describe('a player’s page before the table slice arrives', () => {
   // A player's pass, readable the way `seatRole` reads one before any snapshot names the seat.
   const PLAYER_PASS = `${btoa(JSON.stringify({ role: 'player', campaignId: 'c1' }))}.sig`;
