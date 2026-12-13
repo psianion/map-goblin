@@ -156,7 +156,7 @@ describe('your own request on your pill', () => {
     render(<RollPill pill={{ st: 'ask', ask: { kind: 'request', id: 'q2', label: 'Wisdom save', check: 'wisdom', save: true } }} d={46} />);
     expect(screen.getByTestId('pill-roll').textContent).toBe('Roll +8');
     fireEvent.click(screen.getByTestId('pill-unfold'));
-    expect(pill().textContent).toContain('Ability modifier and proficiency');
+    expect(pill().textContent).toContain('With your proficiency');
     fireEvent.click(screen.getByTestId('pill-roll'));
     expect(sent(spy)).toEqual([['rolls', 'roll-result', { requestId: 'q2', formula: '1d20+8' }]]);
   });

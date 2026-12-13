@@ -290,7 +290,7 @@ function Ask({ ask, small, bare, open, onOpen }: { ask: Asked; small: boolean; b
                     if (e.key === 'Enter') roll();
                   }}
                 />
-                <small className="text-[11px] text-text-3">{from === 'seen' ? 'Seen in your rolls' : from === 'class' ? 'Ability modifier and proficiency' : from === 'ability' ? 'Your ability modifier' : 'No bonus on your sheet'}</small>
+                <small className="text-[11px] text-text-3">{from === 'seen' ? 'Seen in your rolls' : from === 'class' ? 'With your proficiency' : from === 'ability' ? 'Your ability modifier' : 'No bonus on your sheet'}</small>
               </div>
               <Seg
                 aria-label="Advantage"
