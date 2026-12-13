@@ -308,6 +308,15 @@ export function insetRing(ring: readonly (readonly [number, number])[], d: numbe
  */
 export const ROCK_FIND = 0.5;
 
+/**
+ * Part 1 — how far straight across a built wall's line, either side, a cleared cell finds it, in
+ * cells. Where the line runs through cell centres (a floor's outer edge at x.5), the cells it runs
+ * through are not cleared, so the nearest cleared square lies half a cell short of it. Probed
+ * across a stretch's middle only, so no more of the wall along it, nor of a wall standing behind
+ * it, is found; a hair over half, so a line at x.5 reaches the cell before the boundary.
+ */
+export const WALL_ACROSS = 0.5 + 1e-6;
+
 /** Part 1 — how long a stretch of band is when asking whether a cleared cell touches it, in cells. */
 export const WALL_STRETCH = 0.5;
 
@@ -337,7 +346,8 @@ function cellDistance(x: number, y: number, a: readonly [number, number], b: rea
 /**
  * Part 1 — the stretches of `walls` a cleared cell touches, from either side: each band cut into
  * stretches of at most `WALL_STRETCH`, a stretch kept when a cleared cell's square comes within
- * the band's half width of it (`ROCK_FIND` more for a kit's rock), and the kept stretches joined
+ * the band's half width of it (`ROCK_FIND` more for a kit's rock) or, for a built wall, when the
+ * cell `WALL_ACROSS` straight across the stretch's middle is cleared, and the kept stretches joined
  * back into runs. A ring kept whole
  * stays a ring. A sight-blocking prop's shape is kept whole once a cell of its reach is cleared.
  */
@@ -360,6 +370,13 @@ export function discoveredWalls(walls: readonly WallBand[], cleared: RegionMask 
     }
     return false;
   };
+  // The cell straight across the stretch's middle, on either side of its line.
+  const across = (a: readonly [number, number], b: readonly [number, number]): boolean => {
+    const [mx, my] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const [nx, ny] = [(-(b[1] - a[1]) / len) * WALL_ACROSS, ((b[0] - a[0]) / len) * WALL_ACROSS];
+    return clear(Math.floor(mx + nx - minX), Math.floor(my + ny - minY)) || clear(Math.floor(mx - nx - minX), Math.floor(my - ny - minY));
+  };
   const out: WallBand[] = [];
   for (const wall of walls) {
     const n = wall.points.length;
@@ -377,7 +394,7 @@ export function discoveredWalls(walls: readonly WallBand[], cleared: RegionMask 
       for (let j = 0; j < k; j++) {
         const a: [number, number] = j === 0 ? [p[0], p[1]] : [p[0] + ((q[0] - p[0]) * j) / k, p[1] + ((q[1] - p[1]) * j) / k];
         const b: [number, number] = j === k - 1 ? [q[0], q[1]] : [p[0] + ((q[0] - p[0]) * (j + 1)) / k, p[1] + ((q[1] - p[1]) * (j + 1)) / k];
-        stretches.push({ a, b, seen: touched(a, b, wall.half + (wall.rock ? ROCK_FIND : 0)) });
+        stretches.push({ a, b, seen: wall.rock ? touched(a, b, wall.half + ROCK_FIND) : touched(a, b, wall.half) || across(a, b) });
       }
     }
     if (stretches.every((s) => s.seen)) {

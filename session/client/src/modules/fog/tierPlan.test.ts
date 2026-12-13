@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Polygon } from '@dnd/core/src/geometry/GeometryEngine';
-import { getCell, regionOf, setCells } from '@dnd/mechanics/fog';
+import { getCell, regionOf, setCells, type RegionMask } from '@dnd/mechanics/fog';
 import {
   BLUR_SIGMA_PER_STRENGTH,
   COVER_MARGIN,
@@ -587,6 +587,59 @@ describe('a discovered wall (Part 1)', () => {
     expect(discoveredWalls([{ ...line, rock: true }], cleared)).toEqual([{ ...line, rock: true }]);
     // Past its half width and that reach together, the rock is not found either.
     expect(discoveredWalls([{ ...line, rock: true, points: [[7.8, 2], [7.8, 3]] }], cleared)).toEqual([]);
+  });
+
+  // The live case: a building's outer wall on a floor from 1.5 to 16.5, drawn 0.8 wide. The wall's
+  // line runs through cell centres, so the party inside clears columns 1 to 15 and never column 16.
+  const BIG = { minX: 0, minY: 0, maxX: 18, maxY: 32 };
+  const BUILDING: WallBand = {
+    points: [
+      [1.5, 1.5],
+      [16.5, 1.5],
+      [16.5, 30.5],
+      [1.5, 30.5],
+    ],
+    closed: true,
+    half: 0.4,
+  };
+  const clearedTo = (lastCol: number): RegionMask => {
+    const cells: [number, number][] = [];
+    for (let c = 1; c <= lastCol; c++) for (let r = 4; r <= 15; r++) cells.push([c, r]);
+    return setCells(regionOf(BIG)!, cells);
+  };
+  const ysOn = (bands: WallBand[], x: number): number[] =>
+    bands.flatMap((w) => w.points.filter((p) => p[0] === x).map((p) => p[1])).sort((p, q) => p - q);
+  const steps = (from: number, to: number): number[] => Array.from({ length: (to - from) * 2 + 1 }, (_, i) => from + i / 2);
+
+  it('finds a built wall through cell centres from the cleared cell half a cell straight across, on its right side as on its left', () => {
+    const found = discoveredWalls([BUILDING], clearedTo(15));
+    // The right side's line is half a cell past column 15's squares, which end at x = 16.
+    expect(ysOn(found, 16.5)).toEqual(steps(4, 16));
+    // The left side runs through column 1's squares, found as it always was.
+    expect(ysOn(found, 1.5)).toEqual(steps(3.5, 16.5));
+  });
+
+  it('does not find a built wall from a cleared cell more than half a cell short of it', () => {
+    expect(ysOn(discoveredWalls([BUILDING], clearedTo(14)), 16.5)).toEqual([]);
+  });
+
+  it('finds no more of a built wall on a cell boundary than its half width does', () => {
+    // A cell's own reach along the line: a stretch half a cell past the square is not found.
+    const line: WallBand = { points: [[0, 12], [18, 12]], closed: false, half: 0.25 };
+    for (const cell of [[5, 11], [5, 12]] as [number, number][]) {
+      const found = discoveredWalls([line], setCells(regionOf(BIG)!, [cell]));
+      expect(found).toEqual([{ points: steps(4.5, 6.5).map((x): [number, number] => [x, 12]), closed: false, half: 0.25 }]);
+    }
+  });
+
+  it('finds a wall standing behind a built wall no deeper than before', () => {
+    // Meeting the building's right side from outside, at a right angle: no cleared square comes
+    // within its half width, and the cells straight across it are column 16's, never cleared.
+    const behind: WallBand = { points: [[16.5, 10], [18, 10]], closed: false, half: 0.4 };
+    expect(discoveredWalls([behind], clearedTo(15))).toEqual([]);
+    // Meeting a wall on a cell boundary from its far side: the stretch the cleared square touches, and no more.
+    const beyond: WallBand = { points: [[8, 3], [12, 3]], closed: false, half: 0.25 };
+    expect(discoveredWalls([WALL, beyond], west)[1]).toEqual({ points: [[8, 3], [8.5, 3]], closed: false, half: 0.25 });
   });
 
   it('keeps a ring whole once every stretch of it is touched, and joins runs across its seam', () => {
