@@ -5,6 +5,7 @@
 import type { DungeonStyle } from '../store/types';
 import type { WallDirection, WallEdits, WallSegment } from './types';
 import { standaloneWallLook } from './wallLook';
+import { projectPointOntoLineSegment } from './wallSnap';
 
 type Pt = [number, number];
 
@@ -169,4 +170,104 @@ export function autoJoin(
     removed.push(other.id);
   }
   return { merged, removed };
+}
+
+/** Where along `points` (arc length) the point nearest `p` lies, the stretch it is on and how far along that. */
+function arcNearest(points: readonly Pt[], p: Pt): { s: number; k: number; u: number; len: number; d: number } {
+  let best = { s: 0, k: -1, u: 0, len: 0, d: Infinity };
+  let acc = 0;
+  for (let k = 0; k < points.length - 1; k++) {
+    const proj = projectPointOntoLineSegment(p, points[k], points[k + 1]);
+    const len = Math.hypot(points[k + 1][0] - points[k][0], points[k + 1][1] - points[k][1]);
+    if (proj.distance < best.d) best = { s: acc + proj.t * len, k, u: proj.t * len, len, d: proj.distance };
+    acc += len;
+  }
+  return best;
+}
+
+/**
+ * The hand edits of a wall `total` long that sit on its stretch `from`..`from + len` (`on`, by
+ * arc length), moved onto that stretch alone: the reverse of `remapEdits`.
+ */
+function cutEdits(edits: WallEdits, on: (s: number) => boolean, from: number, len: number, total: number): WallEdits {
+  const t = (v: number) => (len > 0 ? (v * total - from) / len : 0);
+  const part = <E extends { t: number }>(list: E[] | undefined): E[] | undefined => list?.filter((e) => on(e.t * total)).map((e) => ({ ...e, t: t(e.t) }));
+  return { nodeEdits: part(edits.nodeEdits), spanEdits: part(edits.spanEdits), nodeInserts: part(edits.nodeInserts) };
+}
+
+/**
+ * Drawn wall `wall` cut in two at `at`, a point on its line: the part from its start to the cut
+ * keeps the wall's id, the part from the cut to its end is `newId`, and both keep every field of
+ * the wall. A point within `JOIN_TOLERANCE` of a corner cuts at that corner, adding no point.
+ * Hand edits go to the part they sit on, moved onto it as `remapEdits` moves them onto a joined
+ * line, and each door in `doors` hung on the wall goes to the part it stands on (`toB`). Null
+ * where a cut does nothing: at either end, or on a loop.
+ */
+export function cutWall(wall: WallSegment, at: Pt, newId: string, doors: readonly { id: string; position: Pt }[] = []): { a: WallSegment; b: WallSegment; toB: string[] } | null {
+  const pts = wall.points;
+  if (pts.length < 2 || isLoop(pts)) return null;
+  const near = arcNearest(pts, at);
+  if (near.k < 0) return null;
+  const total = length(pts);
+  const k = near.k;
+  // On a corner: split there. Anywhere else on stretch k: a new point there.
+  const corner = near.u <= JOIN_TOLERANCE ? k : near.len - near.u <= JOIN_TOLERANCE ? k + 1 : -1;
+  const s = corner >= 0 ? length(pts.slice(0, corner + 1)) : near.s;
+  if (s <= JOIN_TOLERANCE || s >= total - JOIN_TOLERANCE) return null;
+  const q: Pt = [pts[k][0] + ((pts[k + 1][0] - pts[k][0]) * near.u) / (near.len || 1), pts[k][1] + ((pts[k + 1][1] - pts[k][1]) * near.u) / (near.len || 1)];
+  const copy = (list: readonly Pt[]): Pt[] => list.map(([x, y]): Pt => [x, y]);
+  const aPts = corner >= 0 ? copy(pts.slice(0, corner + 1)) : [...copy(pts.slice(0, k + 1)), q];
+  const bPts = corner >= 0 ? copy(pts.slice(corner)) : [[q[0], q[1]] as Pt, ...copy(pts.slice(k + 1))];
+  const part = (id: string, points: Pt[], edits: WallEdits): WallSegment => {
+    const out: WallSegment = { ...structuredClone(wall), id, points };
+    delete out.nodeEdits;
+    delete out.spanEdits;
+    delete out.nodeInserts;
+    if (edits.nodeEdits?.length) out.nodeEdits = edits.nodeEdits;
+    if (edits.spanEdits?.length) out.spanEdits = edits.spanEdits;
+    if (edits.nodeInserts?.length) out.nodeInserts = edits.nodeInserts;
+    return out;
+  };
+  // An edit exactly on the cut stays with the first part.
+  return {
+    a: part(wall.id, aPts, cutEdits(wall, (v) => v <= s + 1e-9, 0, s, total)),
+    b: part(newId, bPts, cutEdits(wall, (v) => v > s + 1e-9, s, total - s, total)),
+    toB: doors.filter((d) => arcNearest(pts, d.position).s > s).map((d) => d.id),
+  };
+}
+
+/**
+ * Where a drawn wall's end dragged to `p` (its line's first or last corner, in node mode) snaps
+ * so it joins another wall: the nearest free end of another drawn wall within `reach`, else the
+ * nearest point on another drawn wall's line or a floor ring's outline within it. Null out of
+ * reach. `wallId` is the wall being dragged; hidden walls are passed over.
+ */
+export function joinSnap(p: Pt, wallId: string, walls: readonly WallSegment[], rings: readonly (readonly Pt[])[], reach: number): Pt | null {
+  const others = walls.filter((w) => w.id !== wallId && w.visible !== false && w.points.length >= 2);
+  let end: Pt | null = null;
+  let best = reach;
+  for (const w of others) {
+    if (isLoop(w.points)) continue;
+    for (const q of [w.points[0], w.points[w.points.length - 1]]) {
+      const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (d <= best) {
+        best = d;
+        end = [q[0], q[1]];
+      }
+    }
+  }
+  if (end) return end;
+  let on: Pt | null = null;
+  best = reach;
+  const lines = [...others.map((w) => w.points), ...rings.filter((r) => r.length >= 3).map((r) => [...r, r[0]])];
+  for (const line of lines) {
+    for (let k = 0; k < line.length - 1; k++) {
+      const proj = projectPointOntoLineSegment(p, line[k], line[k + 1]);
+      if (proj.distance <= best) {
+        best = proj.distance;
+        on = proj.closest;
+      }
+    }
+  }
+  return on;
 }

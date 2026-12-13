@@ -45,10 +45,10 @@ describe('a door kit a pack declares', () => {
     const kit = doorKitById('test_stone')!;
     expect(kit.thickness).toBe(0.15);
     expect(kit.whole?.frame?.depth).toBe(0.4);
-    // In a composed wall 1.0 wide the posts are drawn 1.0 deep: k = 2.5.
+    // In a composed wall 1.0 wide the posts are drawn 1.0 deep: k = 2.5. Along the wall they stay as painted.
     const wall = { width: 1, isBand: () => false };
     expect(wholeDoorScale(kit.whole!.frame, 'Test_Wall', wall)).toBeCloseTo(2.5, 9);
-    expect(doorPostDepth({ style: 'single', width: 1, kit: 'test_stone' }, 'Test_Wall', wall)).toBeCloseTo((0.7 - 0.49) * 2.5, 9);
+    expect(doorPostDepth({ style: 'single', width: 1, kit: 'test_stone' }, 'Test_Wall')).toBeCloseTo(0.7 - 0.49, 9);
   });
 
   it('is the door of the wall sets it names, and a door may still pick another kit', () => {
@@ -94,12 +94,17 @@ describe('a door kit a pack declares', () => {
     expect(wholeDoorScale(frame, 'Test_Cave', wall)).toBe(1);
     expect(wholeDoorScale(frame, 'Test_Wall_Rock', undefined)).toBe(1);
     expect(wholeDoorScale(undefined, 'Test_Wall_Rock', wall)).toBe(1);
+  });
+
+  it('stands its posts out past the opening by their painted width on every wall', () => {
+    seedDoors();
+    seedCaveBandPack('test-cave', { set: 'Test_Cave', tags: ['cave'] });
     const door = { style: 'single', width: 1 } as const;
-    expect(doorPostDepth(door, 'Test_Wall_Rock', wall)).toBeCloseTo((0.7 - 0.49) * 2, 9);
-    expect(doorPostDepth(door, 'Test_Cave', wall)).toBeCloseTo(0.7 - 0.49, 9);
     expect(doorPostDepth(door, 'Test_Wall_Rock')).toBeCloseTo(0.7 - 0.49, 9);
+    expect(doorPostDepth(door, 'Test_Cave')).toBeCloseTo(0.7 - 0.49, 9);
+    expect(doorPostDepth({ style: 'double', width: 2 }, 'Test_Wall_Rock')).toBeCloseTo(1.2 - 0.99, 9);
     // A built-in kit has no posts.
-    expect(doorPostDepth(door, 'GG_Fieldstone', wall)).toBe(0);
+    expect(doorPostDepth(door, 'GG_Fieldstone')).toBe(0);
   });
 
   it('builds nothing with no pack', () => {

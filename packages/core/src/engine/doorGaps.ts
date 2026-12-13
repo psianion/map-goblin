@@ -17,18 +17,18 @@ import { layerDrawStyle, layerLevelLook } from './levelLook';
 import type { DoorGap } from './wallNodeRenderer';
 
 /**
- * A door's cuts as gaps in the wall set `setId`, `wallWidth` wide: an Opening's in rock a mouth's,
- * a framed door's widened by its posts as laid (`doorPostDepth`) on every set. An Opening in rock
- * whose kit has a mouth piece its width carries that piece on its own wall's cut (the first).
+ * A door's cuts as gaps in the wall set `setId`: an Opening's in rock a mouth's, a framed door's
+ * widened by its posts as painted (`doorPostDepth`) on every set. An Opening in rock whose kit
+ * has a mouth piece its width carries that piece on its own wall's cut (the first).
  */
-export function rockGaps<G extends Omit<DoorGap, 'mouth' | 'entrance'>>(cuts: G[], door: DoorChild, setId: string | undefined, wallWidth?: number): (G & { mouth?: true; entrance?: string })[] {
+export function rockGaps<G extends Omit<DoorGap, 'mouth' | 'entrance'>>(cuts: G[], door: DoorChild, setId: string | undefined): (G & { mouth?: true; entrance?: string })[] {
   if (!setId) return cuts;
   if (isOpening(door)) {
     if (!isBandSet(setId)) return cuts;
     const piece = wallMouthPiece(setId, door.width, door.piece);
     return cuts.map((c, k) => ({ ...c, mouth: true, ...(piece && k === 0 && { entrance: piece.key }) }));
   }
-  const post = doorPostDepth(door, setId, wallWidth === undefined ? undefined : { width: wallWidth, isBand: isBandSet });
+  const post = doorPostDepth(door, setId);
   return post > 0 ? cuts.map((c) => ({ ...c, width: c.width + 2 * post })) : cuts;
 }
 
@@ -44,10 +44,7 @@ function wallLooksOf(layer: DungeonLayer): (d: ResolvedDoor) => { setId?: string
 /** Every gap `doors` cut in `walls`' stones and rock (`doorOpeningCuts`), shaped for the wall they are in (`rockGaps`). */
 export function doorGaps(layer: DungeonLayer, doors: readonly ResolvedDoor[], walls: ResolvedWall[]): DoorGap[] {
   const lookOf = wallLooksOf(layer);
-  return doors.flatMap((d) => {
-    const look = lookOf(d);
-    return rockGaps(doorOpeningCuts(d, walls), d.door, look.setId, look.width);
-  });
+  return doors.flatMap((d) => rockGaps(doorOpeningCuts(d, walls), d.door, lookOf(d).setId));
 }
 
 /** The Openings on cave rock among `doors`: each the line across its span, where the floor fades out as at a carved mouth. */

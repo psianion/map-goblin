@@ -61,10 +61,33 @@ class FakeContainer {
   addChild(c: unknown) { this.children.push(c); return c; }
 }
 
+/** A NineSliceSprite: `width` x `height` in its texture's pixels, its four border slices kept at their size. */
+class FakeNineSlice extends FakeSprite {
+  width = 0;
+  height = 0;
+  leftWidth: number;
+  rightWidth: number;
+  topHeight: number;
+  bottomHeight: number;
+  constructor(o: { texture: unknown; leftWidth: number; rightWidth: number; topHeight: number; bottomHeight: number }) {
+    super(o.texture);
+    this.leftWidth = o.leftWidth;
+    this.rightWidth = o.rightWidth;
+    this.topHeight = o.topHeight;
+    this.bottomHeight = o.bottomHeight;
+  }
+  /** Its size as drawn, cells: its pixels by the scale last set. */
+  cells(): [number, number] {
+    const [sx, sy = sx] = this.scale.set.mock.lastCall ?? [1];
+    return [this.width * sx, this.height * sy];
+  }
+}
+
 vi.mock('pixi.js', () => ({
   Container: FakeContainer,
   Graphics: FakeGraphics,
   Sprite: FakeSprite,
+  NineSliceSprite: FakeNineSlice,
   Rectangle: FakeRectangle,
   Texture: FakeTexture,
 }));
@@ -143,7 +166,7 @@ describe('renderDoors sprite dispatch', () => {
     expect(children.some((c) => c instanceof FakeSprite)).toBe(true);
   });
 
-  it("builds a pack's whole-leaf door: a post on each edge of the opening, then the leaf, whole, edge to edge", () => {
+  it("builds a pack's whole-leaf door in cave rock at its painted size: a post on each edge of the opening, then the leaf on its shadow, post to post", () => {
     const e = (material: string, gridSize: string, door: object) => ({ type: 'object', material, gridSize, pieceType: 'object', variant: 'A', tags: [], set: 'Doors', door });
     // Rock_Cave is cave rock (a band set), where the door keeps its painted size.
     const rock = (material: string) => ({ type: 'object', material, gridSize: '1x1', pieceType: 'object', variant: 'A', tags: ['cave'], set: 'Rock_Cave' });
@@ -156,87 +179,106 @@ describe('renderDoors sprite dispatch', () => {
     } } }];
     getTextureOrNull.mockImplementation((id) => (id === 'fa:frame_2x1_A' ? packTexture(400, 200) : id === 'fa:leaf_1x1_A' ? packTexture(200, 200) : null));
     const door = { ...resolved('single'), position: [3, 0] as [number, number], wall: { id: 'w1', kind: 'cave', points: [[0, 0], [6, 0]], textureSetId: 'Rock_Cave' } } as unknown as ResolvedDoor;
-    const out = render([door]) as FakeSprite[];
+    const out = render([door]) as FakeNineSlice[];
     manifests = [];
-    expect(out).toHaveLength(6);
-    const [leftHalo, rightHalo, left, right, halo, leaf] = out;
-    // Each post and the leaf on a dark rim of their own shape, centred, so they read at normal zoom.
-    for (const h of [leftHalo, rightHalo, halo]) {
-      expect(h.tint).toBe(0);
-      expect(h.alpha).toBeCloseTo(0.6, 6);
-    }
-    expect((leftHalo as unknown as { width: number }).width).toBeCloseTo(0.21 + 0.14, 6);
-    expect(leftHalo.position.set).toHaveBeenCalledWith(2.5 + 0.07, 0);
-    expect(halo.scale.set).toHaveBeenCalledWith(-(0.98 + 0.14) / 200, (1 + 0.14 / 0.25) / 200);
-    expect(halo.position.set).toHaveBeenCalledWith(2.5 - 0.07, 0);
-    // Each post cut from its own side of the frame, its inner face on an edge of the opening.
+    // Two posts and the leaf on its drop shadow: no dark rim under anything.
+    expect(out).toHaveLength(4);
+    const [left, right, shadow, leaf] = out;
+    expect(left).toBeInstanceOf(FakeNineSlice);
+    expect(right).toBeInstanceOf(FakeNineSlice);
+    // Each post cut from its own side of the frame at its painted depth (0.35, unmeasured), its inner face on an edge of the opening.
     for (const [post, x] of [[left, 60], [right, 298]] as const) {
       const { frame } = post.texture as FakeTexture;
       expect(frame.x).toBeCloseTo(x, 6);
       expect(frame.width).toBeCloseTo(42, 6);
+      expect(frame.y).toBeCloseTo(65, 6);
+      expect(frame.height).toBeCloseTo(70, 6);
+      expect(post.cells()).toEqual([expect.closeTo(0.21, 6), expect.closeTo(0.35, 6)]);
+      expect(post.tint).toBe(0xffffff);
     }
     expect(left.anchor.set).toHaveBeenCalledWith(1, 0.5);
     expect(left.position.set).toHaveBeenCalledWith(2.5, 0);
     expect(right.anchor.set).toHaveBeenCalledWith(0, 0.5);
     expect(right.position.set).toHaveBeenCalledWith(3.5, 0);
-    // The leaf, hinge end on the start edge, as long as the opening.
+    // The leaf, hinge end on the start edge, as long as the opening, its whole tile at its painted
+    // size: the body (0.25 thick, unmeasured) has nothing to stretch.
+    expect(leaf).toBeInstanceOf(FakeNineSlice);
     expect(leaf.texture).toMatchObject({ width: 200 });
-    expect(leaf.scale.set).toHaveBeenCalledWith(-0.98 / 200, 1 / 200);
-    expect(leaf.tint).toBe(0xffffff);
-  });
-
-  it("scales a pack's whole-leaf door across a composed wall so its posts are as deep as the wall", () => {
-    const e = (material: string, gridSize: string, door: object) => ({ type: 'object', material, gridSize, pieceType: 'object', variant: 'A', tags: [], set: 'Doors', door });
-    manifests = [{ packId: 'fa', manifest: { entries: {
-      leaf_1x1_A: e('leaf', '1x1', { kit: 'rock', label: 'Rock', part: 'leaf' }),
-      frame_2x1_A: e('frame', '2x1', { kit: 'rock', label: 'Rock', part: 'frame', post: [0.49, 0.7] }),
-    } } }];
-    getTextureOrNull.mockImplementation((id) => (id === 'fa:frame_2x1_A' ? packTexture(400, 200) : id === 'fa:leaf_1x1_A' ? packTexture(200, 200) : null));
-    // A stone wall 0.7 wide: twice the posts' painted 0.35.
-    const door = {
-      ...resolved('single', { kit: 'rock' }),
-      position: [3, 0] as [number, number],
-      wall: { id: 'w1', kind: 'standalone', points: [[0, 0], [6, 0]], textureSetId: 'Stone_Wall', width: 0.7 },
-    } as unknown as ResolvedDoor;
-    const out = render([door]) as unknown as (FakeSprite & { width: number; height: number })[];
-    manifests = [];
-    expect(out).toHaveLength(6);
-    const [leftHalo, , left, right, halo, leaf] = out;
-    // Each post twice its painted size both ways, its inner face still on the opening's edge, the rim as before.
-    expect(left.width).toBeCloseTo(0.21 * 2, 6);
-    expect(left.height).toBeCloseTo(2, 6);
-    expect(left.position.set).toHaveBeenCalledWith(2.5, 0);
-    expect(right.position.set).toHaveBeenCalledWith(3.5, 0);
-    expect(leftHalo.width).toBeCloseTo(0.21 * 2 + 0.14, 6);
-    expect(leftHalo.height).toBeCloseTo(2 + 0.14 / 0.35, 6);
-    // The leaf as long as the opening, twice as thick, shut on the wall's line.
-    expect(leaf.scale.set).toHaveBeenCalledWith(-0.98 / 200, 2 / 200);
+    expect(leaf.height).toBeCloseTo(200, 6);
+    expect(leaf.topHeight).toBeCloseTo(75 + 5, 6);
+    expect(leaf.scale.set).toHaveBeenCalledWith(-1 / 200, 1 / 200);
     expect(leaf.position.set).toHaveBeenCalledWith(2.5, 0);
-    expect(halo.scale.set).toHaveBeenCalledWith(-(0.98 + 0.14) / 200, (2 + 0.14 / 0.25) / 200);
+    expect(leaf.tint).toBe(0xffffff);
+    // Its shadow the built-in kits' leaf shadow: the same leaf, black, offset down and right.
+    expect(shadow.texture).toBe(leaf.texture);
+    expect(shadow.tint).toBe(0);
+    expect(shadow.alpha).toBeCloseTo(0.32, 6);
+    expect(shadow.scale.set).toHaveBeenCalledWith(-1 / 200, 1 / 200);
+    expect(shadow.position.set).toHaveBeenCalledWith(2.55, 0.06);
   });
 
-  it("scales a whole-leaf door by its frame's measured depth: a 0.4 deep frame stands 1.0 deep in a wall 1.0 wide", () => {
+  describe("a pack's whole-leaf door in a composed wall", () => {
     const e = (material: string, gridSize: string, door: object) => ({ type: 'object', material, gridSize, pieceType: 'object', variant: 'A', tags: [], set: 'Doors', door });
-    manifests = [{ packId: 'fa', manifest: { entries: {
-      leaf_1x1_A: e('leaf', '1x1', { kit: 'slab', label: 'Slab', part: 'leaf', depth: 0.15 }),
-      frame_2x1_A: e('frame', '2x1', { kit: 'slab', label: 'Slab', part: 'frame', post: [0.49, 0.7], depth: 0.4 }),
-    } } }];
-    getTextureOrNull.mockImplementation((id) => (id === 'fa:frame_2x1_A' ? packTexture(400, 200) : id === 'fa:leaf_1x1_A' ? packTexture(200, 200) : null));
-    const door = {
-      ...resolved('single', { kit: 'slab' }),
-      position: [3, 0] as [number, number],
-      wall: { id: 'w1', kind: 'standalone', points: [[0, 0], [6, 0]], textureSetId: 'Stone_Wall', width: 1 },
-    } as unknown as ResolvedDoor;
-    const out = render([door]) as unknown as (FakeSprite & { width: number; height: number })[];
-    manifests = [];
-    const [leftHalo, , left, , halo, leaf] = out;
-    // k = 1.0 / 0.4: the tile 2.5 deep, its 0.4 of paint 1.0 deep; the rim 0.07 past it.
-    expect(left.height).toBeCloseTo(2.5, 6);
-    expect(left.width).toBeCloseTo(0.21 * 2.5, 6);
-    expect(leftHalo.height).toBeCloseTo(2.5 + 0.14 / 0.4, 6);
-    // The leaf's measured 0.15 of paint, scaled with it.
-    expect(leaf.scale.set).toHaveBeenCalledWith(-0.98 / 200, 2.5 / 200);
-    expect(halo.scale.set).toHaveBeenCalledWith(-(0.98 + 0.14) / 200, (2.5 + 0.14 / 0.15) / 200);
+    /** A frame painted 0.4 deep, its posts 0.21 wide, and a leaf painted 0.15 thick, in a stone wall `width` wide. */
+    const inWall = (width: number, patch: Partial<DoorChild> = {}) => {
+      manifests = [{ packId: 'fa', manifest: { entries: {
+        leaf_1x1_A: e('leaf', '1x1', { kit: 'slab', label: 'Slab', part: 'leaf', depth: 0.15 }),
+        frame_2x1_A: e('frame', '2x1', { kit: 'slab', label: 'Slab', part: 'frame', post: [0.49, 0.7], depth: 0.4 }),
+      } } }];
+      getTextureOrNull.mockImplementation((id) => (id === 'fa:frame_2x1_A' ? packTexture(400, 200) : id === 'fa:leaf_1x1_A' ? packTexture(200, 200) : null));
+      const door = {
+        ...resolved('single', { kit: 'slab', ...patch }),
+        position: [3, 0] as [number, number],
+        wall: { id: 'w1', kind: 'standalone', points: [[0, 0], [6, 0]], textureSetId: 'Stone_Wall', width },
+      } as unknown as ResolvedDoor;
+      const out = render([door]) as FakeNineSlice[];
+      manifests = [];
+      return out;
+    };
+
+    it.each([0.5, 1, 1.5])('keeps each post its painted width and reaches it exactly across a wall %s wide, its painted ends kept', (width) => {
+      const [left, right] = inWall(width);
+      for (const post of [left, right]) {
+        expect(post.cells()).toEqual([expect.closeTo(0.21, 6), expect.closeTo(width, 6)]);
+        // The ink and bevel at each face at their painted size; only the middle stretches.
+        expect(post.topHeight).toBeCloseTo(8, 6);
+        expect(post.bottomHeight).toBeCloseTo(8, 6);
+        expect(post.leftWidth).toBe(0);
+        expect(post.rightWidth).toBe(0);
+      }
+      expect(left.position.set).toHaveBeenCalledWith(2.5, 0);
+      expect(right.position.set).toHaveBeenCalledWith(3.5, 0);
+    });
+
+    /** How thick a leaf's painted body is drawn, cells: its stretched middle plus its two kept 5 px edges. */
+    const body = (s: FakeNineSlice) => ((s.height - s.topHeight - s.bottomHeight + 2 * 5) * Math.abs(s.cells()[1])) / s.height;
+
+    it.each([0.5, 1, 1.5, 3])('thickens the leaf with a wall %s wide as the posts deepen, its outline and all round it kept', (width) => {
+      const k = width / 0.4;
+      const [, , shadow, leaf] = inWall(width);
+      for (const s of [leaf, shadow]) {
+        expect(s).toBeInstanceOf(FakeNineSlice);
+        expect(body(s)).toBeCloseTo(0.15 * k, 6);
+        // Everything outside the body's middle at its painted size: the tile's 85 px either side, and 5 px of ink.
+        expect(s.topHeight).toBeCloseTo(85 + 5, 6);
+        expect(s.bottomHeight).toBeCloseTo(85 + 5, 6);
+        expect(s.leftWidth).toBe(0);
+        expect(s.rightWidth).toBe(0);
+        expect(s.scale.set).toHaveBeenCalledWith(-1 / 200, 1 / 200);
+      }
+      // Shut, centred on the wall's line.
+      expect(leaf.position.set).toHaveBeenCalledWith(2.5, expect.closeTo(0, 9));
+    });
+
+    it('hangs a double door as two leaves meeting in the middle, each from its own post', () => {
+      const out = inWall(1, { style: 'double', width: 2 });
+      expect(out).toHaveLength(6);
+      const [, , , a, , b] = out;
+      expect(a.scale.set).toHaveBeenCalledWith(-1 / 200, 1 / 200);
+      expect(b.scale.set).toHaveBeenCalledWith(-1 / 200, -1 / 200);
+      expect(a.position.set).toHaveBeenCalledWith(expect.closeTo(2, 9), expect.closeTo(0, 9));
+      expect(b.position.set).toHaveBeenCalledWith(expect.closeTo(4, 9), expect.closeTo(0, 9));
+    });
   });
 
   it('draws a plain opening as nothing, in cave rock too: the rock ends round it as at a carved mouth', () => {

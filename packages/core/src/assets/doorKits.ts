@@ -12,8 +12,10 @@
 // leaf is as deep as the band's rock and is sized with it (`kitAt`), and it
 // swings about the jamb rock's centre rather than the jamb's face. A pack's
 // painted door (`whole`) follows the wall's depth: in a composed wall its frame's
-// posts and its leaf are scaled across the wall so the posts are exactly as deep
-// as the wall (`wholeDoorScale`); in cave rock it keeps its painted size.
+// posts reach exactly across the wall (`wholeDoorScale`) while keeping their
+// painted width along it (`doorPostDepth`), and its leaf thickens with the wall
+// in the art's own proportion; in cave rock and free-standing it keeps its
+// painted size.
 //
 // Everything here is cells and radians, and pure, so the geometry is testable
 // without a GPU; doorRenderer.ts turns it into sprites.
@@ -100,10 +102,12 @@ export interface DoorWallDepth {
 }
 
 /**
- * How much a pack's whole-leaf door is scaled across its wall, so the posts of `frame` (the frame
- * the door uses, `wholeDoorFrame`) are as deep as the wall: the wall's width over the frame's
- * painted depth in a composed wall (a wall set that is not a band set); 1, its painted size, in
- * cave rock, free-standing, where no width is given, or with no frame.
+ * How much a pack's whole-leaf door's posts are stretched across its wall, so the posts of `frame`
+ * (the frame the door uses, `wholeDoorFrame`) are as deep as the wall: the wall's width over the
+ * frame's painted depth in a composed wall (a wall set that is not a band set); 1, its painted
+ * size, in cave rock, free-standing, where no width is given, or with no frame. The posts' depth
+ * across the wall and the leaf's thickness follow it; the posts' width along the wall stays as
+ * painted (`doorPostDepth`).
  */
 export function wholeDoorScale(frame: DoorFrameArt | undefined, wallSetId: string | undefined, wall: DoorWallDepth | undefined, detached = false): number {
   if (!frame || detached || !wall?.width || !wallSetId || wall.isBand(wallSetId)) return 1;
@@ -112,13 +116,13 @@ export function wholeDoorScale(frame: DoorFrameArt | undefined, wallSetId: strin
 
 /**
  * How far a whole-leaf door's frame post stands out past each edge of its opening, cells: its
- * frame's post, outer face less inner, as laid in `wall` (`wholeDoorScale`). None for a door
+ * frame's post, outer face less inner, as painted, whatever the wall's width. None for a door
  * built any other way, or with no frame.
  */
-export function doorPostDepth(door: Pick<DoorChild, 'style' | 'kit' | 'width'>, wallSetId: string | undefined, wall?: DoorWallDepth): number {
+export function doorPostDepth(door: Pick<DoorChild, 'style' | 'kit' | 'width'>, wallSetId: string | undefined): number {
   const kit = doorKitOf(door, wallSetId);
   const frame = kit?.whole ? wholeDoorFrame(kit.whole, door.width) : undefined;
-  return frame ? (frame.post[1] - frame.post[0]) * wholeDoorScale(frame, wallSetId, wall) : 0;
+  return frame ? frame.post[1] - frame.post[0] : 0;
 }
 
 const KITS: Record<BuiltInDoorKitId, DoorKit> = {

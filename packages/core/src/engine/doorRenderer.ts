@@ -1,4 +1,4 @@
-import { Container, Graphics, Rectangle, Sprite, Texture } from 'pixi.js';
+import { Container, Graphics, NineSliceSprite, Rectangle, Sprite, Texture } from 'pixi.js';
 import type { DoorChild } from '../shared/types';
 import { isOpening } from '../shared/doorSpan';
 import type { ResolvedDoor } from '../shared/wallResolve';
@@ -22,6 +22,7 @@ import {
   wholeDoorFrame,
   wholeDoorScale,
   type CavePortPiece,
+  type DoorFrameArt,
   type DoorJamb,
   type DoorKit,
   type LeafPiece,
@@ -340,18 +341,41 @@ const LEAF_SHADOW_ALPHA = 0.32;
 const LEAF_SHADOW_OFFSET: [number, number] = [0.05, 0.06];
 const LEAF_PIECES: LeafPiece[] = ['hinge', 'tile-a', 'tile-b', 'latch'];
 /**
- * A whole-leaf door's leaf and posts each lie on a dark rim of their own shape, this much past
- * their every side, cells: at normal zoom (about 15 px a cell) the painted leaf, a quarter of a
- * cell thick, and its posts read as a door against the floor and the rock. Their paint keeps its
- * painted size; an offset drop shadow lay under a pixel away and did not show.
+ * How far into a whole-leaf frame post its two painted ends reach across the wall, cells: its ink
+ * outline and bevel. They keep this size; the post's middle stretches to the wall's depth, so
+ * the outline is as thick on the faces as along the sides at any wall width.
  */
-const WHOLE_DOOR_RIM = 0.07;
-const WHOLE_DOOR_RIM_ALPHA = 0.6;
+const POST_END = 0.04;
+/**
+ * The same for a whole leaf's two long edges, cells: its ink outline. Everything of the leaf's
+ * tile outside its painted body (the hinge knuckles at its hinge end among it) keeps its painted
+ * size too, so a thicker leaf is more of its middle, not a wider outline.
+ */
+const LEAF_END = 0.025;
 
-/** A sprite turned into the dark rim drawn under the art it copies. */
-function rimmed(sprite: Sprite): void {
-  sprite.tint = 0x000000;
-  sprite.alpha = WHOLE_DOOR_RIM_ALPHA;
+/** Each post's stretch of a frame's tile, cut to its painted depth, by frame entry and side. */
+const postCache = new Map<string, { src: Texture; tex: Texture }>();
+
+/**
+ * Post `s` (-1 the start side, 1 the end side) of `frame`, cut from its one-cell tile `tile`: the
+ * post's own stretch on its side of the tile's centre, its painted depth across the middle.
+ */
+function postTexture(frame: DoorFrameArt, tile: Texture, s: -1 | 1): Texture {
+  const key = `${frame.entryId}:${s}`;
+  const hit = postCache.get(key);
+  if (hit && hit.src === tile) return hit.tex;
+  const perCell = tile.height;
+  const [inner, outer] = frame.post;
+  const mid = tile.width / 2;
+  const base = tile.frame ?? { x: 0, y: 0 };
+  const x0 = s < 0 ? mid - outer * perCell : mid + inner * perCell;
+  const deep = frame.depth * perCell;
+  const tex = new Texture({
+    source: tile.source,
+    frame: new Rectangle(base.x + x0, base.y + (perCell - deep) / 2, (outer - inner) * perCell, deep),
+  });
+  postCache.set(key, { src: tile, tex });
+  return tex;
 }
 
 /**
@@ -429,11 +453,12 @@ function entryTexture(entryId: string): Texture | null {
 /**
  * A pack's whole-leaf door (`DoorKit.whole`): its frame's two posts first, each cut from the
  * frame's tile with its inner face on an edge of the opening and the rest of it in the wall or
- * rock beside, so the frame meets the rock's face; then each leaf, the whole painted tile along
- * the leaf's length (hinge at the hinge end), on its drop shadow. The whole door is scaled across
- * the wall by `k` (`wholeDoorScale`, off the frame it uses), so its posts are as deep as the wall,
- * each post keeping its shape. False when the leaf's art is not in, so the caller falls back as it does for a kit whose
- * slices are not installed.
+ * rock beside, so the wall's cut end stops on its outer face (`doorPostDepth`); then each leaf, the
+ * whole painted tile along the leaf's length (hinge at the hinge end), on its drop shadow. A post
+ * keeps its painted width along the wall and reaches across it as deep as the wall's art (its
+ * width, `wholeDoorScale`), its two painted ends kept and its middle stretched; the leaf thickens
+ * by the same k, its outline kept and its body's middle stretched. False when the leaf's art is not
+ * in, so the caller falls back as it does for a kit whose slices are not installed.
  */
 function renderWholeDoor(
   container: Container,
@@ -452,42 +477,50 @@ function renderWholeDoor(
   const frameTex = frame ? entryTexture(frame.entryId) : null;
   const dir: [number, number] = [Math.cos(angle), Math.sin(angle)];
   if (frame && frameTex) {
-    // A frame's tile is one cell deep.
+    // A frame's tile is one cell deep; the post is drawn in its pixels, then scaled to cells.
     const perCell = frameTex.height;
-    const [inner, outer] = frame.post;
-    const mid = frameTex.width / 2;
-    const base = frameTex.frame ?? { x: 0, y: 0 };
-    // Each post on its rim first, then the posts.
-    for (const rim of [WHOLE_DOOR_RIM, 0]) {
-      for (const s of [-1, 1] as const) {
-        // The post's own stretch of the frame's tile, on its side of the tile's centre.
-        const x0 = s < 0 ? mid - outer * perCell : mid + inner * perCell;
-        const post = new Texture({ source: frameTex.source, frame: new Rectangle(base.x + x0, base.y, (outer - inner) * perCell, frameTex.height) });
-        const sprite = new Sprite(post);
-        sprite.anchor.set(s < 0 ? 1 : 0, 0.5);
-        // The rim reaches `rim` past the post's every side: its inner face moved into the opening.
-        const edge = (s * door.width) / 2 - s * rim;
-        sprite.position.set(position[0] + dir[0] * edge, position[1] + dir[1] * edge);
-        sprite.rotation = angle;
-        sprite.width = (outer - inner) * k + 2 * rim;
-        sprite.height = k + (2 * rim) / frame.depth;
-        if (rim > 0) rimmed(sprite);
-        container.addChild(sprite);
-      }
+    const end = POST_END * perCell;
+    for (const s of [-1, 1] as const) {
+      const sprite = new NineSliceSprite({
+        texture: postTexture(frame, frameTex, s),
+        leftWidth: 0,
+        rightWidth: 0,
+        topHeight: end,
+        bottomHeight: end,
+      });
+      sprite.anchor.set(s < 0 ? 1 : 0, 0.5);
+      sprite.width = (frame.post[1] - frame.post[0]) * perCell;
+      sprite.height = frame.depth * k * perCell;
+      sprite.scale.set(1 / perCell);
+      const edge = (s * door.width) / 2;
+      sprite.position.set(position[0] + dir[0] * edge, position[1] + dir[1] * edge);
+      sprite.rotation = angle;
+      container.addChild(sprite);
     }
   }
-  // Hung by its thickness as laid, so the hinge and the shut leaf sit right in the deeper wall.
+  // A whole leaf fills the opening post to post; a double's two meet in the middle.
+  const length = door.style === 'double' ? door.width / 2 : door.width;
+  // The leaf's tile is one cell deep, its paint (the kit's thickness) across the middle of it.
+  // Only that body's middle stretches, by k: its outline and all else on the tile keep their size.
+  const perCell = leaf.height;
+  const body = kit.thickness * perCell;
+  const rim = (perCell - body) / 2 + LEAF_END * perCell;
+  // Hung by its thickness as laid, so the hinge and the shut leaf sit right in the wall.
   for (const pose of leafPoses(door, position, angle, { ...kit, thickness: kit.thickness * k }, wallWidth, wallKit)) {
-    for (const rim of [WHOLE_DOOR_RIM, 0]) {
-      const sprite = new Sprite(leaf);
-      // The art's hinge is at its right end: that end on the hinge, the rim reaching past both ends.
+    for (const shadow of [true, false]) {
+      const sprite = new NineSliceSprite({ texture: leaf, leftWidth: 0, rightWidth: 0, topHeight: rim, bottomHeight: rim });
+      // The art's hinge is at its right end: that end on the hinge.
       sprite.anchor.set(1, 0.5);
-      const along: [number, number] = [Math.cos(pose.rotation), Math.sin(pose.rotation)];
-      sprite.position.set(pose.origin[0] - along[0] * rim, pose.origin[1] - along[1] * rim);
+      sprite.width = leaf.width;
+      sprite.height = perCell + body * (k - 1);
+      const [ox, oy] = shadow ? LEAF_SHADOW_OFFSET : [0, 0];
+      sprite.position.set(pose.origin[0] + ox, pose.origin[1] + oy);
       sprite.rotation = pose.rotation;
-      // The leaf's tile is one cell deep at k = 1, its paint (the kit's thickness) across the middle of it.
-      sprite.scale.set(-(pose.length + 2 * rim) / leaf.width, ((pose.flip ? -1 : 1) * (k + (2 * rim) / kit.thickness)) / leaf.height);
-      if (rim > 0) rimmed(sprite);
+      sprite.scale.set(-length / leaf.width, (pose.flip ? -1 : 1) / perCell);
+      if (shadow) {
+        sprite.tint = 0x000000;
+        sprite.alpha = LEAF_SHADOW_ALPHA;
+      }
       container.addChild(sprite);
     }
   }

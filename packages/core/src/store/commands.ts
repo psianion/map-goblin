@@ -416,15 +416,18 @@ export class AddWallCommand implements Command {
   readonly affectsRooms = true;
   private layerId: string;
   private wall: import('./types').WallSegment;
+  /** Where in the layer's draw order it goes: the end when absent. */
+  private index: number | undefined;
 
-  constructor(label: string, layerId: string, wall: import('./types').WallSegment) {
+  constructor(label: string, layerId: string, wall: import('./types').WallSegment, index?: number) {
     this.label = label;
     this.layerId = layerId;
     this.wall = structuredClone(wall);
+    this.index = index;
   }
 
   execute(): void {
-    useStore.getState().addWall(this.layerId, structuredClone(this.wall));
+    useStore.getState().addWall(this.layerId, structuredClone(this.wall), this.index);
   }
 
   undo(): void {

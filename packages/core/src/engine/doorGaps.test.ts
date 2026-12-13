@@ -42,36 +42,34 @@ describe('rockGaps', () => {
     }
   });
 
-  it('widens a framed door’s gap by both posts as laid on a composed wall, by the painted posts in cave rock', () => {
+  it('widens a framed door’s gap by both posts as painted, on a composed wall and in cave rock', () => {
     seedRockDoor();
     const framed = door({ kit: 'test_rock' });
-    // Posts 0.21 deep as painted, scaled by 0.7 / 0.35 in a wall 0.7 wide.
-    const post = doorPostDepth(framed, 'Test_Wall', { width: 0.7, isBand: () => false });
-    expect(post).toBeCloseTo((0.7 - 0.49) * 2, 9);
-    expect(rockGaps(cut, framed, 'Test_Wall', 0.7)[0].width).toBeCloseTo(1 + 2 * post, 9);
-    expect(rockGaps(cut, framed, 'GG_Cave_Ink', 0.7)[0].width).toBeCloseTo(1 + 2 * (0.7 - 0.49), 9);
+    const post = doorPostDepth(framed, 'Test_Wall');
+    expect(post).toBeCloseTo(0.7 - 0.49, 9);
+    expect(rockGaps(cut, framed, 'Test_Wall')[0].width).toBeCloseTo(1 + 2 * post, 9);
+    expect(rockGaps(cut, framed, 'GG_Cave_Ink')[0].width).toBeCloseTo(1 + 2 * post, 9);
   });
 
-  it('scales the posts by the depth their frame measures, so a 0.4 deep frame stands 1.0 deep in a wall 1.0 wide', () => {
+  it('keeps the gap the door’s width and two painted posts whatever depth its frame measures', () => {
     const entry = (material: string, gridSize: string, door: DoorMeasure): ManifestEntry => ({ type: 'object', material, gridSize, pieceType: 'object', variant: 'A', set: 'Test_Doors', tags: ['door'], door });
     seedPack('test-stone', {
       stone_leaf_1x1_A: entry('stone_leaf', '1x1', { kit: 'test_stone', label: 'Stone', part: 'leaf', depth: 0.15 }),
-      stone_frame_2x1_A: entry('stone_frame', '2x1', { kit: 'test_stone', label: 'Stone', part: 'frame', post: [0.49, 0.7], depth: 0.4 }),
+      stone_frame_2x1_A: entry('stone_frame', '2x1', { kit: 'test_stone', label: 'Stone', part: 'frame', post: [0.495, 0.575], depth: 0.28 }),
     });
-    const post = (0.7 - 0.49) * 2.5;
-    expect(rockGaps(cut, door({ kit: 'test_stone' }), 'Test_Wall', 1)[0].width).toBeCloseTo(1 + 2 * post, 9);
+    expect(rockGaps(cut, door({ kit: 'test_stone' }), 'Test_Wall')[0].width).toBeCloseTo(1 + 2 * 0.08, 9);
   });
 
   it('never widens an Opening', () => {
     seedRockDoor();
     const opening = door({ style: 'archway', bare: true, kit: 'test_rock' });
-    expect(rockGaps(cut, opening, 'Test_Wall', 0.7)[0].width).toBe(1);
-    expect(rockGaps(cut, opening, 'GG_Cave_Ink', 0.7)[0].width).toBe(1);
+    expect(rockGaps(cut, opening, 'Test_Wall')[0].width).toBe(1);
+    expect(rockGaps(cut, opening, 'GG_Cave_Ink')[0].width).toBe(1);
   });
 });
 
 describe('doorGaps', () => {
-  it('widens a framed door’s gap by its posts as laid in its own wall’s width', () => {
+  it('widens a framed door’s gap by its painted posts, whatever its own wall’s width', () => {
     seedRockDoor();
     const layer = createDungeonLayer('Hall', 'lv');
     const d: ResolvedDoor = {
@@ -84,7 +82,7 @@ describe('doorGaps', () => {
     };
     const gaps = doorGaps(layer, [d], []);
     expect(gaps).toHaveLength(1);
-    expect(gaps[0].width).toBeCloseTo(1 + 2 * (0.7 - 0.49) * 2, 9);
+    expect(gaps[0].width).toBeCloseTo(1 + 2 * (0.7 - 0.49), 9);
   });
 });
 
