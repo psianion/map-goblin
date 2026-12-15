@@ -164,7 +164,7 @@ function Table({ frozen, role }: { frozen: boolean; role: ReturnType<typeof useR
         <LobbyStrip />
         <TableRail />
         <TopRight />
-        <CombatBar />
+        <CombatBar railed />
         <TabColumn />
         <PartyRail />
         {role === 'dm' ? <Dock /> : <ZoomPill />}

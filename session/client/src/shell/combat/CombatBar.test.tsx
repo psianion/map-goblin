@@ -127,3 +127,30 @@ describe('CombatBar', () => {
     expect(screen.queryByTestId('combat-end-turn')).toBeNull();
   });
 });
+
+// Turn-rail plan 5: on the table the rail is the turn order once the table has started.
+describe('CombatBar beside the rail', () => {
+  const at = (started: boolean) => {
+    const s = session('running');
+    useSessionStore.setState({ you: dm, session: { ...s, modules: { ...s.modules, table: { started } } } });
+  };
+  const bar = () => screen.getByTestId('combat-bar');
+
+  it('on the started table shows only on a phone, where the rail is hidden', () => {
+    at(true);
+    render(<CombatBar railed />);
+    expect(bar().className).toContain('sm:hidden');
+  });
+
+  it('before Start shows at every width, so Next is never lost', () => {
+    at(false);
+    render(<CombatBar railed />);
+    expect(bar().className).not.toContain('sm:hidden');
+  });
+
+  it('on the replay page stays as it was', () => {
+    at(true);
+    render(<CombatBar />);
+    expect(bar().className).not.toContain('sm:hidden');
+  });
+});

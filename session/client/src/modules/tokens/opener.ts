@@ -13,7 +13,7 @@ import type { Token, TokensState } from '@dnd/mechanics/tokens';
 import { useSessionStore } from '../../session/store';
 import { useTokenInteraction } from './drag';
 import { railEntries, railKeyOf } from './railData';
-import { kindOf } from './play';
+import { kindOf, sceneTokens } from './play';
 
 /** How long a friend's pill shows after a click on their token. */
 export const PEEK_MS = 2000;
@@ -54,6 +54,16 @@ export function openTokenCard(token: Token): void {
   peekTimer = setTimeout(() => {
     if (useTokenInteraction.getState().railPeek === key) useTokenInteraction.getState().setRailPeek(null);
   }, PEEK_MS);
+}
+
+/** A combatant picked from the turn order: one token selected, then the opener, as a click on it. */
+export function pickCombatant(tokenId: string): void {
+  const session = useSessionStore.getState().session;
+  const token = sceneTokens(session?.modules.tokens as TokensState | undefined, session?.activeSceneId).find((t) => t.id === tokenId);
+  if (!token) return useTokenInteraction.getState().select(tokenId);
+  const { selectedIds, select } = useTokenInteraction.getState();
+  if (selectedIds.length !== 1 || selectedIds[0] !== tokenId) select(tokenId);
+  openTokenCard(token);
 }
 
 /** Esc's first step: an open rail card or token card shuts. False when neither was open. */

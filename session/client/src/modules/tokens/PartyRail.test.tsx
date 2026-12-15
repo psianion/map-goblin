@@ -296,3 +296,157 @@ describe('roll pills on the rail', () => {
     expect([...pillReads.keys()]).toEqual(['p-3']);
   });
 });
+
+// Turn-rail plan: during a fight the rail is the turn order, the current turn on top.
+describe('the rail in a fight', () => {
+  const goblin = token({ id: 'gob', name: 'Goblin', hp: { current: 3, max: 7 }, conditions: ['prone'] });
+  const fightState = (turn: number, status: 'running' | 'gathering' = 'running') => ({
+    status,
+    sceneId: 'scene-1',
+    round: 2,
+    turn,
+    entries: [
+      { key: 'e-nettle', name: 'Nettle', kind: 'pc', tokenId: 'nettle', identityId: BRAM.identityId, initiative: 18 },
+      { key: 'e-gob', name: 'Goblin', kind: 'npc', tokenId: 'gob', initiative: 12, unseen: true },
+      { key: 'e-wolf', name: 'Wolf', kind: 'npc', initiative: 5 },
+    ],
+    log: [],
+  });
+  const atTable = (you: PlayerInfo, turn: number, status: 'running' | 'gathering' = 'running') =>
+    seat({ tokens: tokensState([nettle, goblin], [nettleDef, yaraDef]), table: TABLE, rolls: { log: [] }, initiative: fightState(turn, status) }, you, PLAYERS);
+  const setFight = (initiative: unknown) =>
+    act(() => useSessionStore.setState((s) => ({ session: { ...s.session!, modules: { ...s.session!.modules, initiative } } })));
+  /** The column top to bottom: seats, fighters and the hairline, as keys. */
+  const column = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-testid="rail-seat"], [data-testid="rail-fighter"], [data-testid="rail-rule"]')].map((el) => el.dataset.key ?? 'rule');
+  const fighter = (key: string) => document.querySelector<HTMLElement>(`[data-testid="rail-fighter"][data-key="${key}"]`)!;
+
+  it('DM: the current turn first with the ring, the order after it wrapping, then a hairline and the rest dimmed', () => {
+    atTable(DM, 1);
+    render(<PartyRail />);
+    expect(column()).toEqual(['fight:e-gob', 'fight:e-wolf', BRAM.identityId, 'rule', YARA.identityId, CASS.identityId]);
+    expect(fighter('fight:e-gob').getAttribute('aria-current')).toBe('true');
+    expect(within(fighter('fight:e-gob')).getByTestId('rail-turn')).toBeTruthy();
+    expect(document.querySelectorAll('[data-testid="rail-turn"]')).toHaveLength(1);
+    expect(seatOf(YARA.identityId).dataset.dim).toBe('true');
+    expect(seatOf(BRAM.identityId).dataset.dim).toBeUndefined();
+    // The DM's monster: the same disc, so its hit points and conditions; the mark no player is sent it.
+    expect(within(fighter('fight:e-gob')).getByTestId('rail-arc')).toBeTruthy();
+    expect(within(fighter('fight:e-gob')).getByTestId('rail-marks')).toBeTruthy();
+    expect(fighter('fight:e-gob').querySelector('[data-mark="Not shown to players"]')).not.toBeNull();
+    // A row with no token: initials, no ring, not a button.
+    expect(fighter('fight:e-wolf').tagName).toBe('SPAN');
+    expect(within(fighter('fight:e-wolf')).queryByTestId('rail-arc')).toBeNull();
+    expect(fighter('fight:e-wolf').textContent).toContain('W');
+  });
+
+  it('DM: the foot holds the round, Previous and Next; a monster picked opens what a click on its token would', () => {
+    const spy = atTable(DM, 1);
+    render(<PartyRail />);
+    expect(screen.getByTestId('rail-round').textContent).toBe('Round 2');
+    expect(screen.getByTestId('rail-previous').getAttribute('aria-label')).toBe('Previous turn');
+    fireEvent.click(screen.getByTestId('rail-previous'));
+    fireEvent.click(screen.getByTestId('rail-next'));
+    expect(sent(spy).map((c) => c[1])).toEqual(['previous', 'next']);
+    expect(screen.queryByTestId('rail-end-turn')).toBeNull();
+    fireEvent.click(fighter('fight:e-gob'));
+    expect(useTokenInteraction.getState()).toMatchObject({ selectedId: 'gob', cardOpen: true });
+    // A party portrait does what it does today: its rail card.
+    fireEvent.click(seatOf(BRAM.identityId));
+    expect(useTokenInteraction.getState()).toMatchObject({ railOpen: BRAM.identityId, selectedId: 'nettle' });
+    // With the card shut, hovering a monster shows the DM its full read.
+    fireEvent.click(seatOf(BRAM.identityId));
+    fireEvent.pointerEnter(fighter('fight:e-gob'));
+    expect(screen.getByTestId('rail-pill').textContent).toContain('3/7');
+  });
+
+  it('says initiative is being rolled while gathering, in the stored order, with no current and no Next', () => {
+    atTable(DM, -1, 'gathering');
+    render(<PartyRail />);
+    expect(column().slice(0, 3)).toEqual([BRAM.identityId, 'fight:e-gob', 'fight:e-wolf']);
+    expect(screen.getByTestId('rail-round').textContent).toBe('Rolling initiative');
+    expect(screen.queryByTestId('rail-next')).toBeNull();
+    expect(screen.queryByTestId('rail-turn')).toBeNull();
+  });
+
+  it('is the party again in roster order when the fight ends', () => {
+    atTable(DM, 1);
+    render(<PartyRail />);
+    setFight({ status: 'idle', sceneId: null, round: 0, turn: -1, entries: [], log: [] });
+    expect(column()).toEqual([BRAM.identityId, YARA.identityId, CASS.identityId]);
+    expect(screen.queryByTestId('rail-fight')).toBeNull();
+    expect(screen.queryByTestId('rail-rule')).toBeNull();
+  });
+
+  it('player: End turn on their own turn only; a monster shows its portrait, never its hit points, conditions or the unseen mark, and a click does nothing', () => {
+    const spy = atTable(BRAM, 0);
+    render(<PartyRail />);
+    expect(column().slice(0, 3)).toEqual([BRAM.identityId, 'fight:e-gob', 'fight:e-wolf']);
+    expect(within(seatOf(BRAM.identityId)).getByTestId('rail-you')).toBeTruthy();
+    expect(screen.queryByTestId('rail-next')).toBeNull();
+    expect(screen.queryByTestId('rail-previous')).toBeNull();
+    fireEvent.click(screen.getByTestId('rail-end-turn'));
+    expect(sent(spy).map((c) => c[1])).toEqual(['end-turn']);
+    const gob = fighter('fight:e-gob');
+    expect(gob.tagName).toBe('SPAN');
+    expect(within(gob).queryByTestId('rail-arc')).toBeNull();
+    expect(within(gob).queryByTestId('rail-marks')).toBeNull();
+    expect(document.querySelector('[data-mark="Not shown to players"]')).toBeNull();
+    fireEvent.click(gob);
+    expect(useTokenInteraction.getState().selectedId).toBeNull();
+    fireEvent.pointerEnter(gob);
+    expect(screen.getByTestId('rail-pill').textContent).toBe('Goblin');
+    setFight(fightState(1));
+    expect(screen.queryByTestId('rail-end-turn')).toBeNull();
+  });
+
+  it('player: while a combatant they are not sent acts, the rotation they last saw stays, with no ring', () => {
+    atTable(BRAM, 2);
+    render(<PartyRail />);
+    expect(column().slice(0, 3)).toEqual(['fight:e-wolf', BRAM.identityId, 'fight:e-gob']);
+    setFight(fightState(-1));
+    expect(column().slice(0, 3)).toEqual(['fight:e-wolf', BRAM.identityId, 'fight:e-gob']);
+    expect(screen.queryByTestId('rail-turn')).toBeNull();
+    expect(document.querySelector('[aria-current]')).toBeNull();
+  });
+
+  describe('work-count guard', () => {
+    const animate = vi.fn(() => ({ cancel() {}, finished: Promise.resolve(), onfinish: null }) as unknown as Animation);
+    beforeEach(() => {
+      animate.mockClear();
+      Element.prototype.animate = animate;
+    });
+    afterEach(() => {
+      delete (Element.prototype as { animate?: unknown }).animate;
+    });
+    const tokensNow = (hp: number) => tokensState([nettle, { ...goblin, hp: { current: hp, max: 7 } }], [nettleDef, yaraDef]);
+
+    it('a hit point change measures and animates nothing; a turn change does', () => {
+      atTable(DM, 1);
+      render(<PartyRail />);
+      animate.mockClear();
+      const rects = vi.spyOn(Element.prototype, 'getBoundingClientRect');
+      act(() => useSessionStore.setState((s) => ({ session: { ...s.session!, modules: { ...s.session!.modules, tokens: tokensNow(1) } } })));
+      expect(animate).not.toHaveBeenCalled();
+      expect(rects).not.toHaveBeenCalled();
+      setFight(fightState(2));
+      expect(animate).toHaveBeenCalled();
+      rects.mockRestore();
+    });
+
+    it('a roll starts no move on the rail, only its own pill', () => {
+      atTable(DM, 1);
+      render(<PartyRail />);
+      animate.mockClear();
+      act(() =>
+        useSessionStore.setState((s) => ({
+          session: { ...s.session!, modules: { ...s.session!.modules, rolls: { log: [{ id: 'r9', at: Date.now(), identityId: BRAM.identityId, playerName: 'Sam', source: 'server', visibility: 'public', mode: 'public', title: 'Stealth', total: 12 }] } } },
+        })),
+      );
+      // The roll pill and what is inside it (its die) only.
+      const moved = animate.mock.contexts.map((el) => !!(el as Element).closest('[data-testid="rail-roll"]'));
+      expect(moved.length).toBeGreaterThan(0);
+      expect(moved.every(Boolean)).toBe(true);
+    });
+  });
+});
