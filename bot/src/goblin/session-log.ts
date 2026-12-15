@@ -236,8 +236,11 @@ export function createSessionLog(nameOf: NameOf, later: (lines: LogLine[]) => vo
   /** Whether the table is out of its lobby; unknown until the first snapshot. */
   let started: boolean | undefined
   let tokensByScene: Record<string, Record<string, WireToken>> = {}
-  /** The last initiative state, for the two lines the thread writes itself. */
-  let fight = { running: false, round: 0 }
+  /**
+   * The last initiative state, for the two lines the thread writes itself: its combatants, and
+   * those the thread has named (one no seated player is sent stays unnamed until one is).
+   */
+  let fight = { running: false, round: 0, keys: new Set<string>(), told: new Set<string>() }
 
   const roster: Roster = {
     seat: (identityId) => (identityId ? seats.get(identityId) : undefined),
@@ -309,24 +312,35 @@ export function createSessionLog(nameOf: NameOf, later: (lines: LogLine[]) => vo
     return []
   }
 
-  /** Fight start and each new round, from the state; everything else the server wrote. */
+  /**
+   * Fight start and each new round, from the state; everything else the server wrote. A combatant
+   * no seated player is sent (`unseen`) is left out of all of it, and joins once one is.
+   */
   function fromInitiative(state: InitiativeState | undefined, speak: boolean): LogLine[] {
     const running = state?.status === 'running'
     const round = Number(state?.round) || 0
-    const entries = Array.isArray(state?.entries) ? state.entries : []
+    const all = Array.isArray(state?.entries) ? state.entries : []
+    const entries = all.filter((e) => !e.unseen)
     const lines: LogLine[] = []
     const now = Date.now()
     if (speak && running && !fight.running) {
       const order = entries.map((e) => (e.initiative === null ? e.name : `${e.name} ${e.initiative}`)).join(' · ')
       lines.push({ at: now, text: `${stamp(now)} **Fight started.** ${order}`, to: 'thread' })
     } else if (speak && running && round > fight.round) {
-      const current = entries[Number(state?.turn) || 0]
-      lines.push(current ? { at: now, text: `${stamp(now)} **Round ${round}** · ${turnOf(current.name)}`, to: 'thread' } : marked(now, `Round ${round}`))
+      const current = all[Number(state?.turn) || 0]
+      lines.push(current && !current.unseen ? { at: now, text: `${stamp(now)} **Round ${round}** · ${turnOf(current.name)}`, to: 'thread' } : marked(now, `Round ${round}`))
     }
-    fight = { running, round: running ? round : 0 }
+    const joined = speak && running && fight.running ? entries.filter((e) => fight.keys.has(e.key) && !fight.told.has(e.key)) : []
+    for (const e of joined) lines.push(quiet(now, `${e.name} joins the fight.`))
+    fight = {
+      running,
+      round: running ? round : 0,
+      keys: new Set(all.map((e) => e.key)),
+      told: new Set(all.length ? [...fight.told, ...entries.map((e) => e.key)] : []),
+    }
     const written = diff(
-      listOf<WireTriggerEntry>(state?.log),
-      speak ? (e) => (BOT_WRITES.some((re) => re.test(e.text)) ? null : writtenLine(e)) : null,
+      listOf<WireTriggerEntry & { unseen?: true }>(state?.log),
+      speak ? (e) => (e.unseen || BOT_WRITES.some((re) => re.test(e.text)) ? null : writtenLine(e)) : null,
     )
     return [...written, ...lines]
   }

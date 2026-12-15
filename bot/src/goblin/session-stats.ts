@@ -54,6 +54,8 @@ export interface FightView {
   /** When the bot first saw it running. */
   startedAt: number
   entries: WireInitiativeEntry[]
+  /** A combatant left off the board has the turn: none of `entries` is current. */
+  hiddenTurn?: true
 }
 
 export interface LiveView {
@@ -177,11 +179,20 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed, now: () 
       fight = null
       return
     }
+    // A combatant no seated player is sent is left off the board. While one has the turn nobody
+    // is current, and `turn` is the listed one before it, so "next" still reads on from there.
+    const all = Array.isArray(state.entries) ? state.entries : []
+    const entries = all.filter((e) => !e.unseen)
+    const at = Number(state.turn) || 0
+    const current = all[at]
+    const next = all.slice(at).concat(all.slice(0, at)).find((e) => !e.unseen)
+    const hiddenTurn = !!current?.unseen && !!next
     fight = {
       round: Number(state.round) || 0,
-      turn: Number(state.turn) || 0,
+      turn: hiddenTurn ? (entries.indexOf(next!) - 1 + entries.length) % entries.length : Math.max(0, entries.indexOf(current!)),
       startedAt: fight?.startedAt ?? now(),
-      entries: Array.isArray(state.entries) ? state.entries : [],
+      entries,
+      ...(hiddenTurn ? { hiddenTurn: true as const } : {}),
     }
   }
 

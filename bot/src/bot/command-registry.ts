@@ -988,7 +988,7 @@ async function initiativeAutocomplete(interaction: AutocompleteInteraction, deps
   const seen = new Map<string, number>()
   for (const e of entries) seen.set(e.name.toLowerCase(), (seen.get(e.name.toLowerCase()) ?? 0) + 1)
   const combatants = entries
-    .filter((e) => e.name.toLowerCase().includes(query.toLowerCase()))
+    .filter((e) => !e.unseen && e.name.toLowerCase().includes(query.toLowerCase()))
     .map((e) => ({ name: (seen.get(e.name.toLowerCase()) ?? 0) > 1 ? `${e.name} (${e.key})` : e.name, value: e.key }))
   const characters = filterAutocomplete(
     deps.characters.byCampaign(campaign.goblinCampaignId).map((c) => c.name),

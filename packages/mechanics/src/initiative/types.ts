@@ -22,6 +22,8 @@ export interface InitiativeEntry {
   hp?: { current: number; max: number }
   /** Absent means none. Members of {@link CONDITIONS}, each at most once. */
   conditions?: Condition[]
+  /** Never stored: set on the DM's copy for a combatant no seated player is sent (its token). */
+  unseen?: true
 }
 
 /** The SRD list. A fixed set is one `oneOf` and a `<select>`; free text is a parser and a typo. */
@@ -60,6 +62,10 @@ export interface InitiativeLogEntry {
   id: string
   at: number
   text: string
+  /** The tokens of the combatants the line names; a seat not sent one of them is not sent the line. */
+  tokenIds?: string[]
+  /** Never stored: set on the DM's copy when the line names a combatant no seated player is sent. */
+  unseen?: true
 }
 
 export interface InitiativeState {
@@ -68,7 +74,10 @@ export interface InitiativeState {
   sceneId: string | null
   /** 0 while gathering; 1 on the first locked round. */
   round: number
-  /** Index into `entries`, which *is* the turn order once running. */
+  /**
+   * Index into `entries`, which *is* the turn order once running. Never stored, only in a
+   * player's copy: -1 while a combatant that seat is not sent has the turn.
+   */
   turn: number
   entries: InitiativeEntry[]
   /** Newest last, capped. Survives `end` so the closing line still reaches the thread. */

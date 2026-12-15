@@ -15,10 +15,9 @@ import { isDoubleClick } from '@dnd/core/src/engine/tools/DrawingTool';
 import { layersOnLevel } from '@dnd/core/src/shared/visionGate';
 import { shownLevelId } from '@dnd/core/src/store/selectors';
 import { useStore } from '@dnd/core/src/store/store';
-import type { TokensState } from '@dnd/mechanics/tokens';
 import { useSessionStore } from '../../session/store';
 import { hitTest } from '../tokens/drag';
-import { tokensOf } from '../tokens/TokenRenderer';
+import { drawnTokens } from '../tokens/TokenRenderer';
 import { isToolActive } from '../../session/tools';
 import { useAsPlayers } from '../fog/asPlayers';
 import { lightAt, lightById, lightPropAt, patchLightLocal, propToggle, sendSwitch, switchIdsOf } from './lights';
@@ -122,9 +121,8 @@ export function mountLightsEditor(engine: RenderEngine, sceneGraph: SceneGraph):
     // The table's rule: a token under the pointer wins over a light. Lights are the DM's
     // furniture; tokens are what people at the table click. The press falls through to
     // token input (`tokens/drag.ts`), which listens on the canvas after this.
-    const { session } = useSessionStore.getState();
     const at = engine.screenToWorld(local.x, local.y);
-    if (hitTest(tokensOf(session?.modules.tokens as TokensState | undefined, session?.activeSceneId), at.x, at.y)) return;
+    if (hitTest(drawnTokens(), at.x, at.y)) return;
     // Immediate, and from the capture phase: a light is drawn on top of whatever it lights, so
     // it wins the press over doors and the map; a token is the one exception, above. Plain
     // `stopPropagation` on the canvas would not do it: token drag (`tokens/drag.ts`) listens
@@ -174,8 +172,7 @@ export function mountLightsEditor(engine: RenderEngine, sceneGraph: SceneGraph):
       lastPropClick = null;
       return;
     }
-    const { session } = useSessionStore.getState();
-    if (hitTest(tokensOf(session?.modules.tokens as TokensState | undefined, session?.activeSceneId), world.x, world.y)) return;
+    if (hitTest(drawnTokens(), world.x, world.y)) return;
     const now = Date.now();
     if (!isDoubleClick(lastPropClick, world, now)) {
       lastPropClick = { point: world, time: now };

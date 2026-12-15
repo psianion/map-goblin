@@ -70,7 +70,7 @@ function activeRoomPlaces(): Record<string, Environment> | null {
 }
 
 /** The level this seat is looking at, or null when the map has one level (or none yet). */
-function activeLevel(): string | null {
+export function activeLevel(): string | null {
   const { session, you } = useSessionStore.getState();
   const sceneId = shownSceneId();
   const levels = useStore.getState().levels ?? [];

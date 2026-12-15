@@ -6,6 +6,7 @@ import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { RollEvent } from '@dnd/mechanics/rolls';
 import type { AbilityKey, Token, TokenDef, TokensState } from '@dnd/mechanics/tokens';
 import { withoutSupersededSeats } from '../../shell/top/roster';
+import type { CombatBar, CombatChip } from '../initiative/useCombatBar';
 import { KIND_LABEL, hpFraction, kindOf, sceneTokens } from './play';
 import { agoWords, badgeKeys, classLevel, type BadgeKey } from './tokenMarks';
 
@@ -61,6 +62,42 @@ export function railEntries(
 /** The rail key of a PC token: its seat's entry when a seat holds it, else its own. */
 export function railKeyOf(entries: readonly RailEntry[], tokenId: string): string | undefined {
   return entries.find((e) => e.token?.id === tokenId)?.key;
+}
+
+/** A fighter on the rail during a fight (turn-rail plan 2). */
+export interface FightSeat {
+  /** The rail entry's key when the fighter is one, else `fight:<entry key>`. */
+  key: string;
+  chip: CombatChip;
+  /** The rail entry this fighter is, when it is one: it keeps that entry's disc, pills and card. */
+  entry: RailEntry | undefined;
+  /** Its turn now, as far as this seat is told. */
+  current: boolean;
+}
+
+/**
+ * The rail during a fight: the fighters with the current turn first and the order after it,
+ * wrapping, then the rail entries not in the fight in their usual order. While initiative is
+ * rolled, the stored order. While a combatant this seat is not sent acts (`current` -1), the
+ * rotation it last saw (`remembered`: the entry key that last had the turn), with no current.
+ * Null outside a fight.
+ */
+export function fightRail(
+  entries: readonly RailEntry[],
+  bar: Pick<CombatBar, 'active' | 'gathering' | 'order' | 'current'>,
+  remembered: string | null,
+): { fighters: FightSeat[]; rest: RailEntry[] } | null {
+  if (!bar.active) return null;
+  const used = new Set<RailEntry>();
+  const seats = bar.order.map((chip): FightSeat => {
+    const entry = entries.find(
+      (e) => !used.has(e) && (chip.tokenId ? e.token?.id === chip.tokenId : chip.kind === 'pc' && !!chip.identityId && e.seat?.identityId === chip.identityId),
+    );
+    if (entry) used.add(entry);
+    return { key: entry?.key ?? `fight:${chip.key}`, chip, entry, current: !bar.gathering && chip.current };
+  });
+  const lead = bar.gathering ? -1 : bar.current >= 0 ? bar.current : seats.findIndex((s) => s.chip.key === remembered);
+  return { fighters: lead > 0 ? [...seats.slice(lead), ...seats.slice(0, lead)] : seats, rest: entries.filter((e) => !used.has(e)) };
 }
 
 /** Up to two condition or concentration marks, and how many more there are (the mock's `marks`). */

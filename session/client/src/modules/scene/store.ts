@@ -22,7 +22,7 @@ import { useSessionStore } from '../../session/store';
  * A zustand store rather than component state: `ScenePanel` (body) and `SceneFooter` are
  * siblings under `Popover`, not parent/child (M3 shell), so the busy/error/upload state the
  * footer needs has nowhere else to live — the same reason `useDoorSelection` and
- * `useInitiativeSelection` exist.
+ * `useEncounterPick` exist.
  */
 interface SceneLibrary {
   scenes: SceneMeta[];

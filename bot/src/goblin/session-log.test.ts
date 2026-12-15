@@ -537,6 +537,24 @@ describe('createSessionLog — the line grammar: time, mark, who, what, result, 
     expect(log.apply({ type: 'initiative', state: { status: 'running', round: 2, turn: 1, entries } })).toEqual([])
   })
 
+  it('leaves out a combatant no player is sent, until one is', () => {
+    const log = seated()
+    const lurker = { key: 'e2', name: 'Lurker', kind: 'npc' as const, initiative: 15, unseen: true as const }
+    const nettle = { key: 'e1', name: 'Nettle', kind: 'pc' as const, identityId: 'id-aino', initiative: 19 }
+    const say = (state: object) => text(log.apply({ type: 'initiative', state }))
+    expect(
+      say({ status: 'gathering', round: 0, turn: 0, entries: [nettle, lurker], log: [{ id: 'i1', at: T, text: 'Lurker rolls initiative: 15', unseen: true }] }),
+    ).toEqual([])
+    expect(say({ status: 'running', round: 1, turn: 0, entries: [nettle, lurker] })).toEqual([`${at} **Fight started.** Nettle 19`])
+    // Its turn opens a round with no name.
+    expect(say({ status: 'running', round: 2, turn: 1, entries: [nettle, lurker] })).toEqual([`${at} **Round 2**`])
+    // A player is sent it: it joins, once.
+    const shown = { ...lurker, unseen: undefined }
+    expect(say({ status: 'running', round: 2, turn: 1, entries: [nettle, shown] })).toEqual([`${at} *Lurker joins the fight.*`])
+    expect(say({ status: 'running', round: 2, turn: 1, entries: [nettle, lurker] })).toEqual([])
+    expect(say({ status: 'running', round: 2, turn: 1, entries: [nettle, shown] })).toEqual([])
+  })
+
   it('does not announce a fight that was already running when the bot sat down', () => {
     vi.useFakeTimers({ now: T })
     const log = createSessionLog(noNames)

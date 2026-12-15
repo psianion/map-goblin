@@ -1,4 +1,4 @@
-// The initiative tracker's derived reads: who is on the board to fight, what the tracker
+// The initiative tracker's derived reads: what the tracker
 // shows this seat, whether this seat is the one being asked for a number, and whether a roll
 // that just went out was also that number.
 //
@@ -13,16 +13,7 @@ import {
   type InitiativeState,
 } from '@dnd/mechanics/initiative';
 import type { RollEvent, RollKind, RollsState } from '@dnd/mechanics/rolls';
-import type { Token, TokensState } from '@dnd/mechanics/tokens';
 import { useSessionStore } from './store';
-
-/** A token the DM can put in the fight. `identityId` is set exactly when `kind` is `pc`. */
-export interface Combatant {
-  tokenId: string;
-  name: string;
-  kind: 'pc' | 'npc';
-  identityId?: string;
-}
 
 /** Wire data: the slice is absent before the join snapshot and untrusted after it. */
 const entriesOf = (state: InitiativeState | undefined): InitiativeEntry[] =>
@@ -41,32 +32,6 @@ function rollTotal(roll: { total?: number; text?: string }): number | undefined 
       ? Number(digits[digits.length - 1])
       : NaN;
   return Number.isFinite(n) && n >= INITIATIVE_MIN && n <= INITIATIVE_MAX ? n : undefined;
-}
-
-/**
- * The active scene's tokens as combatants: a claimed token is its player's `pc`, everything
- * else is one of the DM's `npc`s. PCs first, then alphabetical — the order a DM reads the
- * party in, and the order that puts the ticks they still have to make together.
- *
- * ponytail: reads `byScene` itself rather than borrowing TokenRenderer's `tokensOf`, which
- * would pull Pixi into this module and into the DM panel that calls it.
- */
-export function combatantCandidates(
-  state: TokensState | undefined,
-  sceneId: string | null,
-): Combatant[] {
-  const scene = sceneId ? state?.byScene?.[sceneId] : undefined;
-  if (!scene || typeof scene !== 'object') return [];
-  return Object.values(scene)
-    .filter((t): t is Token => !!t && typeof t.id === 'string')
-    .map((t) => ({
-      tokenId: t.id,
-      name: typeof t.name === 'string' && t.name ? t.name : 'Unnamed',
-      ...(t.ownerId
-        ? { kind: 'pc' as const, identityId: t.ownerId }
-        : { kind: 'npc' as const }),
-    }))
-    .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'pc' ? -1 : 1));
 }
 
 /**

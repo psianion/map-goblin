@@ -13,7 +13,7 @@ import { sceneCrossings, type CrossingsState } from '@dnd/mechanics/crossings'
 import type { WalkGrid } from '@dnd/mechanics/tokens'
 import { levelWalkGrid } from '@dnd/mechanics/levelGrid'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the Lighting pass's level rules
-import { firstLevelId } from '@dnd/core/src/shared/visionGate'
+import { groundLevelId } from '@dnd/core/src/shared/visionGate'
 import type { SceneMap } from './sceneMap'
 import { liveLayers } from './sweep'
 import { hasHiddenGround } from './outdoorGround'
@@ -30,7 +30,7 @@ export function createWalkGrids(): WalkGrids {
   return {
     gridFor(map, doors, crossings, sceneId, levelId) {
       if (!map.frame) return null
-      const level = levelId || firstLevelId(map.data)
+      const level = levelId || groundLevelId(map.data)
       const live = sceneCrossings(crossings, sceneId)
       const key = `${map.doors.map((door) => walkState(door.id, door, doors)).join('')}|${JSON.stringify(live)}`
       let byLevel = cache.get(map)

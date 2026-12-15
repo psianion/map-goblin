@@ -116,9 +116,14 @@ function mountTurnRing(engine: RenderEngine, sceneGraph: SceneGraph): () => void
   let lastZoom = NaN;
   let dirty = true;
 
-  /** The live sprite, so the ring rides an in-flight drag instead of the last synced x/y. */
-  const spritePosition = (token: Token): { x: number; y: number } =>
-    sceneGraph.overlayContainer.getChildByLabel('tokenLayer')?.getChildByLabel(`token-${token.id}`) ?? token;
+  /**
+   * The live sprite, so the ring rides an in-flight drag instead of the last synced x/y; none
+   * while the token layer is not drawing it (on a floor the DM is not viewing), and no ring then.
+   */
+  const spritePosition = (token: Token): { x: number; y: number } | null => {
+    const tokenLayer = sceneGraph.overlayContainer.getChildByLabel('tokenLayer');
+    return tokenLayer ? tokenLayer.getChildByLabel(`token-${token.id}`) : token;
+  };
 
   const sync = () => {
     const { session } = useSessionStore.getState();
@@ -161,6 +166,8 @@ function mountTurnRing(engine: RenderEngine, sceneGraph: SceneGraph): () => void
     }
     if (!target) return;
     const at = spritePosition(target);
+    g.visible = !!at;
+    if (!at) return;
     g.position.set(at.x, at.y);
     // Spinning the container instead of redrawing the arcs keeps the idle animation off the
     // geometry path entirely.

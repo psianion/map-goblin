@@ -9,15 +9,13 @@
 // throughout, so nothing rebuilds a sprite; the fade goes through `setOverheadFade`.
 
 import { Container, type Ticker } from 'pixi.js';
-import type { TokensState } from '@dnd/mechanics/tokens';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { SceneGraph } from '@dnd/core/src/engine/sceneGraph';
 import { overheadEntries, setOverheadFade } from '@dnd/core/src/engine/subscribeToAssets';
 import type { Obb } from '@dnd/core/src/engine/tools/propPlacement';
 import { mountWhenEngineReady } from '../../renderer/overlayLayer';
-import { shownSceneId, useSessionStore } from '../../session/store';
 import { approach } from './drag';
-import { tokensOf } from './TokenRenderer';
+import { drawnTokens } from './TokenRenderer';
 
 /** How far an overhead prop fades while a token the viewer can see stands under it. */
 export const OVERHEAD_FADE = 0.25;
@@ -51,9 +49,9 @@ export function mountOverheadLayer(engine: RenderEngine, sceneGraph: SceneGraph)
   const fades = new Map<string, number>();
 
   const tick = (ticker: Ticker) => {
-    const { session } = useSessionStore.getState();
-    // Any token this seat holds counts: the wire already drops the ones a player may not see.
-    const tokens = tokensOf(session?.modules?.tokens as TokensState | undefined, shownSceneId());
+    // Any token the map draws counts: the wire already drops the ones a player may not see, and
+    // the DM's map draws the viewed floor's.
+    const tokens = drawnTokens();
     for (const { childId, obb } of overheadEntries()) {
       const target = tokens.some((t) => obbContains(obb, t.x, t.y)) ? OVERHEAD_FADE : 1;
       const from = fades.get(childId) ?? 1;

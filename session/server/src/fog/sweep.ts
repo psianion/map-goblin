@@ -19,7 +19,7 @@ import { clockwiseSweep } from '@dnd/core/src/engine/lighting/ClockwiseSweep'
 import { extractWallSegments } from '@dnd/core/src/engine/lighting/raycaster'
 import type { Segment } from '@dnd/core/src/engine/lighting/raycaster'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the Lighting pass's level rules, pure
-import { firstLevelId, layersOnLevel, onLevel } from '@dnd/core/src/shared/visionGate'
+import { groundLevelId, layersOnLevel, onLevel } from '@dnd/core/src/shared/visionGate'
 import type { DoorChild, ZoneChild, ZoneShape } from '@dnd/core/src/shared/types'
 import type { DungeonLayer } from '@dnd/core/src/store/types'
 import { childrenOf, type SceneMap } from './sceneMap'
@@ -68,7 +68,7 @@ export interface Sweeps {
     doors: Doors,
     /**
      * The level the sweep is taken on: its walls, props and rooms, and only the eyes
-     * standing on it. Omitted is the map's first level (a one-level map is all of it).
+     * standing on it. Omitted is the map's Level 1 (a one-level map is all of it).
      */
     levelId?: string,
   ): PartyVision
@@ -103,7 +103,7 @@ export function createSweeps(): Sweeps {
 
   return {
     partyVision(map, tokens, doors, levelId) {
-      const level = levelId ?? firstLevelId(map.data)
+      const level = levelId ?? groundLevelId(map.data)
       // P4 §4 — the party's eyes are the sight-link closure of the claimed tokens, not the
       // claimed tokens alone: an unclaimed familiar the DM linked to a scout is looking for
       // them. `sightParty` drops hidden tokens itself (hidden trumps links); a token with no

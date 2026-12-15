@@ -14,7 +14,9 @@ vi.mock('./validate', async (importOriginal) => ({
   occupyRefusal: canOccupySpy,
 }))
 
+import { groundLevelId, onLevel } from '@dnd/core/src/shared/visionGate'
 import type { Viewer } from '../contract'
+import { viewedLevel, type SceneTriggers } from '../triggers/types'
 import { tokensModule as buildTokens } from './module'
 import type { SceneVision, Token, TokensState } from './types'
 
@@ -208,6 +210,11 @@ describe('place', () => {
       y: 0,
     })
     expect(only(next)).toMatchObject({ name: 'Wolf', defId: null, disposition: 'neutral' })
+  })
+
+  it('keeps the level the DM placed it on', () => {
+    const { next } = run({ library: {}, byScene: {} }, DM, 'place', { name: 'Gob', x: 0, y: 0, levelId: 'upstairs' })
+    expect(only(next).levelId).toBe('upstairs')
   })
 
   it('rejects an unknown defId, a nameless inline token, and non-finite coords', () => {
@@ -988,6 +995,15 @@ describe('spawn (internal, prep v2 encounters)', () => {
     expect(placed.etok2.packAsset).toEqual({ packId: 'gg-monsters', assetId: 'warg' })
   })
 
+  it('stands every token on the level it is given, and on none without one', () => {
+    const tokens = [{ id: 'etok1', name: 'Goblin', x: 0, y: 0 }]
+    const onLevel = spawnInternal(stateWith(), { sceneId: SCENE, levelId: 'upstairs', tokens })
+    expect(onLevel.error).toBeNull()
+    expect(onLevel.next.byScene[SCENE].etok1.levelId).toBe('upstairs')
+    const bare = spawnInternal(stateWith(), { sceneId: SCENE, tokens })
+    expect('levelId' in bare.next.byScene[SCENE].etok1).toBe(false)
+  })
+
   it('clamps at the scene cap instead of refusing the cascade', () => {
     const full = stateWith(
       ...Array.from({ length: 500 }, (_, i) => token({ id: `t${i}`, x: i, y: 0 })),
@@ -1004,7 +1020,7 @@ describe('spawn (internal, prep v2 encounters)', () => {
 // ── Levels (the Lighting pass) ───────────────────────────────────────────────
 
 describe('set-token-level', () => {
-  it('is dm-only, moves a token to a level and back to the first on null', () => {
+  it('is dm-only, moves a token to a level and back to Level 1 (no level of its own) on null', () => {
     const state = stateWith(token())
     expect(run(state, P1, 'set-token-level', { tokenId: 't1', levelId: 'L2' }).error).toMatchObject({
       code: 'unauthorized',
@@ -1030,10 +1046,31 @@ describe('set-token-level', () => {
     // A seat with no level cut (one level, or the DM) is sent every token it may see.
     expect(Object.keys(module.redact!(state, P2).byScene[SCENE]).sort()).toEqual(['down', 'mine', 'up'])
   })
+
+  it('counts a token with no level on Level 1, the last stored level, where a seat with no pick looks', () => {
+    // The server's own level cut (`levelFilterOf`): levels stored top floor first.
+    const map = { levels: [{ id: 'second-floor' }, { id: 'first-floor' }] }
+    const state = stateWith(
+      token({ id: 'pc', ownerId: 'p-1', kind: 'pc', levelId: 'first-floor' }),
+      token({ id: 'gob' }),
+      token({ id: 'upstairs', levelId: 'second-floor' }),
+      token({ id: 'gone', levelId: 'demolished' }),
+    )
+    const module = buildTokens(
+      () => null,
+      (_scene, viewer) => {
+        const viewed = viewedLevel({} as SceneTriggers, Object.values(state.byScene[SCENE]), viewer, groundLevelId(map))
+        return (levelId) => onLevel(map, { levelId }, viewed)
+      },
+    )
+    expect(Object.keys(module.redact!(state, P1).byScene[SCENE]).sort()).toEqual(['gob', 'gone', 'pc'])
+    // A seat that owns nothing and has no pick looks at Level 1 as well.
+    expect(Object.keys(module.redact!(state, P2).byScene[SCENE]).sort()).toEqual(['gob', 'gone', 'pc'])
+  })
 })
 
 describe('redact on known ground (fog rework)', () => {
-  // Cleared west of x = 10 on the first level, and everywhere on 'loft'.
+  // Cleared west of x = 10 on Level 1 (a token with no level), and everywhere on 'loft'.
   const vision: SceneVision = {
     roomAt: () => 'room',
     known: (levelId, x) => levelId === 'loft' || x < 10,

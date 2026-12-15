@@ -1349,6 +1349,21 @@ describe('room keys (prep v3)', () => {
       })
     })
 
+    it('spawns on the level of the room, and names none when the room has none', () => {
+      const calls: EncounterEffects[] = []
+      const upstairs = triggersModule(
+        makeDeps({
+          prepOf: prepWith(resolvedKey({ spawnAt: { x: 10.5, y: 11.5, levelId: 'second-floor' } })),
+          applyEncounter: (e) => calls.push(e),
+        }),
+      )
+      run(upstairs, empty, DM, 'spawn-encounter', { roomId: 'room-1' })
+      expect(calls[0].levelId).toBe('second-floor')
+      const plain = triggersModule(makeDeps({ prepOf: prepWith(resolvedKey()), applyEncounter: (e) => calls.push(e) }))
+      run(plain, empty, DM, 'spawn-encounter', { roomId: 'room-1' })
+      expect('levelId' in calls[1]).toBe(false)
+    })
+
     it('names a monster row the DM left blank, so every spawned token has a name', () => {
       const calls: EncounterEffects[] = []
       const blank = { ...KEY, encounter: { name: '', monsters: [{ id: 'm', name: '  ', count: 2 }, { id: 'n', name: '', count: 1 }] } }
@@ -1589,7 +1604,7 @@ describe('levels: the viewed level per seat', () => {
     let state = run(mod, empty, DM, 'set-start-level', { levelId: 'L2' }).next
     const seen = (viewer: typeof DM) => viewedLevel(sceneTriggersOf(state, SCENE), tokens, viewer, 'L1')
     expect(seen(DM)).toBe('L2')
-    expect(seen(P2)).toBe('L2') // owns a token with no level
+    expect(seen(P2)).toBe('L1') // owns a token with no level: it stands on Level 1, and so looks there
     expect(viewedLevel(sceneTriggersOf(state, SCENE), [], P1, 'L1')).toBe('L2') // owns nothing
     expect(seen(P1)).toBe('L2') // the token's own level
     state = run(mod, state, DM, 'set-dm-level', { levelId: 'L3' }).next

@@ -165,7 +165,8 @@ export interface Token extends TokenDef {
    */
   sharesSightWith?: string[]
   /**
-   * The map level the token stands on (`set-token-level`). Absent = the map's first level.
+   * The map level the token stands on (`set-token-level`). Absent, or naming a level the map no
+   * longer has = Level 1, the map's last stored level (`tokenLevelId`).
    * A seat sees the level its token stands on, and only the tokens on that level.
    */
   levelId?: string

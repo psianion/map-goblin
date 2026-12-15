@@ -71,15 +71,16 @@ test.describe('@play tokens and combat', () => {
     await expect.poll(() => tokenPoint(page, 'Yara').then(() => true, () => false)).toBe(true);
     await page.keyboard.press('4');
     await page.getByTestId('encounter-start').click();
+    await page.getByTestId('encounter-pick-start').click();
     await page.getByTestId('encounter-roll-npcs').click();
     await page.getByTestId('encounter-begin').click();
-    await expect(page.getByTestId('combat-bar')).toBeVisible();
+    await expect(page.getByTestId('rail-fight')).toBeVisible();
     await expect(page.getByTestId('encounter-round')).toHaveText('Round 1');
 
     // Damage with half on save to the selection.
-    // Picked from the combat bar: the map may sit under the dock or the bar at this point. A PC
+    // Picked from the rail, the turn order: the map may sit under the dock at this point. A PC
     // opens its rail card, and its token is the selection.
-    await page.getByLabel('Select Bram').click();
+    await page.getByTestId('rail-seat').filter({ hasText: 'Bram' }).first().click();
     await expect(page.getByTestId('rail-card')).toBeVisible();
     // The player holds Bram, so End turn can reach them later (Owner left the token card).
     await page.evaluate(() => {
@@ -108,7 +109,7 @@ test.describe('@play tokens and combat', () => {
     await expect(page.getByTestId('effect-row').first()).toContainText('1 rd');
 
     // The player whose turn it is ends it.
-    const endTurn = player.getByTestId('combat-end-turn');
+    const endTurn = player.getByTestId('rail-end-turn');
     for (let i = 0; i < rows && !(await endTurn.isVisible()); i++) await page.getByTestId('encounter-next').click();
     await endTurn.click();
     await expect(endTurn).toBeHidden();
@@ -133,6 +134,7 @@ test.describe('@play arming and the round', () => {
     await startTable(page, await joinAsPlayer('Sam'), 'Bram');
     await page.keyboard.press('4');
     await page.getByTestId('encounter-start').click();
+    await page.getByTestId('encounter-pick-start').click();
     await expect(page.getByTestId('dock-context')).toHaveText('Rolling initiative');
     await page.getByTestId('encounter-begin').click();
     await expect(page.getByTestId('dock-context')).toContainText('Round 1');

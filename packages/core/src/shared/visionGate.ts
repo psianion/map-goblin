@@ -13,7 +13,7 @@ import { buildRoomIndex } from './roomIndex';
 import { pointInRing, roomFace, signedArea } from './roomUtils';
 import { daylightSpill, spillLitArea, type Spill } from './daylightSpill';
 
-/** The map's first level id ('' on a map with none) — where a token without a level stands. */
+/** The map's first level id ('' on a map with none) — where a layer without a level is drawn. */
 export function firstLevelId(map: { levels?: readonly Pick<Level, 'id'>[] }): string {
   return map.levels?.[0]?.id ?? '';
 }
@@ -25,6 +25,15 @@ export function firstLevelId(map: { levels?: readonly Pick<Level, 'id'>[] }): st
  */
 export function groundLevelId(map: { levels?: readonly Pick<Level, 'id'>[] }): string {
   return map.levels?.at(-1)?.id ?? '';
+}
+
+/**
+ * The level a token stands on: its own when the map has it, else Level 1 (`groundLevelId`), the
+ * level the party starts on and a seat with no pick looks at. A token with no level, or naming a
+ * level the map no longer has, is on Level 1 for every reader alike.
+ */
+export function tokenLevelId(map: { levels?: readonly Pick<Level, 'id'>[] }, levelId: string | undefined): string {
+  return levelId && map.levels?.some((l) => l.id === levelId) ? levelId : groundLevelId(map);
 }
 
 /** The level a layer belongs to: its own when the map has it, else the first. */
@@ -44,11 +53,10 @@ export function layersOnLevel(
   return dungeon.filter((l) => levelIdOf(map, l) === levelId);
 }
 
-/** Whether a token (or anything carrying an optional `levelId`) stands on `levelId`. */
+/** Whether a token stands on `levelId` (`tokenLevelId`). */
 export function onLevel(map: { levels?: readonly Pick<Level, 'id'>[] }, item: { levelId?: string }, levelId: string): boolean {
   if ((map.levels?.length ?? 0) <= 1) return true;
-  const own = item.levelId && map.levels!.some((l) => l.id === item.levelId) ? item.levelId : firstLevelId(map);
-  return own === levelId;
+  return tokenLevelId(map, item.levelId) === levelId;
 }
 
 /**

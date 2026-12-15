@@ -45,6 +45,21 @@ function capture(): Sent[] {
 beforeEach(cleanup);
 
 describe('CombatBar', () => {
+  it('marks, for the DM only, a combatant no player is sent, named for hover and focus', () => {
+    const marked = session('running');
+    const initiative = marked.modules.initiative as { entries: { unseen?: true }[] };
+    initiative.entries[1]!.unseen = true;
+    useSessionStore.setState({ you: dm, session: marked });
+    render(<CombatBar />);
+    const mark = screen.getByTestId('combat-chip-unseen');
+    expect(mark.getAttribute('aria-label')).toBe('Not shown to players');
+    expect(mark.tabIndex).toBe(0);
+    cleanup();
+    useSessionStore.setState({ you: pia, session: marked });
+    render(<CombatBar />);
+    expect(screen.queryByTestId('combat-chip-unseen')).toBeNull();
+  });
+
   it('says initiative is being rolled while gathering, with no Next yet', () => {
     useSessionStore.setState({ you: dm, session: session('gathering') });
     render(<CombatBar />);
@@ -110,5 +125,32 @@ describe('CombatBar', () => {
     useSessionStore.setState({ session: session('running', 1) });
     rerender(<CombatBar />);
     expect(screen.queryByTestId('combat-end-turn')).toBeNull();
+  });
+});
+
+// Turn-rail plan 5: on the table the rail is the turn order once the table has started.
+describe('CombatBar beside the rail', () => {
+  const at = (started: boolean) => {
+    const s = session('running');
+    useSessionStore.setState({ you: dm, session: { ...s, modules: { ...s.modules, table: { started } } } });
+  };
+  const bar = () => screen.getByTestId('combat-bar');
+
+  it('on the started table shows only on a phone, where the rail is hidden', () => {
+    at(true);
+    render(<CombatBar railed />);
+    expect(bar().className).toContain('sm:hidden');
+  });
+
+  it('before Start shows at every width, so Next is never lost', () => {
+    at(false);
+    render(<CombatBar railed />);
+    expect(bar().className).not.toContain('sm:hidden');
+  });
+
+  it('on the replay page stays as it was', () => {
+    at(true);
+    render(<CombatBar />);
+    expect(bar().className).not.toContain('sm:hidden');
   });
 });

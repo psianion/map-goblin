@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { RollEvent } from '@dnd/mechanics/rolls';
-import { railEntries, railKeyOf, railMarks, ringArcs, seatRolls, seenWords, since } from './railData';
+import type { CombatChip } from '../initiative/useCombatBar';
+import { fightRail, railEntries, railKeyOf, railMarks, ringArcs, seatRolls, seenWords, since } from './railData';
 import { BRAM, DM, SCENE, YARA, def, token, tokensState } from './playTestSeat';
 
 const CASS: PlayerInfo = { identityId: 'p-cass', name: 'Cass', role: 'player', connected: true };
@@ -104,5 +105,75 @@ describe('the card’s rolls and bonuses seen (plan 6.3)', () => {
 
   it('says how long ago', () => {
     expect(since(0, 120_000)).toBe('2 minutes ago');
+  });
+});
+
+describe('the rail in a fight (turn-rail plan 2)', () => {
+  const players = [DM, BRAM, YARA, CASS];
+  const entries = railEntries(players, tokensState([goblin, bramToken, ...loose], [bramDef, yaraDef]), SCENE, DM.identityId);
+  const chip = (key: string, over: Partial<CombatChip> = {}): CombatChip => ({
+    key,
+    name: key,
+    kind: 'npc',
+    initiative: 10,
+    identityId: null,
+    tokenId: null,
+    imageAssetId: null,
+    hp: null,
+    down: false,
+    current: false,
+    floor: null,
+    unseen: false,
+    ...over,
+  });
+  // Bram by his token, Yara (not on the map) by her seat, a goblin token and a hand-typed row.
+  const order = [
+    chip('e-gob', { tokenId: 't-gob' }),
+    chip('e-bram', { kind: 'pc', tokenId: 't-bram', identityId: BRAM.identityId }),
+    chip('e-yara', { kind: 'pc', identityId: YARA.identityId }),
+    chip('e-wolf'),
+  ];
+  const running = (turn: number) => ({ active: true, gathering: false, current: turn, order: order.map((c, i) => ({ ...c, current: i === turn })) });
+  const keys = (r: ReturnType<typeof fightRail>) => r?.fighters.map((f) => f.key);
+
+  it('is nothing outside a fight', () => {
+    expect(fightRail(entries, { active: false, gathering: false, current: -1, order: [] }, null)).toBeNull();
+  });
+
+  it('matches fighters to rail entries by token, or by seat for a PC row with no token; the rest get fight keys', () => {
+    const r = fightRail(entries, running(0), null)!;
+    expect(keys(r)).toEqual(['fight:e-gob', BRAM.identityId, YARA.identityId, 'fight:e-wolf']);
+    expect(r.fighters[1]!.entry?.token?.id).toBe('t-bram');
+    expect(r.fighters[0]!.entry).toBeUndefined();
+    // Not in the fight, in their usual order.
+    expect(r.rest.map((e) => e.key)).toEqual([CASS.identityId, 'token:t-ash', 'token:t-zed']);
+  });
+
+  it('puts the current turn first, then the order after it, wrapping', () => {
+    const r = fightRail(entries, running(2), null)!;
+    expect(keys(r)).toEqual([YARA.identityId, 'fight:e-wolf', 'fight:e-gob', BRAM.identityId]);
+    expect(r.fighters.map((f) => f.current)).toEqual([true, false, false, false]);
+    expect(keys(fightRail(entries, running(3), null))).toEqual(['fight:e-wolf', 'fight:e-gob', BRAM.identityId, YARA.identityId]);
+  });
+
+  it('keeps the stored order with no current while initiative is rolled', () => {
+    const r = fightRail(entries, { active: true, gathering: true, current: -1, order }, 'e-yara')!;
+    expect(keys(r)).toEqual(['fight:e-gob', BRAM.identityId, YARA.identityId, 'fight:e-wolf']);
+    expect(r.fighters.some((f) => f.current)).toBe(false);
+  });
+
+  it('during a turn this seat is not sent, keeps the rotation it last saw with no ring; the stored order when that one has gone or was never seen', () => {
+    const hidden = { active: true, gathering: false, current: -1, order };
+    const r = fightRail(entries, hidden, 'e-yara')!;
+    expect(keys(r)).toEqual([YARA.identityId, 'fight:e-wolf', 'fight:e-gob', BRAM.identityId]);
+    expect(r.fighters.some((f) => f.current)).toBe(false);
+    expect(keys(fightRail(entries, hidden, 'e-gone'))).toEqual(['fight:e-gob', BRAM.identityId, YARA.identityId, 'fight:e-wolf']);
+    expect(keys(fightRail(entries, hidden, null))).toEqual(['fight:e-gob', BRAM.identityId, YARA.identityId, 'fight:e-wolf']);
+  });
+
+  it('uses each rail entry at most once', () => {
+    const twice = [chip('e-1', { kind: 'pc', tokenId: 't-bram' }), chip('e-2', { kind: 'pc', tokenId: 't-bram' }), chip('e-3', { kind: 'pc', identityId: YARA.identityId }), chip('e-4', { kind: 'pc', identityId: YARA.identityId })];
+    const r = fightRail(entries, { active: true, gathering: false, current: 0, order: twice }, null)!;
+    expect(keys(r)).toEqual([BRAM.identityId, 'fight:e-2', YARA.identityId, 'fight:e-4']);
   });
 });

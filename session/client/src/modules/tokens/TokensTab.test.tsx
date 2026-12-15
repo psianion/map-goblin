@@ -63,6 +63,15 @@ describe('Tokens tab views', () => {
     expect(screen.queryByTestId('map-tile')).toBeNull();
   });
 
+  it('On the map lists every floor’s tokens, each tile naming its floor on a map with several', () => {
+    useStore.setState({ levels: [{ id: 'up', name: 'Attic' }, { id: 'ground', name: 'Level 1' }] } as never);
+    seat({ tokens: tokensState([onMap[0]!, { ...onMap[2]!, levelId: 'up' }], library) });
+    render(<TokensTab />);
+    view('map');
+    const floors = screen.getAllByTestId('map-tile').map((t) => [t.getAttribute('data-token'), within(t).getByTestId('map-tile-floor').textContent]);
+    expect(floors.sort()).toEqual([['g1', 'Level 1'], ['m', 'Attic']]);
+  });
+
   it('openTokensTab opens the dock on Tokens at a view, never folding it, with a seat panel or a token picked', () => {
     seat({ tokens: tokensState(onMap, library) });
     openTokensTab('library');
@@ -275,13 +284,14 @@ describe('On the map view', () => {
     choose('Owner', 'Sam');
     choose('Nameplate', 'Always');
     choose('HP bar', 'Everyone');
-    choose('Level', 'Crypt');
+    // A token with no level shows Level 1, the last stored level: the other is a change.
+    choose('Level', 'Ground floor');
     fireEvent.click(screen.getByRole('switch', { name: 'Hidden from players' }));
     expect(sent(spy)).toEqual([
       ['tokens', 'assign', { id: 'g1', identityId: BRAM.identityId }],
       ['tokens', 'update', { id: 'g1', nameplate: 'always' }],
       ['tokens', 'update', { id: 'g1', showHp: 'all' }],
-      ['tokens', 'set-token-level', { tokenId: 'g1', levelId: 'crypt' }],
+      ['tokens', 'set-token-level', { tokenId: 'g1', levelId: 'ground' }],
       ['tokens', 'hide', { id: 'g1', hidden: true }],
     ]);
   });

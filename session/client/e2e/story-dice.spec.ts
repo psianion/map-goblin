@@ -139,6 +139,7 @@ test.describe('@story the roll pill', () => {
     await page.getByTestId('ask-send').click();
     await page.keyboard.press('4');
     await page.getByTestId('encounter-start').click();
+    await page.getByTestId('encounter-pick-start').click();
     await expect(player.getByTestId('pill-ask-title')).toHaveText('Roll initiative');
     await player.getByTestId('pill-roll').click();
     await expect(player.locator('[data-testid="roll-pill"][data-state="result"]')).toContainText('Initiative');

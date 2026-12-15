@@ -53,8 +53,9 @@ export interface ResolvedTrigger {
    *  the pure module never imports the map to look one up itself. */
   lightNames?: Record<string, string>
   /** Set whenever the trigger carries an `encounter` action: the anchor zone's point (or an
-   *  area zone's centre), where spawned tokens fan out from. */
-  spawnAt?: { x: number; y: number }
+   *  area zone's centre), where spawned tokens fan out from, and on a map of several levels
+   *  the level they stand on. */
+  spawnAt?: { x: number; y: number; levelId?: string }
   /** Set whenever the trigger carries a `sound` action: the same anchor, plus its level.
    *  Absent = a table-wide cue. */
   soundAt?: { x: number; y: number; levelId?: string }
@@ -78,8 +79,9 @@ export interface ResolvedRoomKey {
   key: RoomKey
   /** `N · name` (the bare name when unnumbered), what the DM and the Journal read. */
   label?: string
-  /** A point inside the room (its anchor) that spawned tokens fan out from. */
-  spawnAt?: { x: number; y: number }
+  /** A point inside the room (its anchor) that spawned tokens fan out from, and on a map of
+   *  several levels the room's level, which they stand on. */
+  spawnAt?: { x: number; y: number; levelId?: string }
   /** The room's face in map units; spawn positions are kept inside it. */
   region?: readonly [number, number][]
   inert?: string
@@ -170,8 +172,8 @@ export interface SceneTriggers {
   seatLevel?: Record<string, string>
   /** The level the DM's own view shows (`set-dm-level`). Absent ⇒ the start level. */
   dmLevelId?: string
-  /** The level of the room the session opened in (`set-start-level`). Absent ⇒ the map's
-   *  first level. Every seat without a pick of its own looks here. */
+  /** The level of the room the session opened in (`set-start-level`). Absent ⇒ Level 1, the
+   *  map's last stored level. Every seat without a pick or a token of its own looks here. */
   startLevelId?: string
   /** The DM's darkness slider for this scene, 0..1 (`set-darkness`). Absent ⇒ Auto: follow
    *  the time of day. */
@@ -291,19 +293,20 @@ export const roomEditsOf = (scene: SceneTriggers): Record<string, RoomEdit> => {
 /**
  * The level a seat is looking at: the DM's own pick for the DM; for a player, the level the
  * DM pinned the seat to, else the level of the first token the seat claims, else the scene's
- * start level, else the map's first level. A token without a level stands on the start level.
+ * start level, else Level 1 (`groundLevelId`, the map's last stored level). A token without a
+ * level stands on Level 1, so a seat whose token has none looks at Level 1 with it.
  */
 export function viewedLevel(
   scene: SceneTriggers,
   tokens: Iterable<{ ownerId: string | null; levelId?: string }>,
   viewer: { role: string; identityId: string },
-  firstLevelId: string,
+  groundLevelId: string,
 ): string {
-  const fallback = scene.startLevelId ?? firstLevelId
+  const fallback = scene.startLevelId ?? groundLevelId
   if (viewer.role === 'dm') return scene.dmLevelId ?? fallback
   const pinned = scene.seatLevel?.[viewer.identityId]
   if (pinned) return pinned
-  for (const token of tokens) if (token.ownerId === viewer.identityId) return token.levelId ?? fallback
+  for (const token of tokens) if (token.ownerId === viewer.identityId) return token.levelId ?? groundLevelId
   return fallback
 }
 

@@ -7,17 +7,18 @@
 
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Tooltip, TooltipContent, TooltipTrigger, cn } from '@dnd/ui';
-import { Check, Crown, Dice5, ExternalLink, LocateFixed, MapPinPlus, SlidersHorizontal, UserRoundPlus } from '@dnd/ui/icons';
+import { FloatBox, IconKeyButton, PrimaryButton, Tooltip, TooltipContent, TooltipTrigger, cn } from '@dnd/ui';
+import { Check, ChevronLeft, Crown, Dice5, ExternalLink, EyeOff, LocateFixed, MapPinPlus, SlidersHorizontal, UserRoundPlus } from '@dnd/ui/icons';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { RollsState } from '@dnd/mechanics/rolls';
-import type { TokensState } from '@dnd/mechanics/tokens';
+import type { Token, TokensState } from '@dnd/mechanics/tokens';
 import { frameWorldPoint } from '../../renderer/camera';
 import { useModuleState, useRole, useSessionStore } from '../../session/store';
 import { liveSceneKey, useRoster, useTable } from '../../shell/lobby/lobbyState';
 import { openSheet, useSheet } from '../../shell/sheets/registry';
 import { seatColour } from '../../shell/seatColour';
 import { isGuest } from '../../shell/top/roster';
+import { useCombatBar, type CombatBar } from '../initiative/useCombatBar';
 import { askSeatForRoll } from '../rolls/dice';
 import { RollBadge, RollPill } from '../rolls/RollPill';
 import { useSeatPill, type Pill, type PillSeat } from '../rolls/rollPills';
@@ -26,9 +27,11 @@ import { useTableShell } from '../../shell/tableShell';
 import { BADGE_ICON } from './badgeIcons';
 import { CardAction, ConditionsSection, HeadText, HpShort, HpSection, Sec } from './cardParts';
 import { useTokenInteraction } from './drag';
+import { pickCombatant } from './opener';
 import {
   ABILITY_ORDER,
   classLine,
+  fightRail,
   railEntries,
   railMarks,
   railSubject,
@@ -37,8 +40,10 @@ import {
   seenWords,
   signedText,
   since,
+  type FightSeat,
   type RailEntry,
 } from './railData';
+import { railMotion } from './railMotion';
 import { sendTokens } from './play';
 import { ConditionMarks, Mark, RowButton } from './SheetMarks';
 import { badgeTip, deathSavesOf, deathSaveTip, isDown, overflowTip } from './tokenMarks';
@@ -53,6 +58,11 @@ const PAD = 8;
 /** The sheet in the right column: `right-16`, `w-80`; the pill and card open clear of it. */
 const SHEET_EDGE = 64 + 320 + 8;
 const GAP = 10;
+/** The fight's foot under the list (turn-rail plan 4): its float, and the room above it. */
+const FOOT = 40;
+const FOOT_ROOM = FOOT + 2 + PAD;
+/** The hairline between the fight and the rest. */
+const RULE_KEY = 'rail:rule';
 
 const hpWords = (e: RailEntry): string => {
   const t = railSubject(e);
@@ -329,22 +339,40 @@ function PillText({ entry, dm }: { entry: RailEntry; dm: boolean }) {
   );
 }
 
+/** A fighter's pill (turn-rail plan 3): the DM's full read of its token, a player's name only; then the floor. */
+function FighterText({ seat, token, dm }: { seat: FightSeat; token: Token | undefined; dm: boolean }) {
+  const c = seat.chip;
+  const note = [c.floor, dm && c.unseen ? 'Not shown to players' : null].filter(Boolean).join(' · ');
+  return (
+    <>
+      {dm && token ? <HeadText token={token} /> : <b className="truncate text-[13px] font-medium text-text">{c.name}</b>}
+      {note && <span className="truncate text-[11px] text-text-3">{note}</span>}
+    </>
+  );
+}
+
 /** The pill beside a portrait, and under it the DM's card when it is open. */
 function Fly({
-  entry,
+  flyKey,
+  text,
+  card,
   d,
+  size,
   dm,
-  open,
   aside,
   flyRef,
   bodyRef,
   onEnter,
   onLeave,
 }: {
-  entry: RailEntry;
+  flyKey: string;
+  text: ReactNode;
+  /** The DM's card body, when it is open. */
+  card: ReactNode;
   d: number;
+  /** The portrait's own size: a fighter's is smaller than the party's `d`. */
+  size: number;
   dm: boolean;
-  open: boolean;
   aside: number | null;
   flyRef: RefObject<HTMLDivElement | null>;
   bodyRef: RefObject<HTMLDivElement | null>;
@@ -352,15 +380,18 @@ function Fly({
   onLeave: () => void;
 }) {
   const pill = useRef<HTMLDivElement>(null);
-  useEnter(pill, entry.key, aside === null ? '12px 0' : '0 4px', 70);
-  useEnter(bodyRef, open ? entry.key : null);
+  const open = !!card;
+  useEnter(pill, flyKey, aside === null ? '12px 0' : '0 4px', 70);
+  useEnter(bodyRef, open ? flyKey : null);
   const width = open ? 390 : dm ? 292 : 226;
+  const party = size === d;
   return (
     <div
       ref={flyRef}
       className="absolute z-0 flex flex-col gap-1.5"
       style={{ right: aside ?? PAD, width, visibility: 'hidden' }}
       data-testid="rail-fly"
+      data-key={flyKey}
       data-chrome
       onPointerEnter={onEnter}
       onPointerLeave={onLeave}
@@ -369,11 +400,11 @@ function Fly({
     >
       <div
         ref={pill}
-        className="flex shrink-0 flex-col justify-center gap-0.5 rounded-pill border border-line bg-panel pl-4 shadow"
-        style={{ height: d, paddingRight: aside === null ? d + 6 : 16 }}
+        className={cn('flex shrink-0 flex-col justify-center gap-0.5 rounded-pill border border-line bg-panel pl-4 shadow', !party && 'py-1.5')}
+        style={{ height: party ? d : undefined, minHeight: size, paddingRight: aside === null ? (d + size) / 2 + 6 : 16 }}
         data-testid="rail-pill"
       >
-        <PillText entry={entry} dm={dm} />
+        {text}
       </div>
       {open && (
         <div
@@ -382,7 +413,7 @@ function Fly({
           style={{ marginRight: aside === null ? d + 8 : 0 }}
           data-testid="rail-card"
         >
-          <RailCardBody entry={entry} />
+          {card}
         </div>
       )}
     </div>
@@ -455,6 +486,53 @@ function PillSlot({ seatKey, pill, d, layer, hooks }: { seatKey: string; pill: P
   );
 }
 
+/**
+ * The current turn: an ink ring outside the disc, clear of the hit point ring, the temporary arc
+ * and a token's own ring colour. It settles as its portrait arrives: slightly large to size, with
+ * a fade (turn-rail plan 6.3).
+ */
+function TurnRing() {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof el.animate !== 'function' || prefersReducedMotion()) return;
+    const a = el.animate([{ opacity: 0, scale: 1.18 }, { opacity: 1, scale: 1 }], { duration: 260, delay: 120, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'backwards' });
+    return () => a.cancel();
+  }, []);
+  return <span ref={ref} aria-hidden data-testid="rail-turn" className="pointer-events-none absolute -inset-[3.5px] z-[3] rounded-pill border-2 border-ink" />;
+}
+
+/** The floor a fighter stands on, when it is not the one being viewed: bottom right, raised over a down PC's death saves. */
+function FloorTag({ floor, raised }: { floor: string; raised: boolean }) {
+  return (
+    <span
+      data-testid="rail-floor"
+      className={cn(
+        'pointer-events-none absolute -right-1.5 z-[4] max-w-12 truncate rounded-key border border-line bg-panel px-1 font-mono text-[9px] leading-tight text-text-2',
+        raised ? 'bottom-2.5' : '-bottom-1',
+      )}
+    >
+      {floor}
+    </span>
+  );
+}
+
+/** The DM's mark on a fighter no seated player is sent: top right, words on hover and focus. */
+function UnseenMark() {
+  return (
+    <Mark words="Not shown to players" className="absolute -top-1 -right-1 z-[4] size-4 rounded-pill border border-line bg-panel">
+      <EyeOff aria-hidden strokeWidth={2} className="size-2.5" />
+    </Mark>
+  );
+}
+
+/** What a seat in a fight adds to its portrait (turn-rail plan 3). */
+interface InFight {
+  current: boolean;
+  floor: string | null;
+  unseen: boolean;
+}
+
 /** One portrait on the rail, with its roll pill and the last total's badge (A1, R12). */
 function RailSeat({
   entry,
@@ -464,6 +542,8 @@ function RailSeat({
   suppressed,
   layer,
   hooks,
+  fight,
+  dim = false,
 }: {
   entry: RailEntry;
   d: number;
@@ -472,24 +552,32 @@ function RailSeat({
   suppressed: boolean;
   layer: HTMLElement | null;
   hooks: SeatHooks;
+  /** In the fight: its turn, its floor, unseen. */
+  fight?: InFight;
+  /** On the rail during a fight it is not in. */
+  dim?: boolean;
 }) {
   const e = entry;
   const t = railSubject(e);
   const showHp = !!t?.hp;
+  const down = showHp && !!t && isDown(t);
   const seatId = e.seat?.identityId;
   const seat = useMemo<PillSeat>(() => ({ ids: seatId ? [seatId] : [], dm: false }), [seatId]);
   const { pill, badge } = useSeatPill(seat);
+  const disc = <Disc entry={e} d={d} showHp={showHp} you={!dm && e.mine} />;
   return (
     <>
       <RowButton
         ref={(el: HTMLButtonElement | null) => hooks.disc(e.key, el)}
         aria-expanded={dm ? railOpen === e.key : undefined}
+        aria-current={fight?.current ? 'true' : undefined}
         data-testid="rail-seat"
         data-key={e.key}
         data-away={(e.seat && !e.seat.connected) || undefined}
-        data-down={(showHp && t && isDown(t)) || undefined}
+        data-down={down || undefined}
         data-empty={!t || undefined}
         data-off-map={(t && !e.token) || undefined}
+        data-dim={dim || undefined}
         className="group/disc relative shrink-0 rounded-pill outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         style={{ width: d, height: d }}
         onPointerEnter={() => hooks.enter(e.key)}
@@ -500,12 +588,121 @@ function RailSeat({
       >
         <span className="sr-only">
           {t ? `${t.name}${showHp ? `, ${hpWords(e)}` : ''}` : `${e.seat?.name} has no character`}
+          {fight?.floor ? `, on ${fight.floor}` : ''}
+          {dm && fight?.unseen ? ', not shown to players' : ''}
         </span>
-        <Disc entry={e} d={d} showHp={showHp} you={!dm && e.mine} />
+        {/* Dimmed inside, so the button's own opacity stays free for the moves. */}
+        {dim ? <span className="absolute inset-0 opacity-50">{disc}</span> : disc}
+        {fight?.current && <TurnRing />}
+        {fight?.floor && <FloorTag floor={fight.floor} raised={down} />}
+        {dm && fight?.unseen && <UnseenMark />}
         {badge && <RollBadge badge={badge} />}
       </RowButton>
       <PillSlot seatKey={e.key} pill={suppressed ? null : pill} d={d} layer={layer} hooks={hooks} />
     </>
+  );
+}
+
+/** A face with no hit points or marks: the plate and the portrait, or the name's initials; dimmed when down. */
+function Plate({ name, assetId, ring, down }: { name: string; assetId: string | null; ring?: string; down: boolean }) {
+  return (
+    <>
+      <svg viewBox="0 0 60 60" aria-hidden className="absolute inset-0 size-full overflow-visible">
+        <circle cx="30" cy="30" r="27.5" strokeWidth="1" className="fill-panel stroke-line" />
+      </svg>
+      <TokenPortrait name={name} assetId={assetId} ring={ring} className={cn('absolute inset-[15%] text-[10px] font-semibold', down && 'opacity-40')} />
+    </>
+  );
+}
+
+/**
+ * A fighter that is not on the party rail (turn-rail plan 3): smaller, on the same axis. The DM
+ * gets the same disc as the party, so the hit point ring, conditions and down state come along,
+ * and a click picks it as its chip on the bar did; a player sees its portrait and down state
+ * only, and a click does nothing. Without a token it is the name's initials, and not a button.
+ */
+function FighterSeat({ seat, size, dm, token, hooks }: { seat: FightSeat; size: number; dm: boolean; token: Token | undefined; hooks: SeatHooks }) {
+  const c = seat.chip;
+  const words = [c.name, c.floor ? `on ${c.floor}` : '', dm && c.unseen ? 'not shown to players' : ''].filter(Boolean).join(', ');
+  const face = (
+    <>
+      {dm && token ? (
+        <Disc entry={{ key: seat.key, seat: null, def: undefined, token, mine: false }} d={size} showHp={!!token.hp} you={false} />
+      ) : (
+        <Plate name={c.name} assetId={c.imageAssetId} ring={c.ring} down={c.down} />
+      )}
+      {seat.current && <TurnRing />}
+      {c.floor && <FloorTag floor={c.floor} raised={false} />}
+      {dm && c.unseen && <UnseenMark />}
+    </>
+  );
+  const props = {
+    ref: (el: HTMLElement | null) => hooks.disc(seat.key, el),
+    'aria-current': seat.current ? ('true' as const) : undefined,
+    'data-testid': 'rail-fighter',
+    'data-key': seat.key,
+    'data-down': c.down || undefined,
+    className: 'group/disc relative block shrink-0 rounded-pill outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+    style: { width: size, height: size },
+    onPointerEnter: () => hooks.enter(seat.key),
+    onPointerLeave: () => hooks.leave(),
+    onFocus: () => hooks.enter(seat.key),
+    onBlur: () => hooks.leave(),
+  };
+  if (dm && c.tokenId) {
+    return (
+      <RowButton {...props} onClick={() => hooks.pick(seat.key)}>
+        <span className="sr-only">{`Select ${words}`}</span>
+        {face}
+      </RowButton>
+    );
+  }
+  return (
+    <span {...props} role="img" aria-label={words} tabIndex={0}>
+      {face}
+    </span>
+  );
+}
+
+/**
+ * Under the list during a fight, never scrolled away (turn-rail plan 4): the round, or that
+ * initiative is being rolled; Next and Previous for the DM; End turn for the player whose turn it
+ * is. Lined up with the tab column's right edge, it grows to the left. The round's number rolls in.
+ */
+function FightFoot({ bar, dm, right }: { bar: CombatBar; dm: boolean; right: number }) {
+  const label = bar.gathering ? 'Rolling initiative' : `Round ${bar.round}`;
+  const words = useRef<HTMLSpanElement>(null);
+  useEnter(words, label, '0 6px');
+  return (
+    <div className="relative z-[1]" style={{ height: FOOT, marginTop: 2 }}>
+      <FloatBox
+        className="absolute top-0 flex h-10 items-center gap-1.5 px-1.5 py-0 whitespace-nowrap"
+        style={{ right }}
+        data-testid="rail-fight"
+        role="region"
+        aria-label="Combat"
+      >
+        <span ref={words} className="px-1.5 font-mono text-xs text-text-2 tabular-nums" data-testid="rail-round" aria-live="polite">
+          {label}
+        </span>
+        {dm && bar.canAdvance && !bar.gathering && (
+          <>
+            <Tooltip>
+              <TooltipTrigger render={<IconKeyButton size={28} icon={ChevronLeft} label="Previous turn" data-testid="rail-previous" onClick={bar.previous} />} />
+              <TooltipContent>Previous turn</TooltipContent>
+            </Tooltip>
+            <PrimaryButton className="h-7 px-3 text-xs" data-testid="rail-next" onClick={bar.next}>
+              Next
+            </PrimaryButton>
+          </>
+        )}
+        {!dm && bar.isMyTurn && (
+          <PrimaryButton className="h-7 px-3 text-xs" data-testid="rail-end-turn" onClick={bar.endTurn}>
+            End turn
+          </PrimaryButton>
+        )}
+      </FloatBox>
+    </div>
   );
 }
 
@@ -581,23 +778,49 @@ function Rail({ dm }: { dm: boolean }) {
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
   // M5: the hovered seat while it shows a roll pill, whose name pill therefore stays shut.
   const [blocked, setBlocked] = useState<string | null>(null);
-  const open = dm ? entries.find((e) => e.key === railOpen && railSubject(e)) : undefined;
-  const hovered = hover !== blocked ? hover : null;
-  const active = open ?? entries.find((e) => e.key === railPeek) ?? (railOpen && dm ? undefined : entries.find((e) => e.key === hovered));
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const fly = useRef<HTMLDivElement | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const discs = useRef(new Map<string, HTMLElement>());
   const leaving = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  // Turn-rail plan: during a fight the rail is the turn order, the current turn on top.
+  const bar = useCombatBar();
+  const [motion] = useState(railMotion);
+  const fight = fightRail(entries, bar, motion.remember(bar));
+  /** A fighter that is not a rail entry: smaller, on the same axis. */
+  const small = dm ? 46 : 38;
+  const scene = sceneId ? tokens?.byScene?.[sceneId] : undefined;
+  const items: { key: string; size: number; entry?: RailEntry; seat?: FightSeat; dim?: boolean }[] = fight
+    ? [
+        ...fight.fighters.map((f) => ({ key: f.key, size: f.entry ? d : small, entry: f.entry, seat: f })),
+        ...(fight.fighters.length > 0 && fight.rest.length > 0 ? [{ key: RULE_KEY, size: 1 }] : []),
+        ...fight.rest.map((e) => ({ key: e.key, size: d, entry: e, dim: true })),
+      ]
+    : entries.map((e) => ({ key: e.key, size: d, entry: e }));
+  // Positions are measured, and anything moves, only when the order, the sizes or the set changes.
+  const sig = [...items.map((i) => `${i.key}#${i.size}`), DM_KEY].join('|');
+  motion.look(
+    sig,
+    [...items.map((i) => i.key), DM_KEY],
+    fight ? fight.fighters.map((f) => f.key) : [],
+  );
+  const fighting = !!fight;
+
+  const open = dm ? entries.find((e) => e.key === railOpen && railSubject(e)) : undefined;
+  const hovered = hover !== blocked ? hover : null;
+  const active = open ?? entries.find((e) => e.key === railPeek) ?? (railOpen && dm ? undefined : entries.find((e) => e.key === hovered));
+  const fighterOf = (key: string | null) => fight?.fighters.find((f) => !f.entry && f.key === key);
+  const activeFighter = active || (railOpen && dm) ? undefined : fighterOf(hovered);
   // Right of the rail's own box, in its coordinates, where a pill opens clear of an open sheet.
   const aside = sheet ? SHEET_EDGE - (COLUMN_CENTRE - d / 2 - PAD) : null;
-  const activeKey = active?.key ?? null;
+  const activeKey = active?.key ?? activeFighter?.key ?? null;
+  const activeSize = activeFighter ? small : d;
   const openKey = open?.key ?? null;
 
   /** The latest `place`, for the list's scroll. */
   const placeNow = useRef<() => void>(() => {});
-  const count = entries.length;
 
   useLayoutEffect(() => {
     /** Fits the rail between the tab column and the dock or zoom pill, then puts the pill beside its portrait. */
@@ -611,7 +834,9 @@ function Rail({ dm }: { dm: boolean }) {
       const floor = (document.querySelector('[data-testid="dock"]') ?? document.querySelector('[data-testid="zoom-pill"]'))?.getBoundingClientRect().top ?? frame.bottom;
       const top = (tabs ? tabs.bottom : frame.top + 64) - frame.top + 12 - PAD;
       el.style.top = `${top}px`;
-      list.style.maxHeight = `${Math.max(0, floor - frame.top - top - 12 + PAD)}px`;
+      // In a fight the foot sits under the list, above the dock or zoom pill, never scrolled away.
+      const foot = fighting ? FOOT_ROOM : 0;
+      list.style.maxHeight = `${Math.max(0, floor - frame.top - top - 12 + PAD - foot)}px`;
       // A true ramp at whichever edge the list is cut.
       const cutTop = list.scrollTop > 0;
       const cutBottom = list.scrollTop + list.clientHeight < list.scrollHeight - 1;
@@ -631,11 +856,14 @@ function Rail({ dm }: { dm: boolean }) {
       const f = fly.current;
       const disc = activeKey ? discs.current.get(activeKey) : undefined;
       if (!f || !disc) return;
-      f.style.top = `${disc.offsetTop - list.scrollTop}px`;
+      // A fighter's pill may be taller than its smaller portrait: centred on it.
+      const pillEl = f.firstElementChild as HTMLElement | null;
+      const lift = activeSize !== d && pillEl ? (activeSize - pillEl.offsetHeight) / 2 : 0;
+      f.style.top = `${disc.offsetTop - list.scrollTop + lift}px`;
       f.style.visibility = 'visible';
       // The card always opens downward and scrolls inside itself once it runs out of room.
       const card = body.current;
-      if (card && openKey) card.style.maxHeight = `${Math.max(160, floor - frame.top - top - (disc.offsetTop - list.scrollTop) - d - 6 - 8)}px`;
+      if (card && openKey) card.style.maxHeight = `${Math.max(160, floor - frame.top - top - (disc.offsetTop - list.scrollTop) - d - 6 - 8 - foot)}px`;
     };
     placeNow.current = place;
     place();
@@ -650,14 +878,27 @@ function Rail({ dm }: { dm: boolean }) {
       window.removeEventListener('resize', place);
       watch?.disconnect();
     };
-  }, [activeKey, openKey, d, count, sheet]);
+  }, [activeKey, activeSize, openKey, d, sig, fighting, sheet]);
+
+  // After the commit that changed the order, the sizes or the set: everyone glides to their new
+  // place, and a portrait's pills and open card go with it.
+  useLayoutEffect(() => {
+    motion.play((key) => [pills.current.get(key), fly.current?.dataset.key === key ? fly.current : null]);
+  }, [motion, sig]);
+
+  // A turn change brings the list back to its top, where the current turn is.
+  const turnKey = fight && bar.current >= 0 ? (fight.fighters[0]?.key ?? null) : null;
+  useLayoutEffect(() => {
+    if (!turnKey) return;
+    scroller.current?.scrollTo?.({ top: 0, behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
+  }, [turnKey]);
 
   const enter = (key: string) => {
     clearTimeout(leaving.current);
     setHover(key);
     setBlocked(rolled.current.has(key) ? key : null);
-    const token = entries.find((e) => e.key === key)?.token;
-    useTokenInteraction.getState().setHovered(token?.id ?? null, true);
+    const token = entries.find((e) => e.key === key)?.token?.id ?? fighterOf(key)?.chip.tokenId;
+    useTokenInteraction.getState().setHovered(token ?? null, true);
   };
   const leave = () => {
     clearTimeout(leaving.current);
@@ -676,6 +917,7 @@ function Rail({ dm }: { dm: boolean }) {
     disc: (key, el) => {
       if (el) discs.current.set(key, el);
       else discs.current.delete(key);
+      motion.track(key, el);
     },
     pill: (key, el) => {
       if (el) pills.current.set(key, el);
@@ -712,7 +954,10 @@ function Rail({ dm }: { dm: boolean }) {
       leave,
       pick: (key) => {
         const e = entries.find((x) => x.key === key);
-        if (e) pick(e);
+        if (e) return pick(e);
+        // Another fighter: what its chip on the bar did. A player's click on one does nothing.
+        const tokenId = fighterOf(key)?.chip.tokenId;
+        if (dm && tokenId) pickCombatant(tokenId);
       },
       hover,
     };
@@ -727,33 +972,75 @@ function Rail({ dm }: { dm: boolean }) {
       data-role={dm ? 'dm' : 'player'}
       data-chrome
     >
-      {active && (
+      {active ? (
         <Fly
           key={active.key}
-          entry={active}
+          flyKey={active.key}
+          text={<PillText entry={active} dm={dm} />}
+          card={active === open ? <RailCardBody entry={active} /> : null}
           d={d}
+          size={d}
           dm={dm}
-          open={active === open}
           aside={aside}
           flyRef={fly}
           bodyRef={body}
           onEnter={() => enter(active.key)}
           onLeave={leave}
         />
+      ) : (
+        activeFighter && (
+          <Fly
+            key={activeFighter.key}
+            flyKey={activeFighter.key}
+            text={<FighterText seat={activeFighter} token={activeFighter.chip.tokenId ? scene?.[activeFighter.chip.tokenId] : undefined} dm={dm} />}
+            card={null}
+            d={d}
+            size={small}
+            dm={dm}
+            aside={aside}
+            flyRef={fly}
+            bodyRef={body}
+            onEnter={() => enter(activeFighter.key)}
+            onLeave={leave}
+          />
+        )
       )}
       {/* The roll pills, beside their portraits and clear of the list's clip; under the name pill's layer. */}
       <div ref={setLayer} className="absolute top-0 z-0" style={{ right: aside ?? PAD }} data-testid="rail-rolls" />
       <div
-        ref={scroller}
-        className="relative z-[1] flex flex-col overflow-y-auto [scrollbar-width:none]"
+        ref={(el) => {
+          scroller.current = el;
+          motion.setList(el);
+        }}
+        className="relative z-[1] flex flex-col items-center overflow-y-auto [scrollbar-width:none]"
         style={{ gap: GAP, padding: PAD }}
         onScroll={() => placeNow.current()}
+        aria-label={fighting ? 'Turn order' : undefined}
+        role={fighting ? 'group' : undefined}
       >
-        {entries.map((e) => (
-          <RailSeat key={e.key} entry={e} d={d} dm={dm} railOpen={railOpen} suppressed={e.key === openKey} layer={layer} hooks={hooks} />
-        ))}
+        {items.map((i) =>
+          i.key === RULE_KEY ? (
+            <span key={i.key} ref={(el) => hooks.disc(i.key, el)} aria-hidden data-testid="rail-rule" className="h-px w-7 shrink-0 bg-line-strong" />
+          ) : i.entry ? (
+            <RailSeat
+              key={i.key}
+              entry={i.entry}
+              d={d}
+              dm={dm}
+              railOpen={railOpen}
+              suppressed={i.key === openKey}
+              layer={layer}
+              hooks={hooks}
+              fight={i.seat && { current: i.seat.current, floor: i.seat.chip.floor, unseen: i.seat.chip.unseen }}
+              dim={i.dim}
+            />
+          ) : (
+            i.seat && <FighterSeat key={i.key} seat={i.seat} size={small} dm={dm} token={i.seat.chip.tokenId ? scene?.[i.seat.chip.tokenId] : undefined} hooks={hooks} />
+          ),
+        )}
         <DmSeat dmIds={dmIds.join(',')} d={d} dm={dm} layer={layer} hooks={hooks} />
       </div>
+      {fight && <FightFoot bar={bar} dm={dm} right={d / 2 - 14} />}
     </div>
   );
 }

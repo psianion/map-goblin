@@ -24,6 +24,10 @@ vi.mock('@dnd/core/src/engine/subscribeToAssets', () => ({
   },
 }));
 
+// The token layer's side: the tokens it draws, which the fade goes by.
+const drawn = vi.hoisted(() => ({ tokens: [] as unknown[] }));
+vi.mock('./TokenRenderer', () => ({ drawnTokens: () => drawn.tokens }));
+
 const labelled = (label: string): Container => {
   const c = new Container();
   c.label = label;
@@ -81,6 +85,7 @@ const entry = (childId: string, obb: Obb) => ({ childId, obb, sprite: { alpha: 1
 
 function seat(role: 'dm' | 'player', at: { x: number; y: number } | null): void {
   const scene = at ? { t1: { id: 't1', name: 'Borin', size: 'medium', x: at.x, y: at.y } } : {};
+  drawn.tokens = Object.values(scene);
   useSessionStore.setState({
     you: { role } as never,
     session: { activeSceneId: 's1', modules: { tokens: { library: {}, byScene: { s1: scene } } } } as never,

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol'
 import type { CommandError, ModuleContext } from '../contract'
 import { createInitiativeModule, initiativeModule } from './module'
-import { INITIAL_STATE, isInitiativeRoll, ordered, type InitiativeState } from './types'
+import { INITIAL_STATE, isInitiativeRoll, ordered, type InitiativeEntry, type InitiativeState } from './types'
 
 const MARRA: PlayerInfo = { identityId: 'i-marra', name: 'Marra', role: 'player', connected: true }
 const TOMEN: PlayerInfo = { identityId: 'i-tomen', name: 'Tomen', role: 'player', connected: true }
@@ -601,5 +601,45 @@ describe('a hidden token in the order (F22)', () => {
     })
     expect(bySeat.redact!(state, viewer).entries.map((e) => e.key)).toEqual(['a'])
     expect(bySeat.redact!(state, { role: 'player', identityId: 'someone-else' }).entries).toHaveLength(2)
+  })
+
+  it('points the turn at the right row of the stored order, before, at and after a withheld one', () => {
+    // Stored out of sorted order, as after a number changed mid-fight: readers index `entries[turn]`.
+    const entries: InitiativeEntry[] = [
+      { key: 'a', name: 'Bram', kind: 'pc', tokenId: 'bram', initiative: 5 },
+      { key: 'b', name: 'Ogre', kind: 'npc', tokenId: 'ogre', initiative: 20 },
+      { key: 'c', name: 'Lurker', kind: 'npc', tokenId: 'lurker', initiative: 12 },
+      { key: 'd', name: 'Marra', kind: 'pc', tokenId: 'marra', initiative: 1 },
+    ]
+    const fight: InitiativeState = { ...INITIAL_STATE, status: 'running', sceneId: SCENE, entries }
+    const pointed = (turn: number): string | undefined => {
+      const sent = module.redact!({ ...fight, turn }, viewer)
+      return sent.entries[sent.turn]?.key
+    }
+    expect(pointed(0)).toBe('a') // before the withheld row
+    expect(pointed(1)).toBe('b')
+    expect(pointed(2)).toBeUndefined() // the withheld row has the turn: nobody the player is sent does
+    expect(pointed(3)).toBe('d') // after it
+  })
+
+  it('keeps a log line naming a withheld combatant from that player', () => {
+    const fight = run(INITIAL_STATE, DM, 'start', {
+      entries: [{ name: 'Bram', kind: 'pc', tokenId: 'bram' }, { name: 'Lurker', kind: 'npc', tokenId: 'lurker' }],
+    }).next
+    const rolled = run(fight, DM, 'set', { key: keyOf(fight, 'Lurker'), value: 9 }).next
+    const texts = (s: InitiativeState): string[] => s.log.map((l) => l.text)
+    expect(texts(module.redact!(rolled, viewer))).toEqual(['An encounter begins — roll initiative.'])
+    expect(texts(module.redact!(rolled, { role: 'dm', identityId: DM.identityId }))).toContain('Lurker rolls initiative: 9')
+  })
+
+  it('marks, on the DM’s copy only, what no seated player is sent', () => {
+    const marking = createInitiativeModule({ tokensUnseenOf: () => new Set(['lurker']) })
+    const fight = { ...state, log: [{ id: 'l1', at: 0, text: 'Lurker joins the fight.', tokenIds: ['lurker'] }] }
+    const dm = marking.redact!(fight, { role: 'dm', identityId: DM.identityId })
+    expect(dm.entries.map((e) => !!e.unseen)).toEqual([false, true])
+    expect(dm.log[0]!.unseen).toBe(true)
+    expect(marking.redact!(fight, viewer).entries.some((e) => e.unseen)).toBe(false)
+    // No fight on: nothing is asked or marked.
+    expect(marking.redact!({ ...INITIAL_STATE, entries: [] }, { role: 'dm', identityId: DM.identityId }).entries).toEqual([])
   })
 })

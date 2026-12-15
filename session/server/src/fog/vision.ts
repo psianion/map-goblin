@@ -48,7 +48,7 @@ import {
 } from '@dnd/mechanics/tokens'
 import type { CrossingsState } from '@dnd/mechanics/crossings'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the Lighting pass's level rules, pure
-import { firstLevelId, groundLevelId, onLevel } from '@dnd/core/src/shared/visionGate'
+import { firstLevelId, groundLevelId, onLevel, tokenLevelId } from '@dnd/core/src/shared/visionGate'
 import type { Viewer } from '@dnd/mechanics/contract'
 import type { MapDelta } from '@dnd/core/src/shared/protocol'
 import type { SerializedMapData } from '@dnd/core/src/store/types'
@@ -332,9 +332,7 @@ export function createVision(stores: Stores): Vision {
       const computed = compute(sceneId)
       if (!computed) return null
       const { map } = computed
-      const first = firstLevelId(map.data)
-      const levelOf = (levelId: string | undefined): string =>
-        levelId && map.data.levels?.some((l) => l.id === levelId) ? levelId : first
+      const levelOf = (levelId: string | undefined): string => tokenLevelId(map.data, levelId)
       return {
         roomAt: (x, y) => map.roomAt(x, y),
         known: (levelId, x, y) => computed.clearedAt(levelOf(levelId))(x, y),
@@ -536,9 +534,9 @@ function mergeDelta(rooms: MapDelta | null, doors: MapDelta | null): MapDelta | 
   return { ...doors, ...rooms, layers }
 }
 
-/** The level a token stands on: its own when the map has it, else the map's first. */
+/** The level a token stands on: its own when the map has it, else Level 1 (`tokenLevelId`). */
 function levelOfToken(map: SceneMap, token: Pick<Token, 'levelId'>): string {
-  return map.data.levels?.some((l) => l.id === token.levelId) ? token.levelId! : firstLevelId(map.data)
+  return tokenLevelId(map.data, token.levelId)
 }
 
 /** Every level id of the map, in order; the first level's alone on a map with none. */

@@ -1,23 +1,22 @@
 import { create } from 'zustand';
+import type { PartyStartArea } from '@dnd/mechanics/tokens';
 
 /**
- * Local-only state the panel body and its footer (siblings under `Popover`, not
- * parent/child) both need: which row's bookkeeping line is open, and which idle-state
- * candidates the DM has checked. Same reason `useDoorSelection` exists — zustand is
- * already here for exactly this shape of problem.
+ * The Encounter tab's Start, on this seat only and never sent: the area the DM marked on the map
+ * (drawn and dragged by `PartyStartLayer`) and the ticks of its list. Shared between the map layer
+ * and the tab, which are siblings, the way `useDoorSelection` is.
  */
-interface InitiativeSelection {
-  selectedKey: string | null;
-  select: (key: string | null) => void;
-  /** Overrides on top of "every claimed token is in, no unclaimed one is" — see `combatantCandidates`. */
+interface EncounterPick {
+  area: PartyStartArea | null;
+  /** Overrides on top of "every listed token is ticked". */
   picked: Record<string, boolean>;
-  togglePicked: (tokenId: string, defaultChecked: boolean) => void;
+  togglePicked: (tokenId: string) => void;
+  clear: () => void;
 }
 
-export const useInitiativeSelection = create<InitiativeSelection>()((set, get) => ({
-  selectedKey: null,
-  select: (selectedKey) => set({ selectedKey }),
+export const useEncounterPick = create<EncounterPick>()((set, get) => ({
+  area: null,
   picked: {},
-  togglePicked: (tokenId, defaultChecked) =>
-    set({ picked: { ...get().picked, [tokenId]: !(get().picked[tokenId] ?? defaultChecked) } }),
+  togglePicked: (tokenId) => set({ picked: { ...get().picked, [tokenId]: !(get().picked[tokenId] ?? true) } }),
+  clear: () => set({ area: null, picked: {} }),
 }));

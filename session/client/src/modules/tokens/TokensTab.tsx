@@ -25,6 +25,7 @@ import {
 } from '@dnd/ui';
 import { ChevronLeft, Eye, EyeOff, Lock, MapPin, MapPinPlus, Pencil, Plus, SquareDashed, Trash2, Users } from '@dnd/ui/icons';
 import { useStore } from '@dnd/core/src/store/store';
+import { tokenLevelId } from '@dnd/core/src/shared/visionGate';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { TableState } from '@dnd/mechanics/table';
 import type { HpVisibility, Nameplate, Token, TokenDef, TokensState } from '@dnd/mechanics/tokens';
@@ -490,6 +491,9 @@ function LibraryView({ morph }: { morph: Morph }) {
 // On the map
 
 function MapTile({ token, picked, onPick }: { token: Token; picked: boolean; onPick: () => void }) {
+  // Every floor's tokens are listed; on a map with several, each tile says which it stands on.
+  const levels = useStore((s) => s.levels);
+  const floor = levels.length > 1 ? levels.find((l) => l.id === tokenLevelId({ levels }, token.levelId))?.name : undefined;
   return (
     <div className="relative shrink-0 self-start" data-card={token.id}>
       <button
@@ -510,6 +514,11 @@ function MapTile({ token, picked, onPick }: { token: Token; picked: boolean; onP
         <span className={cn('font-mono text-[10px] leading-tight tabular-nums', hpDanger(token) ? 'text-danger' : 'text-text-3')}>
           {token.hp ? `${token.hp.current}/${token.hp.max}` : KIND_LABEL[kindOf(token)]}
         </span>
+        {floor && (
+          <span className="w-full truncate text-[10px] leading-tight text-text-3" data-testid="map-tile-floor">
+            {floor}
+          </span>
+        )}
       </button>
       {token.hidden && (
         <TipMark words="Hidden from players" className="absolute top-1 right-1">
@@ -554,7 +563,7 @@ function TokenPanel({ token, onBack, onEditType }: { token: Token; onBack: () =>
             <SelectRow
               label="Level"
               className={STACKED}
-              value={token.levelId ?? levels[0].id}
+              value={tokenLevelId({ levels }, token.levelId)}
               options={levels.map((l) => ({ value: l.id, label: l.name }))}
               onValueChange={(levelId) => sendTokens('set-token-level', { tokenId: token.id, levelId })}
             />
