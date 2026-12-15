@@ -132,9 +132,9 @@ export function createInitiativeModule(deps: InitiativeDeps = {}): GameModule<In
   // whole (F22): its row would name it and say where it is in the order.
   // The turn pointer indexes the stored order, as every reader does (`entries[turn]`), which is
   // not always the sorted one (a number changed or a combatant added mid-fight). It is moved to
-  // the same combatant among the rows the player keeps, or to the next kept one after it in the
-  // stored order (wrapping) while a withheld one has the turn. A log line naming a withheld
-  // combatant goes with its row.
+  // the same combatant among the rows the player keeps, or to -1, nobody, while a withheld one
+  // has the turn: any kept row would tell its player it is their turn, and End turn would be
+  // refused. A log line naming a withheld combatant goes with its row.
   redact(state, viewer) {
     if (!Array.isArray(state.entries)) return state
     if (viewer.role === 'dm') return markUnseen(state, deps)
@@ -146,9 +146,7 @@ export function createInitiativeModule(deps: InitiativeDeps = {}): GameModule<In
     let turn = state.turn
     if (shown.length !== state.entries.length) {
       touched = true
-      const from = state.entries.slice(state.turn).concat(state.entries.slice(0, state.turn))
-      const next = from.find((e) => !hidden(e))
-      turn = next ? shown.indexOf(next) : 0
+      turn = shown.indexOf(state.entries[state.turn]!)
     }
     const entries = shown.map((e) => {
       if (e.kind !== 'npc' || !e.hp) return e

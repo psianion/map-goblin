@@ -74,7 +74,10 @@ export interface InitiativeState {
   sceneId: string | null
   /** 0 while gathering; 1 on the first locked round. */
   round: number
-  /** Index into `entries`, which *is* the turn order once running. */
+  /**
+   * Index into `entries`, which *is* the turn order once running. Never stored, only in a
+   * player's copy: -1 while a combatant that seat is not sent has the turn.
+   */
   turn: number
   entries: InitiativeEntry[]
   /** Newest last, capped. Survives `end` so the closing line still reaches the thread. */

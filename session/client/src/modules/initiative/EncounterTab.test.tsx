@@ -134,6 +134,10 @@ describe('combat bar data', () => {
     expect(combatBarOf(running(1), tokens, 'scene-1', { identityId: BRAM.identityId, role: 'player' }).isMyTurn).toBe(false);
     expect(combatBarOf(running(0), tokens, 'scene-1', { identityId: DM.identityId, role: 'dm' })).toMatchObject({ canAdvance: true, isMyTurn: false });
     expect(combatBarOf(running(0), tokens, 'other-scene', null).active).toBe(false);
+    // A combatant the player is not sent has the turn: the order shows, nobody is current.
+    const unseenTurn = combatBarOf(running(-1), tokens, 'scene-1', { identityId: BRAM.identityId, role: 'player' });
+    expect(unseenTurn).toMatchObject({ active: true, current: -1, isMyTurn: false });
+    expect(unseenTurn.order.some((c) => c.current)).toBe(false);
   });
 
   it('tags a combatant on another floor than the viewed one, and carries the DM’s unseen mark', () => {

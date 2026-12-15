@@ -612,17 +612,14 @@ describe('a hidden token in the order (F22)', () => {
       { key: 'd', name: 'Marra', kind: 'pc', tokenId: 'marra', initiative: 1 },
     ]
     const fight: InitiativeState = { ...INITIAL_STATE, status: 'running', sceneId: SCENE, entries }
-    const pointed = (turn: number): string => {
+    const pointed = (turn: number): string | undefined => {
       const sent = module.redact!({ ...fight, turn }, viewer)
-      return sent.entries[sent.turn]!.key
+      return sent.entries[sent.turn]?.key
     }
     expect(pointed(0)).toBe('a') // before the withheld row
     expect(pointed(1)).toBe('b')
-    expect(pointed(2)).toBe('d') // the withheld row has the turn: the next kept one
+    expect(pointed(2)).toBeUndefined() // the withheld row has the turn: nobody the player is sent does
     expect(pointed(3)).toBe('d') // after it
-    const last: InitiativeState = { ...fight, entries: [entries[0]!, entries[1]!, entries[3]!, entries[2]!] }
-    const sent = module.redact!({ ...last, turn: 3 }, viewer)
-    expect(sent.entries[sent.turn]!.key).toBe('a') // withheld and last: wraps to the first kept
   })
 
   it('keeps a log line naming a withheld combatant from that player', () => {
