@@ -52,6 +52,12 @@ export function edgeBandOf(o: ShapeChild): string | null {
   return set && isBandSet(set) ? set : null;
 }
 
+/** The set a floor's walls or rock are laid with: a painted cave's, its edge band, its own pin, else its layer's. */
+export function wallSetOf(o: ShapeChild): string | undefined {
+  const pin = o.styleOverrides?.wallTextureSetId;
+  return o.edgeMaterial || edgeBandOf(o) || (typeof pin === 'string' && pin) || selectLayerForChild(state(), o.id)?.style.wallTextureSetId || undefined;
+}
+
 /**
  * For a wall pick on the picked floors to show: clearing the own pin of `key` on each room
  * whose pin draws over one of those floors' own edges (`roomsOverridingFloor`). A pin that

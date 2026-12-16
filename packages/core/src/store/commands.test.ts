@@ -721,31 +721,30 @@ describe('LayerWallLookCommand', () => {
     useStore.getState().addWall(layerId, wall('pinned-wall', { textureSetId: 'GG_Cave_Ink', textureTint: '#ffffff', width: 0.5 }));
   });
 
-  it('moves the walls already drawn with the layer, keeping every pin that is not a wall look', () => {
+  it('moves only the layer: what pins no wall look follows it, what pins one keeps it', () => {
     new LayerWallLookCommand('test', dungeonLayer().id, { wallTextureSetId: 'GG_Fieldstone' }).execute();
 
     expect(dungeonLayer().style.wallTextureSetId).toBe('GG_Fieldstone');
-    expect(child('pinned-floor').styleOverrides).toEqual({ floorColor: '#d6fff9' });
+    expect(child('pinned-floor').styleOverrides).toEqual({
+      floorColor: '#d6fff9',
+      wallTextureSetId: 'GG_Cave_Ink',
+      wallTextureTint: '#ffffff',
+      wallWidth: 0.5,
+    });
     expect(child('plain-floor').styleOverrides).toBeUndefined();
     const w = wallById('pinned-wall');
-    // A set change keeps the wall's own width.
-    expect([w.textureSetId, w.textureTint, w.width]).toEqual([undefined, undefined, 0.5]);
-    // What the renderer draws the floor's outline and the wall with is the layer's set now.
+    expect([w.textureSetId, w.textureTint, w.width]).toEqual(['GG_Cave_Ink', '#ffffff', 0.5]);
     const layer = dungeonLayer();
-    expect(resolveStyle(layer.style, child('pinned-floor').styleOverrides as Partial<DungeonStyle>).wallTextureSetId).toBe(
+    expect(resolveStyle(layer.style, child('plain-floor').styleOverrides as Partial<DungeonStyle>).wallTextureSetId).toBe(
       'GG_Fieldstone',
     );
-    expect(standaloneWallLook(w, layer.style).setId).toBe('GG_Fieldstone');
+    expect(resolveStyle(layer.style, child('pinned-floor').styleOverrides as Partial<DungeonStyle>).wallTextureSetId).toBe(
+      'GG_Cave_Ink',
+    );
+    expect(standaloneWallLook(w, layer.style).setId).toBe('GG_Cave_Ink');
   });
 
-  it('drops a floor pin bag that held only wall keys', () => {
-    const layerId = dungeonLayer().id;
-    useStore.getState().addChild(layerId, shape('walls-only', { wallTextureTint: '#ff0000' }));
-    new LayerWallLookCommand('test', layerId, { wallTextureTint: '#00ff00' }).execute();
-    expect(child('walls-only').styleOverrides).toBeUndefined();
-  });
-
-  it('undo puts back the pins and the style the change began from, not a live preview', () => {
+  it('undo puts back the style the change began from, not a live preview', () => {
     const layerId = dungeonLayer().id;
     // A tint drag previews on the layer before it commits.
     useStore.getState().updateLayer(layerId, {
@@ -766,24 +765,16 @@ describe('LayerWallLookCommand', () => {
     expect([w.textureSetId, w.textureTint, w.width]).toEqual(['GG_Cave_Ink', '#ffffff', 0.5]);
   });
 
-  it('clears a drawn wall’s own width only with a width change, and undo puts it back', () => {
+  it('keeps a drawn wall’s own width through a width change', () => {
     const layerId = dungeonLayer().id;
     useStore.getState().addWall(layerId, wall('wide-wall', { width: 0.8 }));
-    const tint = new LayerWallLookCommand('test', layerId, { wallTextureTint: '#00ff00' });
-    tint.execute();
-    expect(wallById('pinned-wall').textureTint).toBeUndefined();
-    expect(wallById('pinned-wall').width).toBe(0.5);
-    expect(wallById('wide-wall').width).toBe(0.8);
-    tint.undo();
-    expect(wallById('pinned-wall').textureTint).toBe('#ffffff');
-    expect(wallById('wide-wall').width).toBe(0.8);
-
     const width = new LayerWallLookCommand('test', layerId, { wallWidth: 0.3 });
     width.execute();
-    expect(wallById('pinned-wall').width).toBeUndefined();
-    expect(wallById('wide-wall').width).toBeUndefined();
-    width.undo();
+    expect(dungeonLayer().style.wallWidth).toBe(0.3);
     expect(wallById('pinned-wall').width).toBe(0.5);
+    expect(wallById('wide-wall').width).toBe(0.8);
+    width.undo();
+    expect(dungeonLayer().style.wallWidth).not.toBe(0.3);
     expect(wallById('wide-wall').width).toBe(0.8);
   });
 });

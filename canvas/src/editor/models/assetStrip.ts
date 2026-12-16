@@ -23,7 +23,7 @@ import { pickAsset } from '@dnd/core/src/store/pickAsset';
 import { notify } from '@dnd/ui/toast';
 import { DEFAULT_TERRAIN_PALETTE } from '@/store/slices/mapSettings';
 import { selectedLookTarget, setLook, targetName } from './roomLook';
-import { lookWalls, setWallsSet } from '@/editor/families/design/wallLook';
+import { drawingNextWall, lookFloors, lookWalls, setNextWallSet, setWallsSet } from '@/editor/families/design/wallLook';
 import { parseStyleName, type StyleName } from './styleGroups';
 
 /**
@@ -542,8 +542,8 @@ export function wallSetCandidates(recent: readonly string[], current: string | u
 }
 
 /**
- * The layer's wall set and the width it reads right at, for every wall already on the
- * layer too: their own wall pins go (see LayerWallLookCommand).
+ * The layer's wall set and the width it reads right at, which the walls already on the layer
+ * without a look of their own follow (see LayerWallLookCommand).
  */
 export function pickWallSet(picked: DungeonLayer, setId: string): void {
   const layer = liveLayer(picked);
@@ -658,8 +658,9 @@ export function assetBrowserHint(store: MapBuilderStore): string | undefined {
  * and the dock. A floor texture goes on the selected floors whatever the tool; with none
  * selected it fills the brush's slot while painting terrain, and otherwise goes on the
  * floors floorTargetsOf names (and the active layer's next ones). A wall piece goes on the
- * wall in node mode or the picked walls, else while drawing walls sets the layer's wall
- * set, and anything else is a prop for the brush.
+ * wall or floor edge in node mode or the picked walls and floors, else on the picked room,
+ * area or level, else while drawing walls is the next wall's set, and anything else is a
+ * prop for the brush.
  */
 export function pickAssetForTool(assetId: string): void {
   const store = useStore.getState();
@@ -690,14 +691,21 @@ export function pickAssetForTool(assetId: string): void {
   }
   const target = selectedLookTarget(store);
   const walls = lookWalls(store);
-  const wallSet = tool === 'wall' || target || walls.length > 0 ? wallSetForAsset(assetId) : undefined;
-  // The wall in node mode, else the picked walls, take it as their own; the layer stays.
-  if (wallSet && walls.length > 0) {
-    setWallsSet(walls, wallSet);
+  const floors = lookFloors(store);
+  const picked = walls.length > 0 || floors.length > 0;
+  const wallSet = tool === 'wall' || target || picked ? wallSetForAsset(assetId) : undefined;
+  // The wall or floor edge in node mode, else the picked walls and floors, take it as their own; the layer stays.
+  if (wallSet && picked) {
+    setWallsSet(walls, wallSet, floors);
     return;
   }
   if (wallSet && target) {
     setLook(target, { wallTextureSetId: wallSet });
+    return;
+  }
+  // Nothing picked under the Wall tool: the next wall is drawn with it; nothing placed changes.
+  if (wallSet && drawingNextWall(store)) {
+    setNextWallSet(wallSet);
     return;
   }
   if (!wallSet) {

@@ -209,7 +209,7 @@ export class WallTool implements DrawingTool {
     }
     if (points.length < 2) return;
 
-    const drawWidth = store.tools.settings.wallWidth;
+    const { wallWidth: drawWidth, wallSet, wallTint } = store.tools.settings;
     const wall: WallSegment = {
       id: crypto.randomUUID(),
       points,
@@ -219,6 +219,9 @@ export class WallTool implements DrawingTool {
       // The Width set under the Wall tool, else no width: the wall takes the layer's,
       // and follows it when it changes.
       ...(typeof drawWidth === 'number' && { width: drawWidth }),
+      // The Look set and tint picked under the Wall tool, the same: pinned, else the layer's.
+      ...(wallSet !== undefined && { textureSetId: wallSet }),
+      ...(wallTint !== undefined && { textureTint: wallTint }),
       roughness: 0,
     };
     // Auto-join: a chain started or finished on a wall's free end, of the same set, type

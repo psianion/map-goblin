@@ -18,7 +18,7 @@ import { floorColorOf, degToRad, TEXTURE_SCALE_RANGE } from '@/editor/models/sel
 import { editChildren, editKey } from './cardWrites';
 import { FLOOR_EDGE_OPTIONS, blendsFloorEdges, setFloorEdges } from './layerStyle';
 import { FLOOR_VERBS, openOutlineNodes } from './verbs';
-import { drawnWallSetOf, edgeBandOf, fillOf, pickedFloors, roomPinsOver, state, unpinnedBandOf, type FillValue } from './floorModel';
+import { drawnWallSetOf, edgeBandOf, fillOf, pickedFloors, roomPinsOver, state, unpinnedBandOf, wallSetOf, type FillValue } from './floorModel';
 import { ColourField, EdgePaintField, FillField, FloorEdgeField, LayerField, PAINTED_EDGE, PLAIN_WALLS as LAYER_WALLS, RockField, TextureField, WallsField } from './FloorFields';
 import { ShoreField } from '@/editor/families/terrain/MaterialsColumn';
 import { defaultShoreId, isWaterMaterial } from '@dnd/core/src/assets/materialKit';
@@ -135,12 +135,6 @@ const dungeonLayerOf = (o: ShapeChild): DungeonLayer | null => {
   const l = selectLayerForChild(state(), o.id);
   return l?.type === 'dungeon' ? (l as DungeonLayer) : null;
 };
-
-/** The set a floor's walls or rock are laid with: a painted cave's, its edge band, its own pin, else its layer's. */
-function wallSetOf(o: ShapeChild): string | undefined {
-  const pin = o.styleOverrides?.wallTextureSetId;
-  return o.edgeMaterial || edgeBandOf(o) || (typeof pin === 'string' && pin) || styleOf(o)?.wallTextureSetId || undefined;
-}
 
 /**
  * How thick this floor's walls are, cells: its own pin, else its layer's. A cave's rock is

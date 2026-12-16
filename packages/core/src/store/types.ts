@@ -508,6 +508,10 @@ export interface ToolSettings {
   wallDraw?: 'points' | 'freehand';
   /** The width the Wall tool draws its next wall at, cells. Absent = the layer's. */
   wallWidth?: number;
+  /** The wall set the Wall tool draws its next wall with, pinned on it. Absent = the layer's. */
+  wallSet?: string;
+  /** The tint the Wall tool draws its next wall with, pinned on it. Absent = the layer's. */
+  wallTint?: string;
   continuousPlacement: boolean;
   lightDefaults: LightDefaults;
   scatterBrush: ScatterBrushSettings;

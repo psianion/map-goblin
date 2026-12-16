@@ -56,18 +56,12 @@ export const editKey = (field: string, ids: readonly string[]) => `card:${field}
 
 type Patch = Record<string, unknown>;
 
-/**
- * Patches each picked child (`patch` may return null to leave one alone) as one step, with
- * `also` (commands that go with the patch) in the same step. A child on a locked layer is
- * left alone, with the reason said once.
- */
-export function editChildren(
+/** The commands patching each child (`patch` may return null to leave one alone), and why one on a locked layer was left. */
+function childCommands(
   label: string,
   ids: readonly string[],
   patch: (child: AnyChild) => Patch | null,
-  coalesce?: string,
-  also: readonly Command[] = [],
-): void {
+): { cmds: Command[]; blocked: string | null } {
   const state = useStore.getState();
   const cmds: Command[] = [];
   let blocked: string | null = null;
@@ -87,17 +81,14 @@ export function editChildren(
     if (Object.keys(after).every((k) => Object.is(before[k], after[k]))) continue;
     cmds.push(new UpdateChildCommand(label, layer.id, id, before as Partial<AnyChild>, after as Partial<AnyChild>));
   }
-  if (blocked && cmds.length === 0 && also.length === 0) notify.warning(blocked);
-  runEdit(label, [...cmds, ...also], coalesce);
+  return { cmds, blocked };
 }
 
 /** The same for drawn walls. */
-export function editWalls(
-  label: string,
+function wallCommands(
   ids: readonly string[],
   patch: (wall: WallSegment) => Partial<WallSegment> | null,
-  coalesce?: string,
-): void {
+): { cmds: Command[]; blocked: string | null } {
   const state = useStore.getState();
   const cmds: Command[] = [];
   let blocked: string | null = null;
@@ -116,6 +107,48 @@ export function editWalls(
     if ((Object.keys(after) as (keyof WallSegment)[]).every((k) => Object.is(before[k], after[k]))) continue;
     cmds.push(new UpdateWallCommand(found.layer.id, id, before, after));
   }
-  if (blocked && cmds.length === 0) notify.warning(blocked);
-  runEdit(label, cmds, coalesce);
+  return { cmds, blocked };
+}
+
+/**
+ * Patches each picked child (`patch` may return null to leave one alone) as one step, with
+ * `also` (commands that go with the patch) in the same step. A child on a locked layer is
+ * left alone, with the reason said once.
+ */
+export function editChildren(
+  label: string,
+  ids: readonly string[],
+  patch: (child: AnyChild) => Patch | null,
+  coalesce?: string,
+  also: readonly Command[] = [],
+): void {
+  editWallsAndChildren(label, [], () => null, ids, patch, coalesce, also);
+}
+
+/** The same for drawn walls. */
+export function editWalls(
+  label: string,
+  ids: readonly string[],
+  patch: (wall: WallSegment) => Partial<WallSegment> | null,
+  coalesce?: string,
+): void {
+  editWallsAndChildren(label, ids, patch, [], () => null, coalesce);
+}
+
+/** Drawn walls and children patched together, as one step. */
+export function editWallsAndChildren(
+  label: string,
+  wallIds: readonly string[],
+  wallPatch: (wall: WallSegment) => Partial<WallSegment> | null,
+  childIds: readonly string[],
+  childPatch: (child: AnyChild) => Patch | null,
+  coalesce?: string,
+  also: readonly Command[] = [],
+): void {
+  const walls = wallCommands(wallIds, wallPatch);
+  const children = childCommands(label, childIds, childPatch);
+  const cmds = [...walls.cmds, ...children.cmds];
+  const blocked = walls.blocked ?? children.blocked;
+  if (blocked && cmds.length === 0 && also.length === 0) notify.warning(blocked);
+  runEdit(label, [...cmds, ...also], coalesce);
 }
