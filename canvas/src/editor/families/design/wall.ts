@@ -51,7 +51,7 @@ export const wallType = defineSetting<WallTypeGroup>({
 });
 
 /**
- * Thickness of the walls, in cells: the picked walls' when walls are picked, else the picked
+ * Thickness of the walls, in cells: the picked walls' and floors' when any are picked, else the picked
  * room's, else under the Wall tool the width the next wall is drawn at (placed walls keep
  * theirs), else the layer's (the walls already on it follow). A cave kit's rock is laid
  * larger or smaller by it. One label, Width, everywhere; the floor tools no longer carry it.

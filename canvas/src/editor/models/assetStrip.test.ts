@@ -443,20 +443,22 @@ describe('pickAssetForTool', () => {
     }
   });
 
-  it('a wall piece with the wall tool in hand sets the layer wall set', () => {
+  it('a wall piece with the wall tool in hand and nothing picked is the next wall’s set; the layer stays', () => {
     useStore.getState().setActiveTool('wall');
+    const before = dungeon().style.wallTextureSetId;
     pickAssetForTool('p:brick_straight');
 
-    expect(dungeon().style.wallTextureSetId).toBe('GG_Brick');
+    expect(useStore.getState().tools.settings.wallSet).toBe('GG_Brick');
+    expect(dungeon().style.wallTextureSetId).toBe(before);
     expect(useStore.getState().tools.activeTool).toBe('wall');
     expect(brush().assetIds).toEqual([]);
   });
 
-  it('a cave kit piece with the wall tool in hand sets the layer to that kit', () => {
+  it('a cave kit piece with the wall tool in hand is the next wall’s kit', () => {
     useStore.getState().setActiveTool('wall');
     pickAssetForTool('p:cave_bend');
 
-    expect(dungeon().style.wallTextureSetId).toBe('GG_Cave');
+    expect(useStore.getState().tools.settings.wallSet).toBe('GG_Cave');
     expect(brush().assetIds).toEqual([]);
   });
 

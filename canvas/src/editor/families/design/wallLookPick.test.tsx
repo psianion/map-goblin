@@ -1,16 +1,30 @@
-// A wall set or tint picked in the dock's Look strip or the asset browser goes to the wall in
-// node mode, else the picked walls, as their own; the layer and every other wall stay. With
-// neither, it goes where it always has.
+// A wall set or tint picked in the dock's Look strip or the asset browser goes to the wall or
+// floor edge in node mode, else the picked walls and floors, as their own; the layer and every
+// other wall stay. Under the Wall tool with nothing picked it is the next wall's. Otherwise it
+// goes on the layer, and what has a look of its own keeps it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render } from '@testing-library/react';
 import { useStore } from '@/store/store';
 import { undoManager } from '@/store/undoManager';
 import { createDungeonLayer } from '@/store/factories';
-import type { DungeonLayer, WallSegment } from '@/store/types';
+import type { DungeonLayer, ShapeChild, WallSegment } from '@/store/types';
 import type { ManifestEntry } from '@dnd/core/src/engine/packManifest';
+import { WallTool } from '@dnd/core/src/engine/tools/WallTool';
 import { resetAssetPackManager, seedCaveBandPack, seedPack } from '@dnd/core/src/testing/seedCatalog';
 import { pickAssetForTool } from '@/editor/models/assetStrip';
-import { cornerStyleValue, lookWalls, setCornerStyle, setWallWidth, setWallsSet, wallTintGesture, wallWidthValue } from './wallLook';
+import {
+  cornerStyleValue,
+  lookFloors,
+  lookPickLook,
+  lookWalls,
+  nextWallLook,
+  nextWallTintGesture,
+  setCornerStyle,
+  setWallWidth,
+  setWallsSet,
+  wallTintGesture,
+  wallWidthValue,
+} from './wallLook';
 
 vi.mock('@/editor/PackThumbnailCanvas', () => ({ PackThumbnailCanvas: () => <canvas /> }));
 
@@ -58,6 +72,10 @@ function seed(): void {
 
 /** Everything a pick must leave alone: the layer's style and the other wall. */
 const untouched = () => ({ style: structuredClone(layer().style), w2: structuredClone(wallOf('w2')) });
+
+const tile = (name: string, view: ReturnType<typeof render>) => view.getByRole('button', { name }) as HTMLButtonElement;
+const tintShown = (view: ReturnType<typeof render>) =>
+  (view.getByTestId('design-wall-tint').querySelector('[data-slot="tile-thumb"]') as HTMLElement).style.backgroundColor;
 
 beforeEach(() => {
   undoManager.clear();
@@ -155,7 +173,7 @@ describe('Width and Corner style in node mode', () => {
     expect(wallOf('w2').width).toBe(0.8);
   });
 
-  it('still show and write the layer with a floor edge in node mode', () => {
+  it('still show and write the layer with a floor edge in node mode that names no floor', () => {
     st().setNodeEditWall('floor:0');
     expect(wallWidthValue(st())).toBe(0.5);
     setWallWidth(useStore, 0.3);
@@ -199,19 +217,16 @@ describe('a wall piece from the asset browser', () => {
     expect(layer().style.wallTextureSetId).toBe('Set_A');
   });
 
-  it('with a floor edge in node mode still sets the layer, as before', () => {
+  it('with a floor edge in node mode that names no floor, under the Wall tool, is the next wall’s set', () => {
     st().setActiveTool('wall');
     st().setNodeEditWall('floor:0');
     pickAssetForTool('test-walls:Set_C_Straight_1x1');
-    expect(layer().style.wallTextureSetId).toBe('Set_C');
+    expect(st().tools.settings.wallSet).toBe('Set_C');
+    expect(layer().style.wallTextureSetId).toBe('Set_A');
   });
 });
 
 describe('the Look strip', () => {
-  const tile = (name: string, view: ReturnType<typeof render>) => view.getByRole('button', { name }) as HTMLButtonElement;
-  const tintShown = (view: ReturnType<typeof render>) =>
-    (view.getByTestId('design-wall-tint').querySelector('[data-slot="tile-thumb"]') as HTMLElement).style.backgroundColor;
-
   it('shows the layer’s set and tint with nothing picked', () => {
     const view = render(<WallLook />);
     expect(tile('Set A', view).getAttribute('aria-pressed')).toBe('true');
@@ -246,11 +261,155 @@ describe('the Look strip', () => {
     view.unmount();
   });
 
-  it('with nothing picked still writes the layer', () => {
+  it('with nothing picked still writes the layer, and a wall with its own set keeps it', () => {
     const view = render(<WallLook />);
     act(() => tile('Set C', view).click());
     expect(layer().style.wallTextureSetId).toBe('Set_C');
-    expect(wallOf('w2').textureSetId).toBeUndefined();
+    expect([wallOf('w2').textureSetId, wallOf('w2').textureTint]).toEqual(['Set_B', '#123456']);
     view.unmount();
+  });
+});
+
+function floor(id: string, x: number, styleOverrides?: Record<string, unknown>): ShapeChild {
+  return {
+    id,
+    name: id,
+    childType: 'shape',
+    visible: true,
+    shapeType: 'rectangle',
+    contours: [[[x, 10], [x + 4, 10], [x + 4, 14], [x, 14]]],
+    textureScale: 1,
+    textureOffsetX: 0,
+    textureOffsetY: 0,
+    textureFillRotation: 0,
+    textureTint: '#ffffff',
+    ...(styleOverrides ? { styleOverrides } : {}),
+  };
+}
+
+const floorOf = (id: string) => layer().children.find((c) => c.id === id) as ShapeChild;
+const F2_PINS = { wallTextureSetId: 'Set_B', wallTextureTint: '#123456', wallWidth: 0.8 };
+
+describe('picked floors', () => {
+  beforeEach(() => {
+    st().setActiveTool('select');
+    useStore.setState((s) => {
+      const l = s.layers[0] as DungeonLayer;
+      l.children.push(floor('f1', 0), floor('f2', 10, F2_PINS));
+      l.mergedFloor = [floor('f1', 0).contours[0], floor('f2', 10).contours[0]];
+    });
+  });
+
+  /** What a pick on f1 must leave alone: the layer's style, the other floor and the drawn walls. */
+  const others = () => ({
+    style: structuredClone(layer().style),
+    f2: structuredClone(floorOf('f2')),
+    w1: structuredClone(wallOf('w1')),
+    w2: structuredClone(wallOf('w2')),
+  });
+
+  it('take the dock’s wall set as their own, alone, in one undo step', () => {
+    st().setSelectedIds(['f1']);
+    const before = others();
+    const view = render(<WallLook />);
+    expect(tile('Set A', view).getAttribute('aria-pressed')).toBe('true');
+    act(() => tile('Set C', view).click());
+    expect(floorOf('f1').styleOverrides?.wallTextureSetId).toBe('Set_C');
+    expect(others()).toEqual(before);
+    expect(tile('Set C', view).getAttribute('aria-pressed')).toBe('true');
+    undoManager.undo();
+    expect(floorOf('f1').styleOverrides).toBeUndefined();
+    expect(undoManager.canUndo()).toBe(false);
+    view.unmount();
+  });
+
+  it('show the picked floor’s own set and tint', () => {
+    st().setSelectedIds(['f2']);
+    const view = render(<WallLook />);
+    expect(tile('Set B', view).getAttribute('aria-pressed')).toBe('true');
+    expect(tile('Set A', view).getAttribute('aria-pressed')).toBe('false');
+    expect(tintShown(view)).toBe('rgb(18, 52, 86)');
+    expect(wallWidthValue(st())).toBe(0.8);
+    view.unmount();
+  });
+
+  it('take Tint and Width as their own, one undo step each, and show them', () => {
+    st().setSelectedIds(['f1']);
+    const before = others();
+    const g = wallTintGesture([], ['f1']);
+    g.preview('#ff0000');
+    g.preview('#00ff00');
+    expect(floorOf('f1').styleOverrides?.wallTextureTint).toBe('#00ff00');
+    g.commit();
+    setWallWidth(useStore, 0.3);
+    expect(floorOf('f1').styleOverrides).toEqual({ wallTextureTint: '#00ff00', wallWidth: 0.3 });
+    expect(lookPickLook(st())?.tint).toBe('#00ff00');
+    expect(wallWidthValue(st())).toBe(0.3);
+    expect(others()).toEqual(before);
+    undoManager.undo();
+    expect(floorOf('f1').styleOverrides).toEqual({ wallTextureTint: '#00ff00' });
+    undoManager.undo();
+    expect(floorOf('f1').styleOverrides).toBeUndefined();
+    expect(undoManager.canUndo()).toBe(false);
+  });
+
+  it('with a drawn wall picked too, each takes the set in one undo step', () => {
+    st().setSelectedIds(['f1', 'w1']);
+    const view = render(<WallLook />);
+    act(() => tile('Set C', view).click());
+    expect(floorOf('f1').styleOverrides?.wallTextureSetId).toBe('Set_C');
+    expect(wallOf('w1').textureSetId).toBe('Set_C');
+    expect(layer().style.wallTextureSetId).toBe('Set_A');
+    undoManager.undo();
+    expect(floorOf('f1').styleOverrides).toBeUndefined();
+    expect(wallOf('w1').textureSetId).toBeUndefined();
+    expect(undoManager.canUndo()).toBe(false);
+    view.unmount();
+  });
+
+  it('a floor edge in node mode is that floor picked, from the asset browser too', () => {
+    st().setNodeEditWall('floor:1');
+    expect(lookFloors(st()).map((f) => f.id)).toEqual(['f2']);
+    expect(wallWidthValue(st())).toBe(0.8);
+    pickAssetForTool('test-walls:Set_C_Straight_1x1');
+    expect(floorOf('f2').styleOverrides?.wallTextureSetId).toBe('Set_C');
+    expect(floorOf('f1').styleOverrides).toBeUndefined();
+    expect(layer().style.wallTextureSetId).toBe('Set_A');
+  });
+
+  it('with nothing picked, a layer change keeps every floor’s and wall’s own look', () => {
+    const view = render(<WallLook />);
+    act(() => tile('Set C', view).click());
+    expect(layer().style.wallTextureSetId).toBe('Set_C');
+    expect(floorOf('f2').styleOverrides).toEqual(F2_PINS);
+    expect(floorOf('f1').styleOverrides).toBeUndefined();
+    expect([wallOf('w2').textureSetId, wallOf('w2').textureTint]).toEqual(['Set_B', '#123456']);
+    view.unmount();
+  });
+});
+
+describe('under the Wall tool with nothing picked', () => {
+  beforeEach(() => st().setActiveTool('wall'));
+
+  it('the Look set and tint are the next wall’s, which the Wall tool pins on it; nothing placed changes', () => {
+    const before = { style: structuredClone(layer().style), w1: structuredClone(wallOf('w1')), w2: structuredClone(wallOf('w2')) };
+    const view = render(<WallLook />);
+    expect(tile('Set A', view).getAttribute('aria-pressed')).toBe('true');
+    act(() => tile('Set C', view).click());
+    act(() => nextWallTintGesture().preview('#00ff00'));
+    expect(st().tools.settings.wallSet).toBe('Set_C');
+    expect(nextWallLook(st())).toEqual({ setId: 'Set_C', tint: '#00ff00' });
+    expect(tile('Set C', view).getAttribute('aria-pressed')).toBe('true');
+    expect(tintShown(view)).toBe('rgb(0, 255, 0)');
+    expect({ style: layer().style, w1: wallOf('w1'), w2: wallOf('w2') }).toEqual(before);
+    expect(undoManager.canUndo()).toBe(false);
+    view.unmount();
+
+    const tool = new WallTool();
+    tool.onPointerDown({ x: 0, y: 6 });
+    tool.onPointerDown({ x: 5, y: 6 });
+    tool.onKeyDown(new KeyboardEvent('keydown', { key: 'Enter' }));
+    const drawn = layer().standaloneWalls.find((w) => w.id !== 'w1' && w.id !== 'w2');
+    expect([drawn?.textureSetId, drawn?.textureTint]).toEqual(['Set_C', '#00ff00']);
   });
 });
