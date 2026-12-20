@@ -6,18 +6,31 @@
 import { useEffect, useRef, useState } from 'react';
 import { MAP_FILE_ACCEPT } from '@dnd/core/src/shared/mapFile';
 import { useStore } from '@dnd/core/src/store/store';
-import { Button, Caption, Tile, cn } from '@dnd/ui';
-import { Check, FilePlus2, Flag, LocateFixed, Plus, Trash2 } from '@dnd/ui/icons';
+import { Button, Caption, SliderRow, Tile, cn } from '@dnd/ui';
+import { Check, FilePlus2, Flag, ImagePlus, LocateFixed, Plus, Trash2 } from '@dnd/ui/icons';
 import { setServerUrl } from '../endpoints';
+import { CENTRED, MAX_ZOOM, clampCrop, coverRect, encodeArt, type ArtSize, type Crop } from '../modules/tokens/artCrop';
+import { PICTURE_TYPES, openPicture, useCropDrag, type Picture } from '../modules/tokens/cropDrag';
 import { startingRoomsOf, type StartingRoomOption, type StartingRoomPicker } from '../pages/startingRoom';
 import { Recordings } from '../replay/Recordings';
 import { navigate } from '../router';
-import { fetchActiveSession, fetchMapDoc, listScenes, removeSeat, startSession, uploadMapFile, type SceneMeta, type StartingPoint } from '../session/auth';
+import {
+  deleteCampaignCover,
+  fetchActiveSession,
+  fetchMapDoc,
+  listScenes,
+  putCampaignCover,
+  removeSeat,
+  startSession,
+  uploadMapFile,
+  type SceneMeta,
+  type StartingPoint,
+} from '../session/auth';
 import { forgetDmToken, freshDmToken, storedCampaigns } from '../session/dmTokens';
 import { readMapFile } from '../session/mapFile';
 import { useSessionStore } from '../session/store';
 import { passRanOut } from './actions';
-import { BIG_INK, BIG_OUTLINE, FOCUS, WARM, campaignStatusText, counted, morphName, onAppLink, pendingScene, pickedPendingScene, settleIn, thumbnailSrc } from './look';
+import { BIG_INK, BIG_OUTLINE, FOCUS, WARM, assetSrc, campaignStatusText, counted, morphName, onAppLink, pendingScene, pickedPendingScene, settleIn, thumbnailSrc } from './look';
 import { AuthedPicture, CopyLink, StateChip, StatusSkeleton, Tip } from './parts';
 import type { HomeSavedSeat } from '@dnd/core/src/shared/home';
 import type { CampaignRow } from './useHomeStatus';
@@ -216,6 +229,282 @@ function SavedSeats({ seats, token, onRemoved }: { seats: HomeSavedSeat[] | unde
   );
 }
 
+/**
+ * The cover is 16:9, saved as WebP at 1280 by 720 (JPEG where the browser cannot encode WebP), the
+ * quality stepped down to stay under the 2 MB cap.
+ */
+const COVER_ASPECT = 16 / 9;
+const COVER_ART: ArtSize = { width: 1280, height: 720, qualities: [0.9, 0.8, 0.7, 0.6, 0.5], fallbackType: 'image/jpeg' };
+/** A cover call refused for the DM's pass (`DmPassRefused` in session/auth), told apart by name. */
+const passRefused = (e: unknown): boolean => e instanceof Error && e.name === 'DmPassRefused';
+
+const COVER_ICON = cn('flex size-9 items-center justify-center rounded-control border border-line-strong bg-panel text-text hover:bg-panel-2 disabled:opacity-[0.38]', FOCUS);
+
+/**
+ * The picture the DM chose, in a 16:9 frame: drag to place it, wheel, pinch or slider to zoom.
+ * Save draws it at 1280 by 720, uploads it as the cover and hands back its asset id.
+ */
+function CoverCropper({
+  picture,
+  campaignId,
+  token,
+  onSaved,
+  onCancel,
+  onPassRanOut,
+}: {
+  picture: Picture;
+  campaignId: string;
+  token: string;
+  onSaved: (id: string) => void;
+  onCancel: () => void;
+  onPassRanOut: () => void;
+}) {
+  const [crop, setCrop] = useState<Crop>(CENTRED);
+  const [frame, setFrame] = useState({ w: 720, h: 405 });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { naturalWidth: w, naturalHeight: h } = picture.img;
+  const move = (next: (c: Crop) => Crop) => setCrop((c) => clampCrop(w, h, next(c), COVER_ASPECT));
+  const { viewRef, ...drag } = useCropDrag(move, !saving, frame.w, frame.h);
+
+  // The frame follows the card's width; a drag is measured against what is on screen.
+  useEffect(() => {
+    const el = viewRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      if (el.clientWidth > 0) setFrame({ w: el.clientWidth, h: el.clientHeight });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [viewRef]);
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const { coverAssetId } = await putCampaignCover(campaignId, token, await encodeArt(picture.img, crop, COVER_ART));
+      onSaved(coverAssetId);
+    } catch (e) {
+      if (passRefused(e)) return onPassRanOut();
+      setError(e instanceof Error ? e.message : String(e));
+      setSaving(false);
+    }
+  };
+
+  const r = coverRect(w, h, crop, frame.w, frame.h);
+  return (
+    <div data-testid="campaign-cover-crop" className="flex flex-col gap-3 px-8 pt-6 max-sm:px-5">
+      <div
+        ref={viewRef}
+        role="img"
+        aria-label="Cover picture. Drag to move it, scroll or pinch to zoom."
+        data-testid="campaign-cover-frame"
+        className="relative aspect-video w-full max-w-[720px] cursor-grab touch-none overflow-hidden rounded-float border border-line bg-panel-2 active:cursor-grabbing"
+        {...drag}
+      >
+        <img
+          src={picture.url}
+          alt=""
+          draggable={false}
+          className="pointer-events-none absolute top-0 left-0 max-w-none select-none"
+          style={{ width: r.w, height: r.h, transform: `translate(${r.x}px, ${r.y}px)` }}
+        />
+      </div>
+      <div className="flex max-w-[720px] flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <SliderRow label="Zoom" className="w-[220px]" value={crop.zoom} min={1} max={MAX_ZOOM} step={0.01} disabled={saving} format={(z) => `${Math.round(z * 100)}%`} onValueChange={(zoom) => move((c) => ({ ...c, zoom }))} />
+          <span className="text-[12px] text-text-3">Drag to move. Scroll or pinch to zoom.</span>
+        </div>
+        <div className="flex gap-2">
+          <Button type="button" data-testid="campaign-cover-cancel" disabled={saving} onClick={onCancel} className={BIG_OUTLINE}>
+            Cancel
+          </Button>
+          <Button type="button" data-testid="campaign-cover-save" disabled={saving} onClick={() => void save()} className={BIG_INK}>
+            {saving ? 'Saving…' : 'Save cover'}
+          </Button>
+        </div>
+      </div>
+      {error && (
+        <p role="alert" data-testid="campaign-cover-error" className="m-0 text-[13px] text-danger">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The campaign's cover at the top of its card, for its DM: the picture as a wide banner with
+ * Replace and Remove, or a place to add one. A picture chosen turns this into the cropper, in place.
+ */
+function CampaignCover({
+  campaignId,
+  server,
+  token,
+  coverAssetId,
+  onChange,
+  onPassRanOut,
+}: {
+  campaignId: string;
+  server: string;
+  token: string;
+  coverAssetId: string | null;
+  onChange: (id: string | null) => void;
+  /** The server no longer takes the DM's pass: the page's own "sign in again" takes over. */
+  onPassRanOut: () => void;
+}) {
+  const [picture, setPicture] = useState<Picture | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const keep = useRef<HTMLButtonElement>(null);
+
+  useEffect(
+    () => () => {
+      if (picture) URL.revokeObjectURL(picture.url);
+    },
+    [picture],
+  );
+  useEffect(() => {
+    if (asking) keep.current?.focus();
+  }, [asking]);
+
+  const pick = (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    if (!PICTURE_TYPES.includes(file.type)) return setError('Choose a PNG, JPEG or WebP picture.');
+    openPicture(file).then(setPicture, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteCampaignCover(campaignId, token);
+      onChange(null);
+    } catch (e) {
+      if (passRefused(e)) onPassRanOut();
+      else setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      setAsking(false);
+    }
+  };
+
+  const fileField = (
+    <input
+      ref={fileInput}
+      type="file"
+      accept={PICTURE_TYPES.join(',')}
+      className="hidden"
+      data-testid="campaign-cover-file"
+      onChange={(e) => {
+        pick(e.target.files?.[0]);
+        e.target.value = '';
+      }}
+    />
+  );
+  const failed = error && (
+    <p role="alert" data-testid="campaign-cover-error" className="m-0 px-8 pt-3 text-[13px] text-danger max-sm:px-5">
+      {error}
+    </p>
+  );
+
+  if (picture) {
+    return (
+      <CoverCropper
+        picture={picture}
+        campaignId={campaignId}
+        token={token}
+        onSaved={(id) => {
+          setPicture(null);
+          onChange(id);
+        }}
+        onCancel={() => setPicture(null)}
+        onPassRanOut={onPassRanOut}
+      />
+    );
+  }
+
+  if (!coverAssetId) {
+    return (
+      <div className="px-8 pt-6 max-sm:px-5">
+        <button
+          type="button"
+          data-testid="campaign-cover-add"
+          onClick={() => fileInput.current?.click()}
+          className={cn(
+            'flex h-16 w-full items-center justify-center gap-2 rounded-float border border-dashed border-line-strong bg-transparent text-[13px] font-medium text-text-2 hover:border-ink hover:bg-panel hover:text-text',
+            FOCUS,
+          )}
+        >
+          <ImagePlus aria-hidden strokeWidth={1.75} className="size-4" />
+          Add a cover
+        </button>
+        {fileField}
+        {error && (
+          <p role="alert" data-testid="campaign-cover-error" className="m-0 pt-3 text-[13px] text-danger">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div data-testid="campaign-cover">
+      <div className="relative">
+        <AuthedPicture src={assetSrc(server, coverAssetId)} token={token} className="aspect-video w-full rounded-t-float border-b border-line md:aspect-auto md:h-[280px]" />
+        <div className="absolute right-3 bottom-3 flex items-center gap-1.5">
+          {asking ? (
+            <span
+              className="flex items-center gap-2 rounded-control border border-line bg-panel py-1 pr-1 pl-3"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && !busy) setAsking(false);
+              }}
+            >
+              <span className="text-[12px] text-text-2">Remove the cover?</span>
+              <button ref={keep} type="button" data-testid="campaign-cover-keep" disabled={busy} onClick={() => setAsking(false)} className={cn(SEAT_CHOICE, 'border border-line-strong bg-panel text-text hover:bg-panel-2')}>
+                Keep
+              </button>
+              <button type="button" data-testid="campaign-cover-confirm" disabled={busy} onClick={() => void remove()} className={cn(SEAT_CHOICE, 'border-0 bg-danger text-on-ink hover:opacity-90')}>
+                Remove
+              </button>
+            </span>
+          ) : (
+            <>
+              <Tip label="Replace the cover">
+                <button type="button" data-testid="campaign-cover-replace" aria-label="Replace the cover" onClick={() => fileInput.current?.click()} className={COVER_ICON}>
+                  <ImagePlus aria-hidden strokeWidth={1.75} className="size-4" />
+                </button>
+              </Tip>
+              <Tip label="Remove the cover">
+                <button
+                  type="button"
+                  data-testid="campaign-cover-remove"
+                  aria-label="Remove the cover"
+                  onClick={() => {
+                    setError(null);
+                    setAsking(true);
+                  }}
+                  className={COVER_ICON}
+                >
+                  <Trash2 aria-hidden strokeWidth={1.75} className="size-4" />
+                </button>
+              </Tip>
+            </>
+          )}
+        </div>
+      </div>
+      {fileField}
+      {failed}
+    </div>
+  );
+}
+
 /** The line under the campaign's name: how it stands, and how many seats it keeps. */
 function headerLine(row: CampaignRow, saved: HomeSavedSeat[] | undefined, leftTable: number): string | null {
   // A seat removed while at the table has left it; only how many are there is said.
@@ -236,12 +525,15 @@ export function OpenedCampaign({
   row,
   removed,
   onSeatRemoved,
+  onCoverChanged,
 }: {
   campaignId: string;
   row: CampaignRow | null;
   /** Seats removed since the home page last asked the server, held by the page. */
   removed: ReadonlySet<string>;
   onSeatRemoved: (id: string) => void;
+  /** The cover set (its asset id) or removed (null) here, held by the page like `removed`. */
+  onCoverChanged: (id: string | null) => void;
 }) {
   const [stored] = useState(() => storedCampaigns().find((c) => c.campaignId === campaignId) ?? null);
   const [token, setToken] = useState<string | null>(null);
@@ -403,16 +695,35 @@ export function OpenedCampaign({
         style={{ viewTransitionName: morphName(campaignId) }}
         className="rounded-float border border-line bg-panel shadow"
       >
-        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-line px-8 pt-7 pb-6 max-sm:px-5">
-          <div className="flex min-w-0 flex-col gap-3">
-            {known && <StateChip live={!!code}>{code ? 'Live now' : 'Not started'}</StateChip>}
-            <h1 id="campaign-title" className="m-0 text-[32px] leading-[1.15] font-medium tracking-[-0.015em] break-words max-sm:text-[26px]">
-              {name}
-            </h1>
+        <header className="border-b border-line">
+          {/* Known once the campaign's server has answered the home page (its seats come with it). */}
+          {token && row?.seats !== undefined && (
+            <CampaignCover
+              campaignId={campaignId}
+              server={server}
+              token={token}
+              coverAssetId={row.coverAssetId ?? null}
+              onChange={onCoverChanged}
+              onPassRanOut={() => {
+                // As when the pass is found spent on opening: forgotten, and the DM is asked to sign in again.
+                forgetDmToken(campaignId);
+                setToken(null);
+                setSpent(true);
+                setError(passRanOut(stored.name));
+              }}
+            />
+          )}
+          <div className="flex flex-wrap items-end justify-between gap-4 px-8 pt-7 pb-6 max-sm:px-5">
+            <div className="flex min-w-0 flex-col gap-3">
+              {known && <StateChip live={!!code}>{code ? 'Live now' : 'Not started'}</StateChip>}
+              <h1 id="campaign-title" className="m-0 text-[32px] leading-[1.15] font-medium tracking-[-0.015em] break-words max-sm:text-[26px]">
+                {name}
+              </h1>
+            </div>
+            <span className="text-[13px] text-text-3" data-testid="campaign-status">
+              {row && row.status.kind === 'checking' ? <StatusSkeleton /> : status}
+            </span>
           </div>
-          <span className="text-[13px] text-text-3" data-testid="campaign-status">
-            {row && row.status.kind === 'checking' ? <StatusSkeleton /> : status}
-          </span>
         </header>
 
         <div className="grid md:grid-cols-2">

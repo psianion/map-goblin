@@ -12,6 +12,7 @@ vi.mock('../session/auth', () => ({
   renewSeat: vi.fn(),
   startDiscordSignIn: vi.fn(),
   redeemDiscordSignIn: vi.fn(),
+  inviteCoverSrc: (code: string) => `http://server.test/api/resolve/${code}/cover`,
   UNREACHABLE: 'Could not reach the server. Check the address, and that it is running.',
   DISCORD_REQUIRED: 'This table asks players to sign in with Discord. Use Continue with Discord above.',
 }));
@@ -92,6 +93,20 @@ describe('JoinSession, take your seat', () => {
     expect(screen.queryByTestId('join-continue')).toBeNull();
     expect(screen.getByLabelText('Your name')).toBeTruthy();
     expect(screen.getByText('You pick or make your character in the lobby.')).toBeTruthy();
+    // No cover set: no picture, the page as it was.
+    expect(screen.queryByTestId('join-cover')).toBeNull();
+  });
+
+  it("shows the campaign's cover from the public route when the code says it has one", async () => {
+    vi.mocked(resolveInviteCode).mockResolvedValue({ campaignId: 'c1', sessionId: 's1', campaignName: 'Wrack and Ruin', hasCover: true });
+    render(<JoinSession code="abc234" />);
+    const cover = await screen.findByTestId<HTMLImageElement>('join-cover');
+    expect(cover.getAttribute('src')).toBe('http://server.test/api/resolve/ABC234/cover');
+    expect(cover.getAttribute('alt')).toBe('Wrack and Ruin cover');
+    expect(cover.getAttribute('loading')).toBe('lazy');
+    expect(screen.getByRole('heading', { level: 1, name: 'Wrack and Ruin' })).toBeTruthy();
+    // The name field is there at once: the picture holds nothing up.
+    expect(screen.getByLabelText('Your name')).toBeTruthy();
   });
 
   it('offers the remembered seat first, and a new name under it', async () => {

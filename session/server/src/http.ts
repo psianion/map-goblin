@@ -195,6 +195,10 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
     return listScenes(deps, req, res, id)
   if (method === 'GET' && resource === 'campaigns' && id && sub === 'session' && !sub2)
     return getActiveSession(deps, req, res, id)
+  if (method === 'PUT' && resource === 'campaigns' && id && sub === 'cover' && !sub2) return putCover(deps, req, res, id)
+  if (method === 'DELETE' && resource === 'campaigns' && id && sub === 'cover' && !sub2)
+    return deleteCover(deps, req, res, id)
+  if (method === 'GET' && resource === 'campaigns' && id && sub === 'cover' && !sub2) return getCover(deps, req, res, id)
   if (method === 'GET' && resource === 'maps' && id && !sub) return getMap(deps, req, res, id)
   if (method === 'GET' && resource === 'maps' && id && sub === 'images' && sub2)
     return getMapImage(deps, req, res, id, sub2)
@@ -207,6 +211,7 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
   if (method === 'GET' && resource === 'maps' && id && sub === 'backdrop' && !sub2)
     return getBackdrop(deps, req, res, id)
   if (method === 'GET' && resource === 'assets' && id && !sub) return getAsset(deps, req, res, id)
+  if (method === 'GET' && resource === 'resolve' && id && sub === 'cover' && !sub2) return resolveCover(deps, req, res, id)
   if (method === 'GET' && resource === 'resolve' && id) return resolveCode(deps, req, res, id)
   if (method === 'POST' && resource === 'home' && !id) return homeStatus(deps, req, res)
   if (method === 'POST' && resource === 'waitlist' && !id) return joinWaitlist(deps, req, res)
@@ -261,6 +266,7 @@ function listCampaigns(deps: RouteDeps, req: IncomingMessage, res: ServerRespons
     name: c.name,
     createdAt: c.created_at,
     updatedAt: c.updated_at,
+    ...(c.cover_asset_id ? { coverAssetId: c.cover_asset_id } : {}),
   }))
   json(res, 200, { campaigns })
 }
@@ -1323,6 +1329,63 @@ function getAsset(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, ass
 }
 
 /**
+ * PUT /api/campaigns/:id/cover — DM, ≤ 2MB, raw image bytes. The cover is a row in `assets` like
+ * any other picture; the campaign is pointed at the new one and the one it replaces is removed.
+ */
+async function putCover(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): Promise<void> {
+  if (!requireSession(deps, req, res, { campaignId, role: 'dm' })) return
+  if (!deps.stores.campaigns.get(campaignId)) return json(res, 404, { error: 'no such campaign' })
+
+  const body = await readBody(req, MAX_ASSET_BYTES)
+  if (!body.ok) return failBody(req, res, body)
+  const mime = sniffImage(body.bytes)
+  if (!mime) return json(res, 400, { error: 'expected a png, jpeg or webp image' })
+
+  // Read again now the body is in: another PUT may have swapped the cover while this one uploaded.
+  const previous = deps.stores.campaigns.get(campaignId)?.cover_asset_id ?? null
+  const asset = deps.stores.assets.insert(randomUUID(), campaignId, mime, body.bytes)
+  deps.stores.campaigns.setCover(campaignId, asset.id)
+  deps.stores.campaigns.touch(campaignId)
+  if (previous) deps.stores.assets.delete(previous)
+  // An open table's seats are sent a fresh snapshot, which carries the new cover.
+  deps.sessionManager.refreshScenes(campaignId)
+  json(res, 200, { coverAssetId: asset.id })
+}
+
+/** DELETE /api/campaigns/:id/cover — DM. Clears the cover and removes its picture; none set is fine too. */
+function deleteCover(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): void {
+  if (!requireSession(deps, req, res, { campaignId, role: 'dm' })) return
+  const campaign = deps.stores.campaigns.get(campaignId)
+  if (campaign?.cover_asset_id) {
+    deps.stores.campaigns.setCover(campaignId, null)
+    deps.stores.campaigns.touch(campaignId)
+    deps.stores.assets.delete(campaign.cover_asset_id)
+    deps.sessionManager.refreshScenes(campaignId)
+  }
+  res.writeHead(204).end()
+}
+
+/** GET /api/campaigns/:id/cover — any valid token for the campaign. */
+function getCover(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): void {
+  if (!requireSession(deps, req, res, { campaignId })) return
+  sendCover(deps, res, campaignId)
+}
+
+/** The campaign's cover bytes, or 404 when it has none. */
+function sendCover(deps: HttpDeps, res: ServerResponse, campaignId: string): void {
+  const coverId = deps.stores.campaigns.get(campaignId)?.cover_asset_id
+  const asset = coverId ? deps.stores.assets.get(coverId) : undefined
+  if (!asset) return json(res, 404, { error: 'no cover' })
+  res.writeHead(200, {
+    'content-type': asset.mime,
+    'content-length': asset.size,
+    // A PUT replaces it under the same URL, so revalidate.
+    'cache-control': 'private, no-cache',
+  })
+  res.end(asset.bytes)
+}
+
+/**
  * The DM of the campaign a map row belongs to, or null once it has answered. `:id` on the
  * thumbnail routes is a map row id (what the upload and the publish answer), not a scene id:
  * a republish is a new row, so its picture is a new URL. Another campaign's row answers like
@@ -1620,7 +1683,23 @@ function resolveCode(deps: RouteDeps, req: IncomingMessage, res: ServerResponse,
     ...(campaign ? { campaignName: campaign.name } : {}),
     ...(link ? { guildName: link.guild_name } : {}),
     ...(sceneName ? { sceneName } : {}),
+    ...(campaign?.cover_asset_id ? { hasCover: true } : {}),
   })
+}
+
+/**
+ * GET /api/resolve/:code/cover — public, for the join page, which holds no token yet: the cover
+ * of the campaign a live code reaches. On the invite budget the way `resolveCode` is: a code
+ * that reaches nothing is a miss; a right code with no cover is not.
+ */
+function resolveCover(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, code: string): void {
+  if (overBudget(deps, req, res, deps.budgets.invite, 'resolve')) return
+  const session = resolveInviteCode(deps.stores.sessions, code)
+  if (!session) {
+    miss(deps, req, deps.budgets.invite, 'resolve')
+    return json(res, 404, { error: 'no active session for that code' })
+  }
+  sendCover(deps, res, session.campaign_id)
 }
 
 /**

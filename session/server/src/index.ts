@@ -297,6 +297,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     // party start area if it has none; a scene switch gets it through `partyStartOnSwitch`.
     sceneLive: (at) => ensurePartyStart(modules, vision, at),
     campaignName: (campaignId) => stores.campaigns.get(campaignId)?.name ?? null,
+    coverAssetId: (campaignId) => stores.campaigns.get(campaignId)?.cover_asset_id ?? null,
     journal,
     ...options,
   })

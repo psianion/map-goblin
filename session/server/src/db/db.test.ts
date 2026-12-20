@@ -91,6 +91,45 @@ describe('CampaignStore', () => {
     expect(touched?.created_at).toBe(cragmaw.created_at)
     expect(campaigns.get(other.id)?.updated_at).toBe(other.updated_at)
   })
+
+  it('starts with no cover, points at one, and lets it go', () => {
+    const campaigns = new CampaignStore(db)
+    const cragmaw = campaigns.create('Cragmaw Hideout')
+    const other = campaigns.create('Wave Echo Cave')
+    expect(cragmaw.cover_asset_id).toBeNull()
+    expect(campaigns.get(cragmaw.id)?.cover_asset_id).toBeNull()
+
+    campaigns.setCover(cragmaw.id, 'asset-1')
+    expect(campaigns.get(cragmaw.id)?.cover_asset_id).toBe('asset-1')
+    expect(campaigns.get(other.id)?.cover_asset_id).toBeNull()
+
+    campaigns.setCover(cragmaw.id, null)
+    expect(campaigns.get(cragmaw.id)?.cover_asset_id).toBeNull()
+  })
+})
+
+describe('campaign cover migration (015)', () => {
+  it('opens a database migrated up to 014 with campaigns in it, every one with no cover', () => {
+    const raw = new Sqlite(':memory:')
+    raw.pragma('foreign_keys = ON')
+    // A 014 file: every migration before this one applied and recorded, as `migrate` does it.
+    expect(MIGRATIONS.length).toBe(15)
+    raw.exec('CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)')
+    MIGRATIONS.slice(0, 14).forEach((sql, index) => {
+      raw.exec(sql)
+      raw.prepare('INSERT INTO migrations (version, applied_at) VALUES (?, ?)').run(index + 1, Date.now())
+    })
+    raw
+      .prepare('INSERT INTO campaigns (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)')
+      .run('old', 'Old Keep', 1, 2)
+
+    expect(migrate(raw)).toBe(1)
+
+    const campaigns = new CampaignStore(raw)
+    expect(campaigns.get('old')).toEqual({ id: 'old', name: 'Old Keep', created_at: 1, updated_at: 2, cover_asset_id: null })
+    expect(campaigns.list()).toHaveLength(1)
+    raw.close()
+  })
 })
 
 describe('MapStore', () => {
@@ -478,6 +517,19 @@ describe('AssetStore', () => {
     expect(read?.bytes.equals(png)).toBe(true) // BLOB, not a UTF-8 round trip
     expect(assets.get('nope')).toBeUndefined()
     expect(() => assets.insert('orphan', 'no-such-campaign', 'image/png', png)).toThrow(/FOREIGN KEY/i)
+  })
+
+  it('deletes one row and no other, and takes an id that is not there', () => {
+    const campaign = new CampaignStore(db).create('C')
+    const assets = new AssetStore(db)
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    assets.insert('gone', campaign.id, 'image/png', png)
+    assets.insert('kept', campaign.id, 'image/png', png)
+
+    assets.delete('gone')
+    expect(assets.get('gone')).toBeUndefined()
+    expect(assets.get('kept')).toBeDefined()
+    expect(() => assets.delete('never-was')).not.toThrow()
   })
 })
 

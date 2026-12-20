@@ -14,6 +14,8 @@ import { openCampaign, pickedPendingScene } from '../home/look';
 import Home from './Home';
 
 vi.mock('../session/auth', () => ({
+  deleteCampaignCover: vi.fn(),
+  putCampaignCover: vi.fn(),
   discordSignInEnabled: vi.fn(),
   fetchActiveSession: vi.fn(),
   fetchMapDoc: vi.fn(),
@@ -670,5 +672,101 @@ describe('Home, a campaign opened in place', () => {
     expect(screen.getByTestId('campaign-missing').textContent).toContain('This campaign is not on this browser');
     fireEvent.click(screen.getByRole('link', { name: 'Sign in as the DM' }));
     expect(window.location.pathname).toBe('/host');
+  });
+});
+
+describe('Home, the campaign cover', () => {
+  beforeEach(() => {
+    vi.mocked(auth.putCampaignCover).mockReset();
+    vi.mocked(auth.deleteCampaignCover).mockReset().mockResolvedValue(undefined);
+  });
+
+  const pictureUrls = (fetchMock: ReturnType<typeof serve>) => fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => !u.endsWith('/api/home'));
+
+  it("pictures a campaign's row with its cover, and a row without one as before", async () => {
+    keepCampaign('c1', 'Barrow');
+    keepCampaign('c2', 'Emberhold');
+    const fetchMock = serve({
+      [HERE]: {
+        dm: [
+          { campaignId: 'c1', state: 'idle', campaignName: 'Barrow', coverAssetId: 'cover-1', lastPlayedAt: null, seats: [] },
+          { campaignId: 'c2', state: 'idle', campaignName: 'Emberhold', lastPlayedAt: null, seats: [] },
+        ],
+        seats: [],
+      },
+    });
+    render(<Routed />);
+    await waitFor(() => expect(within(rowOf('campaign-row', 'c1')).getByTestId('home-picture').getAttribute('data-image')).toBe('true'));
+    expect(pictureUrls(fetchMock)).toEqual([`${HERE}/api/assets/cover-1`]);
+    // No cover and no live scene: the dotted ground, and nothing asked for.
+    expect(within(rowOf('campaign-row', 'c2')).getByTestId('home-picture').getAttribute('data-image')).toBeNull();
+  });
+
+  it('offers the DM a place to add a cover, and shows a set one as a banner with Replace and Remove', async () => {
+    keepCampaign('c1', 'Barrow');
+    serve({ [HERE]: { dm: [{ campaignId: 'c1', state: 'idle', campaignName: 'Barrow', lastPlayedAt: null, seats: [] }], seats: [] } });
+    window.history.replaceState(null, '', '/campaign/c1');
+    render(<Routed />);
+    expect((await screen.findByTestId('campaign-cover-add')).textContent).toBe('Add a cover');
+    expect(screen.queryByTestId('campaign-cover')).toBeNull();
+    cleanup();
+
+    serve({ [HERE]: { dm: [{ campaignId: 'c1', state: 'idle', campaignName: 'Barrow', coverAssetId: 'cover-1', lastPlayedAt: null, seats: [] }], seats: [] } });
+    render(<Routed />);
+    const banner = await screen.findByTestId('campaign-cover');
+    await waitFor(() => expect(within(banner).getByTestId('home-picture').getAttribute('data-image')).toBe('true'));
+    expect(screen.queryByTestId('campaign-cover-add')).toBeNull();
+    // Icon-only, so each names itself, and says so on focus.
+    const replace = screen.getByTestId('campaign-cover-replace');
+    expect(replace.getAttribute('aria-label')).toBe('Replace the cover');
+    expect(screen.getByTestId('campaign-cover-remove').getAttribute('aria-label')).toBe('Remove the cover');
+    fireEvent.focus(replace);
+    await waitFor(() => expect(screen.getAllByText('Replace the cover').length).toBeGreaterThan(0));
+  });
+
+  it('removes the cover after asking, and the row on the home page loses it too', async () => {
+    keepCampaign('c1', 'Barrow');
+    serve({ [HERE]: { dm: [{ campaignId: 'c1', state: 'idle', campaignName: 'Barrow', coverAssetId: 'cover-1', lastPlayedAt: null, seats: [] }], seats: [] } });
+    window.history.replaceState(null, '', '/campaign/c1');
+    render(<Routed />);
+    fireEvent.click(await screen.findByTestId('campaign-cover-remove'));
+    // Keep leaves it as it was.
+    fireEvent.click(screen.getByTestId('campaign-cover-keep'));
+    expect(auth.deleteCampaignCover).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('campaign-cover-remove'));
+    fireEvent.click(screen.getByTestId('campaign-cover-confirm'));
+    expect(await screen.findByTestId('campaign-cover-add')).toBeTruthy();
+    expect(auth.deleteCampaignCover).toHaveBeenCalledWith('c1', getDmToken('c1'));
+
+    fireEvent.click(screen.getByTestId('home-back'));
+    await screen.findByTestId('home-campaigns');
+    expect(within(rowOf('campaign-row', 'c1')).getByTestId('home-picture').getAttribute('data-image')).toBeNull();
+  });
+
+  it('sends a DM whose pass the server no longer takes to sign in again, as opening the campaign does', async () => {
+    keepCampaign('c1', 'Barrow');
+    vi.mocked(auth.deleteCampaignCover).mockRejectedValue(Object.assign(new Error('The DM pass has run out.'), { name: 'DmPassRefused' }));
+    serve({ [HERE]: { dm: [{ campaignId: 'c1', state: 'idle', campaignName: 'Barrow', coverAssetId: 'cover-1', lastPlayedAt: null, seats: [] }], seats: [] } });
+    window.history.replaceState(null, '', '/campaign/c1');
+    render(<Routed />);
+    fireEvent.click(await screen.findByTestId('campaign-cover-remove'));
+    fireEvent.click(screen.getByTestId('campaign-cover-confirm'));
+    const error = await screen.findByTestId('host-error');
+    expect(error.textContent).toContain('The pass for Barrow has run out. Sign in as the DM again.');
+    expect(within(error).getByRole('link', { name: 'Sign in as the DM' })).toBeTruthy();
+    expect(getDmToken('c1')).toBeNull();
+    expect(screen.queryByTestId('campaign-cover')).toBeNull();
+  });
+
+  it('refuses a file that is not a picture in plain words, without opening the cropper', async () => {
+    keepCampaign('c1', 'Barrow');
+    serve({ [HERE]: { dm: [{ campaignId: 'c1', state: 'idle', campaignName: 'Barrow', lastPlayedAt: null, seats: [] }], seats: [] } });
+    window.history.replaceState(null, '', '/campaign/c1');
+    render(<Routed />);
+    await screen.findByTestId('campaign-cover-add');
+    fireEvent.change(screen.getByTestId('campaign-cover-file'), { target: { files: [new File(['GIF89a'], 'old.gif', { type: 'image/gif' })] } });
+    expect((await screen.findByTestId('campaign-cover-error')).textContent).toBe('Choose a PNG, JPEG or WebP picture.');
+    expect(screen.queryByTestId('campaign-cover-crop')).toBeNull();
+    expect(auth.putCampaignCover).not.toHaveBeenCalled();
   });
 });

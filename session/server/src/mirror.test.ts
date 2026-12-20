@@ -223,6 +223,21 @@ describe('the campaign export', () => {
     })
   })
 
+  it('names the cover in the manifest only when the campaign has one', async () => {
+    await withCampaign(async ({ server, base, campaignId, token }) => {
+      const manifestOf = async () => {
+        const res = await call(base, 'GET', `/api/campaigns/${campaignId}/export`, { token })
+        return JSON.parse(new TextDecoder().decode(unzipSync(res.bytes)['manifest.json']!))
+      }
+      expect((await manifestOf()).campaign).not.toHaveProperty('coverAssetId')
+
+      const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)])
+      server.stores.assets.insert('cover-1', campaignId, 'image/png', png)
+      server.stores.campaigns.setCover(campaignId, 'cover-1')
+      expect((await manifestOf()).campaign).toMatchObject({ id: campaignId, coverAssetId: 'cover-1' })
+    })
+  })
+
   it('is the campaign DM’s alone', async () => {
     await withCampaign(async ({ base, campaignId }) => {
       expect((await call(base, 'GET', `/api/campaigns/${campaignId}/export`)).status).toBe(401)

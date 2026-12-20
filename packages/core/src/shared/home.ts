@@ -38,6 +38,8 @@ export interface HomeDmIdle {
   campaignId: string;
   state: 'idle';
   campaignName: string;
+  /** The campaign's cover picture, for `GET /api/assets/:assetId`; absent when it has none. */
+  coverAssetId?: string;
   /** When its last table was in play, epoch ms; null when it has never been played. */
   lastPlayedAt: number | null;
   /** Its unbanned player seats (never the DM's own or the bot's), most recently seen first, at most 24. */
@@ -63,6 +65,8 @@ export type HomeDmAnswer = HomeDmIdle | HomeDmLive | HomeExpired;
 interface HomeSeatKnown {
   campaignId: string;
   campaignName: string;
+  /** The campaign's cover picture, for `GET /api/assets/:assetId` with the seat's token; absent when it has none. */
+  coverAssetId?: string;
   /** The campaign's DM seat's name. */
   dmName?: string;
   /** The character this seat holds, once it has one. */
