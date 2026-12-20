@@ -407,11 +407,6 @@ function CampaignCover({
       }}
     />
   );
-  const failed = error && (
-    <p role="alert" data-testid="campaign-cover-error" className="m-0 px-8 pt-3 text-[13px] text-danger max-sm:px-5">
-      {error}
-    </p>
-  );
 
   if (picture) {
     return (
@@ -455,10 +450,11 @@ function CampaignCover({
   }
 
   return (
-    <div data-testid="campaign-cover">
-      <div className="relative">
-        <AuthedPicture src={assetSrc(server, coverAssetId)} token={token} className="aspect-video w-full rounded-t-float border-b border-line md:aspect-auto md:h-[280px]" />
-        <div className="absolute right-3 bottom-3 flex items-center gap-1.5">
+    <div data-testid="campaign-cover" className="px-8 pt-6 max-sm:px-5">
+      {/* The whole picture at 16:9, as framed in the cropper and on its left edge; the controls beside it, or under it on a phone. */}
+      <div className="flex items-end gap-3 max-sm:flex-col max-sm:items-start">
+        <AuthedPicture src={assetSrc(server, coverAssetId)} token={token} className="aspect-video w-full min-w-0 max-w-[512px] rounded-float border border-line" />
+        <div className="flex shrink-0 items-center gap-1.5">
           {asking ? (
             <span
               className="flex items-center gap-2 rounded-control border border-line bg-panel py-1 pr-1 pl-3"
@@ -500,7 +496,11 @@ function CampaignCover({
         </div>
       </div>
       {fileField}
-      {failed}
+      {error && (
+        <p role="alert" data-testid="campaign-cover-error" className="m-0 pt-3 text-[13px] text-danger">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
