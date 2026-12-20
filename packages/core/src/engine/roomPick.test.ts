@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { hitTestRoom, pickInLayer, roomBadgeAt, setRoomPicking, ROOM_BADGE_RADIUS_PX } from './hitTest';
 import { createDungeonLayer } from '../store/factories';
-import type { DungeonLayer, Room, ShapeChild } from '../store/types';
+import type { DungeonLayer, Room, ShapeChild, StairwayChild } from '../store/types';
 import type { AssetChild } from '../shared/types';
 
 /*
@@ -74,6 +74,14 @@ describe('room picking', () => {
   it('a prop standing in the room still wins', () => {
     setRoomPicking(true);
     expect(pickInLayer(layerWithRooms(), [3, 3])?.id).toBe('crate');
+  });
+
+  it('stairs drawn in the room win over the room and the floor, so a press on them moves them', () => {
+    setRoomPicking(true);
+    const layer = layerWithRooms();
+    const stairs = { id: 'way', name: 'Stairs', childType: 'stairway', visible: true, contours: [[[14, 4], [14, 8]]], width: 2, curve: false, step: 0.5 } as StairwayChild;
+    const hit = pickInLayer({ ...layer, children: [...layer.children, stairs] }, [14.6, 6]);
+    expect(hit).toMatchObject({ kind: 'child', id: 'way' });
   });
 
   it('follows its predicate (the overlay switch), and opts.rooms overrides it', () => {

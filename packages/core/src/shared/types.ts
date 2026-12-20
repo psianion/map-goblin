@@ -138,7 +138,8 @@ export type ChildType =
   | 'plateau'
   | 'text'
   | 'zone'
-  | 'pathway';
+  | 'pathway'
+  | 'stairway';
 
 export interface LayerChild {
   id: string;
@@ -340,20 +341,93 @@ export interface CliffEntrance {
   mouth?: [number, number];
 }
 
+/** The dials a flight of stairs carries, on a plateau's edge or drawn as a line. Absent = automatic. */
+export interface StairLook {
+  /** The stair kit's id (assets/stairKits.ts). Absent = the default. */
+  kit?: string;
+  /** How deep one step is, cells. Absent = the kit's own. */
+  step?: number;
+  /** 0 to 1: how far the far end darkens (or, rising to the level above, lightens). Absent = from the height. */
+  shade?: number;
+  /** 0 to 1 of the flight, measured from the far end, that the shade reaches over. Absent = all of it. */
+  shadeLength?: number;
+  /** 0 to 1 of a step's depth that the shadow under each step's front line reaches. Absent = the kit's painted size. */
+  stepShadow?: number;
+}
+
 /**
  * A flight of stairs on a plateau's edge: the stretch of one of its rings it covers, by length
  * along that ring as drawn (curves flattened, transform applied) from its first point, `from` <
  * `to`. The flight stands on the low ground, its top on the edge, `|drop|` cells long. Crossing
  * there is always free, and the edge hides nothing there.
  */
-export interface StairSpan {
+export interface StairSpan extends StairLook {
   id: string;
   /** The ring: 0 the outline, k the plateau's hole k. */
   ring: number;
   from: number;
   to: number;
-  /** The stair kit's id (assets/stairKits.ts). Absent = the default. */
-  kit?: string;
+  /** How far down from the edge it runs, cells. Absent = the drop. */
+  length?: number;
+}
+
+/**
+ * A flight of stairs drawn as a line with the Door tool: its nodes as one open ring
+ * (`contours[0]`), as a path's are, so moving, turning and node editing work as for any ring
+ * child (shared/flights.ts). It opens every raised edge it crosses as a span does; it never
+ * makes or opens a wall.
+ */
+export interface StairwayChild extends LayerChild, RingGeometry, StairLook {
+  childType: 'stairway';
+  /** Cells across. */
+  width: number;
+  /** The line runs through its nodes as a spline. */
+  curve: boolean;
+  /** The level it leads to. Absent = it stays on this level. */
+  toLevelId?: string;
+  /** Its other end: a stairway on that level holding the same line and dials. */
+  twinId?: string;
+  /**
+   * A spiral's own settings: its nodes are made from these (`spiralLine`, shared/flights.ts), never edited by
+   * hand. Its line runs `inner + width / 2` from the centre; its outer edge is `inner + width`
+   * out. Absent = a free line of nodes.
+   */
+  spiral?: StairSpiral;
+  /**
+   * The inner step boundaries, as fractions along the flight, high end first: present only once a
+   * step's front edge has been moved by hand. While present, the number of steps is fixed.
+   */
+  stepEdges?: number[];
+  /**
+   * One width per step, cells, high end first; 0 for a step that takes the flight's width. Present
+   * only once a step has been widened or narrowed by hand. While present, the number of steps is fixed.
+   */
+  stepWidths?: number[];
+  /** Its railings, left and right of the line as drawn. Absent = none. */
+  rails?: StairRails;
+  /** How many steps from the start fade in from the floor, 0 to 3. Absent = 1. */
+  blend?: number;
+  /** On its own level over level ground: it goes up from its first node, not down. Absent = down. */
+  rises?: boolean;
+}
+
+/** A spiral of stairs: its centre, its inner radius (cells), and where it starts and how far it turns (degrees, clockwise on screen; negative the other way, 15 to 360 either way). */
+export interface StairSpiral {
+  cx: number;
+  cy: number;
+  inner: number;
+  start: number;
+  sweep: number;
+}
+
+/** A stairway's railings: which sides have one, and how they look. */
+export interface StairRails {
+  left?: boolean;
+  right?: boolean;
+  /** The bar's thickness, cells; its posts scale with it. Absent = the bar as thick as painted. */
+  width?: number;
+  /** The stair kit whose bar and post it is laid with. Absent = the stairway's own kit's, else the packs' first. */
+  style?: string;
 }
 
 /**
@@ -721,7 +795,8 @@ export type AnyChild =
   | PlateauChild
   | TextChild
   | ZoneChild
-  | PathwayChild;
+  | PathwayChild
+  | StairwayChild;
 
 // ---- Room Types ----
 
@@ -804,6 +879,8 @@ export interface Level {
   look?: RoomLook;
   /** This level's own base ground: null for none. Absent = the map's (`MapSettings.ground`). */
   ground?: BaseGround | null;
+  /** How high its ground stands above the map's ground, cells. Absent = 0. */
+  height?: number;
 }
 
 /**

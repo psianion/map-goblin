@@ -5,6 +5,7 @@ import { useStore } from './store';
 import { CompositeCommand, PropertyCommand, RemoveLayerCommand } from './commands';
 import { shownLevelId } from './selectors';
 import { MoveLayerToLevelCommand, RemoveLevelCommand } from './roomCommands';
+import { unlinkLevelStairs } from './stairwayCommands';
 import { getChildBounds, getWallBounds } from '../engine/hitTest';
 
 /*
@@ -163,6 +164,11 @@ function cloneLayerContent(source: DungeonLayer, id: string, name: string, ids =
     if (out.childType === 'light' && out.attachedTo) {
       if (childIds.has(out.attachedTo)) out.attachedTo = childIds.get(out.attachedTo);
       else delete out.attachedTo;
+    }
+    // A copy of stairs leading to another level stays on its own: the link is the original's.
+    if (out.childType === 'stairway') {
+      delete out.toLevelId;
+      delete out.twinId;
     }
     return out;
   });
@@ -387,6 +393,8 @@ export class RemoveLevelCascadeCommand implements Command {
       const ids = layersOnLevel(state, this.levelId).map((l) => l.id);
       const target = this.moveTo && this.moveTo !== this.levelId && state.levels.some((l) => l.id === this.moveTo) ? this.moveTo : null;
       this.steps = [
+        // Stairs leading to or from it: the ends left stay as stairs on their own level.
+        ...unlinkLevelStairs(this.levelId),
         ...ids.map((id) => (target ? new MoveLayerToLevelCommand(id, target) : new RemoveLayerCommand('Delete layer', id))),
         new RemoveLevelCommand(this.levelId),
       ];

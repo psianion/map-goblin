@@ -14,7 +14,6 @@ import { childCentre, createDuplicateCommand } from './propEdits';
 import { resolveSelection } from './selectionResolve';
 import { wallCopyCommands, type ClipboardWall } from './duplicateSelection';
 import { doorsOnWall } from '../shared/wallTransform';
-import { levelOf } from '../shared/lookScope';
 import { nextRoomNumber, pointInRing, roomFace } from '../shared/roomUtils';
 import { clipper2Engine } from '../geometry/Clipper2Engine';
 import { pieceRegion } from '../engine/tools/eraseShapes';
@@ -34,35 +33,9 @@ const MIN_AREA = 1e-4;
 
 type State = { layers: readonly Layer[]; levels: readonly Level[] };
 
-function dungeonLayersOn(state: State, levelId: string): DungeonLayer[] {
-  return state.layers.filter((l): l is DungeonLayer => l.type === 'dungeon' && levelOf(state.levels, l).id === levelId);
-}
-
-/**
- * The layer on `targetLevelId` a copy from `sourceLayerId` lands on: the one at the same place
- * among its level's dungeon layers (stack order), or the target level's last when it has fewer;
- * when that one is locked, the nearest unlocked one (the lower one first on a tie). Null when
- * the target level has no unlocked dungeon layer.
- */
-export function copyTargetLayer(state: State, sourceLayerId: string, targetLevelId: string): DungeonLayer | null {
-  const source = state.layers.find((l) => l.id === sourceLayerId);
-  if (!source || source.type !== 'dungeon') return null;
-  const n = dungeonLayersOn(state, levelOf(state.levels, source).id).findIndex((l) => l.id === sourceLayerId);
-  const on = dungeonLayersOn(state, targetLevelId);
-  if (on.length === 0) return null;
-  const at = Math.min(Math.max(n, 0), on.length - 1);
-  for (let d = 0; d < on.length; d++) {
-    for (const i of d === 0 ? [at] : [at - d, at + d]) {
-      if (i >= 0 && i < on.length && !on[i].locked) return on[i];
-    }
-  }
-  return null;
-}
-
-/** Whether a copy can land on `levelId`: it has an unlocked dungeon layer. */
-export function levelTakesCopy(state: State, levelId: string): boolean {
-  return dungeonLayersOn(state, levelId).some((l) => !l.locked);
-}
+// The layer a copy lands on lives on its own (levelLayers.ts): the store's stairs twins pick theirs the same way.
+export { copyTargetLayer, levelTakesCopy } from './levelLayers';
+import { copyTargetLayer } from './levelLayers';
 
 // ─── What a room brings ──────────────────────────────────
 

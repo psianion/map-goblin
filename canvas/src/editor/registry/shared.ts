@@ -113,7 +113,7 @@ export const editNodeMode = defineSetting<boolean>({
       if (ids.length !== 1) return;
       const picked = resolveSelection(state, ids);
       const shape = picked.children.find(({ child }) => child.childType === 'shape');
-      const path = picked.children.find(({ child }) => child.childType === 'pathway');
+      const path = picked.children.find(({ child }) => child.childType === 'pathway' || child.childType === 'stairway');
       if (shape) state.setShapeNodeEdit(shape.child.id);
       else if (path) {
         store.setState((d) => {

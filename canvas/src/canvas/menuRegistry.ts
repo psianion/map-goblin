@@ -12,6 +12,7 @@ import {
   BrickWall,
   CircleDashed,
   DoorOpen,
+  Footprints,
   LayoutGrid,
   Lightbulb,
   LightbulbOff,
@@ -323,6 +324,7 @@ const KIND_ICON: Record<SelectionKind, LucideIcon> = {
   door: DoorOpen,
   zone: CircleDashed,
   pathway: Route,
+  stairway: Footprints,
   wall: BrickWall,
   room: LayoutGrid,
 }

@@ -42,8 +42,16 @@ import { blockedLayerReason, noEditableLayerMessage, resolveEditableLayer } from
 import { entranceAt, entranceFootprint, entranceSpanAt, stairSpanAt, stairsAt, type StairPlan } from '../../shared/stairPlace';
 import type { CliffEntrance, PlateauChild, StairSpan } from '../../shared/types';
 import { entrancePick, entranceSelectionId, stairsPick, stairsSelectionId } from '../../store/selectionResolve';
-import { stairKitFor } from '../../assets/stairKits';
+import { kitStep, stairKitFor, stepPiece } from '../../assets/stairKits';
 import { drawStairs, entranceVariants, entranceWidths, withMouth } from '../plateauRenderer';
+import { floorFlightLength, inFlight, spanFlight, spiralFromDrag, spiralNodes, SPIRAL_SWEEP, stairwayShape, type Flight } from '../../shared/flights';
+import { stairFlights, stairwaysOf } from '../../shared/plateaus';
+import { drawFlightGhost } from '../stairs/stairRenderer';
+import { stairwayFlightOn } from '../stairs/resolvedFlight';
+import { levelToward } from '../../store/stairwayCommands';
+import { copyTargetLayer } from '../../store/levelLayers';
+import { levelOf } from '../../shared/lookScope';
+import type { StairLook, StairSpiral, StairwayChild } from '../../shared/types';
 import { previewMarks, previewSentence, type DoorRefusal, type PreviewMarks } from './doorPreview';
 import { blockingLinesOf } from '../lighting/raycaster';
 import { JOIN_REACH } from '../../shared/doorwayJoins';
@@ -481,6 +489,76 @@ function activeDungeonLayer(): DungeonLayer | undefined {
   );
 }
 
+// ─── Stairs drawn as a line ──────────────────────────────
+
+/** The smallest a spiral may be dragged out, cells from its centre. */
+const SPIRAL_MIN = 1;
+/** The foot handle's radius and how near it a press takes it, screen pixels. */
+const FOOT_HANDLE_PX = 6;
+const FOOT_PICK_PX = 10;
+/** The shortest a flight's length may be dragged to, cells. */
+const FOOT_MIN = 0.5;
+
+/** The dials new stairs take from the dock: its kit (for stairs on `plateau`, Stone in its cliff's colour), step and shade. */
+function newStairLook(plateau?: PlateauChild): StairLook {
+  const s = useStore.getState().tools.settings;
+  const kit = plateau ? newStairKit(plateau) : s.stairKit ? (stairKitFor(s.stairKit, undefined)?.id ?? undefined) : undefined;
+  return {
+    ...(kit && { kit }),
+    ...(s.stairStep !== undefined && { step: s.stairStep }),
+    ...(s.stairShade !== undefined && { shade: s.stairShade }),
+    ...(s.stairShadeLength !== undefined && { shadeLength: s.stairShadeLength }),
+    ...(s.stairStepShadow !== undefined && { stepShadow: s.stairStepShadow }),
+  };
+}
+
+/** What new stairs drawn as a line take from the panel beyond their look: railings, floor blend and the way up. */
+function newStairwayLook(): Pick<StairwayChild, 'rails' | 'blend' | 'rises'> {
+  const s = useStore.getState().tools.settings;
+  return {
+    ...((s.stairRails?.left || s.stairRails?.right) && { rails: { ...s.stairRails } }),
+    ...(s.stairBlend !== undefined && { blend: s.stairBlend }),
+    ...(s.stairRises && !s.stairLeadsTo && { rises: true }),
+  };
+}
+
+/** The topmost visible stairway on `layer` whose steps hold `p`. */
+function stairwayAt(layer: DungeonLayer, p: Point): StairwayChild | null {
+  const ways = stairwaysOf(layer.children);
+  for (let i = ways.length - 1; i >= 0; i--) {
+    const shape = stairwayShape(ways[i]);
+    if (shape && inFlight(shape, p.x, p.y)) return ways[i];
+  }
+  return null;
+}
+
+
+/** The kit a flight is drawn with when it is cut a step at a time; null draws it as ink. */
+const steppedKit = (kitId: string | undefined, cliffArt?: string) => {
+  const kit = stairKitFor(kitId, cliffArt);
+  return kit && stepPiece(kit) ? kit : null;
+};
+
+/** The picked flight, if one is: a span by its selection id, or a stairway child. */
+function pickedFlightOn(layer: DungeonLayer): { kind: 'span'; plateau: PlateauChild; span: StairSpan; flight: Flight } | { kind: 'way'; child: StairwayChild; flight: Flight } | null {
+  const store = useStore.getState();
+  const ids = store.selection.selectedIds;
+  if (ids.length !== 1) return null;
+  const pick = stairsPick(store, ids[0]);
+  if (pick && pick.layer.id === layer.id) {
+    const placed = stairFlights(layer).find((f) => f.plateau.id === pick.plateau.id && f.span.id === pick.span.id);
+    const kit = stairKitFor(pick.span.kit, pick.plateau.edgeArt);
+    const flight = placed && spanFlight(placed, pick.span, kitStep(kit));
+    return flight ? { kind: 'span', plateau: pick.plateau, span: pick.span, flight } : null;
+  }
+  const child = layer.children.find((c): c is StairwayChild => c.id === ids[0] && c.childType === 'stairway');
+  const flight = child && child.visible && !child.locked ? stairwayFlightOn(layer, child) : null;
+  return child && flight ? { kind: 'way', child, flight } : null;
+}
+
+/** A flight's foot: the low end of its line. */
+const footOf = (f: Flight): [number, number] => f.line[f.line.length - 1];
+
 export class DoorTool implements DrawingTool {
   readonly type = 'door' as const;
   readonly cursor = 'crosshair';
@@ -520,12 +598,26 @@ export class DoorTool implements DrawingTool {
   private hoveredEntrance: string | null = null;
   /** A cave mouth under a held pointer: where the press started, and the plateau's mouths before any slide. */
   private entrancePress: { layerId: string; plateauId: string; span: CliffEntrance; before: CliffEntrance[] | undefined; point: Point; moved: boolean } | null = null;
+  /** The Stairs style's Line shape: the nodes clicked so far. */
+  private stairNodes: [number, number][] = [];
+  /** The Spiral shape: a spiral being dragged out from its centre. */
+  private spiralPress: { layerId: string; centre: Point; at: Point } | null = null;
+  /** The picked flight's foot handle held: what is changed, and what it was. */
+  private footPress:
+    | { layerId: string; kind: 'span'; plateauId: string; spanId: string; before: StairSpan[] | undefined; moved: boolean }
+    | { layerId: string; kind: 'way'; childId: string; before: Pick<StairwayChild, 'contours' | 'transform'>; node: number; moved: boolean }
+    | null = null;
+  /** The picked flight's foot handle. */
+  private footHandle: Graphics;
 
   constructor(previewContainer: Container) {
     this.ghost = new Container();
     this.ghost.label = 'doorGhost';
     this.ghost.alpha = GHOST_ALPHA;
     previewContainer.addChild(this.ghost);
+    this.footHandle = new Graphics();
+    this.footHandle.label = 'stairsFootHandle';
+    previewContainer.addChild(this.footHandle);
   }
 
   onPointerDown(point: Point, _event?: PointerEvent, raw?: Point): void {
@@ -657,6 +749,19 @@ export class DoorTool implements DrawingTool {
    */
   private stairsDown(layer: DungeonLayer, raw: Point, point: Point, locked: boolean): void {
     const store = useStore.getState();
+    const shape = store.tools.settings.stairShape ?? 'edge';
+    // A line being drawn takes every click as its next node.
+    if (shape === 'line' && this.stairNodes.length > 0 && !locked) {
+      this.lineClick(layer, point);
+      return;
+    }
+    // The picked flight's foot handle drags its length.
+    if (!locked && this.pressFoot(layer, raw)) return;
+    const way = stairwayAt(layer, raw);
+    if (way) {
+      store.setSelectedIds([way.id]);
+      return;
+    }
     const hit = stairsAt(layer, [raw.x, raw.y]);
     if (hit) {
       store.setSelectedIds([stairsSelectionId(hit.plateau.id, hit.span.id)]);
@@ -667,17 +772,201 @@ export class DoorTool implements DrawingTool {
       notify.warning('Layer is locked');
       return;
     }
+    if (shape === 'line') {
+      store.setSelectedIds([]);
+      this.lineClick(layer, point);
+      return;
+    }
+    if (shape === 'spiral') {
+      store.setSelectedIds([]);
+      this.spiralPress = { layerId: layer.id, centre: point, at: point };
+      return;
+    }
     const plan = stairSpanAt(layer, [point.x, point.y], store.tools.settings.doorWidth || 1);
     if (!plan || !plan.valid) {
       if (plan?.why) notify.warning(plan.why);
       store.setSelectedIds([]);
       return;
     }
-    const kit = newStairKit(plan.plateau);
-    const span: StairSpan = { id: crypto.randomUUID(), ...plan.span, ...(kit && { kit }) };
+    const span: StairSpan = { id: crypto.randomUUID(), ...plan.span, ...newStairLook(plan.plateau) };
     undoManager.execute(new UpdateChildCommand('Place stairs', layer.id, plan.plateau.id, { stairs: plan.plateau.stairs }, { stairs: withSpan(plan.plateau, span) }));
     this.clearGhost();
     useStore.getState().setSelectedIds([stairsSelectionId(plan.plateau.id, span.id)]);
+  }
+
+  /** A click with the Line shape: the next node, or with a double-click the line ends. */
+  private lineClick(layer: DungeonLayer, point: Point): void {
+    const now = Date.now();
+    if (this.stairNodes.length > 0 && isDoubleClick(this.lastClick, point, now)) {
+      this.lastClick = null;
+      this.finishLine(layer);
+      return;
+    }
+    this.lastClick = { point, time: now };
+    const last = this.stairNodes[this.stairNodes.length - 1];
+    if (last && Math.hypot(last[0] - point.x, last[1] - point.y) < 1e-6) return;
+    this.stairNodes.push([point.x, point.y]);
+  }
+
+  /**
+   * The Line shape's flight lands: its nodes as clicked; a single node makes a straight flight down
+   * the screen, as long as the height between the floors it links (at least two cells), else two.
+   */
+  private finishLine(layer: DungeonLayer): void {
+    const nodes = this.stairNodes;
+    this.stairNodes = [];
+    this.clearGhost();
+    if (nodes.length === 0) return;
+    if (nodes.length === 1) {
+      const to = this.leadsToLevel(layer);
+      const length = to ? floorFlightLength(useStore.getState().levels, levelOf(useStore.getState().levels, layer).id, to) : 2;
+      nodes.push([nodes[0][0], nodes[0][1] + length]);
+    }
+    this.placeStairway(layer, nodes, false);
+  }
+
+  /** The level the dock's Leads to names from `layer`'s level, if there is one that way. */
+  private leadsToLevel(layer: DungeonLayer): string | null {
+    const state = useStore.getState();
+    const way = state.tools.settings.stairLeadsTo;
+    return way ? (levelToward(state, levelOf(state.levels, layer).id, way)?.id ?? null) : null;
+  }
+
+  /** The stairway the dock would draw along `nodes` (or as the spiral `round` says), not yet placed. */
+  private draftStairway(layer: DungeonLayer, nodes: [number, number][], curve: boolean, round?: { spiral: StairSpiral; width: number }): StairwayChild {
+    const n = layer.children.filter((c) => c.childType === 'stairway').length;
+    return {
+      id: crypto.randomUUID(),
+      name: n === 0 ? 'Stairs' : `Stairs ${n + 1}`,
+      childType: 'stairway',
+      visible: true,
+      // A spiral's nodes are made from its settings, never set by hand.
+      contours: [(round ? spiralNodes(round.spiral, round.width) : nodes).map(([x, y]): [number, number] => [x, y])],
+      width: round ? round.width : useStore.getState().tools.settings.doorWidth || 1,
+      curve: round ? true : curve,
+      ...(round && { spiral: round.spiral }),
+      ...newStairLook(),
+      ...newStairwayLook(),
+    };
+  }
+
+  /** The spiral a drag from `centre` to `edge` makes, by the dock's Sweep and Inner radius. */
+  private spiralDraft(centre: Point, edge: Point): { spiral: StairSpiral; width: number } {
+    const s = useStore.getState().tools.settings;
+    return spiralFromDrag([centre.x, centre.y], [edge.x, edge.y], s.stairSpiralSweep ?? SPIRAL_SWEEP, s.stairSpiralInner);
+  }
+
+  /**
+   * A stairway lands on `layer`, picked, one undo step. Led to another level, it names its twin
+   * there and the store makes it on the layer a copy would land on (stairTwins.ts). Leads to goes
+   * back to Same for the next flight.
+   */
+  private placeStairway(layer: DungeonLayer, nodes: [number, number][], curve: boolean, round?: { spiral: StairSpiral; width: number }): void {
+    const child = this.draftStairway(layer, nodes, curve, round);
+    const to = this.leadsToLevel(layer);
+    if (useStore.getState().tools.settings.stairLeadsTo && !to) notify.info('No level that way: the stairs stay on this level');
+    if (to) {
+      if (copyTargetLayer(useStore.getState(), layer.id, to)) {
+        child.toLevelId = to;
+        child.twinId = crypto.randomUUID();
+      } else notify.info('That level has no unlocked layer: the stairs stay on this level');
+    }
+    undoManager.execute(new AddChildCommand('Draw stairs', layer.id, child));
+    useStore.getState().setSelectedIds([child.id]);
+    if (useStore.getState().tools.settings.stairLeadsTo) useStore.getState().updateToolSettings({ stairLeadsTo: undefined });
+  }
+
+  /** The ghost of a stairway the Line or Spiral shape would draw along `nodes` (or as `round` says). */
+  private updateWayGhost(layer: DungeonLayer, nodes: [number, number][], curve: boolean, round?: { spiral: StairSpiral; width: number }): void {
+    const key = `way:${JSON.stringify(round ?? nodes)}:${curve}`;
+    if (key === this.ghostKey) return;
+    this.clearGhost();
+    if (!round && nodes.length < 2) return;
+    const draft = this.draftStairway(layer, nodes, curve, round);
+    const flight = stairwayFlightOn(layer, draft, true);
+    if (!flight) return;
+    this.ghostKey = key;
+    this.ghost.alpha = GHOST_ALPHA;
+    this.ghost.tint = 0xffffff;
+    drawFlightGhost(this.ghost, flight, steppedKit(draft.kit));
+  }
+
+  /** A press on the picked flight's foot handle: its length follows the pointer. False on a miss. */
+  private pressFoot(layer: DungeonLayer, raw: Point): boolean {
+    const picked = pickedFlightOn(layer);
+    if (!picked) return false;
+    const zoom = this.ghost.parent?.parent?.scale.x || 1;
+    const [fx, fy] = footOf(picked.flight);
+    // Never further than half a cell out, however far the map is zoomed out.
+    if (Math.hypot(raw.x - fx, raw.y - fy) > Math.min(FOOT_PICK_PX / zoom, 0.5)) return false;
+    if (picked.kind === 'span') {
+      this.footPress = { layerId: layer.id, kind: 'span', plateauId: picked.plateau.id, spanId: picked.span.id, before: picked.plateau.stairs, moved: false };
+    } else {
+      // The foot is whichever drawn end the flight's low end is.
+      const nodes = picked.child.contours[0] ?? [];
+      const drawn = stairwayShape(picked.child)?.line ?? [];
+      const lastDrawn = drawn[drawn.length - 1];
+      const node = lastDrawn && Math.hypot(lastDrawn[0] - fx, lastDrawn[1] - fy) < 1e-6 ? nodes.length - 1 : 0;
+      this.footPress = { layerId: layer.id, kind: 'way', childId: picked.child.id, before: structuredClone({ contours: picked.child.contours, transform: picked.child.transform }), node, moved: false };
+    }
+    return true;
+  }
+
+  /** The held foot handle at `point`: a span's length, or a stairway's end node slid along its last stretch. */
+  private footDrag(layer: DungeonLayer, point: Point): void {
+    const press = this.footPress!;
+    press.moved = true;
+    if (press.kind === 'span') {
+      const plateau = layer.children.find((c): c is PlateauChild => c.id === press.plateauId && c.childType === 'plateau');
+      const placed = plateau && stairFlights(layer).find((f) => f.plateau.id === press.plateauId && f.span.id === press.spanId);
+      if (!plateau || !placed) return;
+      const [a, b] = placed.top;
+      const mid: [number, number] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const length = Math.max(FOOT_MIN, Math.round(((point.x - mid[0]) * placed.down[0] + (point.y - mid[1]) * placed.down[1]) * 4) / 4);
+      const spans = (plateau.stairs ?? []).map((s) => (s.id === press.spanId ? { ...s, length } : s));
+      useStore.getState().updateChild(layer.id, plateau.id, { stairs: spans });
+      return;
+    }
+    const nodes = (press.before.contours[0] ?? []).map(([x, y]): [number, number] => [x, y]);
+    if (press.before.transform || nodes.length < 2) return;
+    const i = press.node;
+    const j = i === 0 ? 1 : i - 1;
+    const len = Math.hypot(nodes[i][0] - nodes[j][0], nodes[i][1] - nodes[j][1]) || 1;
+    const dir: [number, number] = [(nodes[i][0] - nodes[j][0]) / len, (nodes[i][1] - nodes[j][1]) / len];
+    const along = Math.max(FOOT_MIN, (point.x - nodes[j][0]) * dir[0] + (point.y - nodes[j][1]) * dir[1]);
+    nodes[i] = [nodes[j][0] + dir[0] * along, nodes[j][1] + dir[1] * along];
+    useStore.getState().updateChild(layer.id, press.childId, { contours: [nodes] });
+  }
+
+  /** The foot handle let go: put back, then replayed as one undo step. */
+  private footRelease(): void {
+    const press = this.footPress!;
+    this.footPress = null;
+    if (!press.moved) return;
+    const layer = useStore.getState().layers.find((l): l is DungeonLayer => l.id === press.layerId && l.type === 'dungeon');
+    if (!layer) return;
+    if (press.kind === 'span') {
+      const after = layer.children.find((c): c is PlateauChild => c.id === press.plateauId && c.childType === 'plateau')?.stairs;
+      useStore.getState().updateChild(layer.id, press.plateauId, { stairs: press.before });
+      undoManager.execute(new UpdateChildCommand('Stairs length', layer.id, press.plateauId, { stairs: press.before }, { stairs: after }));
+      return;
+    }
+    const now = layer.children.find((c): c is StairwayChild => c.id === press.childId && c.childType === 'stairway');
+    if (!now) return;
+    const after = structuredClone({ contours: now.contours, transform: now.transform });
+    useStore.getState().updateChild(layer.id, press.childId, press.before);
+    undoManager.execute(new UpdateChildCommand('Stairs length', layer.id, press.childId, press.before, after));
+  }
+
+  /** The foot handle of the picked flight, at its low end; nothing with no flight picked. */
+  private drawFootHandle(layer: DungeonLayer): void {
+    const g = this.footHandle;
+    g.clear();
+    const picked = layer.locked ? null : pickedFlightOn(layer);
+    if (!picked) return;
+    const zoom = this.ghost.parent?.parent?.scale.x || 1;
+    const [x, y] = footOf(picked.flight);
+    g.circle(x, y, FOOT_HANDLE_PX / zoom).fill({ color: 0xffffff }).stroke({ color: MARK_INK, width: MARK_CORE_PX / zoom });
   }
 
   /** A held press on stairs, past the drag slop: the flight slides along the edge under the pointer, keeping its width. */
@@ -716,14 +1005,18 @@ export class DoorTool implements DrawingTool {
       this.clearGhost();
       return;
     }
-    const kit = newStairKit(plan.plateau);
-    const key = ['stairs', plan.plateau.id, plan.span.ring, plan.span.from, plan.span.to, kit, plan.valid].join(':');
+    const look = newStairLook(plan.plateau);
+    const key = ['stairs', plan.plateau.id, plan.span.ring, plan.span.from, plan.span.to, JSON.stringify(look), plan.valid].join(':');
     if (key === this.ghostKey) return;
     this.clearGhost();
     this.ghostKey = key;
     this.ghost.alpha = GHOST_ALPHA;
     this.ghost.tint = plan.valid ? 0xffffff : INVALID_TINT;
-    drawStairs(this.ghost, [{ ...plan.flight, span: { ...plan.flight.span, ...(kit && { kit }) } }]);
+    // A kit cut a step at a time shows the flight as it will be drawn; one laid whole, its pieces.
+    const kit = steppedKit(look.kit, plan.plateau.edgeArt);
+    const flight = kit || !stairKitFor(look.kit, plan.plateau.edgeArt) ? spanFlight(plan.flight, look, kitStep(kit)) : null;
+    if (flight) drawFlightGhost(this.ghost, flight, kit);
+    else drawStairs(this.ghost, [{ ...plan.flight, span: { ...plan.flight.span, ...(look.kit && { kit: look.kit }) } }]);
   }
 
   /** Whether the Door tool's style is Opening: a bare archway, not Stairs. */
@@ -1121,15 +1414,35 @@ export class DoorTool implements DrawingTool {
       this.entranceSlide(activeLayer, point);
       return;
     }
+    if (this.footPress) {
+      this.footDrag(activeLayer, point);
+      this.drawFootHandle(activeLayer);
+      return;
+    }
+    if (this.spiralPress) {
+      this.spiralPress.at = point;
+      const { centre } = this.spiralPress;
+      const reach = Math.hypot(point.x - centre.x, point.y - centre.y);
+      if (reach >= SPIRAL_MIN) this.updateWayGhost(activeLayer, [], true, this.spiralDraft(centre, point));
+      else this.clearGhost();
+      return;
+    }
+    if (this.stairNodes.length > 0) {
+      this.updateWayGhost(activeLayer, [...this.stairNodes, [point.x, point.y]], false);
+      return;
+    }
     const mouth = entranceAt(activeLayer, [(raw ?? point).x, (raw ?? point).y]);
     this.hoveredEntrance = mouth ? entranceSelectionId(mouth.plateau.id, mouth.span.id) : null;
     const over = stairsAt(activeLayer, [(raw ?? point).x, (raw ?? point).y]);
     this.hoveredStairs = over ? stairsSelectionId(over.plateau.id, over.span.id) : null;
     if (useStore.getState().tools.settings.doorStairs) {
       this.hoveredDoorId = null;
-      this.updateStairsGhost(activeLayer, point);
+      this.drawFootHandle(activeLayer);
+      if ((useStore.getState().tools.settings.stairShape ?? 'edge') === 'edge') this.updateStairsGhost(activeLayer, point);
+      else this.clearGhost();
       return;
     }
+    this.footHandle.clear();
 
     if (this.pressedDoorId && this.pressPoint) {
       const moved = Math.hypot(point.x - this.pressPoint.x, point.y - this.pressPoint.y);
@@ -1233,6 +1546,19 @@ export class DoorTool implements DrawingTool {
       this.stairsRelease();
       return;
     }
+    if (this.footPress) {
+      this.footRelease();
+      return;
+    }
+    if (this.spiralPress) {
+      const { layerId, centre, at } = this.spiralPress;
+      this.spiralPress = null;
+      this.clearGhost();
+      const layer = activeDungeonLayer();
+      if (!layer || layer.id !== layerId || Math.hypot(at.x - centre.x, at.y - centre.y) < SPIRAL_MIN) return;
+      this.placeStairway(layer, [], true, this.spiralDraft(centre, at));
+      return;
+    }
     if (this.entrancePress) {
       this.entranceRelease();
       return;
@@ -1293,10 +1619,30 @@ export class DoorTool implements DrawingTool {
       this.cancel();
       return;
     }
+    // Enter ends a line of stairs being drawn.
+    if (event.key === 'Enter' && this.stairNodes.length > 0) {
+      const layer = activeDungeonLayer();
+      if (layer) this.finishLine(layer);
+      else this.stairNodes = [];
+      return;
+    }
     if (event.key !== 'Delete' && event.key !== 'Backspace') return;
     const store = useStore.getState();
     const layer = activeDungeonLayer();
     if (!layer) return;
+    // A picked stairway comes off the layer, its other end with it.
+    const way = store.selection.selectedIds.length === 1 ? layer.children.find((c): c is StairwayChild => c.id === store.selection.selectedIds[0] && c.childType === 'stairway') : undefined;
+    if (way) {
+      const reason = blockedLayerReason(layer);
+      if (reason) {
+        notify.warning(reason);
+        return;
+      }
+      undoManager.execute(createChildRemovalCommand(layer.id, way.id, 'Delete stairs'));
+      store.setSelectedIds([]);
+      this.footHandle.clear();
+      return;
+    }
     // Picked stairs, else the stairs under the cursor: the flight comes off its plateau's edge.
     const stairsId = store.selection.selectedIds.find((id) => id.startsWith('stairs:')) ?? this.hoveredStairs;
     const stairs = stairsId ? stairsPick(store, stairsId) : null;
@@ -1355,7 +1701,7 @@ export class DoorTool implements DrawingTool {
 
   /** A placed door is draggable, so say so before the user finds out by accident. */
   getHoverCursor(): string | null {
-    if (this.dragFrom || this.stairsPress?.moved || this.entrancePress?.moved) return 'grabbing';
+    if (this.dragFrom || this.stairsPress?.moved || this.entrancePress?.moved || this.footPress?.moved) return 'grabbing';
     return this.hoveredDoorId || this.hoveredStairs || this.hoveredEntrance ? 'move' : null;
   }
 
@@ -1371,6 +1717,16 @@ export class DoorTool implements DrawingTool {
     if (this.entrancePress?.moved) useStore.getState().updateChild(this.entrancePress.layerId, this.entrancePress.plateauId, { entrances: this.entrancePress.before });
     this.entrancePress = null;
     this.hoveredEntrance = null;
+    // A line or spiral of stairs being drawn is dropped; a foot handle mid-drag goes back.
+    const foot = this.footPress;
+    if (foot?.moved) {
+      if (foot.kind === 'span') useStore.getState().updateChild(foot.layerId, foot.plateauId, { stairs: foot.before });
+      else useStore.getState().updateChild(foot.layerId, foot.childId, foot.before);
+    }
+    this.footPress = null;
+    this.stairNodes = [];
+    this.spiralPress = null;
+    this.footHandle.clear();
     if (this.dragLayerFrom && (this.sealAt || this.pieceShift) && this.pressedDoorId) {
       revertDoorwayLive(this.dragLayerFrom, this.pressedDoorId);
     } else if (layer && this.dragFrom && this.pressedDoorId) {
@@ -1393,6 +1749,14 @@ export class DoorTool implements DrawingTool {
   }
 
   isActive(): boolean {
-    return this.dragFrom !== null || this.pendingLeaf !== null || this.stairsPress?.moved === true || this.entrancePress?.moved === true;
+    return (
+      this.dragFrom !== null ||
+      this.pendingLeaf !== null ||
+      this.stairsPress?.moved === true ||
+      this.entrancePress?.moved === true ||
+      this.footPress?.moved === true ||
+      this.spiralPress !== null ||
+      this.stairNodes.length > 0
+    );
   }
 }

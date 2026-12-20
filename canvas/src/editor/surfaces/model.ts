@@ -32,8 +32,10 @@ export function liveVerbs(verbs: readonly Verb[]): Verb[] {
 
 /**
  * "L2 Cellars": numbered from the ground up, as the dock and the title card read it. The
- * store lists levels top first (Page Up goes to the one before).
+ * store lists levels top first (Page Up goes to the one before). With a height, it follows the
+ * name: "L2 First floor +2".
  */
-export function levelLabel(index: number, count: number, name: string): string {
-  return `L${count - index} ${name || 'Unnamed'}`;
+export function levelLabel(index: number, count: number, name: string, height?: number): string {
+  const h = height ? ` ${height > 0 ? '+' : '−'}${Math.abs(height)}` : '';
+  return `L${count - index} ${name || 'Unnamed'}${h}`;
 }

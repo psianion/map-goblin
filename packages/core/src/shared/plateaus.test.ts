@@ -436,6 +436,37 @@ describe('stairs on an edge', () => {
     expect(stairFlights(open)[0].down[1]).toBeCloseTo(-1);
   });
 
+  it('opens the raised edge a stairway drawn as a line crosses, and only that edge', () => {
+    // Two cells wide, running north to south across the plateau's top edge at x 12.
+    const way = { id: 'w', name: 'w', childType: 'stairway', visible: true, contours: [[[12, 13], [12, 7]]], width: 2, curve: false };
+    const band = layerPlateaus(layerOf([ground, bare, way])).bands[0];
+    const ring = band.rings[0];
+    const marked = band.edges[0].map((e, i) => [e.stairs === true, ring[i], ring[(i + 1) % ring.length]] as const).filter(([s]) => s);
+    expect(marked).toHaveLength(1);
+    const [, a, b] = marked[0];
+    expect([a, b].map(([x, y]) => [x, y]).sort((p, q) => p[0] - q[0])).toEqual([[11, 10], [13, 10]]);
+    // Crossed freely there; beside it still a climb.
+    const layer = layerOf([ground, bare, way]);
+    expect(crossingsAlong(layer, [12, 8], [12, 11], kinds)[0]).toMatchObject({ kindId: 'free', chip: false, stairs: true });
+    expect(crossingsAlong(layer, [10.5, 8], [10.5, 11], kinds)[0]).toMatchObject({ kindId: 'climb', chip: true });
+    // Hidden, it opens nothing.
+    const hidden = layerPlateaus(layerOf([ground, bare, { ...way, visible: false }])).bands[0];
+    expect(hidden.edges[0].some((e) => e.stairs)).toBe(false);
+  });
+
+  it('stands a point on a stairway part-way between its ends', () => {
+    const way = { id: 'w', name: 'w', childType: 'stairway', visible: true, contours: [[[12, 13], [12, 7]]], width: 2, curve: false };
+    const layer = layerOf([ground, bare, way]);
+    // Past its ends the ground reads as ever: the top at 2, the foot at 0.
+    expect(elevationAt(layer, 12, 13.5)).toBe(2);
+    expect(elevationAt(layer, 12, 6.5)).toBe(0);
+    // Halfway along it, halfway down.
+    expect(elevationAt(layer, 12, 10)).toBeCloseTo(1, 5);
+    expect(elevationAt(layer, 12, 8.5)).toBeCloseTo(0.5, 5);
+    // Beside it, the edge still jumps.
+    expect(elevationAt(layer, 10.5, 10.5)).toBe(2);
+  });
+
   it('leaves the band exactly as it was once the stairs are gone', () => {
     const before = layerPlateaus(layerOf([ground, bare])).bands[0];
     layerPlateaus(layerOf([ground, top]));

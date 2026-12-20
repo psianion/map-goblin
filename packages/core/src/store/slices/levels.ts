@@ -4,8 +4,8 @@ import type { BaseGround, Level, MapBuilderStore, RoomLook } from '../types';
 export interface LevelActions {
   addLevel: (level: Level, index?: number) => void;
   removeLevel: (levelId: string) => void;
-  /** `ground`: this level's own base ground, null for none; `undefined` takes the override off. */
-  updateLevel: (levelId: string, patch: { name?: string; look?: RoomLook; ground?: BaseGround | null }) => void;
+  /** `ground`: this level's own base ground, null for none; `undefined` takes the override off. `height`: 0 or undefined takes it off. */
+  updateLevel: (levelId: string, patch: { name?: string; look?: RoomLook; ground?: BaseGround | null; height?: number }) => void;
   setLayerLevel: (layerId: string, levelId: string) => void;
   reorderLevel: (from: number, to: number) => void;
 }
@@ -56,6 +56,11 @@ export const createLevelsSlice: StateCreator<
       if ('ground' in patch) {
         if (patch.ground === undefined) delete level.ground;
         else level.ground = patch.ground;
+      }
+      // A height of 0, or none, is the map's ground: absent.
+      if ('height' in patch) {
+        if (patch.height === undefined || patch.height === 0 || !Number.isFinite(patch.height)) delete level.height;
+        else level.height = patch.height;
       }
     }),
   setLayerLevel: (layerId, levelId) =>

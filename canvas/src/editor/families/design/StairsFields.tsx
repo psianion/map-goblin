@@ -1,13 +1,14 @@
 // The stair kit tiles: the stairs card's Kit row, and the Door tool's Kit column with the Stairs style.
+// The railing tiles: Rail style on the stairway card and in the Door tool's panel.
 // The cave mouth tiles likewise: the cave mouth card's Kit row, and the Kit column with the Opening style.
 
 import { useMemo } from 'react';
 import { useStore } from '@/store/store';
-import { DockColumn } from '@dnd/ui';
+import { DockColumn, SecondaryButton, Seg } from '@dnd/ui';
 import type { SettingProps } from '@/editor/registry/types';
 import { SwatchPicker, type Swatch } from '@/editor/SwatchPicker';
 import { swatchLabel } from '@/editor/swatchLabel';
-import { DEFAULT_STAIRS, pickedStairs, pickStairKit, stairKitSwatches } from './stairsModel';
+import { DEFAULT_STAIRS, leadsToChoices, leadsToValue, pickedStairs, pickedStairway, pickStairKit, railStyleSwatches, resetPickedSteps, stairKitSwatches, type LeadsTo } from './stairsModel';
 import { entranceKitSwatches, entranceKitValue, pickedEntrance, pickEntranceKit } from './entranceModel';
 import { DoorKitColumn } from './DoorFields';
 import { SelectionPanel } from '@/editor/families/select/SelectionPanel';
@@ -27,12 +28,22 @@ export function StairKitField({ def, value, onChange }: SettingProps<string>) {
   return <SwatchPicker label={swatchLabel(def)} name={def.label} swatches={swatches} value={value} onPick={onChange} twoLines />;
 }
 
+/** Rail style on the stairway card and the Door tool's panel: every railing an installed pack declares, as pictures. */
+export function RailStyleField({ def, value, onChange }: SettingProps<string>) {
+  // The kits arrive with the packs, after boot: read on every store change, kept while the same.
+  const key = useStore(() => JSON.stringify(railStyleSwatches()));
+  const swatches = useMemo(() => JSON.parse(key) as Swatch[], [key]);
+  if (swatches.length === 0) return null;
+  return <SwatchPicker label={swatchLabel(def)} name={def.label} swatches={swatches} value={value} onPick={onChange} twoLines />;
+}
+
 /** The Door tool's Kit column with the Stairs style: the picked stairs' kit, else the next stairs'. */
 export function StairKitColumn() {
   const swatches = useStairSwatches();
   const value = useStore((s) => {
     const pick = pickedStairs(s);
-    return (pick ? pick.span.kit : s.tools.settings.stairKit) ?? DEFAULT_STAIRS;
+    const way = pickedStairway(s);
+    return (pick ? pick.span.kit : way ? way.child.kit : s.tools.settings.stairKit) ?? DEFAULT_STAIRS;
   });
   if (swatches.length < 2) return null;
   return (
@@ -70,7 +81,7 @@ export function EntranceKitColumn() {
 
 /** The Door tool's box beside the rail while something is picked: the stairs or cave mouth card for those, else its own panel. */
 export function DoorSelectionPanel() {
-  const stairs = useStore((s) => pickedStairs(s) !== null || pickedEntrance(s) !== null);
+  const stairs = useStore((s) => pickedStairs(s) !== null || pickedStairway(s) !== null || pickedEntrance(s) !== null);
   const tool = useActiveTool();
   if (stairs) return <SelectionPanel />;
   return tool ? <ToolPanel tool={tool} /> : null;
@@ -85,4 +96,35 @@ export function KitColumn() {
   const stairs = useStore((s) => s.tools.settings.doorStairs === true);
   const mouths = useStore((s) => pickedEntrance(s) !== null || entranceKitSwatches(s).length > 1);
   return stairs ? <StairKitColumn /> : mouths ? <EntranceKitColumn /> : <DoorKitColumn />;
+}
+
+const LEADS_TO: { value: LeadsTo; label: string }[] = [
+  { value: 'same', label: 'Same' },
+  { value: 'above', label: 'Above' },
+  { value: 'below', label: 'Below' },
+];
+
+/** Leads to: Same (its own level), Above (the next level up the list), Below (the next one down); a way with no level there is off. */
+export function LeadsToControl({ def, onChange }: SettingProps<LeadsTo>) {
+  const key = useStore((s) => JSON.stringify(leadsToChoices(s, pickedStairway(s)?.layerId ?? s.ui.activeLayerId)));
+  const open = useMemo(() => JSON.parse(key) as Record<LeadsTo, boolean>, [key]);
+  const value = useStore(leadsToValue);
+  return (
+    <Seg
+      aria-label={def.label}
+      value={value}
+      onValueChange={(v) => onChange(v as LeadsTo)}
+      options={LEADS_TO.map((o) => ({ value: o.value, label: o.label, disabled: !open[o.value] }))}
+    />
+  );
+}
+
+/** Step size on stairs whose steps are set by hand: "By hand", and Reset steps puts them back to even. */
+export function StepsByHandField() {
+  return (
+    <span className="inline-flex items-center gap-2">
+      <span className="text-text-3">By hand</span>
+      <SecondaryButton onClick={() => resetPickedSteps()}>Reset steps</SecondaryButton>
+    </span>
+  );
 }

@@ -158,14 +158,56 @@ const settings311 = settings35.extend({
   fixedSize: z.object({ width: z.number(), height: z.number(), locked: z.literal(true).optional() }).passthrough().nullable().optional(),
 });
 
-const v3 = (version: Exclude<Version, '2.0'>, settings: z.ZodType = mapSettings, layers: z.ZodType = layer) =>
+/** 3.12: a flight's dials, on a stair span or a stairway (shared/types.ts StairLook). */
+const stairLook = {
+  kit: z.string().optional(),
+  step: z.number().positive().optional(),
+  shade: z.number().min(0).max(1).optional(),
+  shadeLength: z.number().min(0).max(1).optional(),
+  stepShadow: z.number().min(0).max(1).optional(),
+};
+/** 3.12: a spiral's own settings, and steps set by hand (shared/flights.ts). */
+const spiral = z
+  .object({ cx: z.number(), cy: z.number(), inner: z.number().min(0), start: z.number(), sweep: z.number().min(-360).max(360).refine((v) => Math.abs(v) >= 15, 'a spiral turns 15 degrees at the least') })
+  .passthrough();
+/** 3.12: stairs drawn as a line, its nodes as one open ring, with its railings, floor blend and way up (shared/flights.ts). */
+const stairway = z
+  .object({
+    childType: z.literal('stairway'),
+    contours: z.array(z.array(z.tuple([z.number(), z.number()]))).min(1),
+    width: z.number().positive(),
+    curve: z.boolean(),
+    toLevelId: z.string().optional(),
+    twinId: z.string().optional(),
+    spiral: spiral.optional(),
+    stepEdges: z.array(z.number().min(0).max(1)).optional(),
+    stepWidths: z.array(z.number().min(0).max(12)).optional(),
+    // A style naming a kit the packs do not have is kept: it falls back to the default railing when drawn.
+    rails: z.object({ left: z.boolean().optional(), right: z.boolean().optional(), width: z.number().positive().optional(), style: z.string().optional() }).passthrough().optional(),
+    blend: z.number().min(0).max(3).optional(),
+    rises: z.boolean().optional(),
+    ...stairLook,
+  })
+  .passthrough();
+const span312 = z.object({ length: z.number().positive().optional(), ...stairLook }).passthrough();
+/** A 3.12 child: a stairway is checked as one, a plateau's stair spans for their dials, every other kind as in 3.11. */
+const child312 = child311.superRefine((c, ctx) => {
+  const check = (parsed: z.SafeParseReturnType<unknown, unknown>) => {
+    if (!parsed.success) for (const issue of parsed.error.issues) ctx.addIssue({ ...issue, code: 'custom', message: issue.message });
+  };
+  if (c.childType === 'stairway') check(stairway.safeParse(c));
+  if (c.childType === 'plateau' && Array.isArray(c.stairs)) check(z.array(span312).safeParse(c.stairs));
+});
+const layer312 = layer37.extend({ children: z.array(child312).optional(), materials: z.array(patch310).optional() }).superRefine(trace39Check);
+
+const v3 = (version: Exclude<Version, '2.0'>, settings: z.ZodType = mapSettings, layers: z.ZodType = layer, levels: z.ZodType = z.object({ id: z.string() }).passthrough()) =>
   z
     .object({
       version: z.literal(version),
       mapSettings: settings,
       grid: grid.optional(),
       layers: z.array(layers),
-      levels: z.array(z.object({ id: z.string() }).passthrough()).optional(),
+      levels: z.array(levels).optional(),
       customImages: z.record(z.string(), z.string()).optional(),
       prep: z.unknown().optional(),
     })
@@ -194,6 +236,8 @@ export const MAP_SCHEMAS: Record<Version, z.ZodType> = {
   '3.10': v3('3.10', settings35, layer310),
   // 3.11 adds ground pieces, the base ground and a locked size.
   '3.11': v3('3.11', settings311, layer311),
+  // 3.12 adds stairways, a stair span's dials and length, and a level's height (absent, 0).
+  '3.12': v3('3.12', settings311, layer312, z.object({ id: z.string(), height: z.number().optional() }).passthrough()),
 };
 
 /** The first problem with a document, said plainly. */

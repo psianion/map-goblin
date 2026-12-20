@@ -21,12 +21,15 @@ export const nodeModeVerb: Verb = {
     const s = state as MapBuilderStore;
     if (s.selection.selectedIds.length !== 1) return false;
     const picked = resolveSelection(s, s.selection.selectedIds);
-    return picked.walls.length === 1 || picked.children.some(({ child }) => child.childType === 'shape' || child.childType === 'pathway');
+    return picked.walls.length === 1 || picked.children.some(({ child }) => child.childType === 'shape' || child.childType === 'pathway' || child.childType === 'stairway');
   },
   active: (state) => bindingOf(editNodeMode).read(state) === true,
   run: (store) => {
     const b = bindingOf(editNodeMode);
-    b.write(store, !b.read(store.getState()));
+    const on = !b.read(store.getState());
+    // Node mode runs under the Select tool: stairs picked with the Door tool switch to it first.
+    if (on && store.getState().tools.activeTool === 'door') store.getState().setActiveTool('select');
+    b.write(store, on);
   },
 };
 

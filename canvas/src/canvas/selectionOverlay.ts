@@ -9,6 +9,7 @@ import { entrancePick, isLockedObject, resolveSelection, stairsPick } from '@dnd
 import { layerPlateaus, stairFlights } from '@dnd/core/src/shared/plateaus';
 import { entranceFootprint } from '@dnd/core/src/shared/stairPlace';
 import { flightFootprint } from '@dnd/core/src/engine/plateauRenderer';
+import { stairwayFlightOn } from '@dnd/core/src/engine/stairs/resolvedFlight';
 import type { Polygon } from '@dnd/core/src/types/geometry';
 
 /*
@@ -55,7 +56,12 @@ export function selectionOverlayModel(state: MapBuilderStore): SelectionOverlayM
   }
   const sel = resolveSelection(state, state.selection.selectedIds);
   const locked: SelectionOverlayModel['locked'] = [];
-  for (const { child } of sel.children) {
+  for (const { child, layer } of sel.children) {
+    // Stairs drawn as a line are outlined round their steps as drawn: the gizmo's box says nothing of them.
+    if (child.childType === 'stairway' && child.visible) {
+      const shape = stairwayFlightOn(layer, child);
+      if (shape) stairs.push(shape.footprint);
+    }
     // A light by its marker: the padlock sits on the lamp, not out at its radius.
     if (isLockedObject(child) && child.visible) locked.push({ id: child.id, box: getChildFootprint(child) });
   }
@@ -76,7 +82,7 @@ function overlayKeys(s: MapBuilderStore): unknown[] {
   }
   for (const l of s.layers) {
     if (l.type !== 'dungeon') continue;
-    for (const c of l.children) if (ids.has(c.id) && isLockedObject(c)) out.push(c);
+    for (const c of l.children) if (ids.has(c.id) && (isLockedObject(c) || c.childType === 'stairway')) out.push(c);
     for (const w of l.standaloneWalls ?? []) if (ids.has(w.id) && isLockedObject(w)) out.push(w);
   }
   return out;

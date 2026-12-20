@@ -59,7 +59,7 @@ export function LevelMenu({ trigger, align = 'start' }: { trigger: ReactElement;
           >
             {levels.map((l, i) => (
               <DropdownMenuRadioItem key={l.id} value={l.id}>
-                {levelLabel(i, levels.length, l.name)}
+                {levelLabel(i, levels.length, l.name, l.height)}
                 <DropdownMenuShortcut>{keyFor(i) || plural(layerCount(l.id), 'layer')}</DropdownMenuShortcut>
               </DropdownMenuRadioItem>
             ))}
@@ -84,7 +84,7 @@ export function LevelMenu({ trigger, align = 'start' }: { trigger: ReactElement;
                 .filter(({ l }) => l.id !== level.id)
                 .map(({ l, i }) => (
                   <DropdownMenuItem key={l.id} onClick={() => activeLayer && moveLayerToLevel(activeLayer.id, l.id)}>
-                    {levelLabel(i, levels.length, l.name)}
+                    {levelLabel(i, levels.length, l.name, l.height)}
                   </DropdownMenuItem>
                 ))}
             </DropdownMenuSubContent>

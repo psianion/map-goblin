@@ -17,6 +17,7 @@ import { wallCard } from './wallCard';
 import { doorCard } from './doorCard';
 import { plateauCard } from './plateauCard';
 import { stairsCard } from './stairsCard';
+import { stairwayCard } from './stairwayCard';
 import { entranceCard } from './entranceCard';
 import { DOORS_TAB, FLOOR_TAB, WALLS_TAB, withTabs } from './tabs';
 
@@ -33,6 +34,6 @@ export const design = defineFamily({
   ],
 });
 
-export const DESIGN_CARDS: readonly CardDef[] = [floorCard, wallCard, doorCard, plateauCard, stairsCard, entranceCard];
+export const DESIGN_CARDS: readonly CardDef[] = [floorCard, wallCard, doorCard, plateauCard, stairsCard, stairwayCard, entranceCard];
 
 export { openAssetsRef } from './openAssets';

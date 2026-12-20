@@ -51,7 +51,7 @@ import {
   pressPlateau,
   togglePlateauPointAt,
 } from '@dnd/core/src/engine/ringNodeEdit';
-import { cancelPathDrag, endPathDrag, isDraggingPath, movePathDrag, pressPath } from '@dnd/core/src/engine/pathNodeEdit';
+import { cancelPathDrag, endPathDrag, enterStairsNodeModeAt, hoverPath, isDraggingPath, movePathDrag, pressPath } from '@dnd/core/src/engine/pathNodeEdit';
 
 type InputMiddleware = (point: Point) => Point;
 
@@ -375,6 +375,7 @@ export function useCanvasInput(
       }
       if (useStore.getState().tools.activeTool === 'select') {
         hoverPlateau(engine.screenToWorld(e.clientX - rect.left, e.clientY - rect.top), engine.stage().scale.x);
+        hoverPath(engine.screenToWorld(e.clientX - rect.left, e.clientY - rect.top), engine.stage().scale.x);
       }
 
       // Process coalesced events for smooth high-DPI/stylus input.
@@ -498,6 +499,11 @@ export function useCanvasInput(
       // Lights and doors first: both are things you flip, not things you edit the nodes of,
       // and the fallthrough below would otherwise put a double-clicked light into outline edit.
       if (toggleFixtureAt(world, engine.stage().scale.x)) {
+        e.preventDefault();
+        return;
+      }
+      // Stairs drawn as a line open their own node mode, over any floor or wall under them.
+      if (!isDraggingPath() && enterStairsNodeModeAt(world)) {
         e.preventDefault();
         return;
       }

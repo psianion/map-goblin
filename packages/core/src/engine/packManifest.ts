@@ -76,6 +76,29 @@ export interface StairsMeasure {
   default?: boolean
   /** A stone kit's colour, matched against a cliff kit's name. */
   colour?: string
+  /** The art is opaque: drawn once, as a stone kit is, though the kit is no stone kit. */
+  opaque?: boolean
+  /** How many identical steps its `painted` area holds, top to bottom. Absent = the kit lays whole pieces only (`layFlight`). */
+  steps?: number
+  /**
+   * How deep a step's front line and its shadow are, cells as painted: the line ends on the step's
+   * painted boundary and its shadow lies below it. Kept at this depth whatever the step's size.
+   */
+  lip?: number
+  /** Where the first painted step's front line ends, cells from the painted top. Absent = no step shadow dial. */
+  line?: number
+  /**
+   * The painted shadow under a step's front line, averaged across the step: how dark it is (0 to 1)
+   * on each painted pixel row from the line's end to the shadow's, never darker further out. Its
+   * rows and the line make up `lip`. What the step shadow dial stretches.
+   */
+  shadow?: number[]
+  /**
+   * Not a flight of steps: a flat piece laid on a flight's landings, or its railing's straight bar
+   * (laid along a side, running its painted box's long way) or post (at a rail's ends and bends).
+   * `painted` is the piece's painted box; `wide` and `run` its tile's size.
+   */
+  part?: 'landing' | 'rail' | 'post'
 }
 
 /**

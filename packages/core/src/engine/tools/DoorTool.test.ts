@@ -38,7 +38,19 @@ vi.mock('pixi.js', () => {
     scale = { set: vi.fn() };
     rotation = 0;
   }
-  return { Container: MockContainer, Graphics: MockGraphics, Sprite: MockSprite };
+  // A flight's ghost is drawn as a mesh over its step art (stairRenderer.ts).
+  class MockMeshGeometry {
+    addAttribute() {}
+    destroy() {}
+  }
+  class MockMesh extends MockContainer {
+    shader: unknown = null;
+    visible = true;
+    once() { return this; }
+  }
+  const MockTexture = { EMPTY: { width: 1 }, WHITE: { width: 1, frame: { x: 0, y: 0, width: 1, height: 1 }, source: { width: 1, height: 1 } } };
+  const MockShader = { from: () => ({}) };
+  return { Container: MockContainer, Graphics: MockGraphics, Sprite: MockSprite, Mesh: MockMesh, MeshGeometry: MockMeshGeometry, Texture: MockTexture, Shader: MockShader };
 });
 
 // No pack art in a unit run: every door falls back to its vector glyph.
@@ -56,7 +68,7 @@ import { createWallRemovalCommand } from '../../store/commands';
 import { createDungeonLayer } from '../../store/factories';
 import { setNotify } from '../../store/notify';
 import { setClipperModule } from '../../geometry/Clipper2Engine';
-import type { DoorChild, WallSegment } from '../../shared/types';
+import type { DoorChild, StairwayChild, WallSegment } from '../../shared/types';
 import type { DungeonLayer } from '../../store/types';
 
 /**
@@ -1167,6 +1179,81 @@ describe('DoorTool, Stairs style', () => {
     tool.onKeyDown(new KeyboardEvent('keydown', { key: 'Delete' }));
     expect(plateau().stairs).toBeUndefined();
     expect(selectedIds()).toEqual([]);
+  });
+
+  it('gives new stairs the dock’s step and shade', () => {
+    useStore.getState().updateToolSettings({ stairStep: 0.5, stairShade: 0.4 });
+    click(tool, 12.3, 9.8);
+    expect(plateau().stairs![0]).toMatchObject({ step: 0.5, shade: 0.4 });
+  });
+
+  it('drags the picked flight’s length by the handle at its foot, one undo step', () => {
+    click(tool, 12.3, 9.8);
+    // The flight runs north off the edge at y 10, two cells: its foot at (12, 8).
+    drag(tool, [12, 8], [12, 6.5]);
+    expect((plateau().stairs![0] as { length?: number }).length).toBe(3.5);
+    undoManager.undo();
+    expect((plateau().stairs![0] as { length?: number }).length).toBeUndefined();
+  });
+
+  const stairways = () => layer().children.filter((c): c is StairwayChild => c.childType === 'stairway');
+
+  it('draws stairs as a line with the Line shape: clicked nodes, Enter ends them, one undo step', () => {
+    useStore.getState().updateToolSettings({ stairShape: 'line' });
+    click(tool, 2, 2);
+    click(tool, 2, 6);
+    click(tool, 5, 6);
+    tool.onKeyDown(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(stairways()).toHaveLength(1);
+    expect(stairways()[0]).toMatchObject({ width: 2, curve: false, contours: [[[2, 2], [2, 6], [5, 6]]] });
+    expect(selectedIds()).toEqual([stairways()[0].id]);
+    undoManager.undo();
+    expect(stairways()).toHaveLength(0);
+  });
+
+  it('makes a straight flight of a double-click with the Line shape', () => {
+    useStore.getState().updateToolSettings({ stairShape: 'line' });
+    doubleClick(tool, 2, 2);
+    expect(stairways()[0].contours).toEqual([[[2, 2], [2, 4]]]);
+  });
+
+  it('drags a spiral out from its centre with the Spiral shape: a curved flight about 300 degrees round', () => {
+    useStore.getState().updateToolSettings({ stairShape: 'spiral' });
+    drag(tool, [4, 4], [7, 4]);
+    expect(stairways()).toHaveLength(1);
+    const [way] = stairways();
+    expect(way.curve).toBe(true);
+    const nodes = way.contours[0];
+    expect(nodes).toHaveLength(7);
+    // On a circle round the centre, its line half the width in from the drag's reach.
+    for (const [x, y] of nodes) expect(Math.hypot(x - 4, y - 4)).toBeCloseTo(2);
+    const turn = Math.atan2(nodes[6][1] - 4, nodes[6][0] - 4) - Math.atan2(nodes[0][1] - 4, nodes[0][0] - 4);
+    expect(((turn + 2 * Math.PI) % (2 * Math.PI)) * (180 / Math.PI)).toBeCloseTo(300);
+  });
+
+  it('saves a spiral’s own settings: its width the drag’s reach less its inner radius, whatever the dock’s Width', () => {
+    useStore.getState().updateToolSettings({ stairShape: 'spiral', doorWidth: 1 });
+    drag(tool, [4, 4], [10, 4]);
+    expect(stairways()[0]).toMatchObject({ spiral: { cx: 4, cy: 4, inner: 2, start: 0, sweep: 300 }, width: 4 });
+  });
+
+  it('starts the next flight on Same level after one is led to another', () => {
+    useStore.getState().addLevel({ id: 'upper', name: 'Upper' }, 0);
+    useStore.getState().addLayer({ ...layer(), id: 'upper-layer', name: 'Upper', levelId: 'upper', children: [] });
+    useStore.getState().updateToolSettings({ stairShape: 'line', stairLeadsTo: 'above' });
+    doubleClick(tool, 2, 2);
+    expect(stairways()[0].toLevelId).toBe('upper');
+    expect(useStore.getState().tools.settings.stairLeadsTo).toBeUndefined();
+  });
+
+  it('picks a stairway on a click and deletes it with Delete', () => {
+    useStore.getState().updateToolSettings({ stairShape: 'line' });
+    doubleClick(tool, 2, 2);
+    useStore.getState().setSelectedIds([]);
+    click(tool, 2, 3);
+    expect(selectedIds()).toEqual([stairways()[0].id]);
+    tool.onKeyDown(new KeyboardEvent('keydown', { key: 'Delete' }));
+    expect(stairways()).toHaveLength(0);
   });
 });
 

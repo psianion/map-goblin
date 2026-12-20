@@ -23,7 +23,7 @@ function LevelColumn() {
   const levels = useStore(useShallow((s) => s.levels));
   const activeLevelId = useStore((s) => s.ui.activeLevelId);
   // The store lists levels top first; the column reads the same, numbered from the ground up.
-  const items = levels.map((l, i) => ({ id: l.id, label: levelLabel(i, levels.length, l.name) }));
+  const items = levels.map((l, i) => ({ id: l.id, label: levelLabel(i, levels.length, l.name, l.height) }));
   return (
     <DockColumn
       title="Level"

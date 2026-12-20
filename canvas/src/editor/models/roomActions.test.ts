@@ -6,7 +6,8 @@ import { useStore } from '@/store/store';
 import { undoManager } from '@/store/undoManager';
 import { createDungeonLayer } from '@/store/factories';
 import type { DungeonLayer } from '@/store/types';
-import { deleteRooms, mergePair, mergeRooms } from './roomActions';
+import { addLevelWithLayer, deleteRooms, mergePair, mergeRooms } from './roomActions';
+import { levelLabel } from '@/editor/surfaces/model';
 import { notify } from '@dnd/ui/toast';
 
 const st = () => useStore.getState();
@@ -106,5 +107,19 @@ describe('deleteRooms', () => {
     deleteRooms(['nope']);
     expect(ids()).toEqual(['r1', 'r2', 'r3']);
     expect(undoManager.canUndo()).toBe(false);
+  });
+});
+
+describe('a new level', () => {
+  it('goes on top of the list, as high as the level under it plus 2, numbered from the ground up', () => {
+    const ground = st().levels[0];
+    addLevelWithLayer();
+    addLevelWithLayer();
+    const levels = st().levels;
+    expect(levels.map((l) => l.height ?? 0)).toEqual([4, 2, 0]);
+    expect(levels[2].id).toBe(ground.id);
+    expect(levels.map((l, i) => levelLabel(i, levels.length, l.name, l.height))).toEqual(['L3 Level 3 +4', 'L2 Level 2 +2', `L1 ${ground.name}`]);
+    undoManager.undo();
+    expect(st().levels.map((l) => l.height ?? 0)).toEqual([2, 0]);
   });
 });

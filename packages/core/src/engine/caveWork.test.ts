@@ -21,12 +21,14 @@ import {
   rockArt,
   seedEntrances,
   seedMeasured,
+  seedStairKit,
   seedTransitionKit,
   TURN_CAVE,
   TURN_STONE,
   TURN_WOOD,
   useFrames,
   withCaveKit,
+  withFlights,
   type SpeedMap,
   type SpeedMods,
 } from '../testing/caveSpeed';
@@ -46,6 +48,23 @@ const addPlateau = (mods: SpeedMods, id: string): void =>
   });
 
 const work = (mods: SpeedMods) => ({ ...mods.band.bandWork, slopes: mods.plateaus.slopeWork.faces, walls: mods.walls.wallWork.layouts });
+
+/** The stairs' meshes drawn on a layer: over the step art, over the landing piece, over the railing's bar and post, and how many step meshes show. */
+function stairMeshes(mods: SpeedMods, layerId: string): { steps: number; landings: number; rails: number; posts: number; shown: number } {
+  const out = { steps: 0, landings: 0, rails: 0, posts: 0, shown: 0 };
+  const walk = (c: Container): void => {
+    if (c.label === 'stair-steps') {
+      out.steps++;
+      if (c.visible) out.shown++;
+    }
+    if (c.label === 'stair-landings') out.landings++;
+    if (c.label === 'stair-rails') out.rails++;
+    if (c.label === 'stair-posts') out.posts++;
+    for (const k of c.children) walk(k as Container);
+  };
+  walk(mods.scene.getLayerEntry(layerId)!.sublayers!.plateauEdges);
+  return out;
+}
 
 describe('the work a cave rebuild does', () => {
   it('works out no mesh and lays nothing on a rebuild with nothing changed: no ring, cliff, slope face or wall', async () => {
@@ -257,6 +276,69 @@ describe('the work a cave rebuild does', () => {
     expect(mods.plateaus.layerSlopes(layer()).faces.length).toBe(faces);
     open.drawAll();
     expect(work(mods)).toEqual(placed);
+    open.close();
+  }, 60_000);
+
+  it('lays out and meshes no flight of stairs on a rebuild with nothing changed: one mesh a flight, two with a landing, two more with railings', async () => {
+    useFrames();
+    const mods = await freshMods();
+    const { stairWork } = await import('./stairs/stairRenderer');
+    const open = openMap(mods, { ...TESTING, file: () => withFlights(TESTING.file(), MEASURED_SET) });
+    seedStairKit(mods);
+    open.drawAll();
+    open.drawAll();
+    const before = { ...stairWork };
+    expect(before.layouts).toBeGreaterThanOrEqual(20);
+    open.drawAll();
+    expect({ ...stairWork }).toEqual(before);
+    // Twenty flights, and one landing (the bent line drawn without Curve); a bar and a post mesh on
+    // each of the eight with railings, none on the rest.
+    const meshes = stairMeshes(mods, open.ids[0]);
+    expect(meshes.steps).toBe(20);
+    expect(meshes.landings).toBe(1);
+    expect([meshes.rails, meshes.posts]).toEqual([8, 8]);
+    open.close();
+  }, 60_000);
+
+  it('lays out and meshes nothing again when a flight’s art lands late: the slot takes it in place', async () => {
+    useFrames();
+    const mods = await freshMods();
+    const { stairWork } = await import('./stairs/stairRenderer');
+    const open = openMap(mods, { ...TESTING, file: () => withFlights(TESTING.file(), MEASURED_SET) });
+    seedStairKit(mods);
+    const id = 'speed-stairs:stairs_b_1x2_A';
+    artState().withheld.add(id);
+    open.drawAll();
+    open.drawAll();
+    expect(stairMeshes(mods, open.ids[0]).shown).toBe(0);
+    const before = { ...stairWork, draws: open.draws() };
+    land(mods, [id]);
+    for (let f = 0; f < 4; f++) open.frame();
+    expect({ ...stairWork, draws: open.draws() }).toEqual(before);
+    expect(stairMeshes(mods, open.ids[0]).shown).toBe(20);
+    open.close();
+  }, 60_000);
+
+  it('lays out and meshes only the flight that changed', async () => {
+    useFrames();
+    const mods = await freshMods();
+    const { stairWork } = await import('./stairs/stairRenderer');
+    const open = openMap(mods, { ...TESTING, file: () => withFlights(TESTING.file(), MEASURED_SET) });
+    seedStairKit(mods);
+    open.drawAll();
+    open.drawAll();
+    const before = { ...stairWork };
+    mods.store.useStore.setState((s) => {
+      const l = s.layers.find((x) => x.id === open.ids[0]) as DungeonLayer;
+      const way = l.children.find((c) => c.id === 'flight-line-2') as { width: number };
+      way.width = 3;
+    });
+    open.drawAll();
+    // Its steps, and its railings' bar and posts.
+    expect(stairWork.layouts - before.layouts).toBe(1);
+    expect(stairWork.meshes - before.meshes).toBe(3);
+    open.drawAll();
+    expect(stairWork.layouts - before.layouts).toBe(1);
     open.close();
   }, 60_000);
 

@@ -14,6 +14,14 @@ export interface StairPiece {
   run: number;
   /** Cells from the tile's top-left: x0, y0, x1, y1. The top edge is the flight's high end. */
   painted: [number, number, number, number];
+  /** How many identical steps `painted` holds. Absent = laid only as a whole piece. */
+  steps?: number;
+  /** How deep a step's front line and its shadow are, cells as painted. */
+  lip?: number;
+  /** Where the first painted step's front line ends, cells from the painted top; with `shadow`, the step shadow dial works. */
+  line?: number;
+  /** The painted shadow under the front line, as darkness a painted row from the line outward (`StairsMeasure.shadow`). */
+  shadow?: number[];
 }
 
 export interface StairKit {
@@ -21,9 +29,36 @@ export interface StairKit {
   label: string;
   /** A stone kit's colour, matched against a cliff kit's name (`stairKitFor`). */
   colour?: string;
+  /** Its art is opaque and drawn once, though it is no stone kit (`StairsMeasure.opaque`). */
+  opaque?: boolean;
   /** The pack's own default kit. */
   default: boolean;
   pieces: StairPiece[];
+  /** The flat piece its landings are laid with (`StairsMeasure.part`). Absent = the step's tread stands in. */
+  landing?: StairPiece;
+  /** Its railing's straight bar and its post (`StairsMeasure.part`). Absent = no railing. */
+  rail?: StairPiece;
+  post?: StairPiece;
+}
+
+/**
+ * The piece one step's picture is cut from: of the pieces that say how many steps they paint,
+ * the one with the fewest (the narrower on a tie). Null for a kit that says it of none: its
+ * flights are laid whole (`layFlight`).
+ */
+export function stepPiece(kit: StairKit): (StairPiece & { steps: number }) | null {
+  let best: (StairPiece & { steps: number }) | null = null;
+  for (const p of kit.pieces) {
+    if (!p.steps || p.steps < 1) continue;
+    if (!best || p.steps < best.steps || (p.steps === best.steps && p.wide < best.wide)) best = p as StairPiece & { steps: number };
+  }
+  return best;
+}
+
+/** How deep one step is as a kit paints it, cells; undefined for a kit laid whole. */
+export function kitStep(kit: StairKit | null): number | undefined {
+  const p = kit ? stepPiece(kit) : null;
+  return p ? (p.painted[3] - p.painted[1]) / p.steps : undefined;
 }
 
 /** A span's kit that stands for the stone kit of its cliff's colour. */
@@ -42,7 +77,14 @@ export function packStairKits(): readonly StairKit[] {
     let kit = byId.get(s.kit);
     if (!kit) byId.set(s.kit, (kit = { id: s.kit, label: s.label, default: false, pieces: [], ...(s.colour && { colour: s.colour }) }));
     if (s.default) kit.default = true;
-    if (s.wide > 0 && s.run > 0 && s.painted[2] > s.painted[0] && s.painted[3] > s.painted[1]) kit.pieces.push({ entryId: e.id, wide: s.wide, run: s.run, painted: s.painted });
+    if (s.opaque) kit.opaque = true;
+    if (!(s.wide > 0 && s.run > 0 && s.painted[2] > s.painted[0] && s.painted[3] > s.painted[1])) continue;
+    const piece: StairPiece = { entryId: e.id, wide: s.wide, run: s.run, painted: s.painted, ...(s.steps && { steps: s.steps }), ...(s.lip !== undefined && { lip: s.lip }), ...(s.line !== undefined && s.shadow && { line: s.line, shadow: s.shadow }) };
+    // A landing or railing piece is no flight: it is laid on landings or along sides only, never by `layFlight`.
+    if (s.part === 'landing') kit.landing ??= piece;
+    else if (s.part === 'rail') kit.rail ??= piece;
+    else if (s.part === 'post') kit.post ??= piece;
+    else kit.pieces.push(piece);
   }
   const kits = [...byId.values()].filter((k) => k.pieces.length > 0).sort((a, b) => Number(b.default) - Number(a.default));
   memo.set(stamp, kits);
@@ -90,11 +132,12 @@ export interface LaidStair {
 export const STAIR_SIDE_LINE = 0.015;
 
 /**
- * How many times a flight's pieces are drawn over each other: a translucent overlay kit (one with
- * no stone colour) twice, so its steps read on a light floor at normal zoom; a stone kit once.
+ * How many times a flight's pieces are drawn over each other: a translucent overlay kit (no stone
+ * colour, not marked opaque) twice, so its steps read on a light floor at normal zoom; a stone kit,
+ * or any kit marked opaque, once.
  */
 export function stairPasses(kit: StairKit): number {
-  return kit.colour ? 1 : 2;
+  return kit.colour || kit.opaque ? 1 : 2;
 }
 
 /** Cell counts `total` is split into, by the sizes there are pieces for: the largest first. */
@@ -166,4 +209,42 @@ export function layFlight(flight: { top: [Vec, Vec]; down: Vec; length: number }
     }
   }
   return out;
+}
+
+/** A kit that ships a railing: a bar and a post. */
+export type RailKit = StairKit & Required<Pick<StairKit, 'rail' | 'post'>>;
+
+const hasRailing = (kit: StairKit | null): kit is RailKit => !!(kit && kit.rail && kit.post);
+
+/** The railings the installed packs declare: every kit with a bar and a post, in pack order. */
+export function railKits(): RailKit[] {
+  return packStairKits().filter(hasRailing);
+}
+
+/**
+ * The kit whose bar and post a flight laid with `kit` takes: the picked `style`'s, else the kit's
+ * own, else the first railing the packs declare. A style the packs do not have is passed over. Null with none.
+ */
+export function railKitFor(kit: StairKit | null, style: string | undefined): RailKit | null {
+  const picked = stairKitById(style);
+  if (hasRailing(picked)) return picked;
+  if (hasRailing(kit)) return kit;
+  return packStairKits().find(hasRailing) ?? null;
+}
+
+/** How thick a railing's bar is painted, cells: its painted box's short way. */
+export function barThickness(bar: Pick<StairPiece, 'painted'>): number {
+  const [x0, y0, x1, y1] = bar.painted;
+  return Math.min(x1 - x0, y1 - y0);
+}
+
+/** Whether a kit can lay railings: its steps are cut a step at a time, and it or another kit the packs declare has a railing. */
+export function kitHasRails(kit: StairKit | null): boolean {
+  return !!(kit && stepPiece(kit) && railKitFor(kit, undefined));
+}
+
+/** Whether a kit's step shadow can be dialled: its step piece says where its line ends and ships its shadow. */
+export function kitHasStepShadow(kit: StairKit | null): boolean {
+  const p = kit ? stepPiece(kit) : null;
+  return !!(p && p.line !== undefined && p.shadow && p.shadow.length >= 2);
 }

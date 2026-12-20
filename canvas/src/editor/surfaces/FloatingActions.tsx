@@ -4,13 +4,14 @@ import { useStore } from '@/store/store';
 import { selectChildById, selectWallById } from '@/store/selectors';
 import type { AnyChild } from '@/store/types';
 import { getWallBounds, unionChildBounds } from '@dnd/core/src/engine/hitTest';
+import { ROTATE_DIAMETER, ROTATE_STEM } from '@dnd/core/src/engine/overlayPalette';
 import { getEngineSingleton } from '@/engine/engineSingleton';
 import { VerbButton } from './Card';
 import { liveVerbs } from './model';
 import { useActiveTool, useCardTarget } from './hooks';
 
-/** Space between the bar and the top of what is picked. */
-const GAP = 8;
+/** Space between the bar and the top of what is picked: clear of the rotate handle that stands there. */
+const GAP = ROTATE_STEM + ROTATE_DIAMETER + 10;
 const EDGE = 12;
 
 /** Where the selection's top centre is on screen, or null while there is nothing to place by. */

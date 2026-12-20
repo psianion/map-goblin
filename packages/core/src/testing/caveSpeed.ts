@@ -584,3 +584,52 @@ export function seedTransitionKit(mods: SpeedMods, walls: string[] | null = [TUR
   mods.seed.seedPack('turn-pack', entries as never);
   mods.seed.seedTestWallSets([TURN_STONE, TURN_WOOD], 'turn-stone');
 }
+
+/* ── Stairs ──────────────────────────────────────────────────────────── */
+
+/** A stair kit cut a step at a time, declared as FA's is: a straight piece painting five steps a cell, a landing piece, and a railing's bar and post. */
+export const STAIR_KIT = 'speed_stairs';
+
+export function seedStairKit(mods: Pick<SpeedMods, 'seed'>): void {
+  const entry = (material: string, gridSize: string, stairs: Record<string, unknown>) => ({ type: 'object', material, gridSize, pieceType: 'object', variant: 'A', set: 'Speed_Stairs', tags: ['stairs'], stairs: { kit: STAIR_KIT, label: 'Speed', default: true, ...stairs } });
+  mods.seed.seedPack('speed-stairs', {
+    stairs_b_1x2_A: entry('stairs_b', '1x2', { wide: 1, run: 1, painted: [0, 0, 1, 1], steps: 5, lip: 0.13 }),
+    stairs_platform_1x1_A: entry('stairs_platform', '1x1', { wide: 1, run: 1, painted: [0, 0, 1, 1], part: 'landing' }),
+    stairs_rail_1x2_A: entry('stairs_rail', '1x2', { wide: 1, run: 2, painted: [0.455, 0, 0.545, 2], part: 'rail' }),
+    stairs_post_1x1_A: entry('stairs_post', '1x1', { wide: 1, run: 1, painted: [0.41, 0.41, 0.59, 0.59], part: 'post' }),
+  } as never);
+}
+
+type Pt = [number, number];
+
+/** A spiral of stairs: a curved line of nodes round `centre`, about 300 degrees. */
+export const spiralNodes = (centre: Pt, radius: number): Pt[] =>
+  Array.from({ length: 7 }, (_, k): Pt => {
+    const a = (k / 6) * ((300 * Math.PI) / 180);
+    return [+(centre[0] + radius * Math.cos(a)).toFixed(3), +(centre[1] + radius * Math.sin(a)).toFixed(3)];
+  });
+
+/**
+ * `file` with twenty flights of stairs clear of everything on it, on its first dungeon layer: ten
+ * down the edges of five cliff plateaus (two each), six drawn as lines (two of them bent) and four
+ * spirals. The four straight lines have railings both sides, the spirals on their outer side.
+ */
+export function withFlights(file: unknown, edgeArt?: string): unknown {
+  const map = structuredClone(file) as { layers: { type: string; children: unknown[] }[] };
+  const layer = map.layers.find((l) => l.type === 'dungeon');
+  if (!layer) return map;
+  for (let i = 0; i < 5; i++) {
+    const x = -200 + i * 14;
+    layer.children.push({
+      id: `flight-plateau-${i}`, name: 'p', childType: 'plateau', visible: true, height: 1 + (i % 3), edge: 'cliff', ...(edgeArt && { edgeArt }),
+      contours: [[[x, -120], [x + 8, -120], [x + 8, -112], [x, -112]]],
+      stairs: [{ id: `flight-span-${i}-a`, ring: 0, from: 2, to: 4 }, { id: `flight-span-${i}-b`, ring: 0, from: 10, to: 13 }],
+    });
+  }
+  const way = (id: string, nodes: Pt[], curve: boolean, width = 2, rails?: { left?: boolean; right?: boolean }) => ({ id, name: 'Stairs', childType: 'stairway', visible: true, contours: [nodes], width, curve, ...(rails && { rails }) });
+  for (let i = 0; i < 4; i++) layer.children.push(way(`flight-line-${i}`, [[-200 + i * 6, -100], [-200 + i * 6, -94]], false, 2, { left: true, right: true }));
+  layer.children.push(way('flight-bent-0', [[-170, -100], [-170, -95], [-165, -95]], false));
+  layer.children.push(way('flight-bent-1', [[-160, -100], [-157, -95], [-152, -96], [-150, -100]], true));
+  for (let i = 0; i < 4; i++) layer.children.push(way(`flight-spiral-${i}`, spiralNodes([-140 + i * 8, -96], 2.5), true, 1.5, { left: true }));
+  return map;
+}

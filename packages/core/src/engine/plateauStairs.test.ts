@@ -10,7 +10,7 @@ vi.mock('../assets/textureLoader', async (importOriginal) => {
   return { ...actual, resolveTexture: () => loaded, load: () => Promise.resolve(loaded) };
 });
 
-import { Container, type Sprite } from 'pixi.js';
+import { Container, Graphics, type Sprite } from 'pixi.js';
 import type { MainModule } from 'clipper2-wasm/dist/clipper2z';
 import { setClipperModule } from '../geometry/Clipper2Engine';
 import { resetAssetPackManager, seedPack } from '../testing/seedCatalog';
@@ -190,8 +190,10 @@ describe('stairs on a measured cliff', () => {
     const at = labels.indexOf('plateau-stairs');
     expect(at).toBeGreaterThanOrEqual(0);
     expect(at).toBeLessThan(labels.indexOf('plateau-cliff'));
-    // Outside the plateau: north of y 0, two cells long, the span wide.
-    const b = holder.children[at].getLocalBounds();
+    // Outside the plateau: north of y 0, two cells long, the span wide. With no kit installed its
+    // steps are ink (the ramp past its foot lies on the ground beyond them).
+    const steps = (holder.children[at] as Container).children.find((c) => c instanceof Graphics)!;
+    const b = steps.getLocalBounds();
     expect([b.minX, b.maxX, b.minY, b.maxY].map((v) => Math.round(v * 10) / 10)).toEqual([4, 6, -2, 0]);
   });
 

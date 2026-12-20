@@ -14,7 +14,7 @@ import { expect, it, vi } from 'vitest';
 
 vi.mock('../assets/textureLoader', async (orig) => (await import('../testing/caveSpeed')).mockTextureLoader(await orig<object>()));
 
-import { artState, freshMods, MEASURED_SET, openMap, openWithLateArt, seedInk, seedMeasured, speedTable, timeMap, useFrames, withCaveKit, type SpeedMap } from '../testing/caveSpeed';
+import { artState, freshMods, MEASURED_SET, openMap, openWithLateArt, seedInk, seedMeasured, seedStairKit, speedTable, timeMap, useFrames, withCaveKit, withFlights, type SpeedMap } from '../testing/caveSpeed';
 
 const repoMap = (file: string): unknown => JSON.parse(readFileSync(resolve(process.cwd(), '../../session/testdata', file), 'utf8'));
 
@@ -32,6 +32,24 @@ it('cave speed', async () => {
   const table = speedTable(`Cave speed (median of ${runs}, ms)`, rows);
   process.stdout.write(`\n${table}\n`);
   if (process.env.CAVE_SPEED_OUT) writeFileSync(process.env.CAVE_SPEED_OUT, table);
+}, 3_600_000);
+
+// The same map with twenty flights of stairs on it (ten on plateau edges, six drawn as lines, four
+// spirals) and without them: the budget is within 5 % of the map without.
+it('stairs speed', async () => {
+  const runs = Number(process.env.CAVE_SPEED_RUNS ?? 20);
+  const seed: SpeedMap['seed'] = (mods) => {
+    seedMeasured(mods);
+    seedStairKit(mods);
+  };
+  const base = (): unknown => withCaveKit(repoMap('testing-cave.ggvtt'), MEASURED_SET);
+  const rows = [
+    await timeMap({ name: 'Testing, measured', file: base, seed, material: MEASURED_SET }, runs),
+    await timeMap({ name: 'Testing, 20 flights', file: () => withFlights(base(), MEASURED_SET), seed, material: MEASURED_SET }, runs),
+  ];
+  const table = speedTable(`Stairs speed (median of ${runs}, ms)`, rows);
+  process.stdout.write(`\n${table}\n`);
+  if (process.env.CAVE_SPEED_OUT) writeFileSync(process.env.CAVE_SPEED_OUT.replace(/(\.\w+)?$/, '-stairs$1'), table);
 }, 3_600_000);
 
 /** The longest task the first open after a pack update may take, ms. */

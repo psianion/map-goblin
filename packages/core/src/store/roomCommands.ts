@@ -675,13 +675,16 @@ export class AddLevelCommand implements Command {
   readonly label = 'New level';
   readonly restoresUi = true;
   private readonly level: Level;
+  /** Where in the list (top first) it goes; absent = at the end. */
+  private readonly index: number | undefined;
 
-  constructor(level: Level) {
+  constructor(level: Level, index?: number) {
     this.level = structuredClone(level);
+    this.index = index;
   }
 
   execute(): void {
-    useStore.getState().addLevel(structuredClone(this.level));
+    useStore.getState().addLevel(structuredClone(this.level), this.index);
   }
 
   undo(): void {
@@ -782,6 +785,36 @@ export class MoveLayerToLevelCommand implements Command {
   undo(): void {
     if (this.before !== null) useStore.getState().setLayerLevel(this.layerId, this.before);
   }
+}
+
+/** How high a level's ground stands above the map's, cells; 0 takes it off. */
+export class SetLevelHeightCommand implements Command {
+  readonly label = 'Level height';
+  private readonly levelId: string;
+  private readonly height: number;
+  private before: number | undefined | null = null;
+
+  constructor(levelId: string, height: number) {
+    this.levelId = levelId;
+    this.height = height;
+  }
+
+  execute(): void {
+    const level = useStore.getState().levels.find((l) => l.id === this.levelId);
+    if (!level) return;
+    if (this.before === null) this.before = level.height;
+    useStore.getState().updateLevel(this.levelId, { height: this.height });
+  }
+
+  undo(): void {
+    if (this.before !== null) useStore.getState().updateLevel(this.levelId, { height: this.before });
+  }
+}
+
+/** The height a new level takes at `index` of the list: the level listed under it plus 2, else none. */
+export function newLevelHeight(levels: readonly Level[], index: number): number | undefined {
+  const under = levels[index];
+  return under ? (under.height ?? 0) + 2 : undefined;
 }
 
 /** Pins or resets keys of a level's look; every layer on it inherits what its style leaves unset. */

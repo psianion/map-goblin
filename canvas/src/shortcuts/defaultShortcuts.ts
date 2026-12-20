@@ -51,6 +51,7 @@ import { editSessionActive, editSessionOwnsKey } from '@/canvas/editSessionKeys'
 import { exitNodeEdit, handleNodeKey } from '@/canvas/wallNodeEdit';
 import { applyOutlineEdit, exitShapeNodeEdit, resolveOutline } from '@/engine/shapeNodeEdit';
 import { removeHoveredPlateauPoint } from '@dnd/core/src/engine/ringNodeEdit';
+import { removeHoveredStairsNode } from '@dnd/core/src/engine/pathNodeEdit';
 import { traceToggleCommand } from '@dnd/core/src/store/layerCommands';
 
 /** Set by EditorHost so the shortcut system can trigger the file picker */
@@ -900,9 +901,9 @@ export const SHORTCUTS: readonly Shortcut[] = [
   // With nothing selected the tool in hand has the key (a hovered door, a selected zone).
   // A selected plateau's hovered point goes on its own, not the plateau.
   { id: 'edit.delete', combo: 'delete', group: 'Selection', scope: 'canvas', label: 'Delete',
-    run: (e) => (removeHoveredPlateauPoint() ? undefined : deleteSelection() === false ? toTool(e) : undefined) },
+    run: (e) => (removeHoveredPlateauPoint() || removeHoveredStairsNode() ? undefined : deleteSelection() === false ? toTool(e) : undefined) },
   { id: 'edit.delete', combo: 'backspace', group: 'Selection', scope: 'canvas', label: 'Delete',
-    run: (e) => (removeHoveredPlateauPoint() ? undefined : deleteSelection() === false ? toTool(e) : undefined) },
+    run: (e) => (removeHoveredPlateauPoint() || removeHoveredStairsNode() ? undefined : deleteSelection() === false ? toTool(e) : undefined) },
 
   // Edit.
   { id: 'edit.undo', combo: 'ctrl+z', group: 'Edit', scope: 'canvas', label: 'Undo', run: undo },
