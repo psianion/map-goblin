@@ -138,7 +138,7 @@ describe('the water mask as pieces', () => {
 
 describe('map format 3.11', () => {
   it('is the version saved, and 3.10 is still read', () => {
-    expect(CURRENT_VERSION).toBe('3.11');
+    expect(CURRENT_VERSION).toBe('3.12');
     expect(SUPPORTED_VERSIONS).toContain('3.10');
   });
 

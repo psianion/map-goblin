@@ -1,6 +1,7 @@
 import type { StateCreator } from 'zustand';
 import type { AnyChild, Layer, MapBuilderStore, Room, SublayerVisibility, WallSegment } from '../types';
 import type { RoomArea, ThresholdSegment, WallEdits } from '../../shared/types';
+import { mirrorToTwin, removeTwin, restoreTwin } from '../stairTwins';
 
 export interface LayerActions {
   addLayer: (layer: Layer) => void;
@@ -96,6 +97,8 @@ export const createLayersSlice: StateCreator<
         } else {
           layer.children.push(child);
         }
+        // Stairs leading to another level put back with their other end (stairTwins.ts).
+        restoreTwin(state, layerId, layer.children.find((c) => c.id === child.id)!);
       }
     }),
   removeChild: (layerId, childId) =>
@@ -103,7 +106,11 @@ export const createLayersSlice: StateCreator<
       const layer = state.layers.find((l) => l.id === layerId);
       if (layer && layer.type === 'dungeon') {
         const idx = layer.children.findIndex((c) => c.id === childId);
-        if (idx >= 0) layer.children.splice(idx, 1);
+        if (idx >= 0) {
+          // Stairs leading to another level go with their other end.
+          removeTwin(state, layer.children[idx]);
+          layer.children.splice(idx, 1);
+        }
       }
     }),
   reorderChild: (layerId, fromIndex, toIndex) =>
@@ -152,6 +159,8 @@ export const createLayersSlice: StateCreator<
             }
           }
           Object.assign(child, patch);
+          // Stairs leading to another level: their other end takes the same change.
+          mirrorToTwin(state, child, patch);
         }
       }
     }),

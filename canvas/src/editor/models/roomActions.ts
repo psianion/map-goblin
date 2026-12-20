@@ -7,6 +7,7 @@ import {
   AddAreaCommand,
   AddLayerCommand,
   AddLevelCommand,
+  newLevelHeight,
   CompositeCommand,
   MergeRoomsCommand,
   RemoveRoomCommand,
@@ -292,15 +293,17 @@ export function nextLayerName(layers: readonly Layer[]): string {
 }
 
 /**
- * A new level with one empty dungeon layer on it, as one undo step, and switch to it:
+ * A new level on top of the list with one empty dungeon layer on it, as one undo step, and switch to it:
  * the filmstrip then shows that first layer, ready to draw on.
  */
 export function addLevelWithLayer(): string {
   const state = useStore.getState();
-  const level = { id: crypto.randomUUID(), name: nextName('Level', state.levels.map((l) => l.name)) };
+  // It goes on top of the list, as high as the level under it plus 2.
+  const height = newLevelHeight(state.levels, 0);
+  const level = { id: crypto.randomUUID(), name: nextName('Level', state.levels.map((l) => l.name)), ...(height !== undefined && { height }) };
   const layer = createDungeonLayer(nextLayerName(state.layers), level.id);
   undoManager.execute(
-    new CompositeCommand('New level', [new AddLevelCommand(level), new AddLayerCommand('New level', layer)]),
+    new CompositeCommand('New level', [new AddLevelCommand(level, 0), new AddLayerCommand('New level', layer)]),
   );
   const s = useStore.getState();
   s.setActiveLevelId(level.id);

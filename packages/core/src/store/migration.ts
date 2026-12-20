@@ -10,7 +10,7 @@ import type { AnyChild, ShapeChild } from '../shared/types'
 import { isDenseRing, tidyRing, tidyRings } from '../shared/tidyRings'
 import { ringArea } from '../shared/plateauGround'
 
-export const CURRENT_VERSION = '3.11' as const
+export const CURRENT_VERSION = '3.12' as const
 
 /**
  * Every file version a reader must accept, oldest first. THE one list — the
@@ -32,9 +32,11 @@ export const CURRENT_VERSION = '3.11' as const
  * cave and loads as floors, see `wallPatchesToFloors`. '3.10' → '3.11' makes everything
  * floor-like one kind of piece: a layer's patches load as ground pieces (`patchesToPieces`,
  * here) and its water mask as water pieces (once Clipper is loaded, engine/legacyPaint.ts);
- * the new fields are optional, so a floor with none is the walled floor it always was.)
+ * the new fields are optional, so a floor with none is the walled floor it always was. '3.11' →
+ * '3.12' is additive: stairway children (stairs drawn as a line), a stair span's dials and length,
+ * and a level's height; absent, each is what a 3.11 map had.)
  */
-export const SUPPORTED_VERSIONS: readonly SerializedMapData['version'][] = ['2.0', '3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '3.8', '3.9', '3.10', '3.11']
+export const SUPPORTED_VERSIONS: readonly SerializedMapData['version'][] = ['2.0', '3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '3.8', '3.9', '3.10', '3.11', '3.12']
 
 export function isSupportedVersion(version: unknown): version is SerializedMapData['version'] {
   return typeof version === 'string' && (SUPPORTED_VERSIONS as readonly string[]).includes(version)
@@ -105,6 +107,7 @@ export function migrateToLatest(data: V2Data | SerializedMapData, caveKit?: Cave
     result.version !== '3.8' &&
     result.version !== '3.9' &&
     result.version !== '3.10' &&
+    result.version !== '3.11' &&
     result.version !== CURRENT_VERSION
   ) {
     throw new Error(

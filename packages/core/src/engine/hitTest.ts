@@ -8,6 +8,8 @@ import { caveEdges, drawnShapeRings, wallWidthPin } from '../shared/caveFloor';
 import { layerDrawStyle } from './levelLook';
 import { flattenRing } from '../shared/bezier';
 import { distanceToLine, pathwayBounds, pathwayLine } from '../shared/pathway';
+import { inFlight, stairwayLine, stairwayShape } from '../shared/flights';
+import { stairwayFlightOn } from './stairs/resolvedFlight';
 import { resolveDoors, resolveWalls } from '../shared/wallResolve';
 import { standaloneWallLook } from '../shared/wallLook';
 import { projectPointOntoLineSegment } from '../shared/wallSnap';
@@ -124,6 +126,8 @@ function bucketChildrenForHitTest(children: AnyChild[]): AnyChild[] {
   const doors = reversed.filter((c) => c.childType === 'door');
   // Zones draw as the editor's overlay over the floors: under the props, over the walls.
   const zones = reversed.filter((c) => c.childType === 'zone');
+  // Stairs draw with the plateaus' edges, over the paths.
+  const stairways = reversed.filter((c) => c.childType === 'stairway');
   // Paths lie on the floors, under everything else.
   const paths = reversed.filter((c) => c.childType === 'pathway');
   const rest = reversed.filter(
@@ -133,9 +137,10 @@ function bucketChildrenForHitTest(children: AnyChild[]): AnyChild[] {
       c.childType !== 'door' &&
       c.childType !== 'light' &&
       c.childType !== 'zone' &&
-      c.childType !== 'pathway',
+      c.childType !== 'pathway' &&
+      c.childType !== 'stairway',
   );
-  return [...lights, ...labels, ...assets, ...doors, ...zones, ...paths, ...rest];
+  return [...lights, ...labels, ...assets, ...doors, ...zones, ...stairways, ...paths, ...rest];
 }
 
 /**
@@ -204,6 +209,12 @@ function* childHits(
       case 'pathway':
         if (distanceToLine(pathwayLine(child), { x: point[0], y: point[1] }) <= Math.max(child.width / 2, PATH_MIN_HIT)) yield child;
         break;
+      case 'stairway': {
+        // Inside its steps or a landing (as drawn, on its layer), or, for a narrow one, near its line.
+        const shape = layer ? stairwayFlightOn(layer, child) : stairwayShape(child);
+        if ((shape && inFlight(shape, point[0], point[1])) || distanceToLine(stairwayLine(child), { x: point[0], y: point[1] }) <= PATH_MIN_HIT) yield child;
+        break;
+      }
       case 'asset':
         if (child.overhead && opts?.skipOverhead) break;
         if (pointInAsset(child, point)) yield child;
@@ -602,6 +613,9 @@ export function pointOnZoneEdge(zone: Pick<ZoneChild, 'shape'>, point: [number, 
 function* layerHits(layer: DungeonLayer, point: [number, number], opts?: PickOptions & { rooms?: boolean }): Generator<PickHit> {
   const above = layer.children.filter((c) => ABOVE_WALLS.has(c.childType));
   for (const c of childHits(above, point, layer, opts)) yield childHit(layer.id, c);
+  // Stairs drawn as a line pick where they draw: under the props, over the walls, the room and the floor they stand on.
+  const stairways = layer.children.filter((c) => c.childType === 'stairway');
+  for (const c of childHits(stairways, point, layer, opts)) yield childHit(layer.id, c);
   // Stairs are the Door tool's and pick as a door does: under the props, over the walls they open.
   const stairs = stairsAt(layer, point);
   if (stairs) yield { kind: 'stairs', id: stairsSelectionId(stairs.plateau.id, stairs.span.id), layerId: layer.id, plateau: stairs.plateau, span: stairs.span };
@@ -633,7 +647,7 @@ function* layerHits(layer: DungeonLayer, point: [number, number], opts?: PickOpt
   }
   for (const z of zoneHits) yield childHit(layer.id, z);
   const below = layer.children.filter(
-    (c) => !ABOVE_WALLS.has(c.childType) && c.childType !== 'zone' && c.childType !== 'plateau',
+    (c) => !ABOVE_WALLS.has(c.childType) && c.childType !== 'zone' && c.childType !== 'plateau' && c.childType !== 'stairway',
   );
   for (const c of childHits(below, point, layer, opts)) yield childHit(layer.id, c);
   for (const p of beside) for (const c of childHits(below, p, layer, opts)) yield childHit(layer.id, c);
@@ -825,6 +839,14 @@ export function getChildBounds(child: AnyChild): {
     case 'pathway': {
       const b = pathwayBounds(child);
       return b ? { x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY } : { x: 0, y: 0, width: 0, height: 0 };
+    }
+    case 'stairway': {
+      const pts = stairwayShape(child)?.footprint ?? stairwayLine(child);
+      if (pts.length === 0) return { x: 0, y: 0, width: 0, height: 0 };
+      const xs = pts.map((p) => p[0]);
+      const ys = pts.map((p) => p[1]);
+      const [minX, minY] = [Math.min(...xs), Math.min(...ys)];
+      return { x: minX, y: minY, width: Math.max(...xs) - minX, height: Math.max(...ys) - minY };
     }
     case 'shape':
     case 'plateau': {

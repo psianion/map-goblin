@@ -200,7 +200,7 @@ describe('the settings the editor dropped', () => {
   it('checks a document against its version', () => {
     expect(() => readMapDocument({ version: '3.4', mapSettings: {}, layers: [] })).toThrow(/mapSettings.name/);
     expect(() => readMapDocument({ version: '9.9' })).toThrow(/Incompatible file version/);
-    expect(Object.keys(MAP_SCHEMAS)).toEqual(['2.0', '3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '3.8', '3.9', '3.10', '3.11']);
+    expect(Object.keys(MAP_SCHEMAS)).toEqual(['2.0', '3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '3.8', '3.9', '3.10', '3.11', '3.12']);
   });
 
   it('reads 3.5 with the terrain blend switch, and refuses one that is not a switch', () => {
@@ -306,6 +306,74 @@ describe('the settings the editor dropped', () => {
     expect(readMapDocument(doc('GG_Cave_Ink')).layers).toHaveLength(1);
     expect(readMapDocument(doc(undefined)).layers).toHaveLength(1);
     expect(() => readMapDocument(doc(7))).toThrow(/edgeMaterial/);
+  });
+
+  it('reads 3.12 stairs drawn as a line, a span’s dials and a level’s height, and refuses what is not one', () => {
+    const doc = (way: Record<string, unknown>, span: Record<string, unknown> = {}, height: unknown = 3) => ({
+      version: '3.12',
+      mapSettings: { name: 'Mansion' },
+      levels: [{ id: 'L1', name: 'First floor', height }],
+      layers: [
+        {
+          id: 'l1',
+          type: 'dungeon',
+          children: [
+            { id: 'w', childType: 'stairway', contours: [[[0, 0], [0, 4]]], width: 2, curve: false, ...way },
+            { id: 'p', childType: 'plateau', contours: [[[0, 0], [4, 0], [4, 4]]], stairs: [{ id: 's', ring: 0, from: 0, to: 2, ...span }] },
+          ],
+        },
+      ],
+    });
+    expect(readMapDocument(doc({ toLevelId: 'L2', twinId: 'w2', step: 0.5, shade: 0.4, shadeLength: 0.5 }, { length: 3, step: 0.3 })).layers).toHaveLength(1);
+    expect(readMapDocument(doc({}, {}, undefined)).layers).toHaveLength(1);
+    expect(() => readMapDocument(doc({ width: 0 }))).toThrow(/width/);
+    expect(() => readMapDocument(doc({ shade: 2 }))).toThrow(/shade/);
+    expect(() => readMapDocument(doc({}, { length: -1 }))).toThrow(/length/);
+    expect(() => readMapDocument(doc({}, {}, 'high'))).toThrow(/height/);
+  });
+
+  it('reads 3.12 spirals, steps set by hand and the step shadow, keeps them through a save, and refuses what is not one', () => {
+    const doc = (way: Record<string, unknown>, span: Record<string, unknown> = {}) => ({
+      version: '3.12',
+      mapSettings: { name: 'Mansion' },
+      layers: [
+        {
+          id: 'l1',
+          type: 'dungeon',
+          children: [
+            { id: 'w', childType: 'stairway', contours: [[[0, 0], [0, 4]]], width: 2, curve: true, ...way },
+            { id: 'p', childType: 'plateau', contours: [[[0, 0], [4, 0], [4, 4]]], stairs: [{ id: 's', ring: 0, from: 0, to: 2, ...span }] },
+          ],
+        },
+      ],
+    });
+    const good = doc({ spiral: { cx: 1, cy: 2, inner: 0, start: 45, sweep: -360 }, stepEdges: [0.2, 0.5], stepWidths: [0, 3.5], stepShadow: 0.4 }, { stepShadow: 0 });
+    const read = readMapDocument(structuredClone(good));
+    expect(read).toEqual(good);
+    expect(saveableMap(read as SerializedMapData)).toEqual(good);
+    expect(() => readMapDocument(doc({ spiral: { cx: 0, cy: 0, inner: 1, start: 0, sweep: 5 } }))).toThrow(/15 degrees/);
+    expect(() => readMapDocument(doc({ spiral: { cx: 0, cy: 0, inner: -1, start: 0, sweep: 90 } }))).toThrow(/inner/);
+    expect(() => readMapDocument(doc({ stepEdges: [1.5] }))).toThrow(/stepEdges/);
+    expect(() => readMapDocument(doc({ stepWidths: [20] }))).toThrow(/stepWidths/);
+    expect(() => readMapDocument(doc({ stepShadow: 2 }))).toThrow(/stepShadow/);
+    expect(() => readMapDocument(doc({}, { stepShadow: -1 }))).toThrow(/stepShadow/);
+  });
+
+  it('reads a stairway’s railings, floor blend and way up, keeps them through a save, and refuses what is not one', () => {
+    const doc = (way: Record<string, unknown>) => ({
+      version: '3.12',
+      mapSettings: { name: 'Mansion' },
+      layers: [{ id: 'l1', type: 'dungeon', children: [{ id: 'w', childType: 'stairway', contours: [[[0, 0], [0, 4]]], width: 2, curve: false, ...way }] }],
+    });
+    const good = doc({ rails: { left: true, right: false }, blend: 2.5, rises: true });
+    const read = readMapDocument(structuredClone(good));
+    expect(read).toEqual(good);
+    expect(saveableMap(read as SerializedMapData)).toEqual(good);
+    // Stairs saved before them open with none of the three.
+    expect(readMapDocument(doc({})).layers[0]).toEqual(doc({}).layers[0]);
+    expect(() => readMapDocument(doc({ blend: 4 }))).toThrow(/blend/);
+    expect(() => readMapDocument(doc({ rails: { left: 'yes' } }))).toThrow(/rails/);
+    expect(() => readMapDocument(doc({ rises: 1 }))).toThrow(/rises/);
   });
 });
 

@@ -515,9 +515,9 @@ function translateChild(c: AnyChild, dx: number, dy: number): void {
       c.shape.kind === 'rect'
         ? { ...c.shape, x: c.shape.x + dx, y: c.shape.y + dy }
         : { ...c.shape, position: { x: c.shape.position.x + dx, y: c.shape.position.y + dy } };
-  } else if ((c.childType === 'shape' || c.childType === 'plateau') && c.transform) {
+  } else if ((c.childType === 'shape' || c.childType === 'plateau' || c.childType === 'stairway') && c.transform) {
     c.transform.translate = [c.transform.translate[0] + dx, c.transform.translate[1] + dy];
-  } else if (c.childType === 'shape' || c.childType === 'plateau') {
+  } else if (c.childType === 'shape' || c.childType === 'plateau' || c.childType === 'stairway') {
     c.contours = c.contours.map((ring) => ring.map(([x, y]): [number, number] => [x + dx, y + dy]));
     c.tangents = translateTangents(c.tangents, dx, dy);
   } else if (c.childType === 'pathway') {
@@ -600,6 +600,11 @@ export function createDuplicateCommand(
     if (!opts.keepNames) copy.name = `${child.name} (copy)`;
     // A copy of something locked comes out unlocked: it is a new thing to place.
     delete copy.locked;
+    // A copy of stairs leading to another level stays on its own: the link is the original's.
+    if (copy.childType === 'stairway') {
+      delete copy.toLevelId;
+      delete copy.twinId;
+    }
     const gid = groupFor(child, target);
     if (gid) copy.groupId = gid;
     else delete copy.groupId;

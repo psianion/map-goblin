@@ -11,6 +11,7 @@ import {
   AssignRoomsToAreaCommand,
   RenameAreaCommand,
   RenameLevelCommand,
+  SetLevelHeightCommand,
   RenameRoomCommand,
   SetRoomNumberCommand,
 } from '@/store/commands';
@@ -249,6 +250,19 @@ export const levelCard = defineCard<'level'>({
         const next = raw.trim();
         const level = state().levels.find((l) => l.id === ids[0]);
         if (level && next && next !== level.name) undoManager.execute(new RenameLevelCommand(level.id, next));
+      },
+    }),
+    levelField<number>({
+      id: 'card.level.height',
+      label: 'Height',
+      schema: z.number().min(-100).max(100),
+      default: 0,
+      control: 'stepper',
+      range: { min: -100, max: 100, step: 1, unit: 'sq' },
+      read: (l) => l.height ?? 0,
+      write: (_s, ids, height) => {
+        const level = state().levels.find((l) => l.id === ids[0]);
+        if (level && height !== (level.height ?? 0)) undoManager.execute(new SetLevelHeightCommand(level.id, height));
       },
     }),
     levelField<string>({

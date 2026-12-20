@@ -530,6 +530,28 @@ export interface ToolSettings {
   doorStairs?: boolean;
   /** The kit new stairs are laid with (`StairSpan.kit`). Absent = the packs' default. */
   stairKit?: string;
+  /** How the Stairs style lays a flight: on a raised edge, as a line of nodes, or as a spiral. Absent = edge. */
+  stairShape?: 'edge' | 'line' | 'spiral';
+  /** The step depth new stairs take, cells (`StairLook.step`). Absent = the kit's own. */
+  stairStep?: number;
+  /** The shade new stairs take, 0 to 1 (`StairLook.shade`). Absent = automatic. */
+  stairShade?: number;
+  /** How far along new stairs the shade reaches, 0 to 1 (`StairLook.shadeLength`). Absent = all of it. */
+  stairShadeLength?: number;
+  /** The step shadow new stairs take, 0 to 1 of a step (`StairLook.stepShadow`). Absent = the kit's painted size. */
+  stairStepShadow?: number;
+  /** How far round a new spiral turns, degrees. Absent = SPIRAL_SWEEP. */
+  stairSpiralSweep?: number;
+  /** A new spiral's inner radius, cells. Absent = a third of its outer radius, at least half a cell. */
+  stairSpiralInner?: number;
+  /** Where a new line or spiral of stairs leads. Absent = it stays on its level. */
+  stairLeadsTo?: 'above' | 'below';
+  /** The railings new stairs drawn as a line take (`StairwayChild.rails`). Absent = none. */
+  stairRails?: { left?: boolean; right?: boolean };
+  /** The floor blend new stairs drawn as a line take, steps (`StairwayChild.blend`). Absent = 1. */
+  stairBlend?: number;
+  /** New stairs drawn as a line on level ground go up from their first node (`StairwayChild.rises`). Absent = down. */
+  stairRises?: boolean;
   /** The entrance piece new cave mouths are laid with, by its place among its kit's of that width. Absent = the first. */
   entranceVariant?: number;
   terrainBrush: TerrainBrushSettings;
@@ -875,7 +897,7 @@ export interface Command {
 
 // ─── Serialization ────────────────────────────────────────
 export interface SerializedMapData {
-  version: '2.0' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5' | '3.6' | '3.7' | '3.8' | '3.9' | '3.10' | '3.11';
+  version: '2.0' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5' | '3.6' | '3.7' | '3.8' | '3.9' | '3.10' | '3.11' | '3.12';
   mapSettings: MapSettings;
   grid: Pick<GridConfig, 'visible' | 'snapDivision'>;
   layers: Layer[];
@@ -1000,7 +1022,7 @@ export interface MapBuilderStore {
   /** Appends the level, or inserts it at `index`. */
   addLevel: (level: Level, index?: number) => void;
   removeLevel: (levelId: string) => void;
-  updateLevel: (levelId: string, patch: { name?: string; look?: RoomLook; ground?: BaseGround | null }) => void;
+  updateLevel: (levelId: string, patch: { name?: string; look?: RoomLook; ground?: BaseGround | null; height?: number }) => void;
   setLayerLevel: (layerId: string, levelId: string) => void;
   /** Moves the level at `from` to `to` in the level order. */
   reorderLevel: (from: number, to: number) => void;

@@ -172,7 +172,7 @@ describe('Card', () => {
 });
 
 describe('picked stairs', () => {
-  it('show the Stairs card with Kit, Width and Delete under Select and under the Door tool; a picked door keeps the Door panel', () => {
+  it('show the Stairs card with Kit, Width, Length, the dials and Delete under Select and under the Door tool; a picked door keeps the Door panel', () => {
     const state = useStore.getState();
     const layer = state.layers.find((l): l is DungeonLayer => l.type === 'dungeon')!;
     const plateau = {
@@ -188,12 +188,30 @@ describe('picked stairs', () => {
       });
       const card = getByTestId('shell-card');
       expect(card.dataset.kind).toBe('stairs');
-      expect(shown(card)).toEqual(['card.stairs.kit', 'card.stairs.width']);
+      expect(shown(card)).toEqual(['card.stairs.kit', 'card.stairs.width', 'card.stairs.length', 'card.stairs.step', 'card.stairs.shadeAuto', 'card.stairs.shadeLength']);
       expect([...card.querySelectorAll('[data-composite="action-row"] button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Delete']);
     }
     act(() => useStore.getState().setSelectedIds(['p1']));
     expect(queryByTestId('shell-card')).toBeNull();
     expect(getByTestId('shell-tool-panel').dataset.tool).toBe('door');
+  });
+
+  it('show the stairway card for stairs drawn as a line, under Select and under the Door tool, with Flip, Node mode and Delete', () => {
+    const state = useStore.getState();
+    const layer = state.layers.find((l): l is DungeonLayer => l.type === 'dungeon')!;
+    const way = { id: 'w1', name: 'Stairs', childType: 'stairway', visible: true, contours: [[[0, 0], [0, 4]]], width: 2, curve: false } as unknown as AnyChild;
+    act(() => state.addChild(layer.id, way));
+    const { getByTestId } = withRegistry(<Slot />);
+    for (const tool of ['select', 'door'] as const) {
+      act(() => {
+        useStore.getState().setActiveTool(tool);
+        useStore.getState().setSelectedIds(['w1']);
+      });
+      const card = getByTestId('shell-card');
+      expect(card.dataset.kind).toBe('stairway');
+      expect(shown(card)).toEqual(expect.arrayContaining(['card.stairway.width', 'card.stairway.step', 'card.stairway.shadeLength', 'card.stairway.leadsTo', 'card.stairway.length', 'card.stairway.curve']));
+      expect([...card.querySelectorAll('[data-composite="action-row"] button')].map((b) => b.getAttribute('aria-label'))).toEqual(expect.arrayContaining(['Flip', 'Delete']));
+    }
   });
 });
 

@@ -23,7 +23,8 @@ import { levelOf } from '../shared/lookScope';
 import { layerDrawStyle } from './levelLook';
 import { compareLayerIds, isLayerShown } from '../store/selectors';
 import { propOccluderKey } from '../shared/propOcclusion';
-import type { RingGeometry, ThresholdSegment, WallEdits, WallSegment } from '../shared/types';
+import type { Level, RingGeometry, ThresholdSegment, WallEdits, WallSegment } from '../shared/types';
+import { levelDirection, levelRise } from '../shared/flights';
 import { LightManager } from './lighting';
 import { computeMergedFloor } from './mergedFloor';
 import { remapFloorWallEdits } from './ringEditRemap';
@@ -139,8 +140,21 @@ export function plateauLookKey(children: readonly AnyChild[]): string {
   for (const c of children) {
     if (c.childType === 'shape') pieces++;
     if (c.childType === 'plateau') {
-      key += `${pieces}:${c.id}:${c.visible}:${geometryDigest(c)}:${c.height}:${c.edge}:${c.edgeArt ?? ''}:${c.faceArt ?? ''}:${c.faceDir ?? ''}:${c.topArt ?? ''}:${c.borderWidth ?? ''}:${c.contourLines ?? ''}:${c.sightOverride ?? ''}:${c.crossingId ?? ''}:${(c.stairs ?? []).map((s) => `${s.id}/${s.ring}/${s.from}/${s.to}/${s.kit ?? ''}`).join(';')}:${(c.entrances ?? []).map((s) => `${s.id}/${s.ring}/${s.from}/${s.to}/${s.piece ?? ''}/${s.mouth?.join('/') ?? ''}`).join(';')},`;
+      key += `${pieces}:${c.id}:${c.visible}:${geometryDigest(c)}:${c.height}:${c.edge}:${c.edgeArt ?? ''}:${c.faceArt ?? ''}:${c.faceDir ?? ''}:${c.topArt ?? ''}:${c.borderWidth ?? ''}:${c.contourLines ?? ''}:${c.sightOverride ?? ''}:${c.crossingId ?? ''}:${(c.stairs ?? []).map((s) => `${s.id}/${s.ring}/${s.from}/${s.to}/${s.kit ?? ''}/${s.length ?? ''}/${s.step ?? ''}/${s.shade ?? ''}/${s.shadeLength ?? ''}/${s.stepShadow ?? ''}`).join(';')}:${(c.entrances ?? []).map((s) => `${s.id}/${s.ring}/${s.from}/${s.to}/${s.piece ?? ''}/${s.mouth?.join('/') ?? ''}`).join(';')},`;
     }
+    // Stairs drawn as a line open the edges they cross and draw with the plateaus.
+    if (c.childType === 'stairway') {
+      key += `s:${c.id}:${c.visible}:${geometryDigest(c)}:${c.width}:${c.curve}:${c.kit ?? ''}:${c.step ?? ''}:${c.shade ?? ''}:${c.shadeLength ?? ''}:${c.stepShadow ?? ''}:${c.toLevelId ?? ''}:${c.spiral ? JSON.stringify(c.spiral) : ''}:${c.stepEdges?.join('/') ?? ''}:${c.stepWidths?.join('/') ?? ''}:${c.rails?.left ?? ''}/${c.rails?.right ?? ''}:${c.blend ?? ''}:${c.rises ?? ''},`;
+    }
+  }
+  return key;
+}
+
+/** What a layer's stairs leading to other levels read of the levels: which way each runs and how far it rises. */
+export function stairLevelsKey(children: readonly AnyChild[], levels: readonly Level[], levelId: string): string {
+  let key = '';
+  for (const c of children) {
+    if (c.childType === 'stairway' && c.toLevelId) key += `${c.id}:${levelDirection(levels, levelId, c.toLevelId) ?? ''}:${levelRise(levels, levelId, c.toLevelId)},`;
   }
   return key;
 }
@@ -712,7 +726,7 @@ export function subscribeToStore(
           // sight threshold they are measured against, and the way its slope faces point (a
           // change of it redraws every layer). Render and lighting only: the union and the
           // rooms read heights and edge kinds, which ride in the shape keys.
-          plateauKey: `${plateauLookKey(l.children)}|${state.mapSettings.sightDropCells}|${state.mapSettings.faceDirection ?? ''}`,
+          plateauKey: `${plateauLookKey(l.children)}|${state.mapSettings.sightDropCells}|${state.mapSettings.faceDirection ?? ''}|${stairLevelsKey(l.children, state.levels, l.levelId)}`,
           // Where a cave's rock was erased open its edge is no wall: light passes there.
           openingsRef: refId(l.caveOpenings),
           // Where a measured kit's rock was laid light stops on it (raycaster.ts). Lighting only:

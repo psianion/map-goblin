@@ -10,6 +10,8 @@ import type { RingTangents, Vec2 } from '../../shared/bezier';
 import type { HandleType } from './TransformGizmo';
 import { localScaleFor } from './transformMath';
 import { bakedFades, mapFades } from '../../shared/pieceFades';
+import { spiralNodes } from '../../shared/flights';
+import type { StairSpiral } from '../../shared/types';
 
 /** A similarity transform in world units, about a point that stays fixed. */
 export interface WorldTransform {
@@ -118,6 +120,10 @@ export function effectiveTangents(shape: RingGeometry): RingTangents[] | undefin
 export type ChildSnapshot =
   /** `fades`: a floor piece's soft erases, in the space of its rings; they move with them. */
   | { kind: 'rings'; contours: [number, number][][]; tangents?: RingTangents[]; fades?: PieceFade[] }
+  /** Stairs drawn as a line: its nodes, and its width, which a corner resize scales with it. */
+  | { kind: 'flight'; contours: [number, number][][]; tangents?: RingTangents[]; width: number }
+  /** A spiral of stairs: it stays round, its settings moved, scaled evenly and turned. */
+  | { kind: 'spiral'; spiral: StairSpiral; width: number }
   | {
       kind: 'box';
       position: { x: number; y: number };
@@ -146,6 +152,10 @@ export function snapshotChild(child: AnyChild): ChildSnapshot {
     case 'plateau':
     case 'pathway':
       return { kind: 'rings', contours: effectiveContours(child), tangents: effectiveTangents(child) };
+    case 'stairway':
+      return child.spiral
+        ? { kind: 'spiral', spiral: { ...child.spiral }, width: child.width }
+        : { kind: 'flight', contours: effectiveContours(child), tangents: effectiveTangents(child), width: child.width };
     case 'asset':
     case 'text':
       return {
@@ -196,6 +206,26 @@ export function transformChild(snap: ChildSnapshot, t: WorldTransform): Partial<
             }
           : {}),
       } as Partial<AnyChild>;
+    case 'flight': {
+      // A corner (both sides scaled) scales the width with the line; a side handle stretches the line only.
+      const corner = Math.abs(t.scaleX - 1) > 1e-9 && Math.abs(t.scaleY - 1) > 1e-9;
+      return {
+        contours: snap.contours.map((ring) => ring.map(([x, y]) => mapPoint(x, y, t))),
+        tangents: mapTangents(snap.tangents, ([x, y]) => mapPoint(x, y, t)),
+        transform: undefined,
+        width: corner ? Math.max(0.1, snap.width * Math.sqrt(Math.abs(t.scaleX * t.scaleY))) : snap.width,
+      } as Partial<AnyChild>;
+    }
+    case 'spiral': {
+      // Any handle scales it evenly: by the one side dragged, or a corner's both.
+      const sx = Math.abs(t.scaleX);
+      const sy = Math.abs(t.scaleY);
+      const factor = Math.abs(sx - 1) > 1e-9 && Math.abs(sy - 1) > 1e-9 ? Math.sqrt(sx * sy) : Math.abs(sx - 1) > 1e-9 ? sx : sy;
+      const [cx, cy] = mapPoint(snap.spiral.cx, snap.spiral.cy, t);
+      const spiral: StairSpiral = { ...snap.spiral, cx, cy, inner: snap.spiral.inner * factor, start: snap.spiral.start + (t.rotation * 180) / Math.PI };
+      const width = Math.max(0.1, snap.width * factor);
+      return { spiral, width, contours: [spiralNodes(spiral, width)], tangents: undefined, transform: undefined } as Partial<AnyChild>;
+    }
     case 'box': {
       const [x, y] = mapPoint(snap.position.x, snap.position.y, t);
       if (snap.uniform) {

@@ -1,7 +1,7 @@
 // Stair kits a pack declares, and a flight laid with one: whole cells of painted steps, Wide pieces
 // first across, the longest run first down, the tile's top on the edge, foot first.
 import { afterEach, describe, expect, it } from 'vitest';
-import { layFlight, packStairKits, STAIR_SIDE_LINE, stairKitById, stairKitFor, stairPasses, STONE_STAIRS } from './stairKits';
+import { kitHasRails, layFlight, packStairKits, STAIR_SIDE_LINE, stairKitById, stairKitFor, stairPasses, STONE_STAIRS } from './stairKits';
 import { resetAssetPackManager, seedPack } from '../testing/seedCatalog';
 import type { ManifestEntry, StairsMeasure } from '../engine/packManifest';
 
@@ -45,6 +45,22 @@ describe('stair kits a pack declares', () => {
   it('has no kit with no pack', () => {
     expect(packStairKits()).toEqual([]);
     expect(stairKitFor(undefined, undefined)).toBeNull();
+  });
+
+  it('reads a kit’s railing bar and post onto it, never as a flight piece; a kit without them lays no railing', () => {
+    seedPack('rail-pack', {
+      wood_b_1x2_A: entry('wood_b', '1x2', { kit: 'wood', label: 'Wood', wide: 1, run: 1, painted: [0, 0, 1, 1], steps: 5, opaque: true }),
+      wood_rail_2x1_A: entry('wood_rail', '2x1', { kit: 'wood', label: 'Wood', wide: 2, run: 1, painted: [0, 0.455, 2, 0.545], part: 'rail' }),
+      wood_post_1x1_A: entry('wood_post', '1x1', { kit: 'wood', label: 'Wood', wide: 1, run: 1, painted: [0.41, 0.41, 0.59, 0.59], part: 'post' }),
+      bare_b_1x2_A: entry('bare_b', '1x2', { kit: 'bare', label: 'Bare', wide: 1, run: 1, painted: [0, 0, 1, 1], steps: 5 }),
+    });
+    const wood = stairKitById('wood')!;
+    expect(wood.pieces).toHaveLength(1);
+    expect(wood.rail).toMatchObject({ entryId: 'rail-pack:wood_rail_2x1_A', painted: [0, 0.455, 2, 0.545] });
+    expect(wood.post).toMatchObject({ entryId: 'rail-pack:wood_post_1x1_A', painted: [0.41, 0.41, 0.59, 0.59] });
+    expect(kitHasRails(wood)).toBe(true);
+    expect(kitHasRails(stairKitById('bare'))).toBe(false);
+    expect(kitHasRails(null)).toBe(false);
   });
 });
 
@@ -112,5 +128,37 @@ describe('a flight wider than one piece', () => {
     seedStairs();
     expect(stairPasses(stairKitById('overlay')!)).toBe(2);
     expect(stairPasses(stairKitById('stone_slate')!)).toBe(1);
+  });
+});
+
+describe('an opaque kit that is no stone kit', () => {
+  /** A wood flight: opaque, drawn once, with no colour. */
+  function seedWood(withStone: boolean): void {
+    const piece = (id: string, extra: Partial<StairsMeasure>) => entry(`${id}_b`, '1x2', { kit: id, label: id, wide: 1, run: 1, painted: [0, 0, 1, 1], ...extra });
+    seedPack('wood-pack', {
+      wood_b_1x2_A: piece('wood', { opaque: true }),
+      overlay_b_1x2_A: piece('overlay', { default: true }),
+      ...(withStone ? { stone_b_1x2_A: piece('stone_slate', { colour: 'Slate' }) } : {}),
+    });
+  }
+
+  it('draws once with the marker and no colour; with neither, twice', () => {
+    seedWood(true);
+    expect(stairKitById('wood')).toMatchObject({ opaque: true });
+    expect(stairKitById('wood')!.colour).toBeUndefined();
+    expect(stairPasses(stairKitById('wood')!)).toBe(1);
+    expect(stairPasses(stairKitById('overlay')!)).toBe(2);
+    expect(stairPasses(stairKitById('stone_slate')!)).toBe(1);
+  });
+
+  it('is never taken for a cliff’s stone flight, by name or as the fallback', () => {
+    seedWood(true);
+    expect(stairKitFor(STONE_STAIRS, 'FA_Cliff_Wood_A')?.id).toBe('stone_slate');
+    expect(stairKitFor(STONE_STAIRS, 'GG_Cave_Ink')?.id).toBe('stone_slate');
+    resetAssetPackManager();
+    // With no stone kit at all, Stone finds none rather than a kit with no colour.
+    seedWood(false);
+    expect(stairKitFor(STONE_STAIRS, 'FA_Cliff_Wood_A')).toBeNull();
+    for (const kit of packStairKits()) if (stairKitFor(STONE_STAIRS, kit.id) === kit) expect(kit.colour).toBeDefined();
   });
 });

@@ -94,7 +94,7 @@ function findLayer(layerId: string): DungeonLayer | undefined {
 // ─── Children ──────────────────────────────────────────────
 
 /** Mirror rings about (cx, cy), order reversed so the winding survives; tangents swap in/out. */
-function mirrorRings(snap: Extract<ChildSnapshot, { kind: 'rings' }>, axis: 'h' | 'v'): Partial<AnyChild> | null {
+function mirrorRings(snap: Extract<ChildSnapshot, { kind: 'rings' | 'flight' }>, axis: 'h' | 'v'): Partial<AnyChild> | null {
   const pts = snap.contours.flat();
   if (pts.length === 0) return null;
   const xs = pts.map((p) => p[0]);
@@ -102,15 +102,22 @@ function mirrorRings(snap: Extract<ChildSnapshot, { kind: 'rings' }>, axis: 'h' 
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
   const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
   const m = mirrorMap(axis, cx, cy);
-  const contours = snap.contours.map((ring) => ring.map((p) => m(p)).reverse());
+  // A ring keeps its winding; a flight of stairs keeps its top where it was.
+  const order = <T,>(list: T[]): T[] => (snap.kind === 'rings' ? list.reverse() : list);
+  const contours = snap.contours.map((ring) => order(ring.map((p) => m(p))));
   const tangents = snap.tangents?.map((rt, r) =>
-    Array.from({ length: snap.contours[r]?.length ?? 0 }, (_, i) => {
-      const vt = rt?.[i];
-      return vt ? { ...(vt.tout ? { tin: m(vt.tout) } : {}), ...(vt.tin ? { tout: m(vt.tin) } : {}) } : null;
-    }).reverse(),
+    order(
+      Array.from({ length: snap.contours[r]?.length ?? 0 }, (_, i) => {
+        const vt = rt?.[i];
+        if (!vt) return null;
+        return snap.kind === 'rings'
+          ? { ...(vt.tout ? { tin: m(vt.tout) } : {}), ...(vt.tin ? { tout: m(vt.tin) } : {}) }
+          : { ...(vt.tin ? { tin: m(vt.tin) } : {}), ...(vt.tout ? { tout: m(vt.tout) } : {}) };
+      }),
+    ),
   );
   // A floor piece's fades flip with it.
-  const fades = snap.fades ? mapFades(snap.fades, (ring) => ring.map((p) => m(p)).reverse()) : undefined;
+  const fades = snap.kind === 'rings' && snap.fades ? mapFades(snap.fades, (ring) => ring.map((p) => m(p)).reverse()) : undefined;
   return { contours, tangents, ...(fades ? { fades } : {}) } as Partial<AnyChild>;
 }
 
@@ -144,7 +151,8 @@ function childTarget(layer: DungeonLayer, child: AnyChild): TransformTarget {
         const key = axis === 'h' ? 'flipX' : 'flipY';
         return { type: 'child', patch: patch({ [key]: !child[key] } as Partial<AnyChild>) };
       }
-      if (snap.kind !== 'rings') return null;
+      // A spiral keeps its own settings: it is not mirrored by its nodes.
+      if (snap.kind !== 'rings' && snap.kind !== 'flight') return null;
       const mirrored = mirrorRings(snap, axis);
       if (!mirrored) return null;
       // Only shapes and plateaus carry a baked-in transform; snapshotChild folded it into the rings.

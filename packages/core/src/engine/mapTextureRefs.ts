@@ -138,8 +138,18 @@ export function collectMapTextureIds(mapData: MapTextureSource, extraIds?: reado
             // Any edge may have a textured top.
             add(child.topArt);
             // Its stairs, each laid with its kit's pieces.
-            for (const span of child.stairs ?? []) for (const p of stairKitFor(span.kit, child.edgeArt)?.pieces ?? []) add(p.entryId);
+            for (const span of child.stairs ?? []) {
+              const kit = stairKitFor(span.kit, child.edgeArt);
+              for (const p of kit?.pieces ?? []) add(p.entryId);
+              add(kit?.landing?.entryId);
+            }
             break;
+          case 'stairway': {
+            const kit = stairKitFor(child.kit, undefined);
+            for (const p of kit?.pieces ?? []) add(p.entryId);
+            add(kit?.landing?.entryId);
+            break;
+          }
           default:
             break;
         }

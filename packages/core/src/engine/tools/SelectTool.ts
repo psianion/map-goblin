@@ -132,6 +132,7 @@ const KIND_NAME: Record<AnyChild['childType'], string> = {
   door: 'Door',
   zone: 'Zone',
   pathway: 'Path',
+  stairway: 'Stairs',
 };
 
 /** What a pick is called: its name, or its kind. */
@@ -1188,6 +1189,15 @@ export class SelectTool implements DrawingTool {
                 // A faded piece's fades move with it, so they are part of what the patch writes.
                 ...((child as { fades?: unknown }).fades ? { fades: structuredClone((child as { fades?: unknown }).fades) } : {}),
               } as Partial<AnyChild>)
+            : snap.kind === 'flight' || snap.kind === 'spiral'
+              ? // Stairs: their nodes and width, and a spiral's settings.
+                ({
+                  contours: structuredClone((child as { contours: [number, number][][] }).contours),
+                  tangents: structuredClone((child as { tangents?: unknown }).tangents),
+                  transform: (child as { transform?: unknown }).transform,
+                  width: snap.width,
+                  ...(snap.kind === 'spiral' ? { spiral: { ...snap.spiral } } : {}),
+                } as Partial<AnyChild>)
             : snap.kind === 'box'
               ? ({
                   position: snap.position,

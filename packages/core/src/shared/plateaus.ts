@@ -17,7 +17,8 @@
 //   (`elevationAt`). That height draws a shadow and nothing else: no wall, no room.
 
 import type { DungeonLayer } from '../store/types';
-import type { AnyChild, CliffEntrance, CrossingKind, PlateauChild, RingGeometry, ShapeChild, StairSpan } from './types';
+import type { AnyChild, CliffEntrance, CrossingKind, Level, PlateauChild, RingGeometry, ShapeChild, StairSpan, StairwayChild } from './types';
+import { flightHeightAt, spanFlight, stairwayFlight, stairwayShape, type Flight } from './flights';
 import { patchCovers, patchOutline, type MaterialPatch } from './materialPatch';
 import type { Polygon } from '../types/geometry';
 import { clipper2Engine } from '../geometry/Clipper2Engine';
@@ -498,9 +499,13 @@ export interface StairFlight {
   top: [Vec, Vec];
   /** Unit vector from the top toward the foot: off the edge onto the low ground. */
   down: Vec;
-  /** How far down it runs, cells: the largest |drop| along the span. */
+  /** How far down it runs, cells: the span's own length, else the largest |drop| along the span. */
   length: number;
   edge: EdgeKind;
+  /** The height at its top, cells: the higher of the band and the ground past its edge. */
+  high: number;
+  /** How far it drops from there, cells: the largest |drop| along the span. */
+  drop: number;
 }
 
 /**
@@ -551,7 +556,16 @@ export function stairFlights(layer: Pick<DungeonLayer, 'children'> & { mergedFlo
         }
         // The span's ends in the ring's order.
         const forward = (q[0] - p[0]) * (b[0] - a[0]) + (q[1] - p[1]) * (b[1] - a[1]) >= 0;
-        out.push({ plateau: s, span, top: forward ? [[p[0], p[1]], [q[0], q[1]]] : [[q[0], q[1]], [p[0], p[1]]], down, length: Math.abs(drop), edge: edgeOf(s) });
+        out.push({
+          plateau: s,
+          span,
+          top: forward ? [[p[0], p[1]], [q[0], q[1]]] : [[q[0], q[1]], [p[0], p[1]]],
+          down,
+          length: span.length !== undefined && span.length > 0 ? span.length : Math.abs(drop),
+          edge: edgeOf(s),
+          high: drop > 0 ? band.height : band.height - drop,
+          drop: Math.abs(drop),
+        });
       }
     }
   }
@@ -654,8 +668,11 @@ export function layerPlateaus(layer: Pick<DungeonLayer, 'children'>): LayerPlate
   const bands: PlateauBand[] = [];
   const entrances: EntranceInfo[] = [];
   let floors: Polygon[][] | null = null;
+  // Stairs drawn as a line open every raised edge they cross: each band ring is split where a
+  // stairway's footprint crosses it, and the edges inside are flagged as a span's are.
+  const ways = built.length > 0 ? stairwayFootprints(layer.children) : [];
   for (const { height, members, rings: own } of built) {
-    const others = built.filter((b) => b.height !== height).flatMap((b) => b.rings);
+    const others = [...built.filter((b) => b.height !== height).flatMap((b) => b.rings), ...ways];
     const crossed = others.length === 0 ? own : own.map((r) => splitAtCrossings(r, others));
     // Each stair span as the line it covers, and the ring split at its ends, so its edges are its own.
     const spans = members.flatMap((s) => (s.stairs ?? []).map((span) => ({ s, line: stairLine(s, span) }))).filter((x) => x.line.length >= 2);
@@ -667,7 +684,8 @@ export function layerPlateaus(layer: Pick<DungeonLayer, 'children'>): LayerPlate
         return { s, span, line: stairLine(s, span), mouth: stairLine(s, { ring: span.ring, from: m0, to: m1 }), walk: stairLine(s, { ring: span.ring, from: w0, to: w1 }) };
       }))
       .filter((x) => x.line.length >= 2 && x.mouth.length >= 2 && x.walk.length >= 2);
-    const ends = [...spans, ...mouths.flatMap((x) => [x, { line: x.mouth }, { line: x.walk }])].flatMap(({ line }) => [line[0], line[line.length - 1]]);
+    // A stairway's footprint corners lying on a ring split it too: a crossing there is no proper one.
+    const ends = [...[...spans, ...mouths.flatMap((x) => [x, { line: x.mouth }, { line: x.walk }])].flatMap(({ line }) => [line[0], line[line.length - 1]]), ...ways.flat()];
     const rings = ends.length === 0 ? crossed : crossed.map((r) => splitAtPoints(r, ends));
     const depth = Math.max(...members.map((s) => infos.get(s.id)?.chain.length ?? 1));
     // Each member by its outline as drawn (curves flattened, transform applied), so a curved
@@ -695,7 +713,7 @@ export function layerPlateaus(layer: Pick<DungeonLayer, 'children'>): LayerPlate
         // A raised plateau has no edge facing up unless it is dug into the higher ground (a dip):
         // against a plateau it merely meets the edge is the other's.
         if (drop < 0 && owner && ownHeight(owner) > 0 && !dug) drop = 0;
-        const stairs = drop !== 0 && !!owner && spans.some((x) => x.s === owner && onLine(mid, x.line));
+        const stairs = drop !== 0 && !!owner && (spans.some((x) => x.s === owner && onLine(mid, x.line)) || ways.some((w) => pointInPoly(mid[0], mid[1], w)));
         const entrance = drop !== 0 && !!owner && !stairs && mouths.some((x) => x.s === owner && onLine(mid, x.line));
         return { owner, edge: owner ? edgeOf(owner) : 'cliff', drop, dug: drop < 0 && dug, ...(stairs && { stairs: true }), ...(entrance && { entrance: true }) } as BandEdge;
       }),
@@ -978,16 +996,77 @@ export function groundReliefs(layer: GroundLayer): GroundRelief[] {
   return out;
 }
 
-/** How high a point stands: the plateau surface under it plus every floor and patch covering it. */
-export function elevationAt(layer: GroundLayer, x: number, y: number): number {
+/** The layer's visible stairways. */
+export const stairwaysOf = (children: readonly AnyChild[]): StairwayChild[] =>
+  children.filter((c): c is StairwayChild => c.childType === 'stairway' && c.visible !== false);
+
+/** Each visible stairway's footprint (`FlightShape.footprint`), in the order its nodes are drawn. */
+export function stairwayFootprints(children: readonly AnyChild[]): Polygon[] {
+  const out: Polygon[] = [];
+  for (const c of stairwaysOf(children)) {
+    const shape = stairwayShape(c);
+    if (shape && shape.footprint.length >= 3) out.push(shape.footprint);
+  }
+  return out;
+}
+
+/** The plateau surface under a point plus every floor and patch covering it: stairs left out. */
+export function groundAt(layer: GroundLayer, x: number, y: number): number {
   const plateau = hasPlateaus(layer) ? surfaceHeightAt(layerPlateaus(layer).infos, x, y) : 0;
   return plateau + groundHeightAt(layer, x, y);
 }
 
+const flightsHere = new WeakMap<readonly unknown[], boolean>();
+
+/** Whether any flight of stairs stands on the layer: a stairway, or a plateau with spans. Kept on its children. */
+function hasFlights(children: readonly AnyChild[]): boolean {
+  let hit = flightsHere.get(children);
+  if (hit === undefined) flightsHere.set(children, (hit = children.some((c) => c.childType === 'stairway' || (c.childType === 'plateau' && (c.stairs?.length ?? 0) > 0))));
+  return hit;
+}
+
+const flightMemo = new WeakMap<readonly unknown[], { levels: readonly Level[] | undefined; levelId: string | undefined; value: Flight[] }>();
+
+/**
+ * Every flight on a layer as it stands, spans and stairways, cached on its children. The levels
+ * tell a stairway leading to another level which way it runs; without them it is read as staying
+ * on its own level.
+ */
+export function layerFlights(layer: GroundLayer & { levelId?: string }, levels?: readonly Level[]): Flight[] {
+  const hit = flightMemo.get(layer.children);
+  if (hit && hit.levels === levels && hit.levelId === layer.levelId) return hit.value;
+  const value: Flight[] = [];
+  for (const f of stairFlights(layer)) {
+    const flight = spanFlight(f, f.span);
+    if (flight) value.push(flight);
+  }
+  const ground = (x: number, y: number) => groundAt(layer, x, y);
+  for (const c of stairwaysOf(layer.children)) {
+    const flight = stairwayFlight(c, { ground, levels, levelId: layer.levelId });
+    if (flight) value.push(flight);
+  }
+  flightMemo.set(layer.children, { levels, levelId: layer.levelId, value });
+  return value;
+}
+
+/**
+ * How high a point stands: the plateau surface under it plus every floor and patch covering it;
+ * inside a flight of stairs, part-way between its ends by how far along it the point is.
+ */
+export function elevationAt(layer: GroundLayer & { levelId?: string }, x: number, y: number, levels?: readonly Level[]): number {
+  if (hasFlights(layer.children)) {
+    for (const f of layerFlights(layer, levels)) {
+      const h = flightHeightAt(f, x, y);
+      if (h !== null) return h;
+    }
+  }
+  return groundAt(layer, x, y);
+}
+
 /** The same across a level's layers: the topmost layer that raises or sinks the point decides. */
-export function elevationAtLayers(layers: readonly GroundLayer[], x: number, y: number): number {
+export function elevationAtLayers(layers: readonly (GroundLayer & { levelId?: string })[], x: number, y: number, levels?: readonly Level[]): number {
   for (let i = layers.length - 1; i >= 0; i--) {
-    const h = elevationAt(layers[i], x, y);
+    const h = elevationAt(layers[i], x, y, levels);
     if (h !== 0) return h;
   }
   return 0;

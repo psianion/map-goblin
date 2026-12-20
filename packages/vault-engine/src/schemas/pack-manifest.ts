@@ -114,6 +114,18 @@ const StairsSchema = z.object({
   default: z.boolean().optional(),
   /** A stone kit's colour, matched against a cliff kit's name. */
   colour: z.string().optional(),
+  /** The art is opaque: drawn once, as a stone kit is, though the kit is no stone kit. */
+  opaque: z.boolean().optional(),
+  /** How many identical steps its painted area holds, top to bottom. */
+  steps: z.number().int().positive().optional(),
+  /** How deep a step's front line and its shadow are, cells as painted. */
+  lip: z.number().nonnegative().finite().optional(),
+  /** Where the first painted step's front line ends, cells from the painted top. */
+  line: z.number().nonnegative().finite().optional(),
+  /** The painted shadow under the front line, averaged across the step: darkness 0 to 1 a painted row from the line outward. */
+  shadow: z.array(z.number().min(0).max(1)).min(2).max(200).optional(),
+  /** Not a flight of steps: a flat piece laid on a flight's landings, or its railing's bar or post. */
+  part: z.enum(['landing', 'rail', 'post']).optional(),
 });
 
 const ManifestEntrySchema = z.object({

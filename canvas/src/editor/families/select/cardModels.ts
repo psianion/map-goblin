@@ -57,6 +57,7 @@ export const KIND_LABEL: Record<SelectionKind, string> = {
   door: 'Doors',
   zone: 'Zones',
   pathway: 'Paths',
+  stairway: 'Stairs',
   room: 'Rooms',
 };
 

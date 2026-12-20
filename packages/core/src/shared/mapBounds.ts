@@ -137,10 +137,10 @@ function drawnBounds(
       maxX = Math.max(maxX, water.maxX);
       maxY = Math.max(maxY, water.maxY);
     }
-    // And paths, out to their width.
+    // And paths and stairs drawn as a line, out to their width.
     for (const child of dl.children ?? []) {
-      if (child.childType !== 'pathway' || !child.visible) continue;
-      const b = pathwayBounds(child);
+      if ((child.childType !== 'pathway' && child.childType !== 'stairway') || !child.visible) continue;
+      const b = child.childType === 'pathway' ? pathwayBounds(child) : pathwayBounds({ ...child, smoothness: 0 } as never);
       if (!b) continue;
       minX = Math.min(minX, b.minX);
       minY = Math.min(minY, b.minY);

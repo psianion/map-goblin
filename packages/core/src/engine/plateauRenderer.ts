@@ -84,6 +84,7 @@ import {
   splitAtCrossings,
   stairFlights,
   stairLine,
+  stairwaysOf,
   tierLift,
   unionShapes,
   type EdgeRun,
@@ -96,7 +97,10 @@ import { isGroundPiece, pieceRings } from '../shared/pieces';
 import type { WorldBounds } from '../shared/mapBounds';
 import { baseGroundFrame } from './mapFrame';
 import { bandSize, getCatalogEntry, GRID_CELL_PX, isColoredSet, isMeasuredBandSet, type CatalogEntry } from '../assets/packCatalog';
-import { layFlight, stairKitFor, stairPasses } from '../assets/stairKits';
+import { kitStep, layFlight, stairKitFor, stairPasses, stepPiece, type StairKit } from '../assets/stairKits';
+import { spanFlight, type Flight } from '../shared/flights';
+import { stairwayFlightOn } from './stairs/resolvedFlight';
+import { beginStairs, drawPooled, endStairs, type StairPass } from './stairs/stairRenderer';
 import { swapWhenLanded } from './lateArt';
 import { resolveTexture } from '../assets/textureLoader';
 import type { ShadowLook } from '../shared/shadows';
@@ -226,12 +230,19 @@ export function renderPlateaus(
   edges: Container,
   options: PlateauRenderOptions = {},
 ): void {
+  // The stairs' slots come off first: they are kept for the next draw, not destroyed with the rest.
+  const stairs = beginStairs(layer.id);
   for (const child of tops.removeChildren()) child.destroy({ children: true });
   for (const child of edges.removeChildren()) child.destroy({ children: true });
   cliffSprites.delete(layer.id);
-  if (!hasPlateaus(layer)) return;
+  if (!hasPlateaus(layer)) {
+    drawStairways(edges, layer, stairs);
+    endStairs(stairs);
+    return;
+  }
 
   const plateaus = layerPlateaus(layer);
+  const flightsOf = spanFlightsByBand(layer);
   const slopes = layerSlopes(layer);
   const sprites: CliffSprite[] = [];
   for (const band of plateaus.bands) {
@@ -247,9 +258,12 @@ export function renderPlateaus(
     const over = slopes.faces.filter((f) => byPrecedence(f.run.band, band) > 0).flatMap((f) => f.region);
     drawShade(holder, band, laid, faces, slopes.land, over, options.fit);
     drawSlopeFaces(holder, band, faces, slopes.land);
-    // The flights of stairs on its edges: over the shade and any slope face, under the cliffs.
-    const flights = stairFlights(layer).filter((f) => band.shapes.includes(f.plateau));
-    if (flights.length > 0) drawStairs(holder, flights);
+    // The flights of stairs on its edges: over the shade and any slope face, under the cliffs. A kit
+    // that does not say how many steps it paints is laid whole (`drawStairs`).
+    const flights = flightsOf.get(band) ?? [];
+    const whole = flights.filter((f) => f.kit && !stepPiece(f.kit));
+    if (whole.length > 0) drawStairs(holder, whole.map((f) => f.span));
+    for (const f of flights) if (!(f.kit && !stepPiece(f.kit)) && f.flight) drawPooled(stairs, holder, f.flight, f.kit);
     for (const { run, cliffs } of laid) {
       if (!cliffs) continue;
       const walks = options.cliffs?.get(band)?.get(cliffKey(run));
@@ -262,8 +276,52 @@ export function renderPlateaus(
     for (const run of runs) if (painted(run) && run.owner?.contourLines !== false) drawEdgeLine(holder, run);
     edges.addChild(holder);
   }
+  // Stairs drawn as a line, over every band: they cross the edges they open.
+  drawStairways(edges, layer, stairs);
+  endStairs(stairs);
   cliffSprites.set(layer.id, sprites);
   shadeCliffs(layer.id, lastLook.get(layer.id) ?? null);
+}
+
+/** A span's flight as drawn: its place on the edge, its kit, and the flight laid from both. */
+interface SpanDraw {
+  span: StairFlight;
+  kit: StairKit | null;
+  flight: Flight | null;
+}
+
+/** Each band's flights of stairs on its edges, in the layer's order. */
+function spanFlightsByBand(layer: DungeonLayer): Map<PlateauBand, SpanDraw[]> {
+  const out = new Map<PlateauBand, SpanDraw[]>();
+  const spans = stairFlights(layer);
+  if (spans.length === 0) return out;
+  for (const band of layerPlateaus(layer).bands) {
+    const mine = spans.filter((f) => band.shapes.includes(f.plateau));
+    if (mine.length === 0) continue;
+    out.set(
+      band,
+      mine.map((span) => {
+        const kit = stairKitFor(span.span.kit, span.plateau.edgeArt);
+        return { span, kit, flight: spanFlight(span, span.span, kitStep(kit)) };
+      }),
+    );
+  }
+  return out;
+}
+
+/** The layer's stairs drawn as a line, each into a pooled slot of `stairs`, in one holder over the bands. */
+function drawStairways(edges: Container, layer: DungeonLayer, stairs: StairPass): void {
+  const ways = stairwaysOf(layer.children);
+  if (ways.length === 0) return;
+  const holder = new Container();
+  holder.label = 'stairways';
+  for (const c of ways) {
+    const kit = stairKitFor(c.kit, undefined);
+    const flight = stairwayFlightOn(layer, c);
+    // A kit laid only whole has no steps to cut: its stairways are drawn as ink.
+    if (flight) drawPooled(stairs, holder, flight, kit && stepPiece(kit) ? kit : null);
+  }
+  edges.addChild(holder);
 }
 
 /**
