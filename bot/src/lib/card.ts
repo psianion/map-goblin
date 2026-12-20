@@ -37,6 +37,8 @@ export type Block =
 
 export interface ContainerSpec {
   accent?: number
+  /** One picture across the very top of the card, above the eyebrow — a campaign's cover. */
+  cover?: MediaItem
   /** Small caps line above the header — where the card is from. */
   eyebrow?: string
   /** Rendered as an h2. */
@@ -60,6 +62,9 @@ export interface ContainerSpec {
   /** Mentions still render as names, but nobody is notified — for a card that talks *about*
    * people (a roster, a status board) rather than *to* them. */
   noPing?: boolean
+  /** With noPing: the one role that is still notified — a card that calls a campaign's players
+   * without pinging the people it names, or @everyone. */
+  pingRole?: string
 }
 
 /** A one-line card: confirmations and errors, so nothing the bot says is bare text. */
@@ -98,5 +103,5 @@ export function componentCount(spec: ContainerSpec): number {
     0,
   )
   const rows = (spec.rows ?? []).reduce((sum, row) => sum + 1 + row.components.length, 0)
-  return 1 + head + blocks + (spec.media?.length ? 1 : 0) + (spec.footer ? 2 : 0) + (spec.action ? 2 : 0) + rows
+  return 1 + (spec.cover ? 1 : 0) + head + blocks + (spec.media?.length ? 1 : 0) + (spec.footer ? 2 : 0) + (spec.action ? 2 : 0) + rows
 }

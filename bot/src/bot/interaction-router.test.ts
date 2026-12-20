@@ -146,6 +146,8 @@ function depsFor(registry: Registry, overrides: Partial<RouterDeps> = {}): Route
       linkDiscord: unused,
       dmLink: unused,
       requestView: unused,
+      getCover: unused,
+      setCover: unused,
       baseUrl: 'http://goblin.test',
     },
     goblinAdminPass: 'admin-pass',

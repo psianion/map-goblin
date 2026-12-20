@@ -8,6 +8,7 @@ import { createCalendar, createCampaigns, createCharacters, createSessions, type
 import { cardText } from '../lib/card'
 import type { AttachedFile, ContainerSpec } from '../lib/ui'
 import { playerMap } from '../render/__fixtures__/two-rooms'
+import { placeholderThumb } from '../render/placeholder'
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
@@ -40,6 +41,8 @@ function harness(
     requestView?: GoblinRest['requestView']
     /** Holds a board edit open after it was sent, to model Discord's round-trip. */
     editGate?: (files: AttachedFile[] | undefined) => Promise<void> | undefined
+    /** The replay card's picture. The parchment tile when left out, as for a campaign with no cover. */
+    campaignBanner?: (campaign: Campaign) => Promise<{ file: AttachedFile; url: string }>
   } = {},
 ) {
   const warn = vi.fn()
@@ -88,6 +91,8 @@ function harness(
       linkDiscord: unused,
       dmLink: unused,
       requestView: over.requestView ?? (async () => 'not-available'),
+      getCover: unused,
+      setCover: unused,
       baseUrl: 'http://goblin.test',
     },
     sessions,
@@ -139,6 +144,7 @@ function harness(
       return observer
     },
     campaignById: campaigns.byId,
+    campaignBanner: over.campaignBanner ?? (async () => placeholderThumb('campaign')),
     logger: { warn, info: vi.fn() },
   })
 
@@ -489,6 +495,18 @@ describe('session runner', () => {
     expect(posted.filter((p) => p.channelId === 'player-chan')).toHaveLength(0)
     expect(edited.at(-1)!.channelId).toBe('player-chan')
     expect(JSON.stringify(edited.at(-1)!.spec)).not.toContain('replay')
+  })
+
+  it("carries the campaign's cover on the replay card when it has one", async () => {
+    const cover = { file: { name: 'campaign-cover.png', data: Buffer.from([1]) }, url: 'attachment://campaign-cover.png' }
+    const { runner, campaign, posted, observers } = harness({ campaignBanner: async () => cover })
+    await runner.start(campaign)
+    observers[0].emit(snapshot)
+    await runner.end(campaign)
+
+    const [card] = replayCards(posted)
+    expect(card.spec.thumb).toBe('attachment://campaign-cover.png')
+    expect(card.files?.map((f) => f.name)).toEqual(['campaign-cover.png'])
   })
 
   it('writes no map picture and no recap message, even when the map is reachable', async () => {

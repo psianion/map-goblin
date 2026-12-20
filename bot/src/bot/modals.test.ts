@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ComponentType, type APILabelComponent } from 'discord.js'
 import {
   APPLY_FIELDS,
+  campaignInvitationFields,
   campaignSettingsFields,
   campaignSetupFields,
   characterFields,
@@ -137,5 +138,32 @@ describe('the prefilled update form', () => {
     const set = labels(campaignSettingsFields('https://www.dndbeyond.com/campaigns/1'))[1]
     expect(set.component).toMatchObject({ value: 'https://www.dndbeyond.com/campaigns/1' })
     expect(labels(campaignSettingsFields(null))[1].component).not.toHaveProperty('value')
+  })
+})
+
+describe('the campaign cover and invitation forms', () => {
+  it('ends settings on one optional cover upload, and stays inside the five', () => {
+    const fields = labels(campaignSettingsFields())
+    expect(fields.length).toBeLessThanOrEqual(5)
+    const cover = fields.at(-1)!
+    expect(cover.label).toBe('Cover image')
+    expect(cover.description).toMatch(/Blank keeps the current one/)
+    expect(cover.component).toMatchObject({ type: ComponentType.FileUpload, custom_id: 'cover', min_values: 0, max_values: 1, required: false })
+  })
+
+  it('asks the invitation for an optional message and the D&D Beyond link, prefilled when set', () => {
+    const fields = labels(campaignInvitationFields('https://www.dndbeyond.com/campaigns/join/1'))
+    expect(fields.length).toBeLessThanOrEqual(5)
+    const [message, link] = fields
+    expect(message.label).toBe('Message to your players')
+    expect(message.component).toMatchObject({ type: ComponentType.TextInput, custom_id: 'message', required: false, max_length: 1000 })
+    expect(link.description).toMatch(/Blank keeps the current one/)
+    expect(link.component).toMatchObject({
+      custom_id: 'dndbeyond',
+      required: false,
+      placeholder: 'https://www.dndbeyond.com/campaigns/1234567',
+      value: 'https://www.dndbeyond.com/campaigns/join/1',
+    })
+    expect(labels(campaignInvitationFields(null))[1].component).not.toHaveProperty('value')
   })
 })

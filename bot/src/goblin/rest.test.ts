@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createGoblinRest } from './rest'
+import { createGoblinRest, isNoAnswer } from './rest'
 import { BotError } from '../lib/errors'
 
 interface Call {
@@ -187,5 +187,60 @@ describe('goblin rest client', () => {
     const asset = await rest.getAsset('t', 'asset-1')
     expect(asset.mime).toBe('image/png')
     expect([...asset.bytes]).toEqual([...bytes])
+  })
+
+  it('reads the campaign cover with the seat it was handed', async () => {
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47])
+    const { fetch, calls } = fakeFetch(() => new Response(bytes, { status: 200, headers: { 'content-type': 'image/png' } }))
+    const rest = createGoblinRest({ baseUrl: 'http://localhost:5600', fetch })
+    const cover = await rest.getCover('dm-token', 'camp-1')
+    expect(calls[0].url).toBe('http://localhost:5600/api/campaigns/camp-1/cover')
+    expect(calls[0].init.method).toBe('GET')
+    expect(headerOf(calls[0], 'authorization')).toBe('Bearer dm-token')
+    expect(cover?.mime).toBe('image/png')
+    expect([...cover!.bytes]).toEqual([...bytes])
+  })
+
+  it('reads a 404 from the cover route as no cover, and any other failure as an error', async () => {
+    const none = fakeFetch(() => fail(404, 'no cover'))
+    expect(await createGoblinRest({ baseUrl: 'http://x', fetch: none.fetch }).getCover('t', 'camp-1')).toBeNull()
+    const broken = fakeFetch(() => fail(500, 'boom'))
+    await expect(createGoblinRest({ baseUrl: 'http://x', fetch: broken.fetch }).getCover('t', 'camp-1')).rejects.toBeInstanceOf(
+      BotError,
+    )
+  })
+
+  it('sends a new cover as the raw picture bytes, with the DM seat', async () => {
+    const { fetch, calls } = fakeFetch(() => ok({ coverAssetId: 'asset-1' }))
+    const rest = createGoblinRest({ baseUrl: 'http://localhost:5600', fetch })
+    const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0])
+    expect(await rest.setCover('dm-token', 'camp-1', bytes)).toBe('saved')
+    expect(calls[0]).toMatchObject({ url: 'http://localhost:5600/api/campaigns/camp-1/cover', init: { method: 'PUT' } })
+    expect(headerOf(calls[0], 'authorization')).toBe('Bearer dm-token')
+    expect([...(calls[0].init.body as Uint8Array)]).toEqual([...bytes])
+  })
+
+  it('reads a refused cover as refused, an unreachable server as no answer, and anything else as an error', async () => {
+    const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0])
+    for (const [status, error] of [
+      [400, 'expected a png, jpeg or webp image'],
+      [413, 'too large'],
+    ] as const) {
+      const { fetch } = fakeFetch(() => fail(status, error))
+      expect(await createGoblinRest({ baseUrl: 'http://x', fetch }).setCover('t', 'camp-1', bytes)).toBe('refused')
+    }
+
+    const down = (() => Promise.reject(new Error('ECONNREFUSED'))) as unknown as typeof globalThis.fetch
+    const unreachable = await createGoblinRest({ baseUrl: 'http://x', fetch: down })
+      .setCover('t', 'camp-1', bytes)
+      .catch((e: unknown) => e)
+    expect(isNoAnswer(unreachable)).toBe(true)
+
+    const broken = fakeFetch(() => fail(500, 'boom'))
+    const failed = await createGoblinRest({ baseUrl: 'http://x', fetch: broken.fetch })
+      .setCover('t', 'camp-1', bytes)
+      .catch((e: unknown) => e)
+    expect(failed).toBeInstanceOf(BotError)
+    expect(isNoAnswer(failed)).toBe(false)
   })
 })
