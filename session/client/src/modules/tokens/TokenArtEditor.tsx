@@ -9,6 +9,7 @@ import { PrimaryButton, SecondaryButton, SliderRow, Swatch, cn } from '@dnd/ui';
 import { ImagePlus } from '@dnd/ui/icons';
 import { notify } from '@dnd/ui/toast';
 import { CENTRED, MAX_ZOOM, NO_RING, RING_COLOURS, clampCrop, coverRect, encodeArt, type Crop } from './artCrop';
+import { PICTURE_TYPES as TYPES, openPicture, useCropDrag, type Picture } from './cropDrag';
 import { usePortrait, uploadArt } from './portrait';
 import { initials } from './TokenRenderer';
 
@@ -17,18 +18,12 @@ const VIEW_PX = 208;
 const ROW_VIEW_PX = 92;
 /** A medium token at the table's opening zoom. */
 const MAP_PX = 48;
-const TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const NO_RING_SLASH =
   'linear-gradient(to top right, transparent calc(50% - 0.75px), var(--text-3) calc(50% - 0.75px), var(--text-3) calc(50% + 0.75px), transparent calc(50% + 0.75px))';
 
 export interface TokenArt {
   imageAssetId: string | null;
   ring: string;
-}
-
-interface Picture {
-  url: string;
-  img: HTMLImageElement;
 }
 
 /** The picture at `size`, cropped and ringed the way the map draws the token. */
@@ -108,8 +103,6 @@ export function TokenArtEditor({
   const [changed, setChanged] = useState(false);
   const [saving, setSaving] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const viewRef = useRef<HTMLDivElement>(null);
-  const pointers = useRef(new Map<number, { x: number; y: number }>());
 
   // The token's own picture, until another is chosen.
   useEffect(() => {
@@ -138,66 +131,19 @@ export function TokenArtEditor({
     setCrop((c) => clampCrop(picture.img.naturalWidth, picture.img.naturalHeight, next(c)));
     setChanged(true);
   };
-
-  // Wheel zoom needs a listener that may cancel the page's scroll; React's is passive.
-  const moveRef = useRef(move);
-  useEffect(() => {
-    moveRef.current = move;
-  });
-  useEffect(() => {
-    const el = viewRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      moveRef.current((c) => ({ ...c, zoom: c.zoom * Math.exp(-e.deltaY * 0.0015) }));
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, []);
+  const { viewRef, onPointerDown, onPointerMove, onPointerUp } = useCropDrag(move, !!picture, viewPx);
 
   const pick = (file: File | undefined) => {
     if (!file) return;
     if (!TYPES.includes(file.type)) return void notify.error('Choose a PNG, JPEG or WebP picture.');
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      setPicked({ url, img });
-      setCrop(CENTRED);
-      setChanged(true);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      notify.error('That picture could not be opened.');
-    };
-    img.src = url;
-  };
-
-  const onPointerDown = (e: React.PointerEvent) => {
-    if (!picture) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  };
-  const onPointerMove = (e: React.PointerEvent) => {
-    const all = pointers.current;
-    const was = all.get(e.pointerId);
-    if (!was) return;
-    const before = [...all.values()];
-    all.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const after = [...all.values()];
-    if (after.length === 1) {
-      move((c) => ({ ...c, x: c.x + (e.clientX - was.x) / viewPx, y: c.y + (e.clientY - was.y) / viewPx }));
-      return;
-    }
-    // Two fingers: the spread zooms, the midpoint pans.
-    const spread = (p: { x: number; y: number }[]) => Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1;
-    const mid = (p: { x: number; y: number }[]) => ({ x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 });
-    const k = spread(after) / spread(before);
-    const m0 = mid(before);
-    const m1 = mid(after);
-    move((c) => ({ zoom: c.zoom * k, x: c.x + (m1.x - m0.x) / viewPx, y: c.y + (m1.y - m0.y) / viewPx }));
-  };
-  const onPointerUp = (e: React.PointerEvent) => {
-    pointers.current.delete(e.pointerId);
+    openPicture(file).then(
+      (opened) => {
+        setPicked(opened);
+        setCrop(CENTRED);
+        setChanged(true);
+      },
+      () => notify.error('That picture could not be opened.'),
+    );
   };
 
   const draw = async (): Promise<TokenArt> => {

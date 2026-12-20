@@ -1456,6 +1456,160 @@ describe('assets (D11)', () => {
   })
 })
 
+describe('campaign cover', () => {
+  it('lets the DM set, replace and clear it, removing the picture each time it goes', async () => {
+    await withServer(async ({ server, base, adminPass }) => {
+      const { campaignId, dmToken, playerToken } = await seatedTable(base, adminPass)
+      const cover = `/api/campaigns/${campaignId}/cover`
+      const before = server.stores.campaigns.get(campaignId)!.updated_at
+
+      expect(await api(base, 'GET', cover, { token: dmToken })).toMatchObject({ status: 404, body: { error: 'no cover' } })
+
+      const first = await api(base, 'PUT', cover, { token: dmToken, bytes: PNG })
+      expect(first.status).toBe(200)
+      const firstId = first.body.coverAssetId as string
+      expect(first.body).toEqual({ coverAssetId: firstId })
+      expect(server.stores.campaigns.get(campaignId)!.cover_asset_id).toBe(firstId)
+      expect(server.stores.campaigns.get(campaignId)!.updated_at).toBeGreaterThanOrEqual(before)
+
+      // Every seat at the campaign reads it, by the cover route and as a normal asset.
+      const read = await fetch(`${base}${cover}`, { headers: { authorization: `Bearer ${playerToken}` } })
+      expect(read.status).toBe(200)
+      expect(read.headers.get('content-type')).toBe('image/png')
+      expect(Buffer.from(await read.arrayBuffer()).equals(PNG)).toBe(true)
+      expect((await api(base, 'GET', `/api/assets/${firstId}`, { token: playerToken })).status).toBe(200)
+
+      const second = await api(base, 'PUT', cover, { token: dmToken, bytes: WEBP })
+      expect(second.status).toBe(200)
+      const secondId = second.body.coverAssetId as string
+      expect(secondId).not.toBe(firstId)
+      expect(server.stores.assets.get(firstId)).toBeUndefined()
+      const replaced = await fetch(`${base}${cover}`, { headers: { authorization: `Bearer ${dmToken}` } })
+      expect(replaced.headers.get('content-type')).toBe('image/webp')
+      expect(Buffer.from(await replaced.arrayBuffer()).equals(WEBP)).toBe(true)
+
+      const cleared = await api(base, 'DELETE', cover, { token: dmToken })
+      expect(cleared.status).toBe(204)
+      expect(server.stores.assets.get(secondId)).toBeUndefined()
+      expect(server.stores.campaigns.get(campaignId)!.cover_asset_id).toBeNull()
+      expect((await api(base, 'GET', cover, { token: playerToken })).status).toBe(404)
+      // Clearing a cover that is not there is fine too.
+      expect((await api(base, 'DELETE', cover, { token: dmToken })).status).toBe(204)
+    })
+  })
+
+  it("takes the bot's DM seat, and refuses a player, another campaign, wrong bytes and too many", async () => {
+    await withServer(async ({ base, adminPass }) => {
+      const { campaignId, dmToken, playerToken } = await seatedTable(base, adminPass)
+      const cover = `/api/campaigns/${campaignId}/cover`
+      const bot = await api(base, 'POST', `/api/campaigns/${campaignId}/service-token`, { token: adminPass })
+      const botToken = bot.body.token as string
+
+      expect((await api(base, 'PUT', cover, { token: botToken, bytes: JPEG })).status).toBe(200)
+      expect((await api(base, 'GET', cover, { token: botToken })).status).toBe(200)
+
+      expect((await api(base, 'PUT', cover, { token: playerToken, bytes: PNG })).status).toBe(403)
+      expect((await api(base, 'DELETE', cover, { token: playerToken })).status).toBe(403)
+      expect((await api(base, 'GET', cover)).status).toBe(401)
+
+      const elsewhere = await seatedTable(base, adminPass)
+      expect((await api(base, 'GET', cover, { token: elsewhere.dmToken })).status).toBe(403)
+      expect((await api(base, 'GET', cover, { token: elsewhere.playerToken })).status).toBe(403)
+      expect((await api(base, 'PUT', cover, { token: elsewhere.dmToken, bytes: PNG })).status).toBe(403)
+      expect((await api(base, 'DELETE', cover, { token: elsewhere.dmToken })).status).toBe(403)
+
+      const put = (bytes: Buffer) => api(base, 'PUT', cover, { token: dmToken, bytes })
+      expect(await put(Buffer.from('GIF89a...'))).toMatchObject({ status: 400, body: { error: 'expected a png, jpeg or webp image' } })
+      expect((await put(Buffer.from('<svg onload="alert(1)"/>'))).status).toBe(400)
+      expect((await put(Buffer.alloc(0))).status).toBe(400)
+      expect([413, 'refused']).toContain(
+        await put(Buffer.concat([PNG, Buffer.alloc(MAX_ASSET_BYTES)])).then((r) => r.status, () => 'refused'),
+      )
+
+      // None of the refusals touched the cover the bot set.
+      const kept = await fetch(`${base}${cover}`, { headers: { authorization: `Bearer ${dmToken}` } })
+      expect(kept.headers.get('content-type')).toBe('image/jpeg')
+      await kept.arrayBuffer()
+    })
+  })
+
+  it('names the cover in the campaign list and says the invite has one, only when it is set', async () => {
+    await withServer(async ({ base, adminPass }) => {
+      const { campaignId, dmToken, inviteCode } = await table(base, adminPass)
+      const listed = async () =>
+        ((await api(base, 'GET', '/api/campaigns', { token: adminPass })).body.campaigns as Record<string, unknown>[]).find(
+          (c) => c.id === campaignId,
+        )!
+
+      expect(await listed()).not.toHaveProperty('coverAssetId')
+      expect((await api(base, 'GET', `/api/resolve/${inviteCode}`)).body).not.toHaveProperty('hasCover')
+
+      const set = await api(base, 'PUT', `/api/campaigns/${campaignId}/cover`, { token: dmToken, bytes: PNG })
+      expect(await listed()).toMatchObject({ coverAssetId: set.body.coverAssetId })
+      expect((await api(base, 'GET', `/api/resolve/${inviteCode}`)).body).toMatchObject({ hasCover: true })
+
+      await api(base, 'DELETE', `/api/campaigns/${campaignId}/cover`, { token: dmToken })
+      expect(await listed()).not.toHaveProperty('coverAssetId')
+      expect((await api(base, 'GET', `/api/resolve/${inviteCode}`)).body).not.toHaveProperty('hasCover')
+    })
+  })
+
+  it('serves the cover to anyone holding a live invite code, and to no one once the table ends', async () => {
+    await withServer(async ({ base, adminPass }) => {
+      const { campaignId, dmToken, sessionId, inviteCode } = await table(base, adminPass)
+      const publicCover = `/api/resolve/${inviteCode}/cover`
+
+      expect(await api(base, 'GET', publicCover)).toMatchObject({ status: 404, body: { error: 'no cover' } })
+
+      await api(base, 'PUT', `/api/campaigns/${campaignId}/cover`, { token: dmToken, bytes: WEBP })
+      const read = await fetch(`${base}${publicCover}`)
+      expect(read.status).toBe(200)
+      expect(read.headers.get('content-type')).toBe('image/webp')
+      expect(Buffer.from(await read.arrayBuffer()).equals(WEBP)).toBe(true)
+
+      await api(base, 'POST', `/api/sessions/${sessionId}/end`, { token: dmToken })
+      expect((await api(base, 'GET', publicCover)).status).toBe(404)
+    })
+  })
+
+  it('spends the invite budget on a wrong code and never on a right one', async () => {
+    await withServer(async ({ base, adminPass }) => {
+      const { inviteCode } = await table(base, adminPass)
+      // A right code with no cover is not a guess, however often it is asked.
+      for (let attempt = 0; attempt < 12; attempt++) {
+        expect((await api(base, 'GET', `/api/resolve/${inviteCode}/cover`)).status).toBe(404)
+      }
+      for (let attempt = 0; attempt < 10; attempt++) {
+        expect((await api(base, 'GET', '/api/resolve/ZZZZZZ/cover')).status).toBe(404)
+      }
+      const res = await fetch(`${base}/api/resolve/ZZZZZZ/cover`)
+      expect(res.status).toBe(429)
+      expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0)
+      await res.text()
+      // One budget with the resolve route and the join.
+      expect((await api(base, 'GET', `/api/resolve/${inviteCode}`)).status).toBe(429)
+      expect((await api(base, 'POST', '/api/join', { body: { code: 'ZZZZZZ', name: 'Bob' } })).status).toBe(429)
+    })
+  })
+
+  it('tells the seats at an open table when the cover is set or cleared', async () => {
+    await withServer(async ({ server, base, adminPass }) => {
+      const { campaignId, dmToken, playerToken } = await seatedTable(base, adminPass)
+      const { socket, state } = await joinSocket(server.port, playerToken)
+      expect(state.state).not.toHaveProperty('coverAssetId')
+
+      const set = nextMessage(socket, 'session-state')
+      const put = await api(base, 'PUT', `/api/campaigns/${campaignId}/cover`, { token: dmToken, bytes: PNG })
+      expect((await set).state.coverAssetId).toBe(put.body.coverAssetId)
+
+      const cleared = nextMessage(socket, 'session-state')
+      await api(base, 'DELETE', `/api/campaigns/${campaignId}/cover`, { token: dmToken })
+      expect((await cleared).state).not.toHaveProperty('coverAssetId')
+      socket.terminate()
+    })
+  })
+})
+
 describe('a sheet portrait copied from D&D Beyond (from-sheet)', () => {
   const AVATAR = 'https://www.dndbeyond.com/avatars/1/2/portrait.png'
   /** A D&D Beyond that answers from a table of addresses; every address asked for is kept. */

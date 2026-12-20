@@ -72,7 +72,13 @@ export function writeCampaignExport(
       kind: 'good-goblin-campaign',
       exportedAt: new Date().toISOString(),
       protocolVersion,
-      campaign: { id: campaign.id, name: campaign.name, createdAt: campaign.created_at, updatedAt: campaign.updated_at },
+      campaign: {
+        id: campaign.id,
+        name: campaign.name,
+        createdAt: campaign.created_at,
+        updatedAt: campaign.updated_at,
+        ...(campaign.cover_asset_id ? { coverAssetId: campaign.cover_asset_id } : {}),
+      },
       scenes,
       note: 'Importing this archive is not supported yet; keep it as a backup.',
     })

@@ -21,6 +21,8 @@ import {
   type Campaign,
 } from '../db/stores'
 import type { WireInitiativeEntry } from '../goblin/observer'
+import { NOT_ANSWERING } from '../goblin/rest'
+import { internal } from '../lib/errors'
 import { parse } from '../lib/custom-id'
 import type { AttachedFile, ContainerSpec } from '../lib/ui'
 import { cardText } from '../lib/card'
@@ -183,6 +185,8 @@ const stubGoblin = (): Deps['goblin'] => ({
   linkDiscord: unused,
   dmLink: unused,
   requestView: unused,
+  getCover: unused,
+  setCover: unused,
   baseUrl: 'http://goblin.test',
 })
 const stubRunner = (): Deps['sessionRunner'] => ({
@@ -340,6 +344,8 @@ interface FakeAttachment {
   url: string
   name: string
   contentType: string | null
+  /** What Discord says the file weighs, in bytes. */
+  size?: number
 }
 
 function chatInteraction(over: {
@@ -810,6 +816,304 @@ describe('/campaign settings — the two setup had to leave behind', () => {
       submitCampaign('settings', { role: 'role-2', dndbeyond: 'https://evil.example/campaigns/1' }, deps),
     ).rejects.toThrowError(/dndbeyond\.com/)
     expect(deps.campaigns.byId('camp-1')).toMatchObject({ roleId: 'role-1' })
+  })
+})
+
+// ── the campaign cover and /campaign invite ───────────────────────────────────────────────
+
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])
+
+const keepInput = {
+  goblinCampaignId: 'camp-1',
+  name: 'The Sunken Keep',
+  channelId: 'player-chan',
+  dmChannelId: 'dm-chan',
+  dmDiscordId: 'dm-1',
+  roleId: 'role-1',
+}
+
+/** A table that mints seats on request and keeps whatever cover it is sent. */
+function coverGoblin(stored: { cover: Buffer | null } = { cover: null }, over: Partial<Deps['goblin']> = {}) {
+  const saved: { token: string; campaignId: string; bytes: Buffer }[] = []
+  const goblin: Deps['goblin'] = {
+    ...stubGoblin(),
+    mintServiceToken: async (_pass, campaignId, role) => ({
+      token: role === 'dm' ? DM_SEAT : PLAYER_SEAT,
+      campaignId,
+      role,
+      name: 'Goblin Bot',
+    }),
+    getCover: async () => (stored.cover ? { bytes: stored.cover, mime: 'image/png' } : null),
+    setCover: async (token, campaignId, bytes) => {
+      saved.push({ token, campaignId, bytes })
+      stored.cover = bytes
+      return 'saved'
+    },
+    ...over,
+  }
+  return { goblin, saved }
+}
+
+/** The names of the files a reply carries — the builders' own names, as Discord gets them. */
+const replyFiles = (payload: unknown): string[] =>
+  (payload as { files: { name: string | null }[] }).files.map((file) => String(file.name))
+
+describe('/campaign settings — the cover image', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const coverUpload = (name = 'keep.png', size = PNG_BYTES.length): FakeAttachment => ({
+    url: `https://cdn.example/${name}`,
+    name,
+    contentType: 'image/png',
+    size,
+  })
+  const submitSettings = async (deps: Deps, uploads: FakeAttachment[] = [], role = 'role-2') => {
+    const interaction = modalInteraction({ values: { role, dndbeyond: '' }, uploads })
+    await registry.campaign.modal!(interaction as never, modalId('settings') as never, deps)
+    return interaction
+  }
+
+  it('sends an attached picture to the table with the DM seat, saves the rest, and shows the new cover', async () => {
+    const { goblin, saved } = coverGoblin()
+    const { deps } = seededDeps({ goblin })
+    mockImageFetch(PNG_BYTES)
+    const interaction = await submitSettings(deps, [coverUpload()])
+
+    expect(saved).toEqual([{ token: DM_SEAT, campaignId: 'camp-1', bytes: PNG_BYTES }])
+    expect(deps.campaigns.byId('camp-1')).toMatchObject({ roleId: 'role-2' })
+    const payload = interaction.calls[0][1] as { components: { toJSON: () => unknown }[] }
+    expect(payloadText(payload)).toContain('The Sunken Keep is set')
+    expect(replyFiles(payload)).toEqual(['campaign-cover.png'])
+    expect(JSON.stringify(payload.components.map((c) => c.toJSON()))).toContain('attachment://campaign-cover.png')
+  })
+
+  it('refuses an upload Discord says is over 2 MB without fetching it at all', async () => {
+    const { goblin, saved } = coverGoblin()
+    const { deps } = seededDeps({ goblin })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    await expect(submitSettings(deps, [coverUpload('huge.png', 9 * 1024 * 1024)])).rejects.toThrowError(
+      /9\.0 MB — a cover can be 2 MB at most/,
+    )
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(saved).toEqual([])
+    expect(deps.campaigns.byId('camp-1')).toMatchObject({ roleId: 'role-1' })
+  })
+
+  it('refuses a picture over 2 MB in a plain sentence, and saves nothing', async () => {
+    const { goblin, saved } = coverGoblin()
+    const { deps } = seededDeps({ goblin })
+    mockImageFetch(Buffer.concat([PNG_BYTES, Buffer.alloc(2 * 1024 * 1024)]))
+    await expect(submitSettings(deps, [coverUpload()])).rejects.toThrowError(/2\.1 MB — a cover can be 2 MB at most/)
+    expect(saved).toEqual([])
+    expect(deps.campaigns.byId('camp-1')).toMatchObject({ roleId: 'role-1' })
+  })
+
+  it('refuses anything but a png, jpeg or webp, whatever its name says, and saves nothing', async () => {
+    const { goblin, saved } = coverGoblin()
+    const { deps } = seededDeps({ goblin })
+    mockImageFetch(Buffer.from('GIF89a......'), 'image/png')
+    await expect(submitSettings(deps, [coverUpload('cover.png')])).rejects.toThrowError(/PNG, JPG or WEBP picture/)
+    expect(saved).toEqual([])
+    expect(deps.campaigns.byId('camp-1')).toMatchObject({ roleId: 'role-1' })
+  })
+
+  it('left blank, keeps the current cover: nothing is fetched or sent', async () => {
+    const { goblin, saved } = coverGoblin({ cover: PNG_BYTES })
+    const { deps } = seededDeps({ goblin })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const interaction = await submitSettings(deps)
+
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(saved).toEqual([])
+    expect(deps.campaigns.byId('camp-1')).toMatchObject({ roleId: 'role-2' })
+    expect(replyFiles(interaction.calls[0][1])).toEqual([])
+  })
+
+  describe('says both plainly when the settings saved but the cover did not', () => {
+    const settleWith = async (setCover: Deps['goblin']['setCover']) => {
+      const { goblin } = coverGoblin({ cover: null }, { setCover })
+      const { deps } = seededDeps({ goblin })
+      mockImageFetch(PNG_BYTES)
+      const interaction = await submitSettings(deps, [coverUpload()])
+      expect(deps.campaigns.byId('camp-1')).toMatchObject({ roleId: 'role-2' })
+      expect(replyFiles(interaction.calls[0][1])).toEqual([])
+      const text = payloadText(interaction.calls[0][1])
+      expect(text).not.toMatch(/ECONNREFUSED|seat|token|asset|400|413|500/i)
+      return text
+    }
+
+    it('refused by the table: not accepted, and what is', async () => {
+      const text = await settleWith(async () => 'refused')
+      expect(text).toContain("**Your settings are saved, but the table didn't accept the cover picture.**")
+      expect(text).toContain('A cover has to be a PNG, JPG or WEBP picture, 2 MB at most.')
+      expect(text).not.toContain('try the picture again')
+    })
+
+    it('the table did not answer: try again in a moment', async () => {
+      const text = await settleWith(() => Promise.reject(internal(NOT_ANSWERING)))
+      expect(text).toContain("**Your settings are saved, but the cover picture isn't.** The table didn't answer — try the picture again in a moment.")
+    })
+
+    it('any other failure: the cover could not be saved, the rest was', async () => {
+      const text = await settleWith(() => Promise.reject(new Error('ECONNREFUSED')))
+      expect(text).toContain("**Your settings are saved, but the cover picture couldn't be saved.**")
+      expect(text).not.toContain('try the picture again')
+    })
+  })
+})
+
+describe('/campaign invite — the DM invites the players', () => {
+  const invite = async (deps: Deps, values: Record<string, string> = {}, over: { channelId?: string; userId?: string } = {}) => {
+    const interaction = modalInteraction({ channelId: over.channelId ?? 'dm-chan', userId: over.userId ?? 'dm-1', values })
+    await registry.campaign.modal!(interaction as never, modalId('invitation') as never, deps)
+    return interaction
+  }
+  const openTable = (campaignId: string) => ({
+    ...stubRunner(),
+    health: () => [
+      {
+        campaignId,
+        joinUrl: 'https://table.example/join/AB2CD3',
+        campaignName: 'The Sunken Keep',
+        sceneName: null,
+        players: 0,
+        seats: 0,
+        dmConnected: true,
+        connected: true,
+        attempts: 0,
+        startedAt: 0,
+      },
+    ],
+  })
+
+  it('is deployed as a subcommand of /campaign', () => {
+    const deployed = commandsToDeploy(registry, new Set()).find((c) => c.name === 'campaign') as { options?: { name: string }[] }
+    expect(deployed.options?.map((o) => o.name)).toContain('invite')
+  })
+
+  it("is the campaign DM's alone, from either of its channels", () => {
+    const authorize = registry.campaign.authorize
+    expect(() => authorize(ctx({ subcommand: 'invite', userId: 'dm-1' }), registered)).not.toThrow()
+    expect(() => authorize(ctx({ subcommand: 'invite', userId: 'dm-1', channelId: 'dm-chan' }), registered)).not.toThrow()
+    expect(() => authorize(ctx({ subcommand: 'invite', userId: 'owner-1' }), registered)).toThrowError(/DM/)
+    expect(() => authorize(ctx({ subcommand: 'invite', userId: 'user-1', roleIds: ['role-1'] }), registered)).toThrowError(/DM/)
+    expect(() => authorize(ctx({ subcommand: 'invite', userId: 'dm-1', channelId: 'random' }), registered)).toThrowError(
+      /campaign channel/,
+    )
+  })
+
+  it('opens a form with the stored link filled in, inside the five, and never defers first', async () => {
+    const { deps } = seededDeps()
+    deps.campaigns.upsert({ ...keepInput, ddbUrl: 'https://www.dndbeyond.com/campaigns/1' })
+    const interaction = chatInteraction({ subcommand: 'invite', userId: 'dm-1', channelId: 'dm-chan' })
+    expect(registry.campaign.opensModal!(interaction as never)).toBe(true)
+    await registry.campaign.execute(interaction as never, deps)
+
+    const form = interaction.calls[0][1] as ShownForm
+    expect(parse(String(form.custom_id))).toMatchObject({ namespace: 'campaign', action: 'invitation', userId: 'dm-1' })
+    expect(form.components.length).toBeLessThanOrEqual(5)
+    const link = form.components.map((c) => c.component).find((c) => c.custom_id === 'dndbeyond')
+    expect(link?.value).toBe('https://www.dndbeyond.com/campaigns/1')
+  })
+
+  it("posts one card to the players' channel, even run from the DM channel, and tells the DM where", async () => {
+    const { deps, sent } = seededDeps({ goblin: coverGoblin().goblin })
+    const interaction = await invite(deps, { message: 'Session zero on Friday.' })
+
+    expect(sent).toHaveLength(1)
+    expect(sent[0].channelId).toBe('player-chan')
+    expect(sent[0].spec).toMatchObject({ eyebrow: 'Invitation', header: 'The Sunken Keep', subhead: 'Run by <@dm-1>', noPing: true })
+    expect(cardText(sent[0].spec)).toContain('> Session zero on Friday.')
+    expect(cardText(sent[0].spec)).not.toMatch(/camp-1|token|seat|asset|goblin\.test/i)
+    expect(payloadText(interaction.calls[0][1])).toContain('Invitation posted in <#player-chan>.')
+  })
+
+  it('carries the parchment tile without a cover, the cover across the top with one, and posts afresh each run', async () => {
+    const stored: { cover: Buffer | null } = { cover: null }
+    const { deps, sent } = seededDeps({ goblin: coverGoblin(stored).goblin })
+    await invite(deps)
+    expect(sent[0].spec.thumb).toBe('attachment://thumb-campaign.png')
+    expect(sent[0].spec.cover).toBeUndefined()
+    expect(sent[0].files?.map((f) => f.name)).toEqual(['thumb-campaign.png'])
+
+    stored.cover = PNG_BYTES
+    await invite(deps)
+    expect(sent).toHaveLength(2)
+    expect(sent[1].spec.cover).toEqual({ url: 'attachment://campaign-cover.png', alt: 'The Sunken Keep cover' })
+    expect(sent[1].spec.media).toBeUndefined()
+    expect(sent[1].spec.thumb).toBeUndefined()
+    expect(sent[1].files?.map((f) => f.name)).toEqual(['campaign-cover.png'])
+  })
+
+  it('still posts with the tile when the cover cannot be read', async () => {
+    const { deps, sent } = seededDeps({
+      goblin: coverGoblin({ cover: null }, { getCover: () => Promise.reject(new Error('ECONNREFUSED')) }).goblin,
+    })
+    await invite(deps)
+    expect(sent[0].files?.map((f) => f.name)).toEqual(['thumb-campaign.png'])
+  })
+
+  it('takes a D&D Beyond join link, stores it, links it on the card, and a blank keeps it', async () => {
+    const { deps, sent } = seededDeps({ goblin: coverGoblin().goblin })
+    const join = 'https://www.dndbeyond.com/campaigns/join/1234567890'
+    await invite(deps, { dndbeyond: join })
+    expect(deps.campaigns.byId('camp-1')?.ddbUrl).toBe(join)
+    expect(sent[0].spec.blocks).toContainEqual(expect.objectContaining({ link: { label: 'D&D Beyond', url: join } }))
+
+    await invite(deps, { dndbeyond: '' })
+    expect(deps.campaigns.byId('camp-1')?.ddbUrl).toBe(join)
+    expect(sent[1].spec.blocks).toContainEqual(expect.objectContaining({ link: { label: 'D&D Beyond', url: join } }))
+  })
+
+  it('leaves D&D Beyond out with no link stored, and refuses a link that is not one, posting nothing', async () => {
+    const { deps, sent } = seededDeps({ goblin: coverGoblin().goblin })
+    await invite(deps)
+    expect(cardText(sent[0].spec)).not.toContain('D&D Beyond')
+
+    await expect(invite(deps, { dndbeyond: 'https://evil.example/campaigns/join/1' })).rejects.toThrowError(/dndbeyond\.com/)
+    expect(sent).toHaveLength(1)
+    expect(deps.campaigns.byId('camp-1')?.ddbUrl).toBeNull()
+  })
+
+  it("links this campaign's open table, and with none open carries no join link at all", async () => {
+    const open = seededDeps({ goblin: coverGoblin().goblin, sessionRunner: openTable('camp-1') })
+    await invite(open.deps)
+    expect(open.sent[0].spec.blocks).toContainEqual({
+      text: '**The table is open.** Come in whenever you are ready.',
+      link: { label: 'Join the table', url: 'https://table.example/join/AB2CD3' },
+    })
+
+    // Another campaign's table being open says nothing about this one.
+    const closed = seededDeps({ goblin: coverGoblin().goblin, sessionRunner: openTable('camp-2') })
+    await invite(closed.deps)
+    expect(cardText(closed.sent[0].spec)).toContain('opens when the DM starts a session')
+    expect(cardText(closed.sent[0].spec)).not.toContain('/join/')
+  })
+
+  it('calls the member role only — never @everyone, never nobody-in-particular, never the DM it names', async () => {
+    const { deps, sent } = seededDeps({ goblin: coverGoblin().goblin })
+    await invite(deps)
+    expect(sent[0].spec).toMatchObject({ noPing: true, pingRole: 'role-1' })
+    expect(cardText(sent[0].spec)).toContain('<@&role-1>')
+
+    // Still open to the whole server: the role is the guild's own id, which is @everyone.
+    deps.campaigns.upsert({ ...keepInput, roleId: 'guild-1' })
+    await invite(deps)
+    expect(sent[1].spec).toMatchObject({ noPing: true })
+    expect(sent[1].spec.pingRole).toBeUndefined()
+    expect(cardText(sent[1].spec)).not.toMatch(/<@&|@everyone/)
+
+    // No role at all.
+    deps.campaigns.upsert({ ...keepInput, roleId: '' })
+    await invite(deps)
+    expect(sent[2].spec.pingRole).toBeUndefined()
+    expect(cardText(sent[2].spec)).not.toContain('<@&')
+  })
+
+  it('turns the form away from someone who is not the DM when it comes back, posting nothing', async () => {
+    const { deps, sent } = seededDeps({ goblin: coverGoblin().goblin })
+    await expect(invite(deps, {}, { userId: 'user-1' })).rejects.toThrowError(/DM/)
+    expect(sent).toHaveLength(0)
   })
 })
 
@@ -1798,11 +2102,20 @@ describe('/ping — card 6', () => {
 describe('Share to channel — /mycharacters and /campaign status', () => {
   const sharer = (userId = 'user-1') => {
     const calls: unknown[][] = []
+    const state = { deferred: false }
     return {
       calls,
       channelId: 'player-chan',
       user: { id: userId, username: 'goblin', displayName: 'Goblin' },
+      get deferred() {
+        return state.deferred
+      },
+      deferUpdate: vi.fn(async () => {
+        state.deferred = true
+        calls.push(['defer'])
+      }),
       update: vi.fn(async (payload: unknown) => void calls.push(['update', payload])),
+      editReply: vi.fn(async (payload: unknown) => void calls.push(['edit', payload])),
     }
   }
 
@@ -1828,10 +2141,22 @@ describe('Share to channel — /mycharacters and /campaign status', () => {
     expect(sent[0].spec.noPing).toBe(true)
     expect(sent[0].spec.rows).toBeUndefined()
 
-    const [kind, payload] = click.calls[0] as [string, { attachments: unknown[] }]
-    expect(kind).toBe('update')
+    // Acknowledged before the card is built — the banner can outlast Discord's three seconds —
+    // so the receipt is an edit, never a second response.
+    expect(click.calls[0]).toEqual(['defer'])
+    const [kind, payload] = click.calls[1] as [string, { attachments: unknown[] }]
+    expect(kind).toBe('edit')
     expect(payloadText(payload)).toContain('Shared to the channel.')
     expect(payload.attachments).toEqual([])
+    expect(click.update).not.toHaveBeenCalled()
+  })
+
+  it('still answers a share that needs no slow picture with a plain update', async () => {
+    const { deps } = seededDeps()
+    const click = sharer()
+    await registry.mycharacters.component!(click as never, parse('mycharacters:share:user-1')!, deps)
+    expect(click.deferUpdate).not.toHaveBeenCalled()
+    expect(click.calls[0][0]).toBe('update')
   })
 
   it('retitles a shared character list, since "your" means nothing to everyone else', async () => {

@@ -195,9 +195,11 @@ export function ContinueCard({ game }: { game: ContinueGame }) {
 
 // ─── Campaigns you run ──────────────────────────────────────
 
+/** The campaign's cover when it has one, else the live scene's picture. */
 function CampaignPicture({ row }: { row: CampaignRow }) {
-  const token = useDmToken(row.mapId ? row.campaignId : null);
-  return <AuthedPicture small src={thumbnailSrc(row.server, row.mapId)} token={token} className="h-14 w-[76px] flex-none rounded-key border border-line" />;
+  const token = useDmToken(row.coverAssetId || row.mapId ? row.campaignId : null);
+  const src = row.coverAssetId ? assetSrc(row.server, row.coverAssetId) : thumbnailSrc(row.server, row.mapId);
+  return <AuthedPicture small src={src} token={token} className="h-14 w-[76px] flex-none rounded-key border border-line" />;
 }
 
 function CampaignRowView({ row, marked }: { row: CampaignRow; marked: boolean }) {

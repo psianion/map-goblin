@@ -236,4 +236,10 @@ export const MIGRATIONS: readonly string[] = [
     body       TEXT    NOT NULL
   );
   `,
+
+  // 015 — the campaign's cover: one wide picture, stored as a row in `assets` like any other
+  // picture, and named here. Null while the campaign has none.
+  `
+  ALTER TABLE campaigns ADD COLUMN cover_asset_id TEXT;
+  `,
 ]

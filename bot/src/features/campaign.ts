@@ -1,10 +1,10 @@
-// Pure reply formatting for `/campaign setup`. The upsert itself is one store call in
+// Pure reply formatting for `/campaign setup` and `/campaign invite`. The upsert itself is one store call in
 // command-registry.ts — nothing here touches the DB or discord.js.
 
-import type { CampaignInput } from '../db/stores'
+import type { Campaign, CampaignInput } from '../db/stores'
 import type { GoblinCampaign } from '../goblin/rest'
 import { userInput } from '../lib/errors'
-import { slashMention, type ContainerSpec } from '../lib/card'
+import { slashMention, TONE, type Block, type ContainerSpec } from '../lib/card'
 
 /** Long enough for a campaign name, short enough to head a card. */
 export const MAX_CAMPAIGN_NAME = 60
@@ -118,5 +118,91 @@ export function campaignSetupConfirmation(campaign: CampaignInput, options: Conf
       { rule: 'line' },
       `When you're ready to play, run ${mention('session start')}.\n-# To change channels or who can join, use ${mention('campaign settings')}.`,
     ],
+  }
+}
+
+// ── /campaign invite: the DM's invitation card in the players' channel ───────────────────
+// "Invitation", never "invite": in this codebase an invite is a session's join code.
+
+/** Room for a proper welcome, short of burying the rest of the card. */
+export const MAX_INVITATION_MESSAGE = 1000
+
+/** The Beyond20 browser extension, which carries D&D Beyond sheet rolls to the table. */
+export const BEYOND20_URL = 'https://beyond20.here-for-more.info/'
+
+/** The invitation form's message, checked at the trust boundary. Optional: blank is null. */
+export function readCampaignInvitationMessage(fields: Record<string, string>): string | null {
+  const message = (fields.message ?? '').trim()
+  if (message.length > MAX_INVITATION_MESSAGE)
+    throw userInput(`That message is ${message.length} characters — keep it to ${MAX_INVITATION_MESSAGE}.`)
+  return message || null
+}
+
+export interface CampaignInvitationInput {
+  campaign: Campaign
+  /** The DM's own words, when they wrote any. */
+  message: string | null
+  /** The campaign's cover, attached to the same message — shown full width across the top. */
+  cover?: string
+  /** The parchment tile, attached — beside the header when there is no cover. */
+  thumb?: string
+  /** The open table's join link. Undefined while no table is open. */
+  joinUrl?: string
+  /** The member role to call. Left out for none, and for @everyone, which is never pinged. */
+  pingRole?: string
+  /** Injected for deterministic "is the next session in the past" tests. */
+  now?: number
+}
+
+/** Discord draws these in each reader's own timezone and keeps the relative one counting. */
+const stamp = (ms: number, style: 'F' | 'R'): string => `<t:${Math.floor(ms / 1000)}:${style}>`
+
+/** The DM's words, block-quoted so the card never reads them as the bot's. */
+const quoted = (text: string): string => `> ${text.replace(/\n/g, '\n> ')}`
+
+/**
+ * The invitation the DM posts to the players' channel: who runs it, their words, when the party
+ * next meets, and how to get ready. Names the DM without notifying them; calls the member role
+ * only when one was handed in.
+ */
+export function campaignInvitationCard(input: CampaignInvitationInput): ContainerSpec {
+  const { campaign } = input
+  const now = input.now ?? Date.now()
+  const next = campaign.nextSessionAt !== null && campaign.nextSessionAt >= now ? campaign.nextSessionAt : null
+
+  const ready: Block[] = []
+  if (campaign.ddbUrl)
+    ready.push({
+      text: '**Join the campaign on D&D Beyond**, so your character sheet is part of it.',
+      link: { label: 'D&D Beyond', url: campaign.ddbUrl },
+    })
+  ready.push({
+    text: "-# Optional · the Beyond20 browser extension sends your sheet's rolls to the table.",
+    link: { label: 'Beyond20', url: BEYOND20_URL },
+  })
+  ready.push(
+    input.joinUrl
+      ? { text: '**The table is open.** Come in whenever you are ready.', link: { label: 'Join the table', url: input.joinUrl } }
+      : '**The table** opens when the DM starts a session. The join link will be posted in this channel.',
+  )
+
+  return {
+    accent: input.joinUrl ? TONE.live : TONE.ink,
+    eyebrow: 'Invitation',
+    header: campaign.name,
+    subhead: `Run by <@${campaign.dmDiscordId}>`,
+    ...(!input.cover && input.thumb ? { thumb: input.thumb, thumbAlt: 'Campaign banner' } : {}),
+    blocks: [
+      input.pingRole ? `<@&${input.pingRole}>, you're invited to play.` : "You're invited to play.",
+      ...(input.message ? [quoted(input.message)] : []),
+      ...(next !== null ? [`**Next session** · ${stamp(next, 'F')} · ${stamp(next, 'R')}`] : []),
+      { rule: 'line' },
+      '### Getting ready',
+      ...ready,
+    ],
+    ...(input.cover ? { cover: { url: input.cover, alt: `${campaign.name} cover` } } : {}),
+    // The DM is named, not summoned; only the member role, when there is one, is called.
+    noPing: true,
+    ...(input.pingRole ? { pingRole: input.pingRole } : {}),
   }
 }

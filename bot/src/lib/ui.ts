@@ -62,6 +62,13 @@ export function container(spec: ContainerSpec): ContainerBuilder {
   const built = new ContainerBuilder().setAccentColor(spec.accent ?? ACCENT)
   if (spec.spoiler) built.setSpoiler(true)
 
+  if (spec.cover) {
+    const cover = new MediaGalleryItemBuilder().setURL(spec.cover.url)
+    if (spec.cover.alt) cover.setDescription(spec.cover.alt.slice(0, 1024))
+    if (spec.cover.spoiler) cover.setSpoiler(true)
+    built.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(cover))
+  }
+
   const head = [spec.eyebrow && `-# ${spec.eyebrow.toUpperCase()}`, spec.header && `${spec.big ? '#' : '##'} ${spec.header}`]
     .filter(Boolean)
     .join('\n')

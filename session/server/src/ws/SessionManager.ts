@@ -77,6 +77,8 @@ export interface SessionManagerOptions {
   sceneLive?: (at: { campaignId: string; sessionId: string; sceneId: string }) => void
   /** The campaign's own name, for the lobby header (`SessionState.campaignName`). */
   campaignName?: (campaignId: string) => string | null
+  /** The campaign's cover asset id, for the lobby header (`SessionState.coverAssetId`). */
+  coverAssetId?: (campaignId: string) => string | null
   /** The session record: seats, marks, scene changes and the end. Without one nothing is recorded. */
   journal?: Pick<Journal, 'seat' | 'mark' | 'scene' | 'close'>
 }
@@ -95,6 +97,7 @@ export class SessionManager {
   private readonly startedOnce: NonNullable<SessionManagerOptions['startedOnce']>
   private readonly sceneLive: NonNullable<SessionManagerOptions['sceneLive']>
   private readonly campaignName: NonNullable<SessionManagerOptions['campaignName']>
+  private readonly coverAssetId: NonNullable<SessionManagerOptions['coverAssetId']>
   private readonly journal: SessionManagerOptions['journal']
 
   constructor(
@@ -112,6 +115,7 @@ export class SessionManager {
       startedOnce = () => false,
       sceneLive = () => {},
       campaignName = () => null,
+      coverAssetId = () => null,
       journal,
     }: SessionManagerOptions = {},
   ) {
@@ -124,6 +128,7 @@ export class SessionManager {
     this.startedOnce = startedOnce
     this.sceneLive = sceneLive
     this.campaignName = campaignName
+    this.coverAssetId = coverAssetId
     this.timer = setInterval(() => this.heartbeat(), heartbeatMs)
     this.timer.unref()
 
@@ -540,11 +545,13 @@ export class SessionManager {
   private snapshot(session: Session, viewer: Viewer): SessionState {
     const { scenes, activeSceneId } = this.scenes(session)
     const campaignName = this.campaignName(session.campaignId)
+    const coverAssetId = this.coverAssetId(session.campaignId)
     return {
       protocolVersion: PROTOCOL_VERSION,
       sessionId: session.id,
       campaignId: session.campaignId,
       ...(campaignName ? { campaignName } : {}),
+      ...(coverAssetId ? { coverAssetId } : {}),
       // #47 D5 — the DM sees the whole library; a player sees only what has been
       // published/made visible to them. The currently active scene still loads either
       // way (fog and door redaction are what actually gate its content) — this only

@@ -6,7 +6,7 @@
 // The server is the authority (plan §3) — nothing here caches, retries or re-derives its
 // answers. `fetch` is injectable so the tests never open a socket.
 
-import { internal, notFound, userInput } from '../lib/errors'
+import { BotError, internal, notFound, userInput } from '../lib/errors'
 
 export type GoblinRole = 'dm' | 'player'
 
@@ -46,6 +46,16 @@ export interface GoblinView {
 
 /** How long a picture may take: the server waits about ten seconds on the DM's tab. */
 const VIEW_TIMEOUT_MS = 13_000
+
+/** What every call says when the server could not be reached at all. */
+export const NOT_ANSWERING = 'The game server is not answering right now.'
+
+/** True for the failure where the server never answered — the one worth simply retrying. */
+export const isNoAnswer = (error: unknown): boolean =>
+  error instanceof BotError && error.code === 'internal' && error.userMessage === NOT_ANSWERING
+
+/** How long a cover may take: it only decorates a card, and the card waits for it. */
+const COVER_TIMEOUT_MS = 5_000
 
 /** One row of the admin pass's campaign list. */
 export interface GoblinCampaign {
@@ -102,6 +112,12 @@ export interface GoblinRest {
   /** DM seat: the table as players see it right now, or 'not-available' when there is no open
    * DM tab, no live scene or the table is not started. Any other failure throws. */
   requestView: (token: string, sessionId: string) => Promise<GoblinView | 'not-available'>
+  /** Any seat of the campaign: its cover picture, or null when it has none. */
+  getCover: (token: string, campaignId: string) => Promise<GoblinAsset | null>
+  /** DM seat: the campaign's new cover, replacing the one it had. The server reads the type off
+   * the bytes, so none is sent. 'refused' when it would not take these bytes (not a png, jpeg or
+   * webp, or too large); any other failure throws. */
+  setCover: (token: string, campaignId: string, bytes: Buffer) => Promise<'saved' | 'refused'>
   /** Round-trip to the health route in ms when it answered `{ ok: true }` within 3s, else null. */
   health: () => Promise<number | null>
   baseUrl: string
@@ -132,7 +148,7 @@ export function createGoblinRest(options: GoblinRestOptions): GoblinRest {
     } catch {
       // A DNS miss, a refused connection, a dead box — one message, because the user can do
       // exactly one thing about all three.
-      throw internal('The game server is not answering right now.')
+      throw internal(NOT_ANSWERING)
     }
     if (!response.ok) throw await toBotError(response)
     return response
@@ -187,7 +203,7 @@ export function createGoblinRest(options: GoblinRestOptions): GoblinRest {
           signal: AbortSignal.timeout(VIEW_TIMEOUT_MS),
         })
       } catch {
-        throw internal('The game server is not answering right now.')
+        throw internal(NOT_ANSWERING)
       }
       if (response.status === 503) return 'not-available'
       if (!response.ok) throw await toBotError(response)
@@ -217,6 +233,43 @@ export function createGoblinRest(options: GoblinRestOptions): GoblinRest {
         bytes: Buffer.from(await response.arrayBuffer()),
         mime: response.headers.get('content-type') ?? 'application/octet-stream',
       }
+    },
+
+    getCover: async (token, campaignId) => {
+      let response: Response
+      try {
+        response = await doFetch(`${base}/api/campaigns/${enc(campaignId)}/cover`, {
+          method: 'GET',
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(COVER_TIMEOUT_MS),
+        })
+      } catch {
+        throw internal(NOT_ANSWERING)
+      }
+      if (response.status === 404) return null
+      if (!response.ok) throw await toBotError(response)
+      return {
+        bytes: Buffer.from(await response.arrayBuffer()),
+        mime: response.headers.get('content-type') ?? 'application/octet-stream',
+      }
+    },
+
+    // Raw bytes, not JSON: `call` only sends JSON bodies.
+    setCover: async (token, campaignId, bytes) => {
+      let response: Response
+      try {
+        response = await doFetch(`${base}/api/campaigns/${enc(campaignId)}/cover`, {
+          method: 'PUT',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/octet-stream' },
+          body: new Uint8Array(bytes),
+        })
+      } catch {
+        throw internal(NOT_ANSWERING)
+      }
+      // 400 is "not a png, jpeg or webp"; 413 is "too large".
+      if (response.status === 400 || response.status === 413) return 'refused'
+      if (!response.ok) throw await toBotError(response)
+      return 'saved'
     },
   }
 }

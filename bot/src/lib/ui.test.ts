@@ -65,6 +65,21 @@ describe('container', () => {
     expect(componentCount(spec)).toBe(count(json as never))
   })
 
+  it('puts a cover first, above the eyebrow, as one picture — and counts it', () => {
+    const spec: ContainerSpec = { ...FULL, cover: { url: 'attachment://campaign-cover.png', alt: 'The cover' } }
+    const json = container(spec).toJSON()
+    const first = json.components[0] as { type: number; items: { media: { url: string }; description?: string }[] }
+    expect(first.type).toBe(ComponentType.MediaGallery)
+    expect(first.items).toEqual([expect.objectContaining({ media: { url: 'attachment://campaign-cover.png' }, description: 'The cover' })])
+    expect(json.components[1].type).toBe(ComponentType.Section) // the head follows it
+    // The card's own media stays where it was, after the blocks.
+    expect(json.components.filter((c) => c.type === ComponentType.MediaGallery)).toHaveLength(2)
+    const count = (node: { components?: unknown[]; accessory?: unknown }): number =>
+      1 + (node.components ?? []).reduce((sum: number, child) => sum + count(child as never), 0) + (node.accessory ? 1 : 0)
+    expect(componentCount(spec)).toBe(count(json as never))
+    expect(componentCount(spec)).toBe(componentCount(FULL) + 1)
+  })
+
   it('names the card that outgrew one message instead of letting Discord answer 400', () => {
     const tooBig: ContainerSpec = { header: 'Roster', blocks: Array.from({ length: 14 }, () => ({ text: 'x', thumb: 'attachment://x.png' })) }
     expect(() => container(tooBig)).toThrow(/Roster/)

@@ -9,6 +9,7 @@ import { navigate } from '../router';
 import {
   DISCORD_REQUIRED,
   UNREACHABLE,
+  inviteCoverSrc,
   joinAsPlayer,
   renewSeat,
   resolveInviteCode,
@@ -41,6 +42,28 @@ function Heading({ live, kicker, title, sub }: { live?: boolean; kicker?: string
       </h1>
       {sub && <p className="mt-1.5 mb-0 text-[14px] leading-[1.55] text-text-2">{sub}</p>}
     </header>
+  );
+}
+
+/**
+ * The campaign's cover across the top of the card, from the public cover route (nobody holds a
+ * token yet). It loads on its own, after the page is usable, and leaves no gap if it fails.
+ */
+function InviteCover({ code, name }: { code: string; name?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <div className="-mx-8 -mt-8 mb-6 aspect-video overflow-hidden rounded-t-float border-b border-line bg-panel-2 max-sm:-mx-5 max-sm:-mt-5 max-sm:mb-5">
+      <img
+        src={inviteCoverSrc(code)}
+        alt={name ? `${name} cover` : 'Campaign cover'}
+        loading="lazy"
+        decoding="async"
+        data-testid="join-cover"
+        onError={() => setFailed(true)}
+        className="size-full object-cover"
+      />
+    </div>
   );
 }
 
@@ -408,6 +431,7 @@ export default function JoinSession({ code: linkCode }: { code?: string }) {
           <ThemeToggle />
         </div>
         <section aria-labelledby="join-title" className="rounded-float border border-line bg-panel p-8 shadow max-sm:p-5">
+          {found && table?.hasCover && <InviteCover code={code.trim()} name={table.campaignName} />}
           {body}
         </section>
         <p className="m-0 text-[12px] leading-[1.5] text-text-3">A seat stays on this browser for 30 days after you last sat in it.</p>

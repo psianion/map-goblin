@@ -73,6 +73,7 @@ export function answerHome(deps: HomeDeps, request: HomeRequest): { response: Ho
     const known = {
       campaignId: entry.campaignId,
       campaignName: campaign.name,
+      ...(campaign.cover_asset_id ? { coverAssetId: campaign.cover_asset_id } : {}),
       lastPlayedAt: lastPlayed(deps, entry.campaignId),
       seats: savedSeats(deps, entry.campaignId, new Set(connected.map((p) => p.identityId))),
     }
@@ -100,6 +101,7 @@ export function answerHome(deps: HomeDeps, request: HomeRequest): { response: Ho
     const known = {
       campaignId: entry.campaignId,
       campaignName: campaign.name,
+      ...(campaign.cover_asset_id ? { coverAssetId: campaign.cover_asset_id } : {}),
       ...(dmName ? { dmName } : {}),
       ...(character?.name ? { characterName: character.name } : {}),
       ...(character?.imageAssetId ? { characterAssetId: character.imageAssetId } : {}),

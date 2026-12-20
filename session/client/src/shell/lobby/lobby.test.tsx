@@ -485,6 +485,20 @@ describe('the lobby header', () => {
     render(<Lobby />);
     expect(screen.getByTestId('lobby-table').textContent).toBe('The Sunless Vault');
     expect(screen.getByTestId('lobby-waiting').textContent).toBe(`Waiting for ${DM.name} to start`);
+    expect(screen.queryByTestId('lobby-cover')).toBeNull();
+  });
+
+  it("shows the campaign's cover beside its name once one is set", async () => {
+    const fetchSpy = vi.fn(async () => ({ ok: true, blob: async () => new Blob(['x']) }));
+    vi.stubGlobal('fetch', fetchSpy);
+    seat({ table: lobbyTable }, BRAM, [DM, BRAM]);
+    const s = useSessionStore.getState().session!;
+    useSessionStore.setState({ session: { ...s, campaignName: 'The Sunless Vault', coverAssetId: 'cover-lobby-1' } });
+    render(<Lobby />);
+    expect(screen.getByTestId('lobby-table').textContent).toBe('The Sunless Vault');
+    expect(screen.getByTestId('lobby-cover')).toBeTruthy();
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/api/assets/cover-lobby-1'), expect.anything()));
+    vi.unstubAllGlobals();
   });
 
   it('names the human DM, not the bot’s service seat, in either order', () => {

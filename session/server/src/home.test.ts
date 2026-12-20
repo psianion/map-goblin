@@ -259,6 +259,33 @@ describe('POST /api/home', () => {
     })
   })
 
+  it('names the cover to the DM and to every seat, idle, live or ended, only once one is set', async () => {
+    await withServer(async ({ server, base, adminPass }) => {
+      const { campaignId, dmToken } = await campaign(base, adminPass, 'Cragmaw')
+      const table = await open(base, campaignId, dmToken)
+      const bob = await seat(base, table.inviteCode, 'Bob')
+      const ask = { dm: [{ campaignId, token: dmToken }], seats: [{ campaignId, token: bob.token }] }
+
+      const bare = (await home(base, ask)).body as unknown as HomeResponse
+      expect(bare.dm[0]).toMatchObject({ state: 'live' })
+      expect(bare.dm[0]).not.toHaveProperty('coverAssetId')
+      expect(bare.seats[0]).toMatchObject({ state: 'live' })
+      expect(bare.seats[0]).not.toHaveProperty('coverAssetId')
+
+      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])
+      server.stores.assets.insert('cover-1', campaignId, 'image/png', png)
+      server.stores.campaigns.setCover(campaignId, 'cover-1')
+      const live = (await home(base, ask)).body as unknown as HomeResponse
+      expect(live.dm[0]).toMatchObject({ state: 'live', coverAssetId: 'cover-1' })
+      expect(live.seats[0]).toMatchObject({ state: 'live', coverAssetId: 'cover-1' })
+
+      await api(base, 'POST', `/api/sessions/${table.sessionId}/end`, { token: dmToken })
+      const over = (await home(base, ask)).body as unknown as HomeResponse
+      expect(over.dm[0]).toMatchObject({ state: 'idle', coverAssetId: 'cover-1' })
+      expect(over.seats[0]).toMatchObject({ state: 'ended', coverAssetId: 'cover-1' })
+    })
+  })
+
   it('keeps a guest seat ended, with no code, when the later table asks for Discord; a Discord seat is told', async () => {
     process.env.PUBLIC_TABLE_URL = 'http://table.test'
     process.env.DISCORD_CLIENT_ID = 'client-1'

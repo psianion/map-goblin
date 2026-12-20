@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Role } from '@dnd/core/src/shared/protocol'
 import type { TableFlags } from '@dnd/mechanics/tokens'
+import type { Statement } from 'better-sqlite3'
 import type { Database } from './db'
 
 /** D7 — `.mapbuilder` files reach 20MB on the wire; anything past that we do not accept. */
@@ -29,6 +30,8 @@ export interface Campaign {
   name: string
   created_at: number
   updated_at: number
+  /** Migration 015: the `assets` row holding the campaign's cover, or null for none. */
+  cover_asset_id: string | null
 }
 
 export interface MapRow {
@@ -105,8 +108,12 @@ export class CampaignStore {
   readonly #get
   readonly #list
   readonly #touch
+  readonly #db
+  /** Prepared on first use: a database migrated only part of the way has no cover column yet. */
+  #setCover: Statement<[string | null, string]> | undefined
 
   constructor(db: Database) {
+    this.#db = db
     this.#insert = db.prepare<[string, string, number, number]>(
       'INSERT INTO campaigns (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)',
     )
@@ -116,7 +123,7 @@ export class CampaignStore {
   }
 
   create(name: string): Campaign {
-    const campaign: Campaign = { id: randomUUID(), name, created_at: Date.now(), updated_at: Date.now() }
+    const campaign: Campaign = { id: randomUUID(), name, created_at: Date.now(), updated_at: Date.now(), cover_asset_id: null }
     this.#insert.run(campaign.id, campaign.name, campaign.created_at, campaign.updated_at)
     return campaign
   }
@@ -132,6 +139,12 @@ export class CampaignStore {
   /** Marks the campaign as touched — call after anything that changes what it contains. */
   touch(id: string): void {
     this.#touch.run(Date.now(), id)
+  }
+
+  /** Points the campaign at its cover's asset row, or at none with null. */
+  setCover(id: string, assetId: string | null): void {
+    this.#setCover ??= this.#db.prepare<[string | null, string]>('UPDATE campaigns SET cover_asset_id = ? WHERE id = ?')
+    this.#setCover.run(assetId, id)
   }
 }
 
@@ -587,6 +600,7 @@ export class AssetStore {
   readonly #insert
   readonly #get
   readonly #list
+  readonly #delete
 
   constructor(db: Database) {
     this.#list = db.prepare<[string], AssetRow>('SELECT * FROM assets WHERE campaign_id = ? ORDER BY created_at')
@@ -594,6 +608,7 @@ export class AssetStore {
       'INSERT INTO assets (id, campaign_id, mime, bytes, size, created_at) VALUES (?, ?, ?, ?, ?, ?)',
     )
     this.#get = db.prepare<[string], AssetRow>('SELECT * FROM assets WHERE id = ?')
+    this.#delete = db.prepare<[string]>('DELETE FROM assets WHERE id = ?')
   }
 
   /** Size is measured here, not trusted from the caller — same reason as MapStore.insert. */
@@ -617,6 +632,11 @@ export class AssetStore {
   /** Every asset a campaign holds, bytes included — the campaign export reads them all. */
   listByCampaign(campaignId: string): AssetRow[] {
     return this.#list.all(campaignId)
+  }
+
+  /** Removes one asset row; an id that is not there is not an error. */
+  delete(id: string): void {
+    this.#delete.run(id)
   }
 }
 

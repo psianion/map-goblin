@@ -61,6 +61,8 @@ function harness(over: Partial<GoblinRest> = {}) {
     linkDiscord: unused,
     dmLink: unused,
     requestView: unused,
+    getCover: unused,
+    setCover: unused,
     baseUrl: 'http://goblin.test',
     ...over,
   }

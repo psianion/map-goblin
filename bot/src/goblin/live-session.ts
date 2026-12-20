@@ -80,6 +80,9 @@ export interface SessionRunnerDeps {
   /** Injected so tests drive a fake socket and index.ts owns the `ws` dependency. */
   createObserver: (token: string) => Observer
   campaignById: (campaignId: string) => Campaign | undefined
+  /** The picture the replay card carries: the campaign's cover, else the parchment tile. Never
+   * throws (goblin/cover.ts). Injected because the runner holds no admin pass to refresh seats. */
+  campaignBanner: (campaign: Campaign) => Promise<{ file: AttachedFile; url: string }>
   throttleMs?: number
   logger?: Pick<typeof defaultLog, 'warn' | 'info'>
 }
@@ -616,7 +619,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     }
 
     // One card, in the DM channel only: the replay is the DM's, so the players' board just closes.
-    const banner = placeholderThumb('campaign')
+    const banner = await deps.campaignBanner(campaign)
     await deps
       .announce(
         campaign.dmChannelId,

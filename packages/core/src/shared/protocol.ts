@@ -51,6 +51,8 @@ export interface SessionState {
   campaignId: string;
   /** The campaign's own name, for the lobby header. Additive: absent from a server before it. */
   campaignName?: string;
+  /** The campaign's cover picture, for `GET /api/assets/:id`; absent when it has none. Additive. */
+  coverAssetId?: string;
   activeSceneId: string | null;
   /** Metadata only — map data fetched via HTTP. `mapId` changes when a scene is republished. */
   scenes: { id: string; name: string; mapId: string }[];

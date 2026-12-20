@@ -27,9 +27,12 @@ export const campaign = guildOnly(
     .setDescription('Campaign administration')
     .addSubcommand((sub) => sub.setName('setup').setDescription('Register a goblin campaign to this guild'))
     .addSubcommand((sub) =>
-      sub.setName('settings').setDescription('Set the member role and the D&D Beyond link'),
+      sub.setName('settings').setDescription('Set the member role, the D&D Beyond link and the cover image'),
     )
-    .addSubcommand((sub) => sub.setName('status').setDescription('Show the campaign status board')),
+    .addSubcommand((sub) => sub.setName('status').setDescription('Show the campaign status board'))
+    .addSubcommand((sub) =>
+      sub.setName('invite').setDescription("Post an invitation in the players' channel (DM only)"),
+    ),
 )
 
 export const character = guildOnly(

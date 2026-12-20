@@ -4,8 +4,13 @@ import { CampaignRows, ContinueCard, FirstVisit, SeatRows } from '../home/HomeLi
 import { DOTS, useDiscordSignIn } from '../home/look';
 import { OpenedCampaign } from '../home/OpenedCampaign';
 import { BackHome, CodeForm, HomeFooter, ThemeToggle } from '../home/parts';
-import { useHomeStatus } from '../home/useHomeStatus';
+import { useHomeStatus, type CampaignRow } from '../home/useHomeStatus';
 import { warmTable } from './routeChunks';
+
+/** The row with the cover its DM set or removed on this page since its server last answered. */
+function withCover(row: CampaignRow, covers: ReadonlyMap<string, string | null>): CampaignRow {
+  return covers.has(row.campaignId) ? { ...row, coverAssetId: covers.get(row.campaignId) ?? undefined } : row;
+}
 
 function Title({ line }: { line: string }) {
   return (
@@ -27,6 +32,8 @@ function Title({ line }: { line: string }) {
 export default function Home({ campaignId }: { campaignId: string | null }) {
   const home = useHomeStatus();
   const [removedSeats, setRemovedSeats] = useState<ReadonlySet<string>>(new Set());
+  const [covers, setCovers] = useState<ReadonlyMap<string, string | null>>(new Map());
+  const campaigns = covers.size === 0 ? home.campaigns : home.campaigns.map((row) => withCover(row, covers));
   const discord = useDiscordSignIn();
   const page = useRef<HTMLDivElement>(null);
 
@@ -60,9 +67,10 @@ export default function Home({ campaignId }: { campaignId: string | null }) {
         <OpenedCampaign
           key={campaignId}
           campaignId={campaignId}
-          row={home.campaigns.find((c) => c.campaignId === campaignId) ?? null}
+          row={campaigns.find((c) => c.campaignId === campaignId) ?? null}
           removed={removedSeats}
           onSeatRemoved={(id) => setRemovedSeats((was) => new Set(was).add(id))}
+          onCoverChanged={(id) => setCovers((was) => new Map(was).set(campaignId, id))}
         />
       </div>
     );
@@ -89,7 +97,7 @@ export default function Home({ campaignId }: { campaignId: string | null }) {
         </header>
         {home.continueGame && <ContinueCard game={home.continueGame} />}
         <div className="grid items-start gap-10 md:grid-cols-2">
-          <CampaignRows rows={home.campaigns} manyServers={home.manyServers} />
+          <CampaignRows rows={campaigns} manyServers={home.manyServers} />
           <SeatRows rows={home.seats} manyServers={home.manyServers} />
         </div>
         <HomeFooter firstVisit={false} discord={discord} />

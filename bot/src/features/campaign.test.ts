@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { campaignChoices, campaignSetupConfirmation, NEW_CAMPAIGN, readCampaignDraft } from './campaign'
-import { cardText } from '../lib/card'
-import type { CampaignInput } from '../db/stores'
+import {
+  BEYOND20_URL,
+  campaignChoices,
+  campaignInvitationCard,
+  campaignSetupConfirmation,
+  MAX_INVITATION_MESSAGE,
+  NEW_CAMPAIGN,
+  readCampaignDraft,
+  readCampaignInvitationMessage,
+} from './campaign'
+import { cardText, componentCount, MAX_COMPONENTS, TONE } from '../lib/card'
+import type { Campaign, CampaignInput } from '../db/stores'
 
 const input: CampaignInput = {
   goblinCampaignId: 'camp-1',
@@ -98,5 +107,127 @@ describe('campaignSetupConfirmation — card 5', () => {
     const text = cardText(campaignSetupConfirmation(input, { commandIds: new Map() }))
     expect(text).toContain('run `/session start`.')
     expect(text).toContain('use `/campaign settings`.')
+  })
+})
+
+describe('readCampaignInvitationMessage', () => {
+  it('trims the message, reads blank as none, and refuses one that would not fit', () => {
+    expect(readCampaignInvitationMessage({ message: '  Bring snacks.  ' })).toBe('Bring snacks.')
+    expect(readCampaignInvitationMessage({ message: '   ' })).toBeNull()
+    expect(readCampaignInvitationMessage({})).toBeNull()
+    expect(() => readCampaignInvitationMessage({ message: 'a'.repeat(MAX_INVITATION_MESSAGE + 1) })).toThrow(
+      /1001 characters/,
+    )
+  })
+})
+
+describe('campaignInvitationCard', () => {
+  const NOW = Date.UTC(2026, 11, 20, 12)
+  const NEXT = Date.UTC(2026, 11, 27, 19)
+  const keep: Campaign = {
+    ...input,
+    name: 'The Sunken Keep',
+    nextSessionAt: null,
+    serviceToken: null,
+    playerToken: null,
+    ddbUrl: null,
+  }
+  const ddb = 'https://www.dndbeyond.com/campaigns/join/1234567'
+  const invitation = (over: Partial<Parameters<typeof campaignInvitationCard>[0]> = {}) =>
+    campaignInvitationCard({ campaign: keep, message: null, now: NOW, ...over })
+
+  it('heads the card with the campaign and names the DM without notifying them', () => {
+    const spec = invitation({ thumb: 'attachment://thumb-campaign.png' })
+    expect(spec).toMatchObject({ eyebrow: 'Invitation', header: 'The Sunken Keep', subhead: 'Run by <@dm-user-1>', noPing: true })
+    expect(spec.pingRole).toBeUndefined()
+    expect(cardText(spec)).not.toContain('camp-1')
+  })
+
+  it('shows the cover across the top and no tile beside the header when the campaign has one', () => {
+    const spec = invitation({ cover: 'attachment://campaign-cover.png', thumb: 'attachment://thumb-campaign.png' })
+    expect(spec.cover).toEqual({ url: 'attachment://campaign-cover.png', alt: 'The Sunken Keep cover' })
+    expect(spec.media).toBeUndefined()
+    expect(spec.thumb).toBeUndefined()
+  })
+
+  it('without a cover, carries the parchment tile beside the header and no picture above it', () => {
+    const spec = invitation({ thumb: 'attachment://thumb-campaign.png' })
+    expect(spec.thumb).toBe('attachment://thumb-campaign.png')
+    expect(spec.cover).toBeUndefined()
+    expect(spec.media).toBeUndefined()
+  })
+
+  it('links D&D Beyond only when a link is stored', () => {
+    const linked = invitation({ campaign: { ...keep, ddbUrl: ddb } })
+    expect(linked.blocks).toContainEqual({
+      text: '**Join the campaign on D&D Beyond**, so your character sheet is part of it.',
+      link: { label: 'D&D Beyond', url: ddb },
+    })
+    expect(cardText(invitation())).not.toContain('D&D Beyond')
+  })
+
+  it('always names Beyond20 as optional, linked to its own page', () => {
+    expect(invitation().blocks).toContainEqual({
+      text: "-# Optional · the Beyond20 browser extension sends your sheet's rolls to the table.",
+      link: { label: 'Beyond20', url: BEYOND20_URL },
+    })
+  })
+
+  it('with a table open: says so, links the live join link, and reads as live', () => {
+    const spec = invitation({ joinUrl: 'https://table.example/join/AB2CD3' })
+    expect(spec.blocks).toContainEqual({
+      text: '**The table is open.** Come in whenever you are ready.',
+      link: { label: 'Join the table', url: 'https://table.example/join/AB2CD3' },
+    })
+    expect(spec.accent).toBe(TONE.live)
+  })
+
+  it('with no table open: says where the link will come, and carries no dead link', () => {
+    const spec = invitation()
+    expect(spec.blocks).toContain(
+      '**The table** opens when the DM starts a session. The join link will be posted in this channel.',
+    )
+    expect(cardText(spec)).not.toContain('Join the table')
+    expect(cardText(spec)).not.toContain('/join/')
+    expect(spec.accent).toBe(TONE.ink)
+  })
+
+  it("quotes the DM's message when there is one, and leaves it out when there is not", () => {
+    expect(invitation({ message: 'Session zero is Friday.\nBring a level 3 character.' }).blocks).toContain(
+      '> Session zero is Friday.\n> Bring a level 3 character.',
+    )
+    expect(invitation().blocks?.some((block) => typeof block === 'string' && block.startsWith('>'))).toBe(false)
+  })
+
+  it('shows the next session as a Discord timestamp, and nothing for none or one already past', () => {
+    const at = Math.floor(NEXT / 1000)
+    expect(invitation({ campaign: { ...keep, nextSessionAt: NEXT } }).blocks).toContain(
+      `**Next session** · <t:${at}:F> · <t:${at}:R>`,
+    )
+    expect(cardText(invitation())).not.toContain('Next session')
+    expect(cardText(invitation({ campaign: { ...keep, nextSessionAt: NOW - 1 } }))).not.toContain('Next session')
+  })
+
+  it('calls the member role only when one is handed in, and otherwise pings nobody', () => {
+    const called = invitation({ pingRole: 'role-1' })
+    expect(called.blocks?.[0]).toBe("<@&role-1>, you're invited to play.")
+    expect(called).toMatchObject({ noPing: true, pingRole: 'role-1' })
+
+    const quiet = invitation()
+    expect(quiet.blocks?.[0]).toBe("You're invited to play.")
+    expect(cardText(quiet)).not.toContain('<@&')
+    expect(cardText(quiet)).not.toContain('@everyone')
+    expect(quiet.pingRole).toBeUndefined()
+  })
+
+  it('fits in one message with everything on it', () => {
+    const full = invitation({
+      campaign: { ...keep, ddbUrl: ddb, nextSessionAt: NEXT },
+      message: 'Welcome.',
+      cover: 'attachment://campaign-cover.png',
+      joinUrl: 'https://table.example/join/AB2CD3',
+      pingRole: 'role-1',
+    })
+    expect(componentCount(full)).toBeLessThanOrEqual(MAX_COMPONENTS)
   })
 })

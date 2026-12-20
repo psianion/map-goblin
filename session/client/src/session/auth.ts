@@ -164,11 +164,66 @@ export interface ResolvedInvite {
   campaignName?: string;
   guildName?: string;
   sceneName?: string;
+  /** The campaign has a cover, at {@link inviteCoverSrc}. Absent when it has none, or from an older server. */
+  hasCover?: boolean;
 }
 
 /** Public code check — JoinSession calls it before asking for a name (§2.3). */
 export function resolveInviteCode(code: string): Promise<ResolvedInvite> {
   return request(`/api/resolve/${encodeURIComponent(code)}`, { method: 'GET' });
+}
+
+/** The cover of the campaign a live code reaches. Public, so a plain `<img src>`: nobody holds a token yet. */
+export function inviteCoverSrc(code: string): string {
+  return `${endpoints.httpBase}/api/resolve/${encodeURIComponent(code)}/cover`;
+}
+
+// ─── Campaign cover ─────────────────────────────────────────
+
+/** PUT /api/campaigns/:id/cover — the DM's picture, already cropped and encoded; the new cover's asset id back. */
+export async function putCampaignCover(campaignId: string, token: string, picture: Blob): Promise<{ coverAssetId: string }> {
+  let res: Response;
+  try {
+    res = await fetch(`${endpoints.httpBase}/api/campaigns/${encodeURIComponent(campaignId)}/cover`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, 'content-type': picture.type || 'application/octet-stream' },
+      body: picture,
+    });
+  } catch {
+    throw new Error(UNREACHABLE);
+  }
+  if (res.status === 400) throw new Error('That picture was refused. Use a PNG, JPEG or WebP.');
+  if (res.status === 413) throw new Error('That picture is too large. The limit is 2 MB.');
+  if (!res.ok) throw coverRefusal(res.status, 'The cover could not be saved. Try again in a moment.');
+  return (await res.json()) as { coverAssetId: string };
+}
+
+/** DELETE /api/campaigns/:id/cover — the campaign goes back to no cover. */
+export async function deleteCampaignCover(campaignId: string, token: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${endpoints.httpBase}/api/campaigns/${encodeURIComponent(campaignId)}/cover`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    throw new Error(UNREACHABLE);
+  }
+  if (!res.ok) throw coverRefusal(res.status, 'The cover could not be removed. Try again in a moment.');
+}
+
+/** Thrown by the cover calls when the server no longer takes the DM's pass: the page sends the DM to sign in again. */
+export class DmPassRefused extends Error {
+  constructor() {
+    super('The DM pass has run out.');
+    this.name = 'DmPassRefused';
+  }
+}
+
+function coverRefusal(status: number, otherwise: string): Error {
+  if (status === 401) return new DmPassRefused();
+  if (status === 403) return new Error("Only the campaign's DM can change the cover.");
+  return new Error(otherwise);
 }
 
 // ─── Discord sign-in ────────────────────────────────────────

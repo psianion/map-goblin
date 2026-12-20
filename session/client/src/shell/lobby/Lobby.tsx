@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { SecondaryButton } from '@dnd/ui';
 import { ArrowLeft } from '@dnd/ui/icons';
 import type { TokensState } from '@dnd/mechanics/tokens';
+import { usePortrait } from '../../modules/tokens/portrait';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { ConnectionNotice } from '../Connection';
@@ -73,11 +74,22 @@ function Fresh({ k, className, children }: { k: string; className?: string; chil
   );
 }
 
+/** The campaign's cover, small, beside its name; its place is kept while the picture loads. */
+function LobbyCover({ assetId }: { assetId: string }) {
+  const url = usePortrait(assetId);
+  return (
+    <span aria-hidden data-testid="lobby-cover" className="block aspect-video h-9 shrink-0 overflow-hidden rounded-key border border-line bg-panel-2 sm:h-11">
+      {url && <img src={url} alt="" className="size-full object-cover" />}
+    </span>
+  );
+}
+
 /** A player's page on a table that has not started. */
 /** `fading`: the lobby fading out over the table, which already shows the toasts and the connection notice. */
 export function Lobby({ fading = false }: { fading?: boolean } = {}) {
   const dm = useDmName();
   const campaign = useSessionStore((s) => s.session?.campaignName);
+  const cover = useSessionStore((s) => s.session?.coverAssetId);
   const scene = useSessionStore((s) => s.session?.scenes.find((sc) => sc.id === s.session?.activeSceneId) ?? null);
   const you = useSessionStore((s) => s.you);
   const tokens = useModuleState<TokensState>('tokens');
@@ -164,6 +176,12 @@ export function Lobby({ fading = false }: { fading?: boolean } = {}) {
       )
     );
 
+  const title = (
+    <h1 className="min-w-0 max-w-full truncate text-[22px] font-medium tracking-tight text-text sm:text-[28px]" data-testid="lobby-table">
+      {campaign || (dm ? `${dm}'s table` : 'The table')}
+    </h1>
+  );
+
   return (
     <div data-page="table" className="relative min-h-full overflow-x-clip bg-bg text-text" data-testid="lobby">
       {lobbyShowsScene && scene && <LobbyBackdrop scene={scene} />}
@@ -180,9 +198,14 @@ export function Lobby({ fading = false }: { fading?: boolean } = {}) {
           }}
         >
           <header className="flex flex-col items-center gap-1 text-center sm:gap-1.5">
-            <h1 className="max-w-full truncate text-[22px] font-medium tracking-tight text-text sm:text-[28px]" data-testid="lobby-table">
-              {campaign || (dm ? `${dm}'s table` : 'The table')}
-            </h1>
+            {cover ? (
+              <div className="flex max-w-full items-center gap-3">
+                <LobbyCover assetId={cover} />
+                {title}
+              </div>
+            ) : (
+              title
+            )}
             <p className="text-sm text-text-2 sm:text-[15px]" data-testid="lobby-waiting">
               Waiting for {dm ?? 'the DM'} to start
             </p>

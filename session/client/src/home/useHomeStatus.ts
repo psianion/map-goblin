@@ -56,6 +56,8 @@ export interface CampaignRow {
   mapId?: string;
   /** The campaign's saved player seats, once its server answers; undefined until then. */
   seats?: HomeSavedSeat[];
+  /** The campaign's cover, for `GET /api/assets/:assetId` (the DM token in the header), once its server answers. */
+  coverAssetId?: string;
 }
 
 /** A seat this browser remembers. */
@@ -159,7 +161,7 @@ function requestsOf(rows: Rows): Map<string, HomeRequest> {
 }
 
 function campaignFrom(row: CampaignRow, answer: Exclude<HomeDmAnswer, { state: 'expired' }>): CampaignRow {
-  const named = { ...row, name: answer.campaignName, seats: answer.seats };
+  const named = { ...row, name: answer.campaignName, seats: answer.seats, ...(answer.coverAssetId !== undefined ? { coverAssetId: answer.coverAssetId } : {}) };
   if (answer.state === 'idle') {
     return { ...named, status: answer.lastPlayedAt === null ? { kind: 'not-started' } : { kind: 'played', lastPlayedAt: answer.lastPlayedAt } };
   }

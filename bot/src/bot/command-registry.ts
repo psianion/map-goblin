@@ -27,15 +27,17 @@ import type {
 } from '../db/stores'
 import type { SessionRunner } from '../goblin/live-session'
 import type { WireInitiativeEntry } from '../goblin/observer'
-import type { GoblinRest } from '../goblin/rest'
+import { isNoAnswer, type GoblinRest } from '../goblin/rest'
 import { calendarAdvanceAnnouncement, calendarSetConfirmation, calendarShow } from '../features/calendar'
 import {
   campaignChoices,
+  campaignInvitationCard,
   campaignMoveQuestion,
   campaignSetupConfirmation,
   campaignSetupTokenFailure,
   NEW_CAMPAIGN,
   readCampaignDraft,
+  readCampaignInvitationMessage,
 } from '../features/campaign'
 import {
   characterCreatedReply,
@@ -97,6 +99,7 @@ import { internal, notAuthorized, notFound, userInput, wrongChannel } from '../l
 import { notice } from '../lib/card'
 import { container, type AttachedFile, type ContainerSpec } from '../lib/ui'
 import { freshSeats, seatExpiresAt } from '../goblin/seat'
+import { campaignBanner, coverBanner, MAX_COVER_BYTES, type CampaignBanner } from '../goblin/cover'
 import { BOOT_AT, COMMIT } from '../lib/build-info'
 import { fetchPortraitDataUri, renderCharacterCard } from '../render/card-kit'
 import { placeholderThumb } from '../render/placeholder'
@@ -123,6 +126,7 @@ import {
 } from './commands'
 import {
   APPLY_FIELDS,
+  campaignInvitationFields,
   campaignSettingsFields,
   campaignSetupFields,
   characterFields,
@@ -386,8 +390,14 @@ export const registry: Registry = {
   campaign: {
     data: campaignCommand,
     ephemeral: true,
-    // Every other subcommand is owner-only registration; status is a member-level read.
-    authorize: (ctx, deps) => (ctx.subcommand === 'status' ? memberOnly(ctx, deps) : ownerOnly(ctx, deps)),
+    // Every other subcommand is owner-only registration; status is a member-level read, and
+    // invite is the campaign DM's own.
+    authorize: (ctx, deps) =>
+      ctx.subcommand === 'status'
+        ? memberOnly(ctx, deps)
+        : ctx.subcommand === 'invite'
+          ? dmOnly(ctx, deps)
+          : ownerOnly(ctx, deps),
     opensModal: (interaction) => interaction.options.getSubcommand() !== 'status',
     execute: async (interaction, deps) => {
       const sub = interaction.options.getSubcommand()
@@ -412,18 +422,33 @@ export const registry: Registry = {
         )
         return
       }
+      if (sub === 'invite') {
+        const campaign = requireCampaign(interaction, deps)
+        await interaction.showModal(
+          modal(
+            build('campaign', 'invitation', interaction.user.id),
+            'Invite your players',
+            campaignInvitationFields(campaign.ddbUrl),
+          ),
+        )
+        return
+      }
       if (sub === 'status') return campaignStatusCmd(interaction, deps)
       throw notFound("I don't have that campaign subcommand.")
     },
     // The status card's Share button, and the setup question's Move / Cancel.
     component: async (interaction, id, deps) => {
       if (id.action === 'move' || id.action === 'keep') return campaignSetupAnswer(interaction, id, deps)
-      const { spec, files } = campaignStatusCard(deps, requireCampaign(interaction, deps))
+      // The card's banner is a server read and up to 2 MB of picture, which can run past
+      // Discord's three seconds: the press is acknowledged first, and the receipt is an edit.
+      await interaction.deferUpdate()
+      const { spec, files } = await campaignStatusCard(deps, requireCampaign(interaction, deps))
       await shareToChannel(interaction, deps, spec, files)
     },
     modal: async (interaction, id, deps) => {
       if (id.action === 'setup') return campaignSetup(interaction, deps)
       if (id.action === 'settings') return campaignSettings(interaction, deps)
+      if (id.action === 'invitation') return campaignInvitation(interaction, deps)
       throw notFound("I don't have that campaign form any more.")
     },
   },
@@ -1474,7 +1499,7 @@ async function finishSetup(
     deps.schedulePolls.closeAllFor(old.goblinCampaignId)
     if (!deps.lfgPosts.openForCampaign(old.goblinCampaignId)) continue
     deps.lfgPosts.close(old.goblinCampaignId)
-    const banner = placeholderThumb('campaign')
+    const banner = await campaignBanner(old, deps)
     await deps
       .announce(deps.lfgChannelId, lfgClosedNotice(old.name, banner.url), [banner.file])
       .catch((error: unknown) => log.warn('recruiting closed notice failed', { error: String(error) }))
@@ -1504,11 +1529,39 @@ async function finishSetup(
   )
 }
 
-/** The half `/campaign setup` had to leave behind. Same upsert, same read-back card — only
- * the headline differs, because nothing is being registered here. */
+/** An uploaded cover, fetched back off Discord and checked the way the game server will check
+ * it — so a refusal is a plain sentence here, not the server's words. */
+async function readCoverUpload(upload: { url: string; name: string; size: number }): Promise<CampaignBanner> {
+  const tooLarge = (bytes: number) =>
+    userInput(`That picture is ${(Math.ceil(bytes / 104_857.6) / 10).toFixed(1)} MB — a cover can be 2 MB at most.`)
+  // Refused on Discord's word for its size first, so an oversized file is never pulled into memory.
+  if (upload.size > MAX_COVER_BYTES) throw tooLarge(upload.size)
+  const data = await fetchAttachment(upload.url)
+  if (!data) throw userInput(`I couldn't fetch "${upload.name}" — try attaching it again.`)
+  if (data.length > MAX_COVER_BYTES) throw tooLarge(data.length)
+  const cover = coverBanner(data)
+  if (!cover) throw userInput('A cover has to be a PNG, JPG or WEBP picture.')
+  return cover
+}
+
+/** What the settings reply leads with when the rest saved and the cover did not, by why. Only
+ * a table that never answered is worth simply trying again. */
+const COVER_NOT_SAVED = {
+  refused:
+    "**Your settings are saved, but the table didn't accept the cover picture.** A cover has to be a PNG, JPG or WEBP picture, 2 MB at most.",
+  'no-answer': "**Your settings are saved, but the cover picture isn't.** The table didn't answer — try the picture again in a moment.",
+  failed: "**Your settings are saved, but the cover picture couldn't be saved.**",
+} as const
+
+/** The half `/campaign setup` had to leave behind, and the cover. Same upsert, same read-back
+ * card — only the headline differs, because nothing is being registered here. */
 async function campaignSettings(interaction: ModalSubmitInteraction, deps: Deps): Promise<void> {
   const current = requireCampaign(interaction, deps)
   const values = modalValues(interaction, campaignSettingsFields())
+  const upload = interaction.fields.getUploadedFiles('cover')?.first()
+  // Read and checked before anything is saved: a refused picture leaves the settings as they
+  // were. Blank keeps the cover the campaign has.
+  const cover = upload ? await readCoverUpload(upload) : undefined
   const campaign = deps.campaigns.upsert({
     goblinCampaignId: current.goblinCampaignId,
     name: current.name,
@@ -1519,16 +1572,84 @@ async function campaignSettings(interaction: ModalSubmitInteraction, deps: Deps)
     // A blank link keeps the stored one (the upsert coalesces) rather than clearing it.
     ddbUrl: readDdbUrl(values.dndbeyond),
   })
+
+  // The role and link are saved whatever happens here; how the cover went is said plainly.
+  let coverOutcome: 'saved' | 'refused' | 'no-answer' | 'failed' | undefined
+  if (cover) {
+    try {
+      const token = (await freshSeats(campaign, deps)).serviceToken
+      if (!token) throw userInput(NO_TOKEN)
+      coverOutcome = await deps.goblin.setCover(token, campaign.goblinCampaignId, cover.file.data)
+    } catch (error) {
+      coverOutcome = isNoAnswer(error) ? 'no-answer' : 'failed'
+    }
+    if (coverOutcome !== 'saved')
+      log.warn('campaign cover not saved', { campaign: campaign.goblinCampaignId, outcome: coverOutcome })
+  }
+  const notSaved = coverOutcome === 'saved' ? undefined : coverOutcome
+
+  const confirmation = campaignSetupConfirmation(campaign, {
+    commandIds: deps.commandIds,
+    guildId: interaction.guildId,
+    headline: `${campaign.name} is set`,
+    viewerId: interaction.user.id,
+  })
+  if (cover && coverOutcome === 'saved') {
+    await interaction.editReply(
+      card({ ...confirmation, media: [{ url: cover.url, alt: `${campaign.name} cover` }] }, [cover.file]),
+    )
+    return
+  }
   await interaction.editReply(
     card(
-      campaignSetupConfirmation(campaign, {
-        commandIds: deps.commandIds,
-        guildId: interaction.guildId,
-        headline: `${campaign.name} is set`,
-        viewerId: interaction.user.id,
-      }),
+      notSaved
+        ? { ...confirmation, blocks: [COVER_NOT_SAVED[notSaved], ...(confirmation.blocks ?? [])] }
+        : confirmation,
     ),
   )
+}
+
+/** `/campaign invite`'s submit: the link stored as settings stores it, then one fresh card in
+ * the players' channel — every run posts a new one — and a private word to the DM. */
+async function campaignInvitation(interaction: ModalSubmitInteraction, deps: Deps): Promise<void> {
+  const current = requireCampaign(interaction, deps)
+  // The form is stamped to whoever opened it; whether they are still this campaign's DM is
+  // proved again here, as the poll's close button does.
+  if (interaction.user.id !== current.dmDiscordId) throw notAuthorized("Only this campaign's DM can do that.")
+  const values = modalValues(interaction, campaignInvitationFields())
+  const message = readCampaignInvitationMessage(values)
+  const ddbUrl = readDdbUrl(values.dndbeyond)
+  if (!hasChannel(current.channelId))
+    throw userInput("This campaign has no players' channel right now. Run `/campaign setup` first, then invite.")
+
+  const campaign = deps.campaigns.upsert({
+    goblinCampaignId: current.goblinCampaignId,
+    name: current.name,
+    channelId: current.channelId,
+    dmChannelId: current.dmChannelId,
+    dmDiscordId: current.dmDiscordId,
+    roleId: current.roleId,
+    // A blank link keeps the stored one (the upsert coalesces) rather than clearing it.
+    ddbUrl,
+  })
+  const banner = await campaignBanner(campaign, deps)
+  const table = deps.sessionRunner.health().find((row) => row.campaignId === campaign.goblinCampaignId)
+  // The guild's own id is its @everyone role: that one is never called, and nor is a blank.
+  const pingRole =
+    interaction.guildId && campaign.roleId && campaign.roleId !== interaction.guildId ? campaign.roleId : undefined
+  const sent = await deps.announce(
+    campaign.channelId,
+    campaignInvitationCard({
+      campaign,
+      message,
+      ...(banner.cover ? { cover: banner.url } : { thumb: banner.url }),
+      ...(table ? { joinUrl: table.joinUrl } : {}),
+      ...(pingRole ? { pingRole } : {}),
+    }),
+    [banner.file],
+  )
+  if (!sent) throw userInput(`I couldn't post in <#${campaign.channelId}>. Check that I can send messages there.`)
+  await interaction.editReply(card(notice(`Invitation posted in <#${campaign.channelId}>.`, 'Invitation')))
 }
 
 /** A card and the files its thumbnails point at — built once for the private reply, and again
@@ -1538,8 +1659,8 @@ interface BuiltCard {
   files: AttachedFile[]
 }
 
-function campaignStatusCard(deps: Deps, campaign: Campaign): BuiltCard {
-  const banner = placeholderThumb('campaign')
+async function campaignStatusCard(deps: Deps, campaign: Campaign): Promise<BuiltCard> {
+  const banner = await campaignBanner(campaign, deps)
   const spec = campaignStatus({
     campaign,
     characters: deps.characters.byCampaign(campaign.goblinCampaignId),
@@ -1663,7 +1784,10 @@ async function shareToChannel(
     files,
   )
   if (!sent) throw internal("I can't post in this channel.")
-  await interaction.update({ ...whisperless(notice('Shared to the channel.', 'Shared')), attachments: [] })
+  const receipt = { ...whisperless(notice('Shared to the channel.', 'Shared')), attachments: [] }
+  // A press acknowledged ahead of a slow card build is finished as an edit of the same card.
+  if (interaction.deferred) await interaction.editReply(receipt)
+  else await interaction.update(receipt)
 }
 
 /** The one option a select carried. `component` is handed the whole component union, so the
@@ -1678,7 +1802,7 @@ function selectedValue(interaction: MessageComponentInteraction): string {
 const whisperless = (spec: ContainerSpec) => ({ components: [container(spec)], flags: MessageFlags.IsComponentsV2 as const })
 
 async function campaignStatusCmd(interaction: ChatInputCommandInteraction, deps: Deps): Promise<void> {
-  const { spec, files } = campaignStatusCard(deps, requireCampaign(interaction, deps))
+  const { spec, files } = await campaignStatusCard(deps, requireCampaign(interaction, deps))
   await interaction.editReply(card({ ...spec, rows: [shareRow('campaign', interaction.user.id)] }, files))
 }
 
@@ -1720,7 +1844,7 @@ async function recruitOpen(interaction: ModalSubmitInteraction, deps: Deps): Pro
       .setLabel('Apply')
       .setStyle(ButtonStyle.Primary),
   )
-  const banner = placeholderThumb('campaign')
+  const banner = await campaignBanner(campaign, deps)
   const sent = await deps.announce(
     deps.lfgChannelId,
     { ...lfgBoardPost(campaign, draft.blurb, banner.url, draft.seats, draft.tags), rows: [applyRow] },
@@ -1744,7 +1868,7 @@ async function recruitClose(interaction: ChatInputCommandInteraction, deps: Deps
   // rather than editing it in place — announce only ever posts, matching every other CBAC seam.
   // Being its own message, it carries its own copy of the banner: the board's attachment is
   // the board's, and a thumbnail may only point at a file on the same message.
-  const banner = placeholderThumb('campaign')
+  const banner = await campaignBanner(campaign, deps)
   await deps.announce(deps.lfgChannelId, lfgClosedNotice(campaign.name, banner.url), [banner.file])
   await interaction.editReply(card(notice(lfgCloseConfirmation(campaign.name), 'Recruiting')))
 }

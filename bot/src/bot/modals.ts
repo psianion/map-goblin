@@ -26,6 +26,7 @@ import {
   UserSelectMenuBuilder,
   type ModalSubmitInteraction,
 } from 'discord.js'
+import { MAX_INVITATION_MESSAGE } from '../features/campaign'
 import { CLASSES, LEVEL_MAX, LEVEL_MIN, MAX_CHARACTER_NAME } from '../features/character'
 import { FEEDBACK_CATEGORIES, MAX_FEEDBACK } from '../features/feedback'
 import { MAX_HANDOUT_BODY, MAX_HANDOUT_TITLE } from '../features/handout'
@@ -230,8 +231,8 @@ const CAMPAIGN_ROUTING_FIELDS: readonly ModalField[] = [
   },
 ]
 
-/** The two `/campaign setup` had to leave behind. `ddbUrl` is prefilled so reopening the form
- * shows what is set rather than a blank that looks unset. */
+/** The two `/campaign setup` had to leave behind, and the campaign's cover. `ddbUrl` is
+ * prefilled so reopening the form shows what is set rather than a blank that looks unset. */
 export function campaignSettingsFields(ddbUrl?: string | null): ModalField[] {
   return [
     {
@@ -244,6 +245,39 @@ export function campaignSettingsFields(ddbUrl?: string | null): ModalField[] {
       id: 'dndbeyond',
       label: 'D&D Beyond link',
       description: 'The campaign page on dndbeyond.com. Blank keeps the current one.',
+      kind: 'short',
+      required: false,
+      placeholder: 'https://www.dndbeyond.com/campaigns/1234567',
+      maxLength: 200,
+      ...(ddbUrl ? { value: ddbUrl } : {}),
+    },
+    {
+      id: 'cover',
+      label: 'Cover image',
+      description: 'A wide picture for this campaign. PNG, JPG or WEBP, 2 MB max. Blank keeps the current one.',
+      kind: 'upload',
+      max: 1,
+    },
+  ]
+}
+
+/** `/campaign invite`. Both optional — the card is whole without either — and the link comes
+ * prefilled, as in settings, so the DM sees where the players will be sent. */
+export function campaignInvitationFields(ddbUrl?: string | null): ModalField[] {
+  return [
+    {
+      id: 'message',
+      label: 'Message to your players',
+      description: `Shown on the invitation, line breaks kept. Optional, up to ${MAX_INVITATION_MESSAGE} characters.`,
+      kind: 'paragraph',
+      required: false,
+      placeholder: 'Session zero is Friday at 7. Bring a level 1 character and snacks.',
+      maxLength: MAX_INVITATION_MESSAGE,
+    },
+    {
+      id: 'dndbeyond',
+      label: 'D&D Beyond link',
+      description: 'The campaign page or its join link on dndbeyond.com. Blank keeps the current one.',
       kind: 'short',
       required: false,
       placeholder: 'https://www.dndbeyond.com/campaigns/1234567',

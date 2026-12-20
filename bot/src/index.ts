@@ -25,6 +25,7 @@ import {
 } from './db/stores'
 import { parseEnv } from './env'
 import { welcomeMessage } from './features/welcome'
+import { campaignBanner } from './goblin/cover'
 import { createSessionRunner } from './goblin/live-session'
 import { createObserver } from './goblin/observer'
 import { createGoblinRest } from './goblin/rest'
@@ -74,7 +75,7 @@ const announce = async (
     // is how a thumbnail points at its picture.
     ...(files?.length ? { files: files.map((f) => new AttachmentBuilder(f.data, { name: f.name })) } : {}),
     flags: MessageFlags.IsComponentsV2,
-    ...(spec.noPing ? { allowedMentions: { parse: [] } } : {}),
+    ...(spec.noPing ? { allowedMentions: { parse: [], ...(spec.pingRole ? { roles: [spec.pingRole] } : {}) } } : {}),
   })
   return { messageId: message.id }
 }
@@ -128,6 +129,7 @@ const sessionRunner = createSessionRunner({
       createSocket: (url) => new WebSocket(url),
     }),
   campaignById: campaigns.byId,
+  campaignBanner: (campaign) => campaignBanner(campaign, { goblin, goblinAdminPass: env.GOBLIN_ADMIN_PASS, campaigns }),
 })
 
 /** Filled once the gateway is up; until then a card prints its commands as code. */
