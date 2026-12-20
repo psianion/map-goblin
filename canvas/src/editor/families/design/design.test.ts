@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { fireEvent, render } from '@testing-library/react';
 import { useStore } from '@/store/store';
@@ -16,6 +16,9 @@ import { doorKitSwatches, installedDoorKits, kitTileLabels, pickDoorKit } from '
 import { WidthField } from './DoorFields';
 import { directionAt, directionWords, snapDirection } from './plateauModel';
 import { selectHint } from '@/editor/families/select/hint';
+import { railStyleSwatches } from './stairsModel';
+import { resetAssetPackManager, seedPack } from '@dnd/core/src/testing/seedCatalog';
+import type { ManifestEntry } from '@dnd/core/src/engine/packManifest';
 
 vi.mock('@dnd/core/src/assets/packCatalog', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@dnd/core/src/assets/packCatalog')>();
@@ -1421,5 +1424,66 @@ describe('the plateau card', () => {
     expect(read('plateau', 'card.plateau.edgeLine', p1())).toBe(false);
     undoManager.undo();
     expect(p1().contourLines).toBeUndefined();
+  });
+});
+
+describe('a stairway’s rail width and style', () => {
+  const stairs = (id: string, run: number, extra = {}) =>
+    ({ type: 'object', material: id, gridSize: `1x${run + 1}`, pieceType: 'object', variant: 'A', tags: ['stairs'], stairs: { wide: 1, run, painted: [0, 0, 1, run], ...extra } }) as ManifestEntry;
+  const kit = (id: string, label: string, rail: boolean) => ({
+    [`${id}_b_1x2_A`]: stairs(`${id}_b`, 1, { kit: id, label, steps: 5 }),
+    ...(rail && {
+      [`${id}_rail_1x3_A`]: stairs(`${id}_rail`, 2, { kit: id, label, painted: [0.45, 0, 0.55, 2], part: 'rail' }),
+      [`${id}_post_1x2_A`]: stairs(`${id}_post`, 1, { kit: id, label, painted: [0.4, 0.4, 0.6, 0.6], part: 'post' }),
+    }),
+  });
+  const way = (): AnyChild => ({ id: 'way', name: 'Stairs', childType: 'stairway', visible: true, contours: [[[20, 20], [20, 24]]], width: 2, curve: false, kit: 'overlay' }) as AnyChild;
+  const picked = () => child<AnyChild & { rails?: object }>('way');
+  const shownOnCard = (id: string) => field('stairway', id).visibleWhen!(picked() as never);
+
+  beforeEach(() => {
+    seedPack('rail-pack', { ...kit('overlay', 'Overlay', false), ...kit('oak', 'Oak', true), ...kit('slate', 'Slate', true) });
+    seed([way()], ['way']);
+  });
+  afterEach(() => resetAssetPackManager());
+
+  it('shows on the card only while a rail is on, and writes the picked stairs’ railings, keeping their sides', () => {
+    expect([shownOnCard('card.stairway.railWidth'), shownOnCard('card.stairway.railStyle')]).toEqual([false, false]);
+    write('stairway', 'card.stairway.leftRail', ['way'], true);
+    expect([shownOnCard('card.stairway.railWidth'), shownOnCard('card.stairway.railStyle')]).toEqual([true, true]);
+    // The overlay has no railing: it shows the packs' first, at its painted thickness.
+    expect(read('stairway', 'card.stairway.railWidth', picked() as never)).toBe(0.1);
+    expect(read('stairway', 'card.stairway.railStyle', picked() as never)).toBe('oak');
+    expect(field('stairway', 'card.stairway.railWidth')).toMatchObject({ label: 'Rail width', control: 'stepper', range: { min: 0.05, max: 0.4, step: 0.05 } });
+    write('stairway', 'card.stairway.railWidth', ['way'], 0.25);
+    write('stairway', 'card.stairway.railStyle', ['way'], 'slate');
+    expect(picked().rails).toEqual({ left: true, width: 0.25, style: 'slate' });
+    write('stairway', 'card.stairway.rightRail', ['way'], true);
+    expect(picked().rails).toEqual({ left: true, right: true, width: 0.25, style: 'slate' });
+    write('stairway', 'card.stairway.leftRail', ['way'], false);
+    write('stairway', 'card.stairway.rightRail', ['way'], false);
+    expect(picked().rails).toBeUndefined();
+    expect(shownOnCard('card.stairway.railWidth')).toBe(false);
+  });
+
+  it('offers every railing the packs declare as pictures named by their kit', () => {
+    expect(railStyleSwatches()).toEqual([
+      { value: 'oak', label: 'Oak', art: 'rail-pack:oak_rail_1x3_A' },
+      { value: 'slate', label: 'Slate', art: 'rail-pack:slate_rail_1x3_A' },
+    ]);
+  });
+
+  it('shows in the Door tool’s panel only while a rail is on, and sets the next stairs, never those placed', () => {
+    st().setSelectedIds([]);
+    settings.setSetting('door.style', 'stairs');
+    settings.setSetting('door.stairShape', 'line');
+    const shown = (id: string) => reg.settingById(id)!.visibleWhen!((k) => settings.getSetting(k));
+    expect([shown('door.stairRailWidth'), shown('door.stairRailStyle')]).toEqual([false, false]);
+    settings.setSetting('door.stairLeftRail', true);
+    expect([shown('door.stairRailWidth'), shown('door.stairRailStyle')]).toEqual([true, true]);
+    settings.setSetting('door.stairRailWidth', 0.3);
+    settings.setSetting('door.stairRailStyle', 'slate');
+    expect(st().tools.settings.stairRails).toEqual({ left: true, width: 0.3, style: 'slate' });
+    expect(picked().rails).toBeUndefined();
   });
 });

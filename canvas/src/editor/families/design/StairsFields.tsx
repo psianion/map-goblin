@@ -1,4 +1,5 @@
 // The stair kit tiles: the stairs card's Kit row, and the Door tool's Kit column with the Stairs style.
+// The railing tiles: Rail style on the stairway card and in the Door tool's panel.
 // The cave mouth tiles likewise: the cave mouth card's Kit row, and the Kit column with the Opening style.
 
 import { useMemo } from 'react';
@@ -7,7 +8,7 @@ import { DockColumn, SecondaryButton, Seg } from '@dnd/ui';
 import type { SettingProps } from '@/editor/registry/types';
 import { SwatchPicker, type Swatch } from '@/editor/SwatchPicker';
 import { swatchLabel } from '@/editor/swatchLabel';
-import { DEFAULT_STAIRS, leadsToChoices, leadsToValue, pickedStairs, pickedStairway, pickStairKit, resetPickedSteps, stairKitSwatches, type LeadsTo } from './stairsModel';
+import { DEFAULT_STAIRS, leadsToChoices, leadsToValue, pickedStairs, pickedStairway, pickStairKit, railStyleSwatches, resetPickedSteps, stairKitSwatches, type LeadsTo } from './stairsModel';
 import { entranceKitSwatches, entranceKitValue, pickedEntrance, pickEntranceKit } from './entranceModel';
 import { DoorKitColumn } from './DoorFields';
 import { SelectionPanel } from '@/editor/families/select/SelectionPanel';
@@ -23,6 +24,15 @@ function useStairSwatches(): Swatch[] {
 /** The stairs card's Kit: the default kit, Stone, then each kit an installed pack ships. */
 export function StairKitField({ def, value, onChange }: SettingProps<string>) {
   const swatches = useStairSwatches();
+  if (swatches.length === 0) return null;
+  return <SwatchPicker label={swatchLabel(def)} name={def.label} swatches={swatches} value={value} onPick={onChange} twoLines />;
+}
+
+/** Rail style on the stairway card and the Door tool's panel: every railing an installed pack declares, as pictures. */
+export function RailStyleField({ def, value, onChange }: SettingProps<string>) {
+  // The kits arrive with the packs, after boot: read on every store change, kept while the same.
+  const key = useStore(() => JSON.stringify(railStyleSwatches()));
+  const swatches = useMemo(() => JSON.parse(key) as Swatch[], [key]);
   if (swatches.length === 0) return null;
   return <SwatchPicker label={swatchLabel(def)} name={def.label} swatches={swatches} value={value} onPick={onChange} twoLines />;
 }

@@ -7,7 +7,7 @@ import type { DungeonLayer, MapBuilderStore, StairLook, StairSpan, StairSpiral, 
 import { RemoveChildCommand, UpdateChildCommand } from '@/store/commands';
 import { undoManager } from '@/store/undoManager';
 import { stairsPick, type StairsPick } from '@dnd/core/src/store/selectionResolve';
-import { kitHasRails, kitHasStepShadow, kitStep, packStairKits, stairKitFor, STONE_STAIRS, type StairKit } from '@dnd/core/src/assets/stairKits';
+import { barThickness, kitHasRails, kitHasStepShadow, kitStep, packStairKits, railKitFor, railKits, stairKitFor, STONE_STAIRS, type StairKit } from '@dnd/core/src/assets/stairKits';
 import { resizeStairs } from '@dnd/core/src/shared/stairPlace';
 import { groundAt } from '@dnd/core/src/shared/plateaus';
 import { SPIRAL_MIN_WIDTH, SPIRAL_SWEEP_MAX, SPIRAL_SWEEP_MIN, spiralNodes, stairwayShape, stepOf, takesRises } from '@dnd/core/src/shared/flights';
@@ -239,8 +239,9 @@ export function flipPickedStairway(): void {
   const way = pickedStairway(useStore.getState());
   if (!way) return;
   const c = way.child;
-  // Its line runs the other way: the side that was its left is now its right.
-  const rails = c.rails ? { before: { rails: c.rails }, after: { rails: { ...(c.rails.right && { left: true }), ...(c.rails.left && { right: true }) } } } : { before: {}, after: {} };
+  // Its line runs the other way: the side that was its left is now its right; their look stays.
+  const { left, right, ...railLook } = c.rails ?? {};
+  const rails = c.rails ? { before: { rails: c.rails }, after: { rails: { ...(right && { left: true }), ...(left && { right: true }), ...railLook } } } : { before: {}, after: {} };
   // A spiral turns the other way round the same arc: its end becomes its start.
   if (c.spiral) {
     const spiral: StairSpiral = { ...c.spiral, start: c.spiral.start + c.spiral.sweep, sweep: -c.spiral.sweep };
@@ -287,8 +288,11 @@ export function dockStairway(s: MapBuilderStore): Pick<StairwayChild, 'kit' | 's
   return { kit: t.stairKit, rails: t.stairRails, blend: t.stairBlend, rises: t.stairRises };
 }
 
-/** Writes the picked stairway's railings, floor blend or way up (one undo step, the blend slider's drag folded into one), else the next one's. */
-export function setStairwayDial<K extends StairwayDial>(dial: K, value: StairwayChild[K]): void {
+/**
+ * Writes the picked stairway's railings, floor blend or way up (one undo step, the blend slider's
+ * drag folded into one, and a run of edits under `coalesce`), else the next one's.
+ */
+export function setStairwayDial<K extends StairwayDial>(dial: K, value: StairwayChild[K], coalesce?: string): void {
   const s = useStore.getState() as MapBuilderStore;
   const way = pickedStairway(s);
   if (!way) {
@@ -296,12 +300,49 @@ export function setStairwayDial<K extends StairwayDial>(dial: K, value: Stairway
     return;
   }
   const label = WAY_LABEL[dial];
-  runEdit(label, [new UpdateChildCommand(label, way.layerId, way.child.id, { [dial]: way.child[dial] }, { [dial]: value })], dial === 'blend' ? editKey('stairway.blend', s.selection.selectedIds) : undefined);
+  const key = coalesce ?? (dial === 'blend' ? 'stairway.blend' : undefined);
+  runEdit(label, [new UpdateChildCommand(label, way.layerId, way.child.id, { [dial]: way.child[dial] }, { [dial]: value })], key ? editKey(key, s.selection.selectedIds) : undefined);
 }
 
-/** Whether a stairway's kit lays railings: it has a bar and a post. */
+/** Whether a stairway's kit lays railings: its steps are cut a step at a time and some installed kit has a bar and a post. */
 export function takesRails(look: Pick<StairLook, 'kit'>): boolean {
   return kitHasRails(stairKitFor(look.kit === DEFAULT_STAIRS ? undefined : look.kit, undefined));
+}
+
+/** Whether a stairway has a railing on: Rail width and Rail style show only then. */
+export const railsOn = (c: Pick<StairwayChild, 'rails'>): boolean => !!(c.rails?.left || c.rails?.right);
+
+/** Rail width's steps, cells: half to four times the packs' bars (painted 0.1 thick), in steps of 0.05 as a wall's Width. */
+export const RAIL_WIDTH_RANGE = { min: 0.05, max: 0.4, step: 0.05 } as const;
+/** Rail width with no railing to read it from: the packs' bars as painted. */
+export const RAIL_WIDTH_DEFAULT = 0.1;
+
+/** The railing a stairway takes (`railKitFor`): its picked style's, else its kit's own, else the packs' first. */
+const railKitOf = (c: Pick<StairwayChild, 'kit' | 'rails'>) => railKitFor(stairKitFor(c.kit === DEFAULT_STAIRS ? undefined : c.kit, undefined), c.rails?.style);
+
+/** A stairway's rail width as drawn: its own, else its railing's bar as painted. */
+export function railWidthShown(c: Pick<StairwayChild, 'kit' | 'rails'>): number {
+  if (c.rails?.width !== undefined) return c.rails.width;
+  const kit = railKitOf(c);
+  return kit ? Math.round(barThickness(kit.rail) * 100) / 100 : RAIL_WIDTH_DEFAULT;
+}
+
+/** A stairway's rail style as drawn: the id of the kit whose bar and post it takes. */
+export const railStyleShown = (c: Pick<StairwayChild, 'kit' | 'rails'>): string => railKitOf(c)?.id ?? '';
+
+/** The Rail style tiles: every railing the installed packs declare, pictured by its bar and named by its kit. */
+export function railStyleSwatches(): Swatch[] {
+  return railKits().map((k) => ({ value: k.id, label: k.label, art: k.rail.entryId }));
+}
+
+/** The picked stairway's rail width or style, else the next one's; the sides kept. A slider's or stepper's run folds into one undo step. */
+export function setRailLook(patch: { width?: number } | { style?: string }): void {
+  const rails = dockStairway(useStore.getState() as MapBuilderStore).rails;
+  if (!railsOn({ rails })) return;
+  const coalesce = 'width' in patch ? 'stairway.railWidth' : undefined;
+  // The width is kept to its step: steps of 0.05 drift in floating point.
+  const next = 'width' in patch && patch.width !== undefined ? { width: Math.round(patch.width * 100) / 100 } : patch;
+  setStairwayDial('rails', { ...rails, ...next }, coalesce);
 }
 
 /** A spiral's inner and outer rail as the sides of its line as drawn: outward is left of travel on a clockwise turn (screen y down). */
@@ -309,10 +350,10 @@ export function spiralRailSides(spiral: Pick<StairSpiral, 'sweep'> | undefined):
   return (spiral?.sweep ?? 1) >= 0 ? { inner: 'right', outer: 'left' } : { inner: 'left', outer: 'right' };
 }
 
-/** One railing switched on or off, the other kept; none left takes the setting away. */
+/** One railing switched on or off, the other and their look kept; none left takes the setting away. */
 export function setRail(side: 'left' | 'right', on: boolean): void {
-  const rails = { ...dockStairway(useStore.getState() as MapBuilderStore).rails, [side]: on };
-  setStairwayDial('rails', rails.left || rails.right ? { ...(rails.left && { left: true }), ...(rails.right && { right: true }) } : undefined);
+  const { left, right, ...look } = { ...dockStairway(useStore.getState() as MapBuilderStore).rails, [side]: on };
+  setStairwayDial('rails', left || right ? { ...(left && { left: true }), ...(right && { right: true }), ...look } : undefined);
 }
 
 /**

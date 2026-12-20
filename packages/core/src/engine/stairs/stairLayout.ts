@@ -27,8 +27,8 @@
 // vertex. On a curve each step is cut along its depth too, its sides on the line's true curve, so
 // its rims are round.
 //
-// Railings lie along a flight's sides on their own two meshes: the kit's bar, as thick as painted,
-// its art run along the side (its ends at the rail's ends, its middle repeated between), a soft
+// Railings lie along a flight's sides on their own two meshes: the kit's bar (or the picked style's),
+// as thick as painted or as set, its art run along the side (its ends at the rail's ends, its middle repeated between), a soft
 // shadow on the steps inside it, and a post at each end and each sharp bend. They shade with the
 // steps they stand on and never fade.
 //
@@ -618,8 +618,8 @@ function railSide(f: Flight, g: TreadGeo, left: boolean): RailPoint[] {
 }
 
 /**
- * The flight's railings: along each side it has one, a strip as thick as the bar is painted, its
- * outer edge on the side and its art run along it, the art's ends at the rail's ends and its middle
+ * The flight's railings: along each side it has one, a strip as thick as the bar is painted (or
+ * as its railings' width, the posts scaled to match), its outer edge on the side and its art run along it, the art's ends at the rail's ends and its middle
  * repeated between, cut into RAIL_PIECES pieces so a whole number of them fill the rail within a few
  * percent of their painted size; under it, a soft shadow on the steps inside, a true ramp; and a
  * post at each end and each sharp bend. Each piece is shaded as the step it stands on (`gain`).
@@ -633,10 +633,12 @@ function layRails(f: Flight, g: TreadGeo, rail: { bar: RailArt; post: RailArt },
   const alongY = by1 - by0 >= bx1 - bx0;
   const [p0, p1] = alongY ? [by0, by1] : [bx0, bx1];
   const [q0, q1] = alongY ? [bx0, bx1] : [by0, by1];
-  const thick = q1 - q0;
+  // Set to a width, the bar is that thick and its posts scale with it; its art's length along it stays.
+  const thick = f.rails?.width ?? q1 - q0;
+  const grow = thick / (q1 - q0);
   const uvOf = (along: number, across: number): Vec => (alongY ? [across / rail.bar.tile[0], along / rail.bar.tile[1]] : [along / rail.bar.tile[0], across / rail.bar.tile[1]]);
   const [px0, py0, px1, py1] = rail.post.painted;
-  const [pw, ph] = [px1 - px0, py1 - py0];
+  const [pw, ph] = [(px1 - px0) * grow, (py1 - py0) * grow];
   const sidesOn: boolean[] = [];
   if (f.rails?.left) sidesOn.push(true);
   if (f.rails?.right) sidesOn.push(false);

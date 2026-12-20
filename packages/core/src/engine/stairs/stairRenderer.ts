@@ -8,7 +8,7 @@
 import { Container, Graphics, Mesh, MeshGeometry, Shader, Texture } from 'pixi.js';
 import type { Flight } from '../../shared/flights';
 import { getCatalogEntry, GRID_CELL_PX } from '../../assets/packCatalog';
-import { stairPasses, stepPiece, type StairKit } from '../../assets/stairKits';
+import { railKitFor, stairPasses, stepPiece, type StairKit } from '../../assets/stairKits';
 import { resolveTexture } from '../../assets/textureLoader';
 import { swapWhenLanded } from '../lateArt';
 import { layStairs, type LandingArt, type RailArt, type StairLayout, type StairMeshData, type StepArt } from './stairLayout';
@@ -29,21 +29,23 @@ export interface RailPieces {
 }
 
 /**
- * The art a kit lays a flight with: its step picture, its landing piece and its railing, as
- * stairLayout reads them. Null with no kit, or one laid whole.
+ * The art a kit lays a flight with: its step picture, its landing piece and, where the flight has
+ * railings, the railing they take (`railKitFor`: the picked style's, the kit's own, or the packs'
+ * first), as stairLayout reads them. Null with no kit, or one laid whole.
  */
-export function stairArtOf(kit: StairKit | null): { art: StepArt; artId: string; landing: LandingArt | null; landingId: string | null; rail: RailPieces | null } | null {
+export function stairArtOf(kit: StairKit | null, rails?: Flight['rails']): { art: StepArt; artId: string; landing: LandingArt | null; landingId: string | null; rail: RailPieces | null } | null {
   const piece = kit ? stepPiece(kit) : null;
   const entry = piece ? getCatalogEntry(piece.entryId) : undefined;
   if (!kit || !piece || !entry) return null;
   const tileOf = (e: { naturalWidth: number; naturalHeight: number }): [number, number] => [e.naturalWidth / GRID_CELL_PX, e.naturalHeight / GRID_CELL_PX];
   const landingEntry = kit.landing ? getCatalogEntry(kit.landing.entryId) : undefined;
-  const barEntry = kit.rail ? getCatalogEntry(kit.rail.entryId) : undefined;
-  const postEntry = kit.post ? getCatalogEntry(kit.post.entryId) : undefined;
+  const railKit = rails ? railKitFor(kit, rails.style) : null;
+  const barEntry = railKit ? getCatalogEntry(railKit.rail.entryId) : undefined;
+  const postEntry = railKit ? getCatalogEntry(railKit.post.entryId) : undefined;
   return {
     rail:
-      barEntry && postEntry && kit.rail && kit.post
-        ? { bar: { tile: tileOf(barEntry), painted: kit.rail.painted }, post: { tile: tileOf(postEntry), painted: kit.post.painted }, barId: barEntry.id, postId: postEntry.id }
+      railKit && barEntry && postEntry
+        ? { bar: { tile: tileOf(barEntry), painted: railKit.rail.painted }, post: { tile: tileOf(postEntry), painted: railKit.post.painted }, barId: barEntry.id, postId: postEntry.id }
         : null,
     art: {
       tile: tileOf(entry),
@@ -68,7 +70,7 @@ const keptGeometry = new Map<string, MeshGeometry>();
 
 const round = (v: number): number => Math.round(v * 1e5) / 1e5;
 
-/** What a flight's layout is made from, rounded far below a pixel; the railing's art only where it has railings. */
+/** What a flight's layout is made from, rounded far below a pixel; the railings (sides, width, style) and the art they take only where it has them. */
 function layoutKey(f: Flight, art: StepArt | null, landing: LandingArt | null, rail: RailPieces | null): string {
   return JSON.stringify([
     f.line.map((p) => [round(p[0]), round(p[1])]),
@@ -268,7 +270,7 @@ function drawInk(slot: Container, layout: StairLayout): void {
 
 /** One flight drawn into `slot`: laid out and meshed only where what it is made from changed. */
 export function drawFlight(slot: Container, flight: Flight, kit: StairKit | null): void {
-  const art = stairArtOf(kit);
+  const art = stairArtOf(kit, flight.rails);
   const rail = art?.rail ?? null;
   const key = layoutKey(flight, art?.art ?? null, art?.landing ?? null, rail);
   const layout = keptLayout(key, flight, art?.art ?? null, art?.landing ?? null, rail);
@@ -299,7 +301,7 @@ export function drawFlight(slot: Container, flight: Flight, kit: StairKit | null
  * Its geometry goes with it when it is destroyed.
  */
 export function drawFlightGhost(parent: Container, flight: Flight, kit: StairKit | null): void {
-  const art = stairArtOf(kit);
+  const art = stairArtOf(kit, flight.rails);
   const layout = layStairs(flight, art?.art ?? null, art?.landing ?? null, art?.rail ?? null);
   const slot = new Container();
   slot.label = 'stairs-ghost';

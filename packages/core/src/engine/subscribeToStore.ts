@@ -144,7 +144,7 @@ export function plateauLookKey(children: readonly AnyChild[]): string {
     }
     // Stairs drawn as a line open the edges they cross and draw with the plateaus.
     if (c.childType === 'stairway') {
-      key += `s:${c.id}:${c.visible}:${geometryDigest(c)}:${c.width}:${c.curve}:${c.kit ?? ''}:${c.step ?? ''}:${c.shade ?? ''}:${c.shadeLength ?? ''}:${c.stepShadow ?? ''}:${c.toLevelId ?? ''}:${c.spiral ? JSON.stringify(c.spiral) : ''}:${c.stepEdges?.join('/') ?? ''}:${c.stepWidths?.join('/') ?? ''}:${c.rails?.left ?? ''}/${c.rails?.right ?? ''}:${c.blend ?? ''}:${c.rises ?? ''},`;
+      key += `s:${c.id}:${c.visible}:${geometryDigest(c)}:${c.width}:${c.curve}:${c.kit ?? ''}:${c.step ?? ''}:${c.shade ?? ''}:${c.shadeLength ?? ''}:${c.stepShadow ?? ''}:${c.toLevelId ?? ''}:${c.spiral ? JSON.stringify(c.spiral) : ''}:${c.stepEdges?.join('/') ?? ''}:${c.stepWidths?.join('/') ?? ''}:${c.rails?.left ?? ''}/${c.rails?.right ?? ''}/${c.rails?.width ?? ''}/${c.rails?.style ?? ''}:${c.blend ?? ''}:${c.rises ?? ''},`;
     }
   }
   return key;

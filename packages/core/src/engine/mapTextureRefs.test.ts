@@ -311,4 +311,29 @@ describe('collectMapTextureIds: stairs', () => {
     expect(ids).toContain('sp:o_1x2_A')
     expect(ids).toContain('sp:s_1x2_A')
   })
+
+  it("collects the bar and post of a stairway's picked rail style, else the railing it takes, and none with no rail on", async () => {
+    const { seedPack } = await import('../testing/seedCatalog')
+    const piece = (kit: string, material: string, extra = {}) =>
+      ({ type: 'object', material, gridSize: '1x2', pieceType: 'object', variant: 'A', tags: ['stairs'], stairs: { kit, label: kit, wide: 1, run: 1, painted: [0, 0, 1, 1], steps: 5, ...extra } }) as ManifestEntry
+    seedPack('sp', {
+      o_1x2_A: piece('overlay', 'o', { default: true }),
+      w_1x2_A: piece('wood', 'w'),
+      wr_1x2_A: piece('wood', 'wr', { part: 'rail' }),
+      wp_1x2_A: piece('wood', 'wp', { part: 'post' }),
+      s_1x2_A: piece('stone', 's'),
+      sr_1x2_A: piece('stone', 'sr', { part: 'rail' }),
+      sp_1x2_A: piece('stone', 'sp', { part: 'post' }),
+    })
+    const way = (id: string, rails?: object) => ({ id, name: id, childType: 'stairway', visible: true, contours: [[[0, 0], [0, 3]]], width: 1, curve: false, ...(rails && { rails }) }) as never
+    const idsFor = (rails?: object) => {
+      const layer = createDungeonLayer('L')
+      layer.children.push(way('w', rails))
+      return collectMapTextureIds({ ...emptyMap(), layers: [layer] })
+    }
+    expect(idsFor({ left: true, style: 'stone' })).toEqual(expect.arrayContaining(['sp:sr_1x2_A', 'sp:sp_1x2_A']))
+    // The overlay has no railing: it takes the packs' first, a style the packs lack falling back to it.
+    expect(idsFor({ right: true, style: 'gone' })).toEqual(expect.arrayContaining(['sp:wr_1x2_A', 'sp:wp_1x2_A']))
+    expect(idsFor({ style: 'stone' })).not.toContain('sp:sr_1x2_A')
+  })
 })

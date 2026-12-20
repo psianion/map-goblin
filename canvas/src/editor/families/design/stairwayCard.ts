@@ -1,6 +1,6 @@
 // The card for stairs drawn as a line: Kit, Width, a spiral's Inner radius and Sweep, Step size
 // (or "By hand" with Reset steps), Step shadow, Shade, Shade length, its railings (Inner and Outer
-// rail on a spiral, else Left and Right rail), Floor blend, Leads to, Goes, Length and Curve, with
+// rail on a spiral, else Left and Right rail; Rail width and Rail style while one is on), Floor blend, Leads to, Goes, Length and Curve, with
 // Flip, Edit nodes and Delete on its action row. Every row writes the
 // picked flight (and its other end on the level it leads to, which the store keeps in step).
 
@@ -21,9 +21,15 @@ import {
   handSet,
   pickedStairway,
   pickStairKit,
+  RAIL_WIDTH_DEFAULT,
+  RAIL_WIDTH_RANGE,
+  railStyleShown,
+  railsOn,
+  railWidthShown,
   setFlightLength,
   setLeadsTo,
   setRail,
+  setRailLook,
   setSpiral,
   setStairDial,
   setStairwayDial,
@@ -37,7 +43,7 @@ import {
   widthPatch,
   type LeadsTo,
 } from './stairsModel';
-import { LeadsToControl, StairKitField, StepsByHandField } from './StairsFields';
+import { LeadsToControl, RailStyleField, StairKitField, StepsByHandField } from './StairsFields';
 
 const patchWays = (label: string, ids: readonly string[], patch: Partial<StairwayChild>, coalesce?: string) =>
   editChildren(label, ids, (c) => (c.childType === 'stairway' ? patch : null), coalesce);
@@ -203,6 +209,34 @@ const outerRail = railField('outerRail', 'Outer rail', (o) => spiralRailSides(o.
 const leftRail = railField('leftRail', 'Left rail', () => 'left', false);
 const rightRail = railField('rightRail', 'Right rail', () => 'right', false);
 
+/** How thick its railings' bar is, cells: as a wall's Width; its posts scale with it. Only while a rail is on. */
+const railWidth = defineCardField<'stairway', number>({
+  id: 'card.stairway.railWidth',
+  label: 'Rail width',
+  schema: z.number().min(RAIL_WIDTH_RANGE.min).max(RAIL_WIDTH_RANGE.max),
+  default: RAIL_WIDTH_DEFAULT,
+  home: 'card',
+  control: 'stepper',
+  range: RAIL_WIDTH_RANGE,
+  visibleWhen: (o) => takesRails(o) && railsOn(o),
+  read: (o) => railWidthShown(o),
+  write: (_store, _ids, value) => setRailLook({ width: value }),
+});
+
+/** Whose bar and post its railings are laid with, as pictures. Only while a rail is on. */
+const railStyle = defineCardField<'stairway', string>({
+  id: 'card.stairway.railStyle',
+  label: 'Rail style',
+  schema: z.string(),
+  default: '',
+  home: 'card',
+  control: 'custom',
+  render: RailStyleField,
+  visibleWhen: (o) => takesRails(o) && railsOn(o),
+  read: (o) => railStyleShown(o),
+  write: (_store, _ids, value) => setRailLook({ style: value }),
+});
+
 const blend = defineCardField<'stairway', number>({
   id: 'card.stairway.blend',
   label: 'Floor blend',
@@ -289,5 +323,5 @@ export const stairwayCard = defineCard<'stairway'>({
   kind: 'stairway',
   title: (o) => o.name || 'Stairs',
   verbs: [nodeModeVerb, flip, deleteStairs],
-  fields: [kit, width, innerRadius, sweep, step, byHand, stepShadowAuto, stepShadow, shadeAuto, shade, shadeLength, innerRail, outerRail, leftRail, rightRail, blend, leadsTo, goes, length, curve],
+  fields: [kit, width, innerRadius, sweep, step, byHand, stepShadowAuto, stepShadow, shadeAuto, shade, shadeLength, innerRail, outerRail, leftRail, rightRail, railWidth, railStyle, blend, leadsTo, goes, length, curve],
 });

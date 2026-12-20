@@ -9,7 +9,7 @@ import { doorKitById, doorKitFor, doorKitKey, isKitStyle, kitWallSet } from '../
 import { pathPieceOf } from '../assets/pathKit';
 import { isWaterMaterial, materialFillId, shoreTextureOf } from '../assets/materialKit';
 import { cliffArt, isPaintedBorder, paintedBorderTexture } from './plateauKit';
-import { stairKitFor } from '../assets/stairKits';
+import { railKitFor, stairKitFor } from '../assets/stairKits';
 import type { ManifestEntry, PackManifest } from './assetPackManager';
 import type { DungeonLayer, Level, RoomLook, SerializedMapData } from '../store/types';
 import type { DoorChild } from '../shared/types';
@@ -148,6 +148,12 @@ export function collectMapTextureIds(mapData: MapTextureSource, extraIds?: reado
             const kit = stairKitFor(child.kit, undefined);
             for (const p of kit?.pieces ?? []) add(p.entryId);
             add(kit?.landing?.entryId);
+            // The railing it takes: a picked style's bar and post, else its own kit's or the packs' first.
+            if (child.rails?.left || child.rails?.right) {
+              const rail = railKitFor(kit, child.rails.style);
+              add(rail?.rail.entryId);
+              add(rail?.post.entryId);
+            }
             break;
           }
           default:

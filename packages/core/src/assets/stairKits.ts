@@ -211,9 +211,36 @@ export function layFlight(flight: { top: [Vec, Vec]; down: Vec; length: number }
   return out;
 }
 
-/** Whether a kit can lay railings: it has a bar and a post, and its steps are cut a step at a time. */
+/** A kit that ships a railing: a bar and a post. */
+export type RailKit = StairKit & Required<Pick<StairKit, 'rail' | 'post'>>;
+
+const hasRailing = (kit: StairKit | null): kit is RailKit => !!(kit && kit.rail && kit.post);
+
+/** The railings the installed packs declare: every kit with a bar and a post, in pack order. */
+export function railKits(): RailKit[] {
+  return packStairKits().filter(hasRailing);
+}
+
+/**
+ * The kit whose bar and post a flight laid with `kit` takes: the picked `style`'s, else the kit's
+ * own, else the first railing the packs declare. A style the packs do not have is passed over. Null with none.
+ */
+export function railKitFor(kit: StairKit | null, style: string | undefined): RailKit | null {
+  const picked = stairKitById(style);
+  if (hasRailing(picked)) return picked;
+  if (hasRailing(kit)) return kit;
+  return packStairKits().find(hasRailing) ?? null;
+}
+
+/** How thick a railing's bar is painted, cells: its painted box's short way. */
+export function barThickness(bar: Pick<StairPiece, 'painted'>): number {
+  const [x0, y0, x1, y1] = bar.painted;
+  return Math.min(x1 - x0, y1 - y0);
+}
+
+/** Whether a kit can lay railings: its steps are cut a step at a time, and it or another kit the packs declare has a railing. */
 export function kitHasRails(kit: StairKit | null): boolean {
-  return !!(kit && kit.rail && kit.post && stepPiece(kit));
+  return !!(kit && stepPiece(kit) && railKitFor(kit, undefined));
 }
 
 /** Whether a kit's step shadow can be dialled: its step piece says where its line ends and ships its shadow. */

@@ -182,7 +182,8 @@ const stairway = z
     spiral: spiral.optional(),
     stepEdges: z.array(z.number().min(0).max(1)).optional(),
     stepWidths: z.array(z.number().min(0).max(12)).optional(),
-    rails: z.object({ left: z.boolean().optional(), right: z.boolean().optional() }).passthrough().optional(),
+    // A style naming a kit the packs do not have is kept: it falls back to the default railing when drawn.
+    rails: z.object({ left: z.boolean().optional(), right: z.boolean().optional(), width: z.number().positive().optional(), style: z.string().optional() }).passthrough().optional(),
     blend: z.number().min(0).max(3).optional(),
     rises: z.boolean().optional(),
     ...stairLook,

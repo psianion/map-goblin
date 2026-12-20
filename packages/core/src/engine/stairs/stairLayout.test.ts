@@ -304,6 +304,27 @@ describe('railings', () => {
     expect([bare.rails, bare.posts]).toEqual([null, null]);
   });
 
+  it('lays a rail set to a width that thick, its outer edge still on the side, its posts scaled with it and its art not stretched along it', () => {
+    const painted = layStairs(flight([[0, 0], [0, 2]], 1, 0.5, { rails: { left: true, right: false } }), ART, null, RAIL);
+    const laid = layStairs(flight([[0, 0], [0, 2]], 1, 0.5, { rails: { left: true, right: false, width: 0.27 } }), ART, null, RAIL);
+    const bar = verts(laid.rails!).filter((v) => v.sh[3] === 0);
+    expect(Math.max(...bar.map((v) => v.p[0]))).toBeCloseTo(0.5, 9);
+    expect(Math.min(...bar.map((v) => v.p[0]))).toBeCloseTo(0.23, 9);
+    // The art runs along the rail as at its painted thickness: the same pieces, the same uvs.
+    const paintedBar = verts(painted.rails!).filter((v) => v.sh[3] === 0);
+    expect(bar.map((v) => v.uv)).toEqual(paintedBar.map((v) => v.uv));
+    expect(bar.map((v) => +v.p[1].toFixed(9))).toEqual(paintedBar.map((v) => +v.p[1].toFixed(9)));
+    // The shadow starts inside the wider bar.
+    const shadow = verts(laid.rails!).filter((v) => v.sh[3] === 1);
+    expect(Math.min(...shadow.map((v) => v.p[0]))).toBeCloseTo(0.23 - RAIL_SHADOW, 9);
+    // The posts three times their painted 0.18, on the wider bar's middle line.
+    const posts = verts(laid.posts!);
+    expect(posts).toHaveLength(8);
+    const first = posts.slice(0, 4);
+    expect(Math.max(...first.map((v) => v.p[0])) - Math.min(...first.map((v) => v.p[0]))).toBeCloseTo(0.54, 9);
+    expect(first.reduce((s, v) => s + v.p[0] / 4, 0)).toBeCloseTo(0.365, 9);
+  });
+
   it('repeats the bar’s middle a whole number of times within a few percent of its painted size, its ends only at the rail’s ends', () => {
     const f = flight([[0, 0], [0, 3]], 1, 0.5, { rails: { left: true, right: true } });
     const all = verts(layStairs(f, ART, null, RAIL).rails!);

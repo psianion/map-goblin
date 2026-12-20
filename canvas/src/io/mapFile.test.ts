@@ -375,6 +375,21 @@ describe('the settings the editor dropped', () => {
     expect(() => readMapDocument(doc({ rails: { left: 'yes' } }))).toThrow(/rails/);
     expect(() => readMapDocument(doc({ rises: 1 }))).toThrow(/rises/);
   });
+
+  it('reads a stairway’s rail width and style and keeps them through a save; a style no pack has is kept, a width that is no thickness refused', () => {
+    const doc = (rails: Record<string, unknown>) => ({
+      version: '3.12',
+      mapSettings: { name: 'Mansion' },
+      layers: [{ id: 'l1', type: 'dungeon', children: [{ id: 'w', childType: 'stairway', contours: [[[0, 0], [0, 4]]], width: 2, curve: false, rails }] }],
+    });
+    for (const good of [doc({ left: true, width: 0.25, style: 'fa_stairs_wood_dark' }), doc({ right: true, style: 'no_such_kit' })]) {
+      const read = readMapDocument(structuredClone(good));
+      expect(read).toEqual(good);
+      expect(saveableMap(read as SerializedMapData)).toEqual(good);
+    }
+    expect(() => readMapDocument(doc({ left: true, width: 0 }))).toThrow(/rails/);
+    expect(() => readMapDocument(doc({ left: true, style: 3 }))).toThrow(/rails/);
+  });
 });
 
 describe('the document as written', () => {

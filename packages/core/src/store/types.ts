@@ -19,6 +19,7 @@ import type {
   Room,
   RoomArea,
   RoomLook,
+  StairRails,
   ThresholdSegment,
 } from '../shared/types';
 import type { RoomKey, RoomNote, ScenePrep, TimeOfDay, TriggerDef } from '../shared/prep';
@@ -547,7 +548,7 @@ export interface ToolSettings {
   /** Where a new line or spiral of stairs leads. Absent = it stays on its level. */
   stairLeadsTo?: 'above' | 'below';
   /** The railings new stairs drawn as a line take (`StairwayChild.rails`). Absent = none. */
-  stairRails?: { left?: boolean; right?: boolean };
+  stairRails?: StairRails;
   /** The floor blend new stairs drawn as a line take, steps (`StairwayChild.blend`). Absent = 1. */
   stairBlend?: number;
   /** New stairs drawn as a line on level ground go up from their first node (`StairwayChild.rises`). Absent = down. */

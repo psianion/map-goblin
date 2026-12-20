@@ -16,9 +16,15 @@ import {
   leadsToValue,
   pickedStairs,
   pickedStairway,
+  RAIL_WIDTH_DEFAULT,
+  RAIL_WIDTH_RANGE,
+  railStyleShown,
+  railsOn,
+  railWidthShown,
   resizePickedStairs,
   setLeadsTo,
   setRail,
+  setRailLook,
   setStairDial,
   setStairwayDial,
   spiralRailSides,
@@ -30,7 +36,7 @@ import {
   widthPatch,
   type LeadsTo,
 } from './stairsModel';
-import { LeadsToControl } from './StairsFields';
+import { LeadsToControl, RailStyleField } from './StairsFields';
 import { BLEND_MAX, blendOf, SPIRAL_SWEEP, SPIRAL_SWEEP_MAX, SPIRAL_SWEEP_MIN, STEP_MAX, STEP_MIN } from '@dnd/core/src/shared/flights';
 import { useStore } from '@/store/store';
 import { UpdateChildCommand } from '@/store/commands';
@@ -327,6 +333,48 @@ export const stairOuterRail = railSetting('stairOuterRail', 'Outer rail', (sp) =
 export const stairLeftRail = railSetting('stairLeftRail', 'Left rail', () => 'left', false);
 export const stairRightRail = railSetting('stairRightRail', 'Right rail', () => 'right', false);
 
+/** The rail width and style show while the next stairs (or the picked ones) have a rail on. */
+const railLookNow = (get: (id: string) => unknown) => {
+  const d = dockStairway(useStore.getState() as never);
+  return wayShape(get) && takesRails(d) && railsOn(d);
+};
+
+/** How thick the next stairs' railings are, cells, as a wall's Width; their posts scale with it. */
+export const stairRailWidth = defineSetting<number>({
+  id: 'door.stairRailWidth',
+  label: 'Rail width',
+  schema: z.number().min(RAIL_WIDTH_RANGE.min).max(RAIL_WIDTH_RANGE.max),
+  default: RAIL_WIDTH_DEFAULT,
+  home: 'panel',
+  control: 'stepper',
+  section: 'Stairs',
+  range: RAIL_WIDTH_RANGE,
+  visibleWhen: railLookNow,
+  persist: false,
+  bind: {
+    read: (s) => railWidthShown(dockStairway(s as never)),
+    write: (_store, v) => setRailLook({ width: v }),
+  },
+});
+
+/** Whose bar and post the next stairs' railings are laid with, as pictures. */
+export const stairRailStyle = defineSetting<string>({
+  id: 'door.stairRailStyle',
+  label: 'Rail style',
+  schema: z.string(),
+  default: '',
+  home: 'panel',
+  control: 'custom',
+  section: 'Stairs',
+  render: RailStyleField,
+  visibleWhen: railLookNow,
+  persist: false,
+  bind: {
+    read: (s) => railStyleShown(dockStairway(s as never)),
+    write: (_store, v) => setRailLook({ style: v }),
+  },
+});
+
 export const stairBlend = defineSetting<number>({
   id: 'door.stairBlend',
   label: 'Floor blend',
@@ -436,7 +484,7 @@ export const doorTool = defineTool({
   // Not D: that is the Design family's own key.
   key: 'S',
   engine: ['door'],
-  settings: [doorStyle, stairShape, doorWidth, stairStep, stairStepShadowAuto, stairStepShadow, stairShadeAuto, stairShade, stairShadeLength, stairInnerRail, stairOuterRail, stairLeftRail, stairRightRail, stairBlend, stairGoes, stairSpiralSweep, stairSpiralInnerAuto, stairSpiralInner, stairLeadsTo, doorAngle, doorSecret, doorFreestanding],
+  settings: [doorStyle, stairShape, doorWidth, stairStep, stairStepShadowAuto, stairStepShadow, stairShadeAuto, stairShade, stairShadeLength, stairInnerRail, stairOuterRail, stairLeftRail, stairRightRail, stairRailWidth, stairRailStyle, stairBlend, stairGoes, stairSpiralSweep, stairSpiralInnerAuto, stairSpiralInner, stairLeadsTo, doorAngle, doorSecret, doorFreestanding],
   dock: [{ id: 'door.kit', caption: 'Kit', render: KitColumn }],
   // Picked stairs or a picked cave mouth show their card; anything else keeps the tool's panel.
   selectionPanel: DoorSelectionPanel,

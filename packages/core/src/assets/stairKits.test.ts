@@ -1,7 +1,7 @@
 // Stair kits a pack declares, and a flight laid with one: whole cells of painted steps, Wide pieces
 // first across, the longest run first down, the tile's top on the edge, foot first.
 import { afterEach, describe, expect, it } from 'vitest';
-import { kitHasRails, layFlight, packStairKits, STAIR_SIDE_LINE, stairKitById, stairKitFor, stairPasses, STONE_STAIRS } from './stairKits';
+import { barThickness, kitHasRails, layFlight, packStairKits, railKitFor, railKits, STAIR_SIDE_LINE, stairKitById, stairKitFor, stairPasses, STONE_STAIRS } from './stairKits';
 import { resetAssetPackManager, seedPack } from '../testing/seedCatalog';
 import type { ManifestEntry, StairsMeasure } from '../engine/packManifest';
 
@@ -47,7 +47,7 @@ describe('stair kits a pack declares', () => {
     expect(stairKitFor(undefined, undefined)).toBeNull();
   });
 
-  it('reads a kit’s railing bar and post onto it, never as a flight piece; a kit without them lays no railing', () => {
+  it('reads a kit’s railing bar and post onto it, never as a flight piece; a kit without them borrows the packs’ railing', () => {
     seedPack('rail-pack', {
       wood_b_1x2_A: entry('wood_b', '1x2', { kit: 'wood', label: 'Wood', wide: 1, run: 1, painted: [0, 0, 1, 1], steps: 5, opaque: true }),
       wood_rail_2x1_A: entry('wood_rail', '2x1', { kit: 'wood', label: 'Wood', wide: 2, run: 1, painted: [0, 0.455, 2, 0.545], part: 'rail' }),
@@ -59,8 +59,40 @@ describe('stair kits a pack declares', () => {
     expect(wood.rail).toMatchObject({ entryId: 'rail-pack:wood_rail_2x1_A', painted: [0, 0.455, 2, 0.545] });
     expect(wood.post).toMatchObject({ entryId: 'rail-pack:wood_post_1x1_A', painted: [0.41, 0.41, 0.59, 0.59] });
     expect(kitHasRails(wood)).toBe(true);
-    expect(kitHasRails(stairKitById('bare'))).toBe(false);
+    // Bare ships no railing of its own: it lays the packs' first.
+    expect(kitHasRails(stairKitById('bare'))).toBe(true);
+    expect(railKitFor(stairKitById('bare'), undefined)?.id).toBe('wood');
     expect(kitHasRails(null)).toBe(false);
+  });
+
+  it('lays a railing in its picked style, else its kit’s own, else the packs’ first; a style the packs lack falls back', () => {
+    const railKit = (id: string) => ({
+      [`${id}_b_1x2_A`]: entry(`${id}_b`, '1x2', { kit: id, label: id, wide: 1, run: 1, painted: [0, 0, 1, 1], steps: 5 }),
+      [`${id}_rail_2x1_A`]: entry(`${id}_rail`, '2x1', { kit: id, label: id, wide: 2, run: 1, painted: [0, 0.45, 2, 0.55], part: 'rail' }),
+      [`${id}_post_1x1_A`]: entry(`${id}_post`, '1x1', { kit: id, label: id, wide: 1, run: 1, painted: [0.4, 0.4, 0.6, 0.6], part: 'post' }),
+    });
+    seedPack('rail-pack', {
+      bare_b_1x2_A: entry('bare_b', '1x2', { kit: 'bare', label: 'Bare', wide: 1, run: 1, painted: [0, 0, 1, 1], steps: 5, default: true }),
+      ...railKit('oak'),
+      ...railKit('slate'),
+    });
+    expect(railKits().map((k) => k.id)).toEqual(['oak', 'slate']);
+    const oak = stairKitById('oak');
+    const bare = stairKitById('bare');
+    expect(railKitFor(oak, 'slate')).toMatchObject({ id: 'slate', rail: { entryId: 'rail-pack:slate_rail_2x1_A' }, post: { entryId: 'rail-pack:slate_post_1x1_A' } });
+    expect(railKitFor(oak, undefined)?.id).toBe('oak');
+    expect(railKitFor(oak, 'gone')?.id).toBe('oak');
+    expect(railKitFor(bare, undefined)?.id).toBe('oak');
+    expect(railKitFor(bare, 'gone')?.id).toBe('oak');
+    expect(railKitFor(bare, 'slate')?.id).toBe('slate');
+    expect(barThickness(oak!.rail!)).toBeCloseTo(0.1, 9);
+  });
+
+  it('lays no railing where no pack declares one', () => {
+    seedStairs();
+    expect(railKits()).toEqual([]);
+    expect(railKitFor(stairKitById('overlay'), 'stone_slate')).toBeNull();
+    expect(kitHasRails(stairKitById('overlay'))).toBe(false);
   });
 });
 

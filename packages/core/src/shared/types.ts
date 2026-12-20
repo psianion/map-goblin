@@ -404,7 +404,7 @@ export interface StairwayChild extends LayerChild, RingGeometry, StairLook {
    */
   stepWidths?: number[];
   /** Its railings, left and right of the line as drawn. Absent = none. */
-  rails?: { left?: boolean; right?: boolean };
+  rails?: StairRails;
   /** How many steps from the start fade in from the floor, 0 to 3. Absent = 1. */
   blend?: number;
   /** On its own level over level ground: it goes up from its first node, not down. Absent = down. */
@@ -418,6 +418,16 @@ export interface StairSpiral {
   inner: number;
   start: number;
   sweep: number;
+}
+
+/** A stairway's railings: which sides have one, and how they look. */
+export interface StairRails {
+  left?: boolean;
+  right?: boolean;
+  /** The bar's thickness, cells; its posts scale with it. Absent = the bar as thick as painted. */
+  width?: number;
+  /** The stair kit whose bar and post it is laid with. Absent = the stairway's own kit's, else the packs' first. */
+  style?: string;
 }
 
 /**

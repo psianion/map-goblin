@@ -85,8 +85,8 @@ export interface Flight extends FlightShape {
   toLevel: 'above' | 'below' | null;
   /** 0 to 1 of a step's depth its shadow reaches (`StairLook.stepShadow`); undefined = the kit's painted size. */
   stepShadow?: number;
-  /** Its railings, on its own sides (left and right of travel down it). Absent = none. */
-  rails?: { left: boolean; right: boolean };
+  /** Its railings, on its own sides (left and right of travel down it), with their look (`StairRails`). Absent = none. */
+  rails?: { left: boolean; right: boolean; width?: number; style?: string };
   /** How many steps from its start (the end that is not `far`) fade in from the floor. Absent = none. */
   blend?: number;
 }
@@ -678,11 +678,12 @@ export function blendOf(c: Pick<StairwayChild, 'blend'>): number {
 }
 
 /** A stairway's railings on the flight's own sides: the drawn left is the flight's right where its line runs the other way. Nothing with none. */
-function railsOf(c: Pick<StairwayChild, 'rails'>, reversed: boolean): { rails?: { left: boolean; right: boolean } } {
+function railsOf(c: Pick<StairwayChild, 'rails'>, reversed: boolean): { rails?: Flight['rails'] } {
   const left = !!c.rails?.left;
   const right = !!c.rails?.right;
   if (!left && !right) return {};
-  return { rails: reversed ? { left: right, right: left } : { left, right } };
+  const look = { ...(c.rails!.width !== undefined && { width: c.rails!.width }), ...(c.rails!.style !== undefined && { style: c.rails!.style }) };
+  return { rails: reversed ? { left: right, right: left, ...look } : { left, right, ...look } };
 }
 
 /** Whether a stairway can be set to go up or down by hand: it stays on its level and its two ends stand on level ground. */
