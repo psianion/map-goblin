@@ -44,7 +44,7 @@ import type { CliffEntrance, PlateauChild, StairSpan } from '../../shared/types'
 import { entrancePick, entranceSelectionId, stairsPick, stairsSelectionId } from '../../store/selectionResolve';
 import { kitStep, stairKitFor, stepPiece } from '../../assets/stairKits';
 import { drawStairs, entranceVariants, entranceWidths, withMouth } from '../plateauRenderer';
-import { floorFlightLength, inFlight, spanFlight, spiralFromDrag, spiralNodes, SPIRAL_SWEEP, stairwayShape, type Flight } from '../../shared/flights';
+import { floorFlightLength, inShownFlight, spanFlight, spiralFromDrag, spiralNodes, SPIRAL_SWEEP, stairwayShape, type Flight } from '../../shared/flights';
 import { stairFlights, stairwaysOf } from '../../shared/plateaus';
 import { drawFlightGhost } from '../stairs/stairRenderer';
 import { stairwayFlightOn } from '../stairs/resolvedFlight';
@@ -512,22 +512,23 @@ function newStairLook(plateau?: PlateauChild): StairLook {
   };
 }
 
-/** What new stairs drawn as a line take from the panel beyond their look: railings, floor blend and the way up. */
-function newStairwayLook(): Pick<StairwayChild, 'rails' | 'blend' | 'rises'> {
+/** What new stairs drawn as a line take from the panel beyond their look: railings, floor blend, the way up and, leading to another level, how much of them shows. */
+function newStairwayLook(): Pick<StairwayChild, 'rails' | 'blend' | 'rises' | 'shown'> {
   const s = useStore.getState().tools.settings;
   return {
     ...((s.stairRails?.left || s.stairRails?.right) && { rails: { ...s.stairRails } }),
     ...(s.stairBlend !== undefined && { blend: s.stairBlend }),
     ...(s.stairRises && !s.stairLeadsTo && { rises: true }),
+    ...(s.stairShown !== undefined && s.stairLeadsTo && { shown: s.stairShown }),
   };
 }
 
-/** The topmost visible stairway on `layer` whose steps hold `p`. */
+/** The topmost visible stairway on `layer` whose steps hold `p`: the steps its level shows. */
 function stairwayAt(layer: DungeonLayer, p: Point): StairwayChild | null {
   const ways = stairwaysOf(layer.children);
   for (let i = ways.length - 1; i >= 0; i--) {
-    const shape = stairwayShape(ways[i]);
-    if (shape && inFlight(shape, p.x, p.y)) return ways[i];
+    const flight = stairwayFlightOn(layer, ways[i]);
+    if (flight && inShownFlight(flight, p.x, p.y)) return ways[i];
   }
   return null;
 }
@@ -871,6 +872,8 @@ export class DoorTool implements DrawingTool {
         child.twinId = crypto.randomUUID();
       } else notify.info('That level has no unlocked layer: the stairs stay on this level');
     }
+    // How much shows is for stairs between levels only.
+    if (!child.toLevelId) delete child.shown;
     undoManager.execute(new AddChildCommand('Draw stairs', layer.id, child));
     useStore.getState().setSelectedIds([child.id]);
     if (useStore.getState().tools.settings.stairLeadsTo) useStore.getState().updateToolSettings({ stairLeadsTo: undefined });

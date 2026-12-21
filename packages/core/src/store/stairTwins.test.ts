@@ -6,7 +6,8 @@ import { RemoveChildCommand, TransformChildrenCommand, UpdateChildCommand } from
 import { RemoveLevelCascadeCommand, CloneLevelCommand } from './layerCommands';
 import { SetLevelHeightCommand } from './roomCommands';
 import { createDuplicateCommand } from './propEdits';
-import { levelToward, stairwayLevelCommand } from './stairwayCommands';
+import { continueUpCommand, levelToward, stairwayLevelCommand } from './stairwayCommands';
+import { stairwayFlightOn } from '../engine/stairs/resolvedFlight';
 import { snapshotChild, transformChild } from '../engine/tools/childTransform';
 import { spiralNodes } from '../shared/flights';
 import type { DungeonLayer, StairwayChild } from './types';
@@ -50,6 +51,22 @@ describe('stairs between two levels', () => {
     expect(twin.toLevelId).toBe(home.levelId);
     expect(find('w')!.toLevelId).toBe('upper');
     expect(twin.contours).toEqual(find('w')!.contours);
+  });
+
+  it('puts the twin on the topmost layer with floor under the flight, not under that floor', () => {
+    state().addLayer(createDungeonLayer('House', 'upper'));
+    const house = state().layers.filter((l): l is DungeonLayer => l.type === 'dungeon' && l.levelId === 'upper')[1];
+    useStore.setState((s) => {
+      const l = s.layers.find((la) => la.id === house.id);
+      if (l && l.type === 'dungeon') l.mergedFloor = [[[-2, -1], [2, -1], [2, 5], [-2, 5]]];
+    });
+    const twin = link();
+    expect(dl(house.id).children.some((c) => c.id === twin.id)).toBe(true);
+    expect(dl(upper.id).children.some((c) => c.id === twin.id)).toBe(false);
+    // Undone and deleted again, it comes back on the same layer.
+    undoManager.execute(new RemoveChildCommand('Delete', home.id, 'w'));
+    undoManager.undo();
+    expect(dl(house.id).children.some((c) => c.id === find('w')!.twinId)).toBe(true);
   });
 
   it('keeps the twin in step: a move, a node, a dial', () => {
@@ -123,6 +140,26 @@ describe('stairs between two levels', () => {
     expect(clones[0].toLevelId).toBeUndefined();
   });
 
+  it('keeps each end’s Shown dial its own: a twin, a put-back twin and a copy never carry it', () => {
+    state().updateChild(home.id, 'w', { shown: 0.5 });
+    const twin = link();
+    expect(find(twin.id)!.shown).toBeUndefined();
+    undoManager.execute(new UpdateChildCommand('Stairs shown length', home.id, 'w', { shown: 0.5 }, { shown: 0.25 }));
+    expect(find(twin.id)!.shown).toBeUndefined();
+    undoManager.execute(new RemoveChildCommand('Delete', home.id, 'w'));
+    undoManager.undo();
+    expect(find('w')!.shown).toBe(0.25);
+    expect(find(twin.id)!.shown).toBeUndefined();
+    const { command, newIds } = createDuplicateCommand(state().layers, ['w']);
+    undoManager.execute(command!);
+    expect(find(newIds[0])!.shown).toBeUndefined();
+  });
+
+  it('has no next flight up to make from a level with none above', () => {
+    const twin = link();
+    expect(continueUpCommand(state(), upper.id, twin.id)).toBeNull();
+  });
+
   it('sets a level’s height as one undo step; 0 takes it off', () => {
     undoManager.execute(new SetLevelHeightCommand(home.levelId, -3));
     expect(state().levels.find((l) => l.id === home.levelId)!.height).toBe(-3);
@@ -130,6 +167,68 @@ describe('stairs between two levels', () => {
     expect('height' in state().levels.find((l) => l.id === home.levelId)!).toBe(false);
     undoManager.undo();
     expect(state().levels.find((l) => l.id === home.levelId)!.height).toBe(-3);
+  });
+});
+
+describe('Continue up', () => {
+  let top: DungeonLayer;
+
+  beforeEach(() => {
+    state().addLevel({ id: 'top', name: 'Second floor', height: 6 }, 0);
+    state().addLayer(createDungeonLayer('Top', 'top'));
+    top = state().layers.find((l): l is DungeonLayer => l.type === 'dungeon' && l.levelId === 'top')!;
+  });
+
+  it('makes the next flight on the same line, to the level above with its twin there; the cut follows; one undo step', () => {
+    const twin = link();
+    state().updateChild(home.id, 'w', { rails: { left: true }, blend: 2 });
+    state().updateChild(upper.id, twin.id, { shown: 0.75 });
+    const made = continueUpCommand(state(), upper.id, twin.id)!;
+    undoManager.execute(made.command);
+    const next = find(made.id)!;
+    expect(dl(upper.id).children.some((c) => c.id === made.id)).toBe(true);
+    expect(next).toMatchObject({ contours: twin.contours, width: 2, rails: { left: true }, blend: 2, toLevelId: 'top' });
+    expect(next.shown).toBeUndefined();
+    const far = find(next.twinId!)!;
+    expect(dl(top.id).children.some((c) => c.id === far.id)).toBe(true);
+    expect([far.twinId, far.toLevelId]).toEqual([made.id, 'upper']);
+    // On the middle floor the two flights cut each other, nothing set by hand on the new one.
+    state().updateChild(upper.id, twin.id, { shown: undefined });
+    expect(stairwayFlightOn(dl(upper.id), find(twin.id)!)!.shown).toEqual({ from: 0, to: 2 });
+    expect(stairwayFlightOn(dl(upper.id), find(made.id)!)!.shown).toEqual({ from: 2, to: 4 });
+    undoManager.undo();
+    expect(find(made.id)).toBeUndefined();
+    expect(find(far.id)).toBeUndefined();
+    expect(stairways()).toHaveLength(2);
+  });
+
+  it('keeps a spiral on its footprint: the same centre, start and sweep, cut half and half on the middle floor', () => {
+    const spiral = { cx: 4, cy: 4, inner: 1, start: 270, sweep: 180 };
+    state().updateChild(home.id, 'w', { spiral, width: 2, curve: true, contours: [spiralNodes(spiral, 2)] });
+    const twin = link();
+    const made = continueUpCommand(state(), upper.id, twin.id)!;
+    undoManager.execute(made.command);
+    const next = find(made.id)!;
+    expect(next.spiral).toEqual(spiral);
+    expect(next.contours).toEqual(find(twin.id)!.contours);
+    const down = stairwayFlightOn(dl(upper.id), find(twin.id)!)!;
+    const up = stairwayFlightOn(dl(upper.id), next)!;
+    expect(down.shown!.from).toBe(0);
+    expect(up.shown!.to).toBeCloseTo(up.length, 9);
+    expect(down.shown!.to).toBeCloseTo(up.shown!.from, 9);
+    expect(down.shown!.to / down.length).toBeGreaterThan(0.4);
+    expect(down.shown!.to / down.length).toBeLessThan(0.6);
+  });
+
+  it('continues from the lower end too: the flight is made from its upper end, on that layer', () => {
+    const twin = link();
+    const made = continueUpCommand(state(), home.id, 'w')!;
+    expect(made.layerId).toBe(upper.id);
+    undoManager.execute(made.command);
+    expect(dl(upper.id).children.some((c) => c.id === made.id)).toBe(true);
+    expect(find(made.id)).toMatchObject({ contours: twin.contours, toLevelId: 'top' });
+    undoManager.undo();
+    expect(stairways()).toHaveLength(2);
   });
 });
 

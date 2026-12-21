@@ -12,7 +12,8 @@ import { resizeStairs } from '@dnd/core/src/shared/stairPlace';
 import { groundAt } from '@dnd/core/src/shared/plateaus';
 import { SPIRAL_MIN_WIDTH, SPIRAL_SWEEP_MAX, SPIRAL_SWEEP_MIN, spiralNodes, stairwayShape, stepOf, takesRises } from '@dnd/core/src/shared/flights';
 import { levelOf } from '@dnd/core/src/shared/lookScope';
-import { levelToward, stairwayLeadsTo, stairwayLevelCommand } from '@dnd/core/src/store/stairwayCommands';
+import { continueUpCommand, levelToward, stairwayLeadsTo, stairwayLevelCommand } from '@dnd/core/src/store/stairwayCommands';
+import { stairwayFlightOn } from '@dnd/core/src/engine/stairs/resolvedFlight';
 import { effectiveContours } from '@dnd/core/src/engine/tools/childTransform';
 import { notify } from '@dnd/ui/toast';
 import { editKey, runEdit } from './cardWrites';
@@ -275,22 +276,22 @@ export function takesStepShadow(look: Pick<StairLook, 'kit'>, cliffArt?: string)
 // ─── Railings, floor blend and the way up (stairs drawn as a line) ───
 
 /** What stairs drawn as a line carry beyond their look. */
-export type StairwayDial = 'rails' | 'blend' | 'rises';
+export type StairwayDial = 'rails' | 'blend' | 'rises' | 'shown';
 
-const WAY_SETTING = { rails: 'stairRails', blend: 'stairBlend', rises: 'stairRises' } as const;
-const WAY_LABEL = { rails: 'Stairs railing', blend: 'Floor blend', rises: 'Stairs way up' } as const;
+const WAY_SETTING = { rails: 'stairRails', blend: 'stairBlend', rises: 'stairRises', shown: 'stairShown' } as const;
+const WAY_LABEL = { rails: 'Stairs railing', blend: 'Floor blend', rises: 'Stairs way up', shown: 'Stairs shown length' } as const;
 
-/** The railings, floor blend and way up the panel shows: the picked stairway's, else what the next one drawn takes. */
-export function dockStairway(s: MapBuilderStore): Pick<StairwayChild, 'kit' | 'spiral' | 'rails' | 'blend' | 'rises'> {
+/** The railings, floor blend, way up and Shown dial the panel shows: the picked stairway's, else what the next one drawn takes. */
+export function dockStairway(s: MapBuilderStore): Pick<StairwayChild, 'kit' | 'spiral' | 'rails' | 'blend' | 'rises' | 'shown'> {
   const way = pickedStairway(s);
   if (way) return way.child;
   const t = s.tools.settings;
-  return { kit: t.stairKit, rails: t.stairRails, blend: t.stairBlend, rises: t.stairRises };
+  return { kit: t.stairKit, rails: t.stairRails, blend: t.stairBlend, rises: t.stairRises, shown: t.stairShown };
 }
 
 /**
- * Writes the picked stairway's railings, floor blend or way up (one undo step, the blend slider's
- * drag folded into one, and a run of edits under `coalesce`), else the next one's.
+ * Writes the picked stairway's railings, floor blend, way up or Shown dial (one undo step, the
+ * blend slider's drag folded into one, and a run of edits under `coalesce`), else the next one's.
  */
 export function setStairwayDial<K extends StairwayDial>(dial: K, value: StairwayChild[K], coalesce?: string): void {
   const s = useStore.getState() as MapBuilderStore;
@@ -402,4 +403,62 @@ export function setSpiral(patch: { inner?: number; sweep?: number }): void {
   const width = outer - inner;
   const label = patch.inner !== undefined ? 'Spiral inner radius' : 'Spiral sweep';
   runEdit(label, [new UpdateChildCommand(label, way.layerId, c.id, { spiral: old, width: c.width, contours: c.contours }, { spiral, width, contours: [spiralNodes(spiral, width)] })], editKey(`stairs.${label}`, s.selection.selectedIds));
+}
+
+// ─── A stairwell: how much shows, and the next flight up ──────
+
+/** Where Shown length starts for the next stairs drawn, when Auto cut is switched off: half the flight. */
+export const SHOWN_START = 0.5;
+
+/** How much of the picked stairway its level shows now, to the slider's step; with none picked, SHOWN_START. Auto cut switched off starts here, so nothing moves. */
+export function shownNow(s: MapBuilderStore): number {
+  const way = pickedStairway(s);
+  const layer = way && s.layers.find((l): l is DungeonLayer => l.id === way.layerId && l.type === 'dungeon');
+  const f = way && layer ? stairwayFlightOn(layer, way.child) : null;
+  if (!f) return SHOWN_START;
+  const span = f.shown ?? { from: 0, to: f.length };
+  return f.length > 0 ? Math.round(((span.to - span.from) / f.length) * 20) / 20 : 1;
+}
+
+/** Auto cut switched on (the Shown dial cleared) or off (set to what shows now), on the picked stairway or the next one drawn. */
+export function setShownAuto(auto: boolean): void {
+  setStairwayDial('shown', auto ? undefined : shownNow(useStore.getState() as MapBuilderStore));
+}
+
+/** Shown length set by hand: a slider's drag is one undo step. */
+export function setShown(value: number): void {
+  setStairwayDial('shown', value, 'stairway.shown');
+}
+
+/** Whether Continue up applies: the picked stairway leads to another level (either end of its flight). */
+export function takesContinueUp(s: MapBuilderStore): boolean {
+  const way = pickedStairway(s);
+  return !!way && stairwayLeadsTo(s, way.layerId, way.child) !== null;
+}
+
+/** Whether Continue up has a level to lead to: there is one above the upper end of the picked stairway's flight. */
+export function canContinueUp(s: MapBuilderStore): boolean {
+  const way = pickedStairway(s);
+  const layer = way && s.layers.find((l) => l.id === way.layerId);
+  if (!way || !layer) return false;
+  const upper = stairwayLeadsTo(s, way.layerId, way.child) === 'above' ? way.child.toLevelId! : levelOf(s.levels, layer).id;
+  return levelToward(s, upper, 'above') !== null;
+}
+
+/**
+ * The next flight up from the picked stairway, its twin on the level above, one undo step. The new
+ * flight is picked, on the level it starts from: from a flight's lower end the view moves up a floor.
+ */
+export function continuePickedStairsUp(): void {
+  const s = useStore.getState() as MapBuilderStore;
+  const way = pickedStairway(s);
+  if (!way || !canContinueUp(s)) return;
+  const made = continueUpCommand(s, way.layerId, way.child.id);
+  if (!made) {
+    notify.info('The level above has no unlocked layer to take the stairs');
+    return;
+  }
+  undoManager.execute(made.command);
+  if (made.layerId !== way.layerId) s.setActiveLayerId(made.layerId);
+  s.setSelectedIds([made.id]);
 }

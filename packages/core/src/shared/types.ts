@@ -409,6 +409,12 @@ export interface StairwayChild extends LayerChild, RingGeometry, StairLook {
   blend?: number;
   /** On its own level over level ground: it goes up from its first node, not down. Absent = down. */
   rises?: boolean;
+  /**
+   * Leading to another level: how much of the flight this level shows, 0 to 1, measured from the
+   * end on this level, never less than one step. This end's own (its twin has its own). Absent =
+   * automatic: cut where it overlaps a flight going the other way on its level (`stairCuts.ts`).
+   */
+  shown?: number;
 }
 
 /** A spiral of stairs: its centre, its inner radius (cells), and where it starts and how far it turns (degrees, clockwise on screen; negative the other way, 15 to 360 either way). */

@@ -8,19 +8,26 @@ import { CardField } from './SettingItems';
 export function VerbButton({ verb }: { verb: Verb }) {
   const active = useStore((s) => verb.active?.(s) ?? false);
   const disabled = useStore((s) => verb.disabled?.(s) ?? false);
+  // Off with a reason: still hovered and focused, so its tip can name it and say why; it does nothing.
+  const explained = disabled && !!verb.disabledHint;
+  const tip = explained ? `${verb.label}. ${verb.disabledHint}` : verb.label;
   return (
     <IconKeyButton
       size={26}
       icon={verb.icon}
-      label={verb.label}
+      label={tip}
       shortcut={verb.key}
       danger={verb.danger}
       active={active || undefined}
-      disabled={disabled || undefined}
-      data-tip={verb.label}
+      disabled={(disabled && !explained) || undefined}
+      aria-disabled={explained || undefined}
+      className={explained ? 'cursor-default opacity-[0.38] hover:bg-transparent hover:text-text-2' : undefined}
+      data-tip={tip}
       data-tip-key={verb.key}
       data-tip-side="bottom"
-      onClick={() => verb.run(useStore)}
+      onClick={() => {
+        if (!explained) verb.run(useStore);
+      }}
     />
   );
 }

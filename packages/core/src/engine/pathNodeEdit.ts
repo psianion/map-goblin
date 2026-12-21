@@ -15,7 +15,7 @@ import type { DungeonLayer, PathwayChild, StairwayChild } from '../store/types';
 import type { Point } from '../types/geometry';
 import { effectiveContours } from './tools/childTransform';
 import { distanceToLine, pathwayLine } from '../shared/pathway';
-import { alongFlight, inFlight, stairwayLine, STEP_EDGE_GAP, STEP_WIDTH_MAX, STEP_WIDTH_MIN, type Flight } from '../shared/flights';
+import { alongFlight, inShownFlight, stairwayLine, STEP_EDGE_GAP, STEP_WIDTH_MAX, STEP_WIDTH_MIN, treadShown, type Flight } from '../shared/flights';
 import { isLayerShown } from '../store/selectors';
 import { stairwayFlightOn } from './stairs/resolvedFlight';
 import { drawCutTick, drawInsertPuck, drawNodeHandle, strokeRopeDash } from './overlayDraw';
@@ -115,7 +115,7 @@ interface StepHandles {
 
 type Vec = [number, number];
 
-/** The edited stairs' step handles, read off the flight as it is drawn. */
+/** The edited stairs' step handles, read off the flight as it is drawn: on the steps its level shows, numbered along the whole flight. */
 function stepHandles(layerId: string, c: StairwayChild): StepHandles | null {
   const layer = useStore.getState().layers.find((l): l is DungeonLayer => l.id === layerId && l.type === 'dungeon');
   const flight = layer ? stairwayFlightOn(layer, c) : null;
@@ -128,14 +128,16 @@ function stepHandles(layerId: string, c: StairwayChild): StepHandles | null {
     // An inner boundary: the next step starts where this one ends (no landing between).
     if (!next || Math.abs(next.from - t.to) > 1e-6) return;
     const [, , lr, ll] = t.corners;
-    edges.push({ index: fractions.length, at: mid(lr, ll), angle: Math.atan2(ll[1] - lr[1], ll[0] - lr[0]) });
+    // A handle only between two shown steps: the cut's own edge moves no step that shows.
+    if (treadShown(flight, t) && treadShown(flight, next)) edges.push({ index: fractions.length, at: mid(lr, ll), angle: Math.atan2(ll[1] - lr[1], ll[0] - lr[0]) });
     fractions.push(t.to / flight.length);
   });
   // On its left side; a spiral's on its outer rim whichever way it turns, where there is room to pull it.
   const from = (p: Vec): number => (c.spiral ? Math.hypot(p[0] - c.spiral.cx, p[1] - c.spiral.cy) : 0);
-  const sides = flight.treads.map((t, index) => {
+  const sides = flight.treads.flatMap((t, index) => {
+    if (!treadShown(flight, t)) return [];
     const [l, r] = [mid(t.corners[0], t.corners[3]), mid(t.corners[1], t.corners[2])];
-    return { index, at: from(r) > from(l) ? r : l };
+    return [{ index, at: from(r) > from(l) ? r : l }];
   });
   return { flight, edges, sides, fractions };
 }
@@ -227,7 +229,7 @@ export function enterStairsNodeModeAt(world: Point): boolean {
     const ways = layer.children.filter((c): c is StairwayChild => c.childType === 'stairway' && c.visible !== false && !c.locked).reverse();
     const hit = ways.find((c) => {
       const f = stairwayFlightOn(layer, c);
-      return f !== null && inFlight(f, world.x, world.y);
+      return f !== null && inShownFlight(f, world.x, world.y);
     });
     if (!hit) continue;
     s.setSelectedIds([hit.id]);

@@ -4,10 +4,11 @@
 
 import type { Command, Layer, Level, StairwayChild } from './types';
 import { AddChildCommand, CompositeCommand, RemoveChildCommand, UpdateChildCommand } from './commands';
-import { copyTargetLayer } from './levelLayers';
+import { stairTargetLayer } from './levelLayers';
 import { twinOf } from './stairTwins';
 import { useStore } from './store';
 import { levelOf } from '../shared/lookScope';
+import { stairwayLine } from '../shared/flights';
 
 type State = { layers: readonly Layer[]; levels: readonly Level[] };
 
@@ -33,8 +34,9 @@ export function stairwayLeadsTo(state: State, layerId: string, child: StairwayCh
 
 /**
  * The commands that lead the stairway `childId` on `layerId` to `toLevelId` (null: its own level):
- * the old twin taken away, a new one made on the target level, on the layer a copy there would
- * land on. Null when nothing changes or the target level has no layer to take it.
+ * the old twin taken away, a new one made on the target level, on its topmost layer with floor
+ * under the flight (else the layer a copy there would land on). Null when nothing changes or the
+ * target level has no layer to take it.
  */
 export function stairwayLevelCommand(state: State, layerId: string, childId: string, toLevelId: string | null): Command | null {
   const layer = state.layers.find((l) => l.id === layerId);
@@ -48,14 +50,44 @@ export function stairwayLevelCommand(state: State, layerId: string, childId: str
   }
   if (old) steps.push(new RemoveChildCommand('Stairs lead to', old.layer.id, old.twin.id));
   if (toLevelId) {
-    const target = copyTargetLayer(state, layerId, toLevelId);
+    const target = stairTargetLayer(state, layerId, toLevelId, stairwayLine(child));
     if (!target) return null;
     const twinId = crypto.randomUUID();
     const twin: StairwayChild = { ...structuredClone(child), id: twinId, twinId: childId, toLevelId: levelOf(state.levels, layer).id };
+    // How much shows is each end's own.
+    delete twin.shown;
     steps.push(new AddChildCommand('Stairs lead to', target.id, twin));
     steps.push(new UpdateChildCommand('Stairs lead to', layerId, childId, { toLevelId: undefined, twinId: undefined }, { toLevelId, twinId }));
   }
   return steps.length > 0 ? new CompositeCommand('Stairs lead to', steps) : null;
+}
+
+/**
+ * The next flight up a stairwell from the stairway `childId` on `layerId`, either end of its flight
+ * (from the lower end, the one leading above, its upper end is the one continued): made on the
+ * upper end's layer with its width, kit, dials, railings and steps set by hand, on the same line,
+ * so the stairwell keeps one footprint on every floor and the two flights cut each other there,
+ * leading to the level above, its twin there made as `stairwayLevelCommand` makes one. One undo
+ * step, with the new flight's id and layer. Null with no level above, or none there to take the twin.
+ */
+export function continueUpCommand(state: State, layerId: string, childId: string): { command: Command; id: string; layerId: string } | null {
+  const at = state.layers.find((l) => l.id === layerId);
+  const picked = at?.type === 'dungeon' ? at.children.find((c) => c.id === childId) : undefined;
+  if (!at || at.type !== 'dungeon' || picked?.childType !== 'stairway') return null;
+  const upper = stairwayLeadsTo(state, at.id, picked) === 'above' ? twinOf(state.layers, picked) : { layer: at, twin: picked };
+  if (!upper) return null;
+  const { layer, twin: child } = upper;
+  const above = levelToward(state, levelOf(state.levels, layer).id, 'above');
+  if (!above) return null;
+  const id = crypto.randomUUID();
+  const n = layer.children.filter((c) => c.childType === 'stairway').length;
+  const next: StairwayChild = { ...structuredClone(child), id, name: `Stairs ${n + 1}` };
+  for (const key of ['toLevelId', 'twinId', 'shown', 'locked', 'groupId'] as const) delete next[key];
+  // Its link to the level above, made against the layer with it on.
+  const withNext: State = { layers: state.layers.map((l) => (l.id === layer.id && l.type === 'dungeon' ? { ...l, children: [...l.children, next] } : l)), levels: state.levels };
+  const link = stairwayLevelCommand(withNext, layer.id, id, above.id);
+  if (!link) return null;
+  return { command: new CompositeCommand('Continue stairs up', [new AddChildCommand('Continue stairs up', layer.id, next), link]), id, layerId: layer.id };
 }
 
 /**

@@ -1,8 +1,10 @@
 // Which layer on another level something lands on: a copy (copyToLevel.ts) or the other end of a
 // flight of stairs leading there (stairTwins.ts). Pure: it reads the layers and levels only.
+// The stairs' end goes by the floors there, so it is not hidden under one.
 
 import type { DungeonLayer, Layer, Level } from './types';
 import { levelOf } from '../shared/lookScope';
+import { inRingsEvenOdd } from '../shared/pieces';
 
 type State = { layers: readonly Layer[]; levels: readonly Level[] };
 
@@ -29,6 +31,22 @@ export function copyTargetLayer(state: State, sourceLayerId: string, targetLevel
     }
   }
   return null;
+}
+
+/**
+ * The layer on `targetLevelId` the other end of a flight of stairs lands on: the topmost unlocked
+ * dungeon layer there with floor under most of the flight's `line`, so no floor of a layer above
+ * it covers the stairs; with none, the one a copy from `sourceLayerId` lands on.
+ */
+export function stairTargetLayer(state: State, sourceLayerId: string, targetLevelId: string, line: readonly (readonly [number, number])[]): DungeonLayer | null {
+  const on = dungeonLayersOn(state, targetLevelId);
+  for (let i = on.length - 1; i >= 0; i--) {
+    const floor = on[i].mergedFloor;
+    if (on[i].locked || !floor || floor.length === 0) continue;
+    const inside = line.filter(([x, y]) => inRingsEvenOdd(x, y, floor)).length;
+    if (inside > 0 && inside * 2 >= line.length) return on[i];
+  }
+  return copyTargetLayer(state, sourceLayerId, targetLevelId);
 }
 
 /** Whether a copy can land on `levelId`: it has an unlocked dungeon layer. */

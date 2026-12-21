@@ -68,6 +68,38 @@ describe('stairs in node mode', () => {
     expect(pressPath({ x: 12, y: 10 }, ZOOM)).toBe(false);
   });
 
+  describe('on the middle floor of a stairwell, cut in half', () => {
+    beforeEach(() => {
+      useStore.getState().addLevel({ id: 'upper', name: 'First floor', height: 3 }, 0);
+      useStore.getState().addLevel({ id: 'lower', name: 'Cellar', height: -3 });
+      useStore.getState().updateChild(layer().id, 'w', { toLevelId: 'lower' });
+      const up: StairwayChild = { id: 'u', name: 'Stairs 2', childType: 'stairway', visible: true, contours: [[[0, 0], [0, 4]]], width: 2, curve: false, step: 1, toLevelId: 'upper' };
+      useStore.getState().addChild(layer().id, up);
+    });
+    const up = () => layer().children.find((c) => c.id === 'u') as StairwayChild;
+
+    it('opens node mode on the flight that shows where the double-click lands', () => {
+      expect(enterStairsNodeModeAt({ x: 0.5, y: 0.5 })).toBe(true);
+      expect(editedPath()?.path.id).toBe('w');
+      expect(enterStairsNodeModeAt({ x: 0.5, y: 3.5 })).toBe(true);
+      expect(editedPath()?.path.id).toBe('u');
+    });
+
+    it('gives handles only to the steps it shows, numbered along the whole flight', () => {
+      enterStairsNodeModeAt({ x: 0.5, y: 0.5 });
+      // The arriving flight shows its top two steps: no handle on its hidden steps' edges.
+      expect(drag([0, 3], [0, 3.4])).toBe(false);
+      expect(way().stepEdges).toBeUndefined();
+      enterStairsNodeModeAt({ x: 0.5, y: 3.5 });
+      // The flight going up shows its foot: its third edge, the third in the whole flight.
+      expect(drag([0, 3], [0, 3.4])).toBe(true);
+      expect(up().stepEdges!.map((v) => +v.toFixed(6))).toEqual([0.25, 0.5, 0.85]);
+      // Its last step's side: the fourth width.
+      expect(drag([1, 3.7], [2, 3.7])).toBe(true);
+      expect(up().stepWidths).toEqual([0, 0, 0, 4]);
+    });
+  });
+
   it('widens one step of a spiral by its side handle, both turns', () => {
     for (const sweep of [180, -180]) {
       useStore.getState().updateChild(layer().id, 'w', { spiral: { cx: 10, cy: 10, inner: 1, start: 0, sweep }, curve: true, contours: [[[12, 10], [8, 10]]], stepWidths: undefined, stepEdges: undefined });

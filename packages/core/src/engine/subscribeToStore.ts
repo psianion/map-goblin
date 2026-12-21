@@ -25,6 +25,7 @@ import { compareLayerIds, isLayerShown } from '../store/selectors';
 import { propOccluderKey } from '../shared/propOcclusion';
 import type { Level, RingGeometry, ThresholdSegment, WallEdits, WallSegment } from '../shared/types';
 import { levelDirection, levelRise } from '../shared/flights';
+import { stairCutsKey } from './stairs/resolvedFlight';
 import { LightManager } from './lighting';
 import { computeMergedFloor } from './mergedFloor';
 import { remapFloorWallEdits } from './ringEditRemap';
@@ -144,7 +145,7 @@ export function plateauLookKey(children: readonly AnyChild[]): string {
     }
     // Stairs drawn as a line open the edges they cross and draw with the plateaus.
     if (c.childType === 'stairway') {
-      key += `s:${c.id}:${c.visible}:${geometryDigest(c)}:${c.width}:${c.curve}:${c.kit ?? ''}:${c.step ?? ''}:${c.shade ?? ''}:${c.shadeLength ?? ''}:${c.stepShadow ?? ''}:${c.toLevelId ?? ''}:${c.spiral ? JSON.stringify(c.spiral) : ''}:${c.stepEdges?.join('/') ?? ''}:${c.stepWidths?.join('/') ?? ''}:${c.rails?.left ?? ''}/${c.rails?.right ?? ''}/${c.rails?.width ?? ''}/${c.rails?.style ?? ''}:${c.blend ?? ''}:${c.rises ?? ''},`;
+      key += `s:${c.id}:${c.visible}:${geometryDigest(c)}:${c.width}:${c.curve}:${c.kit ?? ''}:${c.step ?? ''}:${c.shade ?? ''}:${c.shadeLength ?? ''}:${c.stepShadow ?? ''}:${c.toLevelId ?? ''}:${c.spiral ? JSON.stringify(c.spiral) : ''}:${c.stepEdges?.join('/') ?? ''}:${c.stepWidths?.join('/') ?? ''}:${c.rails?.left ?? ''}/${c.rails?.right ?? ''}/${c.rails?.width ?? ''}/${c.rails?.style ?? ''}:${c.blend ?? ''}:${c.rises ?? ''}:${c.shown ?? ''},`;
     }
   }
   return key;
@@ -724,9 +725,10 @@ export function subscribeToStore(
           propOccluders: propOccluderKey(l.children),
           // How plateau edges are drawn and whether they hide (see plateauLookKey), the map's
           // sight threshold they are measured against, and the way its slope faces point (a
-          // change of it redraws every layer). Render and lighting only: the union and the
-          // rooms read heights and edge kinds, which ride in the shape keys.
-          plateauKey: `${plateauLookKey(l.children)}|${state.mapSettings.sightDropCells}|${state.mapSettings.faceDirection ?? ''}|${stairLevelsKey(l.children, state.levels, l.levelId)}`,
+          // change of it redraws every layer), and the part each flight between floors shows,
+          // cut by a partner that may stand on another layer of the level. Render and lighting
+          // only: the union and the rooms read heights and edge kinds, which ride in the shape keys.
+          plateauKey: `${plateauLookKey(l.children)}|${state.mapSettings.sightDropCells}|${state.mapSettings.faceDirection ?? ''}|${stairLevelsKey(l.children, state.levels, l.levelId)}|${stairCutsKey(l)}`,
           // Where a cave's rock was erased open its edge is no wall: light passes there.
           openingsRef: refId(l.caveOpenings),
           // Where a measured kit's rock was laid light stops on it (raycaster.ts). Lighting only:

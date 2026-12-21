@@ -5,8 +5,9 @@
 // one put back (an undone delete) puts its twin back too. Works on the store's draft.
 
 import type { AnyChild, DungeonLayer, Layer, Level, StairwayChild } from './types';
-import { copyTargetLayer } from './levelLayers';
+import { stairTargetLayer } from './levelLayers';
 import { levelOf } from '../shared/lookScope';
+import { stairwayLine } from '../shared/flights';
 
 /** The fields both ends hold the same: where the flight runs and how it is drawn. */
 export const TWIN_FIELDS = ['contours', 'tangents', 'transform', 'width', 'curve', 'kit', 'step', 'shade', 'shadeLength', 'stepShadow', 'spiral', 'stepEdges', 'stepWidths', 'rails', 'blend'] as const;
@@ -48,20 +49,22 @@ export function removeTwin(state: Draft, child: AnyChild): void {
 
 /**
  * `child`, just added to `layerId`, names a twin that is not there (an undone delete): the twin is
- * put back on the level it leads to, on the layer a copy there would land on, holding the same
- * line and dials. With no such layer the link is dropped.
+ * put back on the level it leads to, on the layer a new twin there would land on, holding the
+ * same line and dials. With no such layer the link is dropped.
  */
 export function restoreTwin(state: Draft, layerId: string, child: AnyChild): void {
   if (!isStairway(child) || !child.twinId || !child.toLevelId) return;
   const present = state.layers.some((l) => l.type === 'dungeon' && l.children.some((c) => c.id === child.twinId));
   if (present) return;
   const home = state.layers.find((l) => l.id === layerId);
-  const target = home && state.levels.some((l) => l.id === child.toLevelId) ? copyTargetLayer(state, layerId, child.toLevelId) : null;
+  const target = home && state.levels.some((l) => l.id === child.toLevelId) ? stairTargetLayer(state, layerId, child.toLevelId, stairwayLine(child)) : null;
   if (!home || !target) {
     delete child.toLevelId;
     delete child.twinId;
     return;
   }
   const twin: StairwayChild = { ...structuredClone(child), id: child.twinId, twinId: child.id, toLevelId: levelOf(state.levels, home).id };
+  // How much shows is each end's own.
+  delete twin.shown;
   target.children.push(twin);
 }
