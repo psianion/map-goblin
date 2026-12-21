@@ -153,7 +153,16 @@ function run(
   switch (action) {
     case 'toggle':
       if (live.locked) bad(refusal(DOOR_LOCKED, id, 'that door is locked'))
-      return put(ctx, sceneId, scene, id, { ...live, open: !live.open }, live.open ? 'closed' : 'opened')
+      // Opening a secret door is finding it: the table sees the gap the DM just made, and it
+      // stays a door they know once it shuts again. Only the DM reaches an unrevealed one here.
+      return put(
+        ctx,
+        sceneId,
+        scene,
+        id,
+        { ...live, open: !live.open, revealed: live.revealed || !live.open },
+        live.open ? 'closed' : 'opened',
+      )
     case 'lock':
       // Locking an open door shuts it (F14): a lock holds a closed door, and a door left open
       // and locked could never be closed again.

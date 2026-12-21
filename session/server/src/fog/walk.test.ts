@@ -6,12 +6,13 @@ import { join } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { rebaseRegion, setCells, type FogState, type SceneFog } from '@dnd/mechanics/fog'
 import { CROSSING_BLOCKED } from '@dnd/mechanics/crossings'
-import type { DoorsState } from '@dnd/mechanics/doors'
+import { doorsModule, type AuthoredDoor, type DoorsState } from '@dnd/mechanics/doors'
 import { MOVE_BLOCKED, SOLID_GROUND, OUTSIDE_MAP, ROOM_UNEXPLORED, type Token, type TokensState } from '@dnd/mechanics/tokens'
 import { openDb } from '../db/db'
 import { createStores } from '../db/stores'
 import { ensureClipperReady } from './clipperBoot'
 import type { SceneMap } from './sceneMap'
+import { createSweeps, seen } from './sweep'
 import { createVision } from './vision'
 
 beforeAll(async () => {
@@ -34,7 +35,7 @@ function table(map = MAP, fog?: (scene: SceneMap) => SceneFog, doors?: DoorsStat
   if (fog) stores.moduleState.put(campaign.id, 'fog', { byScene: { [SCENE]: fog(vision.sceneMapOf(SCENE)!) } } satisfies FogState)
   const walk = (from: { x: number; y: number }, to: { x: number; y: number }) =>
     vision.visionOf(SCENE, PLAYER)!.walkRefusal!({ ...pc, ...from }, to, from)
-  return { walk }
+  return { walk, vision }
 }
 
 /** The fixture with one more ring on its layer: a plateau of the given outline. */
@@ -121,5 +122,44 @@ describe('stand and move (§2.3)', () => {
     layer.children.find((c: { id: string }) => c.id === 'door-hall').isSecret = true
     const { walk } = table(JSON.stringify(map))
     expect(walk({ x: 13.5, y: 5.5 }, { x: 11.5, y: 5.5 })).toMatch(new RegExp(`^${MOVE_BLOCKED}:`))
+  })
+
+  it('hands over the door, the way through and the view once the DM opens that secret door', () => {
+    const map = JSON.parse(MAP)
+    const layer = map.layers.find((l: { type: string }) => l.type === 'dungeon')
+    layer.children.find((c: { id: string }) => c.id === 'door-hall').isSecret = true
+    const secret = JSON.stringify(map)
+    const authored = layer.children.filter((c: { childType: string }) => c.childType === 'door') as AuthoredDoor[]
+
+    // The DM's toggle through the doors module itself, not a hand-written reveal.
+    let opened: DoorsState = { byScene: {} }
+    const refused = doorsModule(() => authored).handler('toggle', { id: 'door-hall' }, {
+      campaignId: 'c-1',
+      sessionId: 's-1',
+      activeSceneId: SCENE,
+      sender: { role: 'dm', identityId: 'dm-1' },
+      players: [],
+      state: opened,
+      setState: (s) => {
+        opened = s
+      },
+      broadcast: () => {},
+    })
+    expect(refused).toBeUndefined()
+    expect(opened.byScene[SCENE]['door-hall']).toMatchObject({ open: true, revealed: true })
+
+    // An eye just outside the door, looking straight through it into the hall.
+    const eye = { id: 'eye', size: 'medium', x: 13.5, y: 7.5, ownerId: 'p-1', hidden: false, sight: { range: 1000, angle: 360, visionMode: 'normal' } } as Token
+    const sees = (vision: ReturnType<typeof table>['vision'], doors: DoorsState) =>
+      seen(createSweeps().partyVision(vision.sceneMapOf(SCENE)!, { eye }, doors.byScene[SCENE] ?? {}), 10.5, 7.5)
+
+    const before = table(secret)
+    expect(JSON.stringify(before.vision.playerMap(SCENE))).not.toContain('door-hall')
+    expect(sees(before.vision, { byScene: {} })).toBe(false)
+
+    const after = table(secret, undefined, opened)
+    expect(JSON.stringify(after.vision.playerMap(SCENE))).toContain('door-hall')
+    expect(after.walk({ x: 13.5, y: 5.5 }, { x: 11.5, y: 5.5 })).toBeNull()
+    expect(sees(after.vision, opened)).toBe(true)
   })
 })
