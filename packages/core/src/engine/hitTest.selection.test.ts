@@ -213,6 +213,17 @@ describe('the stack under a point', () => {
     expect(pickStackAt(layers(), [2, 2]).map((h) => h.id)).toEqual(['r', 'f']);
   });
 
+  it('clear water answers before the room it lies in, where it is wet', () => {
+    setRoomPicking(true);
+    useStore.getState().addChild(l().id, floor('f'));
+    useStore.getState().addChild(l().id, { ...floor('w'), contours: [[[1, 1], [5, 1], [5, 5], [1, 5]]], clearWater: {} } as ShapeChild);
+    useStore.setState((s) => {
+      (s.layers.find((x) => x.type === 'dungeon') as DungeonLayer).rooms = [{ id: 'r', name: 'Hall', anchor: [2, 2], face: [[0, 0], [10, 0], [10, 10], [0, 10]] }];
+    });
+    expect(pickStackAt(layers(), [3, 3]).map((h) => h.id)).toEqual(['w', 'r', 'f']);
+    expect(pickStackAt(layers(), [7, 7]).map((h) => h.id)).toEqual(['r', 'f']);
+  });
+
   it('a zone inside a room answers by its outline only', () => {
     setRoomPicking(true);
     useStore.getState().addChild(l().id, floor('f'));

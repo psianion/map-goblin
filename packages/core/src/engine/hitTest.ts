@@ -21,6 +21,7 @@ import { roomBadgePoints } from '../shared/roomUtils';
 import { inFrame, inRingsEvenOdd, lockedFrame } from '../shared/pieces';
 import { marqueeTabKinds } from './marqueeFilter';
 import { entranceAt, stairsAt } from '../shared/stairPlace';
+import { clearWaterWetAt } from '../shared/clearWater';
 import { entranceSelectionId, stairsSelectionId, type SelectionKind } from '../store/selectionResolve';
 
 /**
@@ -607,7 +608,7 @@ export function pointOnZoneEdge(zone: Pick<ZoneChild, 'shape'>, point: [number, 
 
 /**
  * Everything under `point` on one layer, topmost first: what stands on the walls (lights,
- * labels, props, doors), stairs, a zone by its outline, the drawn walls, a brush cave by its rock, plateaus, the room
+ * labels, props, doors), stairs, a zone by its outline, the drawn walls, a brush cave by its rock, clear water where it is wet, plateaus, the room
  * the point is in (where rooms pick, see `setRoomPicking`; `opts.rooms` overrides), a zone by
  * its area, then the floors.
  */
@@ -633,6 +634,9 @@ function* layerHits(layer: DungeonLayer, point: [number, number], opts?: PickOpt
   }
   // A brush cave's rock is its wall: a click on it, inside or outside the outline, takes the cave.
   for (const c of caveRockHits(layer, point, opts)) yield childHit(layer.id, c);
+  // Clear water draws over the Elevation and the rooms: where it is wet it picks before both.
+  const wet = layer.children.filter((c) => c.childType === 'shape' && clearWaterWetAt(layer, c, point[0], point[1]));
+  for (const c of childHits(wet, point, layer, opts)) yield childHit(layer.id, c);
   // Plateaus draw over the floors and the rooms on them: next, before either.
   const plateaus = layer.children.filter((c) => c.childType === 'plateau');
   for (const c of childHits(plateaus, point, layer, opts)) yield childHit(layer.id, c);
@@ -648,7 +652,7 @@ function* layerHits(layer: DungeonLayer, point: [number, number], opts?: PickOpt
   }
   for (const z of zoneHits) yield childHit(layer.id, z);
   const below = layer.children.filter(
-    (c) => !ABOVE_WALLS.has(c.childType) && c.childType !== 'zone' && c.childType !== 'plateau' && c.childType !== 'stairway',
+    (c) => !ABOVE_WALLS.has(c.childType) && c.childType !== 'zone' && c.childType !== 'plateau' && c.childType !== 'stairway' && !wet.includes(c),
   );
   for (const c of childHits(below, point, layer, opts)) yield childHit(layer.id, c);
   for (const p of beside) for (const c of childHits(below, p, layer, opts)) yield childHit(layer.id, c);

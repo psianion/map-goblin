@@ -205,7 +205,7 @@ export interface GroundPart {
 export interface WaterGround {
   /** The piece's own region (`pieceOutline`). */
   outline: Polygon[];
-  /** The surface height: the stored level, else the highest ground under it, half a square over flat ground. */
+  /** The surface height: the stored level, else the lowest ground along its edge, half a square over that where nothing under it lies lower. */
   level: number;
   /** The ground under the outline in parts, each at one height. */
   parts: GroundPart[];
@@ -290,6 +290,19 @@ function groundParts(layer: GroundLayer, water: ShapeChild, outline: Polygon[], 
   return own === 0 ? parts : parts.map((p) => ({ ...p, ground: p.ground + own }));
 }
 
+/** How far in from a water piece's outline its ground still counts as its edge, square cells. */
+const BRIM_REACH = 0.05;
+
+/** The lowest ground along the outline's own edge, where the water would spill: an island or a raised patch inside it is left out. */
+function brimOf(outline: Polygon[], parts: readonly GroundPart[]): number {
+  const edge = clipper2Engine.difference(outline, clipper2Engine.inflate(outline, -BRIM_REACH));
+  let brim = Infinity;
+  for (const p of parts) {
+    if (p.ground < brim && patchArea(clipper2Engine.intersection(p.rings, edge)) > SLIVER) brim = p.ground;
+  }
+  return brim === Infinity ? Math.min(...parts.map((p) => p.ground)) : brim;
+}
+
 /** Kept per piece's contours (immer keeps them while the outline is the same). */
 const grounds = new WeakMap<object, { deps: readonly unknown[]; value: WaterGround }>();
 
@@ -310,14 +323,11 @@ export function waterGround(layer: GroundLayer, water: ShapeChild): WaterGround 
   const parts = outline.length > 0 ? groundParts(layer, water, outline, reliefs) : [];
   // Without Clipper nothing splits: the ground under the piece's middle stands for all of it.
   if (parts.length === 0 && outline.length > 0) parts.push({ rings: outline, ground: groundHeightOf(water.height) });
-  let hi = -Infinity;
   let lo = Infinity;
-  for (const p of parts) {
-    hi = Math.max(hi, p.ground);
-    lo = Math.min(lo, p.ground);
-  }
-  // Fill to the brim: the highest ground under it, or half a square over ground all one height.
-  const level = stored ?? (parts.length === 0 ? PLAIN_DEPTH : hi === lo ? hi + PLAIN_DEPTH : hi);
+  for (const p of parts) lo = Math.min(lo, p.ground);
+  // Fill to the brim: the lowest ground along its own edge, where it would spill, or half a square over that where nothing under it lies lower.
+  const brim = parts.length > 1 && stored === undefined ? brimOf(outline, parts) : lo;
+  const level = stored ?? (parts.length === 0 ? PLAIN_DEPTH : lo < brim ? brim : brim + PLAIN_DEPTH);
   const wetParts = parts.filter((p) => p.ground < level);
   const wet =
     wetParts.length === parts.length ? outline : wetParts.length === 0 ? [] : wetParts.length === 1 ? wetParts[0].rings : clipper2Engine.union(wetParts.flatMap((p) => p.rings), []);
@@ -336,6 +346,11 @@ export function clearWatersOf(children: readonly AnyChild[]): ShapeChild[] {
     watersByChildren.set(children, hit);
   }
   return hit;
+}
+
+/** Whether `water` is wet at a point: inside its outline, over ground below its level. */
+export function clearWaterWetAt(layer: GroundLayer, water: ShapeChild, x: number, y: number): boolean {
+  return !!water.clearWater && pieceCovers(water, x, y) && waterGround(layer, water).level > groundAt(layer, x, y);
 }
 
 /**

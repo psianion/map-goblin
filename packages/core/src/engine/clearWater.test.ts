@@ -184,16 +184,26 @@ describe('where clear water is wet', () => {
     expect(waterGround(layerOf([set]), set)).toMatchObject({ level: 2, depth: 2 });
   });
 
-  it('fills to the brim of the highest ground under it, the order of the pieces aside', () => {
+  it('leaves an island in it dry without rising to it, the order of the pieces aside', () => {
     const water = pool();
     const island = pit(1);
     // The island stacked under the water in the list is as dry as one over it.
     for (const children of [[island, water], [water, island]]) {
       const ground = waterGround(layerOf(children), water);
-      expect(ground.level).toBe(1);
-      expect(ground.depth).toBe(1);
+      expect(ground.level).toBe(0.5);
+      expect(ground.depth).toBe(0.5);
       expect(patchArea(ground.wet)).toBeCloseTo(100 - 16, 6);
     }
+  });
+
+  it('fills a pit to the lowest ground on its own edge: a raised patch in it or a ledge across its edge does not lift it', () => {
+    const water = pool();
+    const hole = pit(-1);
+    const patch = pit(0.5, rect(1, 1, 2, 2));
+    const ledge = pit(1, rect(8, 4, 12, 6));
+    const ground = waterGround(layerOf([hole, patch, ledge, water]), water);
+    expect(ground.level).toBe(0);
+    expect(patchArea(ground.wet)).toBeCloseTo(16, 6);
   });
 
   it('is wet only in a pit when its level is the floor’s, and over the floor too when it is set higher', () => {
