@@ -55,9 +55,10 @@ describe('Dock', () => {
     act(() => useStore.getState().setActiveTool('regularPolygon'));
     const { getByTestId } = withRegistry(<Dock />);
     const dock = getByTestId('shell-dock');
-    expect(shown(dock)).toEqual(ids('dock'));
+    // Step width shows once Steps is above 0.
+    expect(shown(dock)).toEqual(ids('dock').filter((id) => id !== 'floor.stepWidth'));
     for (const id of ids('panel')) expect(dock.querySelector(`[data-setting="${id}"]`)).toBeNull();
-    expect(columns(dock)).toEqual(['level', 'layers', 'family', 'setup', 'Shape', 'Walls', 'Edit', 'Height', 'look']);
+    expect(columns(dock)).toEqual(['level', 'layers', 'family', 'setup', 'Shape', 'Walls', 'Edit', 'Height', 'Steps', 'look']);
   });
 
   it('shows the family of the tool in hand, else of the open flyout, and picks from it', () => {

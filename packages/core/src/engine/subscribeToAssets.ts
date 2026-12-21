@@ -6,7 +6,7 @@
 import { Assets, Sprite, Texture } from 'pixi.js';
 import { useStore } from '../store/store';
 import { getLayerEntry, getOverheadContainer } from './sceneGraph';
-import type { AssetChild, Layer, LightChild, ShapeChild } from '../store/types';
+import type { AssetChild, DungeonLayer, Layer, LightChild, ShapeChild } from '../store/types';
 import { lightPropOf } from '../assets/packCatalog';
 import { lightsByHost, shownAssetId, type LightStates } from '../shared/propLights';
 import { resolveTexture } from '../assets/textureLoader';
@@ -48,10 +48,11 @@ function applyAlpha(sprite: Sprite, childId: string): void {
   sprite.alpha = (looks.get(sprite)?.alpha ?? 1) * (fades.get(childId) ?? 1);
 }
 
-/** The water a prop may stand in: an older map's water masks, and the clear water pieces of its own layer. */
+/** The water a prop may stand in: an older map's water masks, and the clear water pieces of its own layer, with the layer their ground is read from. */
 interface Waters {
   bodies: readonly WaterBody[];
   clear: readonly ShapeChild[];
+  layer: DungeonLayer | null;
 }
 
 /**
@@ -66,7 +67,7 @@ function watersUnder(layers: readonly Layer[], index: number): Waters {
     if (l.type !== 'dungeon' || l.levelId !== own.levelId || (i !== index && !l.visible)) continue;
     if (l.water) out.push(l.water);
   }
-  return { bodies: out, clear: own.type === 'dungeon' ? clearWatersOf(own.children) : [] };
+  return own.type === 'dungeon' ? { bodies: out, clear: clearWatersOf(own.children), layer: own } : { bodies: out, clear: [], layer: null };
 }
 
 /**
@@ -91,10 +92,11 @@ function syncSprite(sprite: Sprite, obj: AssetChild, waters: Waters): void {
   // and every layer update syncs every sprite.
   sprite.scale.x = Math.abs(sprite.scale.x) * (obj.flipX ? -1 : 1);
   sprite.scale.y = Math.abs(sprite.scale.y) * (obj.flipY ? -1 : 1);
-  // Below water, the prop takes the colour of the water at its centre (clear water on its layer
-  // first, as that water tints the floor under it); dry, its own tint.
+  // Below water, the prop takes the colour of the water at its centre, at the depth there (clear
+  // water on its layer first, as that water tints the floor under it); dry, its own tint.
   const { x, y } = obj.position;
-  const tint = propField(obj, 'belowWater') ? (clearWaterPropTint(obj.tint, waters.clear, x, y) ?? belowWaterTint(obj.tint, waters.bodies, x, y)) : obj.tint;
+  const clear = () => (waters.layer && waters.clear.length > 0 ? clearWaterPropTint(obj.tint, waters.layer, waters.clear, x, y) : null);
+  const tint = propField(obj, 'belowWater') ? (clear() ?? belowWaterTint(obj.tint, waters.bodies, x, y)) : obj.tint;
   sprite.tint = parseInt(tint.replace('#', ''), 16);
 }
 

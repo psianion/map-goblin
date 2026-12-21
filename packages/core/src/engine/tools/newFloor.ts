@@ -4,23 +4,55 @@
 // None (the default) the floor is a ground piece, with no wall, no room and no part in the
 // floor union; with a wall set picked it is a walled floor with that set pinned on it.
 
-import type { Command, DungeonLayer, ShapeChild } from '../../store/types';
+import type { ClearWater, Command, DungeonLayer, ShapeChild } from '../../store/types';
 import { useStore } from '../../store/store';
 import { AddChildCommand, CompositeCommand } from '../../store/commands';
 import { undoManager } from '../../store/undoManager';
-import { defaultSoftOf } from '../../assets/materialKit';
+import { defaultSoftOf, isOutdoorGround } from '../../assets/materialKit';
 import { floorPieces } from '../../shared/floorPieces';
-import { pieceRings } from '../../shared/pieces';
+import { baseGroundOf, pieceCovers, pieceRings } from '../../shared/pieces';
 import { cutToFrame } from '../mapFrame';
 import { closingOpenings, pieceRegion } from './eraseShapes';
-import { CLEAR_WATER_TINT } from '../../shared/clearWater';
+import { presetLook, SHORE_DEFAULT, type WaterPreset } from '../../shared/clearWater';
 
-type FloorLook = Pick<ShapeChild, 'opacity' | 'edgeBand' | 'height' | 'ground' | 'soft' | 'styleOverrides' | 'clearWater' | 'steps'>;
+type FloorLook = Pick<ShapeChild, 'opacity' | 'edgeBand' | 'height' | 'ground' | 'soft' | 'styleOverrides' | 'clearWater' | 'steps' | 'shore'>;
+
+/** A preset's water as new water takes it: its look, and the pond's dirt shore. */
+export function presetWater(id: WaterPreset): { clearWater: ClearWater; shore?: string } {
+  return id === 'pond' ? { clearWater: presetLook(id), shore: SHORE_DEFAULT } : { clearWater: presetLook(id) };
+}
+
+/**
+ * What new clear water at (x, y) starts as, stored on the piece when it is made: over outdoor
+ * ground a pond, over a dungeon or cave floor a pool (the clear water of old). The ground there
+ * is the topmost visible floor piece under the point that is not water, else the base ground of
+ * the layer's level; with neither, a pool.
+ */
+export function startingWater(layer: Pick<DungeonLayer, 'children' | 'levelId'>, x: number, y: number): { clearWater: ClearWater; shore?: string } {
+  let top: ShapeChild | undefined;
+  for (let i = layer.children.length - 1; i >= 0 && !top; i--) {
+    const c = layer.children[i];
+    if (c.childType === 'shape' && c.visible !== false && !c.clearWater && pieceCovers(c, x, y)) top = c;
+  }
+  const s = useStore.getState();
+  const outdoor = top ? !!top.ground && !top.edgeMaterial && isOutdoorGround(top.textureId) : isOutdoorGround(baseGroundOf(s.mapSettings, s.levels?.find((l) => l.id === layer.levelId))?.textureId);
+  return presetWater(outdoor ? 'pond' : 'pool');
+}
+
+/** What `piece` starts as when it becomes clear water: as the ground under its middle gives, itself left out. */
+export function startingWaterFor(layer: Pick<DungeonLayer, 'children' | 'levelId'>, piece: ShapeChild): { clearWater: ClearWater; shore?: string } {
+  const [outer = []] = pieceRings(piece);
+  const xs = outer.map((p) => p[0]);
+  const ys = outer.map((p) => p[1]);
+  const under = { levelId: layer.levelId, children: layer.children.filter((c) => c.id !== piece.id) };
+  return startingWater(under, (Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2);
+}
 
 /**
  * `textureId` is the floor's own: a ground piece of an outdoor texture takes that texture's soft
  * edge. With Clear water picked the floor is clear water, which is always ground: Walls are
- * None for it whatever the dock says. The dock's Steps give it step rings.
+ * None for it whatever the dock says; it starts as a pool here, and as the ground under it
+ * gives once it is placed (`commitNewFloor`). The dock's Steps give it step rings.
  */
 export function newFloorLook(textureId?: string): FloorLook {
   const s = useStore.getState().tools.settings;
@@ -30,7 +62,7 @@ export function newFloorLook(textureId?: string): FloorLook {
   if (s.floorSteps && s.floorSteps > 0) out.steps = { count: s.floorSteps, ...(s.floorStepWidth !== undefined ? { width: s.floorStepWidth } : {}) };
   if (s.floorClearWater) {
     out.ground = true;
-    out.clearWater = { tint: CLEAR_WATER_TINT };
+    out.clearWater = presetLook('pool');
   } else if (s.floorWalls) {
     // Walled, the set pinned on the floor's own outline. An edge band is a wall's dressing.
     out.styleOverrides = { wallTextureSetId: s.floorWalls };
@@ -67,10 +99,12 @@ export function floorsOnMap(child: ShapeChild): ShapeChild[] {
  */
 export function commitNewFloor(label: string, layerId: string, child: ShapeChild): void {
   const look = newFloorLook(child.textureId);
-  // Clear water has no texture of its own: the layer's default is not laid on it.
-  const pieces = floorsOnMap(look.clearWater ? { ...child, textureId: undefined } : child);
-  let commands: Command[] = pieces.map((piece) => new AddChildCommand(label, layerId, { ...piece, ...look }));
   const layer = useStore.getState().layers.find((l): l is DungeonLayer => l.id === layerId && l.type === 'dungeon');
+  // Clear water has no texture of its own: the layer's default is not laid on it. It starts as the ground under its middle gives.
+  const pieces = floorsOnMap(look.clearWater ? { ...child, textureId: undefined } : child);
+  let commands: Command[] = pieces.map(
+    (piece) => new AddChildCommand(label, layerId, { ...piece, ...look, ...(look.clearWater && layer ? startingWaterFor(layer, piece) : {}) }),
+  );
   if (layer && !look.ground) commands = closingOpenings(layer, layerId, label, pieces.flatMap(pieceRegion), commands);
   if (commands.length === 0) return;
   undoManager.execute(commands.length === 1 ? commands[0] : new CompositeCommand(label, commands));

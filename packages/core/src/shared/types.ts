@@ -230,8 +230,9 @@ export interface ShapeChild extends LayerChild {
   /** Soft erasing: where the fill fades out without the outline being cut. Absent = none. */
   fades?: PieceFade[];
   /**
-   * A water piece's shore: a floor texture id laid as a band on the land side, or 'none'.
-   * Absent = the outdoor dirt floor. Only pieces filled with a water texture draw it.
+   * A water piece's shore: a floor texture id laid as a band on the land side, or 'none'. On
+   * clear water absent = no shore and 'default' = the outdoor dirt floor; on an older map's
+   * texture water (converted to clear water as it opens) absent = the dirt floor.
    */
   shore?: string;
   /** The shore band's width, cells. Absent = 0.5. */
@@ -244,8 +245,8 @@ export interface ShapeChild extends LayerChild {
    */
   keptToFloors?: boolean;
   /**
-   * Clear water: no texture of its own, a tint over whatever lies under the piece in its
-   * layer's stack (shared/clearWater.ts). Always ground. Absent = not clear water.
+   * Clear water: no texture of its own, a tint over the ground under it wherever that ground
+   * lies below its level (shared/clearWater.ts). Always ground. Absent = not clear water.
    */
   clearWater?: ClearWater;
   /** Steps drawn as rings inside the outline (shared/stepRings.ts). Paint only. Absent = none. */
@@ -270,6 +271,10 @@ export interface ClearWater {
   lineSoftness?: number;
   /** Picks a different net. Absent = 0. */
   lineSeed?: number;
+  /** How see-through deep water is, 0..1. Absent = 1 (the pool look). */
+  clarity?: number;
+  /** The surface height, squares, on the same scale as ground heights. Absent = automatic. */
+  level?: number;
 }
 
 /** Steps drawn as rings inside the outline, rising toward the middle. Paint only. */

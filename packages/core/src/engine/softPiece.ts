@@ -176,7 +176,7 @@ function buildMask(outline: Polygon[], soft: number, fades: readonly PieceFade[]
 }
 
 /** RGBA bytes on `grid` as a texture filtered linearly and clamped at its sides; `premultiplied` for a sprite's own colour. */
-function texelTexture(pixels: Uint8Array, grid: MaskGrid, premultiplied: boolean): Texture {
+export function texelTexture(pixels: Uint8Array, grid: MaskGrid, premultiplied: boolean): Texture {
   const source = new BufferImageSource({
     resource: pixels,
     width: grid.width,

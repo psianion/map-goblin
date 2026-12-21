@@ -5,7 +5,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { MainModule } from 'clipper2-wasm/dist/clipper2z';
 import { setClipperModule } from '../geometry/Clipper2Engine';
-import type { DungeonLayer, PlateauChild } from '../store/types';
+import type { DungeonLayer, PlateauChild, ShapeChild } from '../store/types';
 import type { Polygon } from '../types/geometry';
 import { edgeRuns, layerPlateaus } from '../shared/plateaus';
 import { BORDER_FADE, DROP_SHADE_ALPHA, dropShadeWidth, TOP_SEAM } from '../shared/plateauShade';
@@ -13,7 +13,9 @@ import { GROUND_SOFT_EDGE } from '../assets/materialKit';
 import { innerBandRamp, MOUTH_FADE, mouthRamp } from './softEdge';
 import { maskGridFor, softMaskPixels } from './softMask';
 import { insideRings, rampAlphaAt, sampleRamp, type Ramp, type RampField } from './rampMask';
-import { BANK_SHADE_ALPHA, BANK_SHADE_WIDTH, bankShadeRamp, FALL_HALF, fallRamp, SHORE_FADE, shoreRamp } from './material/materialRenderer';
+import { bankShadeRamp, SHORE_FADE, shoreRamp } from './material/materialRenderer';
+import { CLEAR_WATER_RIM_SHADE, CLEAR_WATER_RIM_WIDTH, waterGround } from '../shared/clearWater';
+import { DEPTH_EASE, depthField } from './clearWaterRenderer';
 import { dropShadeField, paintedBorderRamp, seamFadeField } from './plateauRenderer';
 
 beforeAll(async () => {
@@ -88,15 +90,17 @@ describe('soft edges are ramps, not steps', () => {
     });
   }
 
-  it('deep water’s bank shade', () => {
-    const ramp = bankShadeRamp([ROOM], BANK_SHADE_ALPHA, BANK_SHADE_WIDTH)!;
-    holdsRamp((p) => rampAlphaAt(ramp, p), [0.001, 4], [BANK_SHADE_WIDTH + 0.05, 4], BANK_SHADE_ALPHA, stepFor(BANK_SHADE_WIDTH));
+  it('clear water’s rim', () => {
+    const ramp = bankShadeRamp([ROOM], CLEAR_WATER_RIM_SHADE, CLEAR_WATER_RIM_WIDTH)!;
+    holdsRamp((p) => rampAlphaAt(ramp, p), [0.001, 4], [CLEAR_WATER_RIM_WIDTH + 0.05, 4], CLEAR_WATER_RIM_SHADE, stepFor(CLEAR_WATER_RIM_WIDTH));
   });
 
-  it('a fall where water crosses a cliff', () => {
-    const ramp = fallRamp(layerOf([plateau('p', square(4, -2, 20, 20))]), [ROOM])!;
-    expect(ramp).not.toBeNull();
-    holdsRamp((p) => rampAlphaAt(ramp, p), [4, 4], [4 - FALL_HALF - 0.05, 4], 0.7, stepFor(FALL_HALF));
+  it('clear water’s depth across the edge between a pit one level down and one two down', () => {
+    const water = { id: 'w', name: 'w', childType: 'shape', visible: true, shapeType: 'polygon', contours: [ROOM], ground: true, clearWater: { tint: '#4DBDFF' } } as ShapeChild;
+    const layer = layerOf([plateau('a', square(1, 1, 9, 7), { height: -1 }), plateau('b', square(3, 2, 7, 6), { height: -2 }), water]);
+    const field = depthField(waterGround(layer, water))!;
+    // From the middle of the deeper pit out across its edge: two squares deep easing to one.
+    holdsRamp((p) => sampleRamp({ grid: field.grid, alpha: field.depth }, p[0], p[1]) - 1, [5, 4], [7.05, 4], 1, stepFor(DEPTH_EASE));
   });
 
   for (const width of [0.75, 1.5]) {

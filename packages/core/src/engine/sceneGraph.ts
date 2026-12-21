@@ -57,9 +57,12 @@ export interface DungeonSublayers {
   floor: Container;
   /** The layer's Material brush patches (engine/material/materialRenderer.ts), on its floors. */
   materials: Container;
-  /** The layer's water (engine/water/waterRenderer.ts), just above its floors and patches. */
+  /**
+   * The layer's clear water (clearWaterRenderer.ts): over every floor piece, the paths and the
+   * plateau tops and edges, so it tints the pits and slope faces under it; under the shadows.
+   */
   water: Container;
-  /** The layer's paths (engine/path/pathRenderer.ts): units laid along a line, over the water. */
+  /** The layer's paths (engine/path/pathRenderer.ts): units laid along a line, over the floors. */
   paths: Container;
   /** Plateau tops (plateauRenderer.ts): each band's translucent lift, over the floor. */
   plateauTops: Container;
@@ -292,7 +295,7 @@ export function addLayerToScene(
     // subscribeToAssets.ts / subscribeToTextLabels.ts, which assign zIndex.
     objects.sortableChildren = true;
     labels.sortableChildren = true;
-    container.addChild(ground, floor, materials, water, paths, plateauTops, plateauEdges, shadows, grid, walls, wallMarks, doors, objects, imageGrid, labels);
+    container.addChild(ground, floor, materials, paths, plateauTops, plateauEdges, water, shadows, grid, walls, wallMarks, doors, objects, imageGrid, labels);
     sublayers = { ground, floor, materials, water, paths, plateauTops, plateauEdges, shadows, grid, walls, wallMarks, doors, objects, imageGrid, labels };
   }
 

@@ -12,7 +12,7 @@ import { ringArea } from '../shared/plateauGround'
 import { clampClearWater } from '../shared/clearWater'
 import { clampStepRings } from '../shared/stepRings'
 
-export const CURRENT_VERSION = '3.13' as const
+export const CURRENT_VERSION = '3.14' as const
 
 /**
  * Every file version a reader must accept, oldest first. THE one list — the
@@ -38,9 +38,11 @@ export const CURRENT_VERSION = '3.13' as const
  * '3.12' is additive: stairway children (stairs drawn as a line), a stair span's dials and length,
  * and a level's height; absent, each is what a 3.11 map had. '3.12' → '3.13' is additive: a
  * floor piece's clear water and its step rings; absent, the piece is what a 3.12 map had. Their
- * numbers are kept to range on every load, see `clampPoolPieces`.)
+ * numbers are kept to range on every load, see `clampPoolPieces`. '3.13' → '3.14' is additive:
+ * clear water's Clarity and level (absent, 1 and automatic), kept to range the same way; older
+ * texture water and water masks turn into clear water once the catalog is in (engine/legacyPaint.ts).)
  */
-export const SUPPORTED_VERSIONS: readonly SerializedMapData['version'][] = ['2.0', '3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '3.8', '3.9', '3.10', '3.11', '3.12', '3.13']
+export const SUPPORTED_VERSIONS: readonly SerializedMapData['version'][] = ['2.0', '3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '3.8', '3.9', '3.10', '3.11', '3.12', '3.13', '3.14']
 
 export function isSupportedVersion(version: unknown): version is SerializedMapData['version'] {
   return typeof version === 'string' && (SUPPORTED_VERSIONS as readonly string[]).includes(version)
@@ -113,6 +115,7 @@ export function migrateToLatest(data: V2Data | SerializedMapData, caveKit?: Cave
     result.version !== '3.10' &&
     result.version !== '3.11' &&
     result.version !== '3.12' &&
+    result.version !== '3.13' &&
     result.version !== CURRENT_VERSION
   ) {
     throw new Error(

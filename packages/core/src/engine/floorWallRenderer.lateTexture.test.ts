@@ -109,7 +109,7 @@ function layerOf(children: ShapeChild[], mergedFloor: Polygon[] | null = null): 
 
 function draw(shape: ShapeChild): Container {
   const into = new Container();
-  const ctx: PieceCtx = { layer: layerOf([shape]), style, floorFallback: undefined, water: [], bleedOf: () => 0, unionFilled: false, soft: new Set() };
+  const ctx: PieceCtx = { layer: layerOf([shape]), style, floorFallback: undefined, bleedOf: () => 0, unionFilled: false, soft: new Set() };
   drawPiece(into, shape, ctx);
   return into;
 }

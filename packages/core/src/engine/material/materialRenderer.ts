@@ -3,12 +3,10 @@
 // (`edgeMaterial`), wherever that outline runs. The rock is a wall, so it stands above every
 // floor piece. The PNG export and the table render the same sublayer.
 //
-// The water's edge is worked out here too, for the piece renderer (pieceRenderer.ts) to draw
-// at a water piece's own place in the stack (`waterEdgeOf`): a band of a ground texture on
+// The water's edge is worked out here too, for the clear water renderer (clearWaterRenderer.ts)
+// to draw round where a water piece is wet (`clearWaterEdge`): a band of a ground texture on
 // the land side, its outer edge soft, the water crisp against it with a thin darker
-// waterline; deep water a dark shade along the bank on the water; and, switched on, a pale
-// shallow line. Where it crosses a plateau's cliff, a pale fall across it along the cliff
-// line (`fallRamp`).
+// waterline; and, switched on, a pale shallow line.
 
 import { Container, Graphics } from 'pixi.js';
 import type { DungeonLayer, RockLine } from '../../store/types';
@@ -20,15 +18,15 @@ import { bandPiecesFor } from '../../assets/caveWallKit';
 import { rockLineOf, storeRockLines } from '../rockLines';
 import type { WalkPlacement } from '../caveWalk';
 import { layerDrawStyle } from '../levelLook';
-import { isDeepWater, isWaterMaterial, materialFillId, shoreTextureOf } from '../../assets/materialKit';
+import { clearWaterShoreOf, materialFillId } from '../../assets/materialKit';
 import { load, resolveTexture } from '../../assets/textureLoader';
 import { outsideBandRamp } from '../softEdge';
 import { paintRamp } from '../softPiece';
-import { distanceIn, distanceToLines, fallOff, fieldOf, keptRamp, rampGrid, type Ramp } from '../rampMask';
+import { distanceIn, fallOff, fieldOf, keptRamp, rampGrid, type Ramp } from '../rampMask';
 import { clipper2Engine } from '../../geometry/Clipper2Engine';
 import { useStore } from '../../store/store';
 import { shoreWidthOf } from '../../shared/materialPatch';
-import { edgeRuns, groundHeightOf, hasPlateaus, layerPlateaus } from '../../shared/plateaus';
+import type { ShapeChild } from '../../shared/types';
 import { caveEdges, caveOpeningGaps, caveSeamGaps, caveSeams, type CaveEdge } from '../../shared/caveFloor';
 import { resolveDoors, resolveWalls, type ResolvedDoor } from '../../shared/wallResolve';
 import { stairOpenings } from '../../shared/stairOpenings';
@@ -107,51 +105,20 @@ export const SHALLOW_IN = 0.2;
 const SHALLOW_WIDTH = 0.12;
 const SHALLOW = 0xeaf6f2;
 const SHALLOW_ALPHA = 0.35;
-/** Deep water's bank shade: black this dark at the bank, fading out over this far onto the water. */
-export const BANK_SHADE_ALPHA = 0.35;
-export const BANK_SHADE_WIDTH = 0.5;
 
-/** What a water piece draws round its edge. */
+/** What a water piece draws round where it is wet. */
 export interface WaterEdge {
   /** The band on the land side; none for a shore of None or one whose texture is not known. */
   shore?: { textureId: string; width: number };
-  /** The dark shade along the bank on the water: its darkness at the bank (0 = none) and how far it reaches. */
-  bankShade: number;
-  bankWidth: number;
   /** The pale line just inside the water. */
   shallow: boolean;
 }
 
-/** Sunk water's shore is this much wider than its set width. */
-export const SUNK_SHORE_SCALE = 1.5;
-/** Sunk water's bank shade: this dark a cell of depth, never darker than BANK_SHADE_MAX. */
-export const BANK_SHADE_PER_CELL = 0.2;
-export const BANK_SHADE_MAX = 0.6;
-
-/** The fields of a water piece its edge is read from; `material` is its fill texture. */
-export interface WaterEdgeSource {
-  material: string;
-  shore?: string;
-  shoreWidth?: number;
-  shallowLine?: boolean;
-  height?: number;
-}
-
-/**
- * The edge a piece's water takes; null for a piece that is not water (cave floor, ground). At
- * height 0 (or raised) its shore is as set and only deep water shades its bank; sunk below 0
- * its shore is half as wide again and any water shades its bank, darker the deeper it lies,
- * up to BANK_SHADE_MAX.
- */
-export function waterEdgeOf(piece: WaterEdgeSource): WaterEdge | null {
-  if (!isWaterMaterial(piece.material)) return null;
-  const textureId = shoreTextureOf(piece.shore);
-  const depth = Math.max(0, -groundHeightOf(piece.height));
-  const deep = isDeepWater(piece.material) ? BANK_SHADE_ALPHA : 0;
+/** The edge a clear water piece draws: its shore as stored (absent is none), its width, and the shallow line. */
+export function clearWaterEdge(piece: Pick<ShapeChild, 'shore' | 'shoreWidth' | 'shallowLine'>): WaterEdge {
+  const textureId = clearWaterShoreOf(piece.shore);
   return {
-    shore: textureId ? { textureId, width: shoreWidthOf(piece.shoreWidth) * (depth > 0 ? SUNK_SHORE_SCALE : 1) } : undefined,
-    bankShade: depth > 0 ? Math.min(BANK_SHADE_MAX, Math.max(deep, BANK_SHADE_PER_CELL * depth)) : deep,
-    bankWidth: BANK_SHADE_WIDTH,
+    shore: textureId ? { textureId, width: shoreWidthOf(piece.shoreWidth) } : undefined,
     shallow: piece.shallowLine === true,
   };
 }
@@ -164,36 +131,6 @@ export function bankShadeRamp(outline: Polygon[], peak: number, width: number): 
     const d = distanceIn(outline, grid);
     // Outside the water, as dark as at the bank: the clip cuts it crisp there, with no texel's blur.
     return { field: fieldOf(grid, (_x, _y, k) => peak * fallOff(d[k], 0, width)), clip: outline };
-  });
-}
-
-/** A fall: pale water this far either side of a cliff line, at this opacity on the line. */
-export const FALL_HALF = 0.3;
-const FALL = 0xf4fbfa;
-const FALL_ALPHA = 0.7;
-
-/**
- * Where water falls: the layer's plateau cliff lines that cross the water (`outline`), a pale
- * band FALL_HALF either side easing out from the line, cut to the water, so the fall is as wide
- * as the water there. Null on a layer with no cliff, or none across the water.
- */
-export function fallRamp(layer: Pick<DungeonLayer, 'children'>, outline: Polygon[]): Ramp | null {
-  if (!hasPlateaus(layer)) return null;
-  const lines = layerPlateaus(layer)
-    .bands.flatMap((b) => edgeRuns(b))
-    .filter((r) => r.edge === 'cliff' && r.drop !== 0)
-    .map((r) => (r.closed ? [...r.points, r.points[0]] : r.points));
-  if (lines.length === 0) return null;
-  return keptRamp('fall', [lines, outline], () => {
-    const clip = clipper2Engine.intersection(clipper2Engine.inflateOpen(lines, FALL_HALF), outline);
-    const grid = rampGrid(clip, 0.1);
-    if (!grid) return null;
-    const { d } = distanceToLines(
-      lines.map((pts) => ({ pts, closed: false })),
-      grid,
-      FALL_HALF,
-    );
-    return { field: fieldOf(grid, (_x, _y, k) => FALL_ALPHA * fallOff(d[k], 0, FALL_HALF)), clip };
   });
 }
 
@@ -224,15 +161,8 @@ export function drawShore(piece: Container, outline: Polygon[], edge: WaterEdge,
   return true;
 }
 
-/** Over a water piece's fill: the bank shade, the shallow line, and with a shore the waterline. */
+/** Over a water piece's fill: the shallow line, and with a shore the waterline. */
 export function drawWaterEdge(piece: Container, outline: Polygon[], edge: WaterEdge, shored: boolean): void {
-  const bank = edge.bankShade > 0 ? bankShadeRamp(outline, edge.bankShade, edge.bankWidth) : null;
-  if (bank) {
-    const shade = new Container();
-    shade.label = 'material-bank-shade';
-    paintRamp(shade, bank, { color: 0x000000 });
-    piece.addChild(shade);
-  }
   if (edge.shallow) {
     const g = new Graphics();
     g.label = 'material-shallow-line';
@@ -247,16 +177,6 @@ export function drawWaterEdge(piece: Container, outline: Polygon[], edge: WaterE
     strokeRings(g, outline, { color: WATERLINE, width: WATERLINE_WIDTH, alpha: WATERLINE_ALPHA });
     piece.addChild(g);
   }
-}
-
-/** A water piece's falls, where it crosses the layer's cliffs. */
-export function drawFalls(piece: Container, layer: Pick<DungeonLayer, 'children'>, outline: Polygon[]): void {
-  const falls = fallRamp(layer, outline);
-  if (!falls) return;
-  const fall = new Container();
-  fall.label = 'material-fall';
-  paintRamp(fall, falls, { color: FALL });
-  piece.addChild(fall);
 }
 
 // ─── A painted cave's rock ─────────────────────────────────

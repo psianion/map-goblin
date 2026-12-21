@@ -31,7 +31,8 @@ import { cliffRockLines, rockLineOf, storeRockLines } from './rockLines';
 import { layerDrawStyle, layerFloorFallback, layerLevelLook } from './levelLook';
 import { detachRoomFills, drawGroundRoomFills, drawRoomFills, hasGroundRoomFills, roomCover } from './roomFillRenderer';
 import { healLegacyPaint } from './legacyPaint';
-import { drawPiece, drawPieceBorder, isWaterPiece, pieceOutline, type PieceCtx } from './pieceRenderer';
+import { drawPiece, drawPieceBorder, pieceOutline, type PieceCtx } from './pieceRenderer';
+import { drawLayerWater } from './clearWaterRenderer';
 import { drawStepRings } from './stepRingsRenderer';
 import { paintRamp, pruneSoftMasks, rampMaskSprite } from './softPiece';
 import { mouthLines, mouthRamp } from './softEdge';
@@ -875,6 +876,9 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
     fit,
     cliffs: cliffs.walks,
   });
+  // Clear water, over them and every floor piece, where the ground lies below its level.
+  const soft = new Set<string>();
+  drawLayerWater(entry.sublayers.water, layer, soft);
 
   // The authored boundary itself. A ring's stones stand on it, and dragging one
   // moves it (see ringStoneDrag), so there is nothing here to bend to match.
@@ -884,8 +888,10 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
   // Every floor piece, walled or ground, is drawn at its own place in `children`, so the top
   // one wins. Each is painted to its own region (its ring less its own holes) rather than
   // under one mask of the union: a hole in one piece shows the piece under it.
+  // Clear water is no part of it: it lies over every piece and the Elevation, in the water
+  // sublayer, drawn here with the plateaus (clearWaterRenderer.ts).
   const pieces = layer.children.filter(
-    (c): c is ShapeChild => c.childType === 'shape' && c.visible !== false && (c.contours[0]?.length ?? 0) >= 3,
+    (c): c is ShapeChild => c.childType === 'shape' && c.visible !== false && !c.clearWater && (c.contours[0]?.length ?? 0) >= 3,
   );
   // A plateau's top texture and a slope's face texture are floors of their own, at the plateau's
   // place among the pieces: drawn after the piece before it (`after`, -1 before them all), so
@@ -924,7 +930,7 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
   if (polygons.length === 0 && pieces.length === 0) {
     drawFaces(-1);
     drawWallShadow();
-    pruneSoftMasks(layer.id, new Set());
+    pruneSoftMasks(layer.id, soft);
     redrawGrid(layer, entry);
     return;
   }
@@ -966,13 +972,10 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
     !pieces.some((c, i) => c.ground === true && i > firstWalled && i < lastWalled) &&
     !faceTiles.some((f) => f.after >= firstWalled && f.after < lastWalled);
 
-  // Every water piece's outline, as one: a shore stops where water meets water.
-  const waters = pieces.filter((c) => isWaterPiece(c));
-  const water = waters.length > 1 ? clipper2Engine.union(waters.flatMap((c) => pieceOutline(c)), []) : waters.flatMap((c) => pieceOutline(c));
   // A cave's floor fades out across each of its mouths.
   const mouths = layerMouths(layer, polygons, doors);
   const mouthSeed = wobbleSeed(layer.id);
-  const ctx: PieceCtx = { layer, style: s, floorFallback, water, bleedOf, unionFilled, soft: new Set(), bordersOverExtras: polygons.length > 0, fit, mouths, mouthSeed };
+  const ctx: PieceCtx = { layer, style: s, floorFallback, bleedOf, unionFilled, soft, bordersOverExtras: polygons.length > 0, fit, mouths, mouthSeed };
 
   // A ground piece between two walled floors lies over the floors under it: where it shows
   // (no later walled floor covers it) the walled extras stay off it.

@@ -44,9 +44,9 @@ const STEPS = { count: 3, width: 0.75, line: 0.6, shade: 0.4, lift: 0.2 };
 
 describe('map format 3.13', () => {
   it('is the version saved, and 3.12 is still read', () => {
-    expect(CURRENT_VERSION).toBe('3.13');
+    expect(CURRENT_VERSION).toBe('3.14');
     expect(SUPPORTED_VERSIONS).toContain('3.12');
-    expect(useStore.getState().getSerializableState().version).toBe('3.13');
+    expect(useStore.getState().getSerializableState().version).toBe('3.14');
   });
 
   it('loads a 3.12 map unchanged', () => {
@@ -57,7 +57,7 @@ describe('map format 3.13', () => {
 
   it('round-trips clear water and step rings', () => {
     const data = saved(pool({ clearWater: WATER, steps: STEPS }));
-    expect(data.version).toBe('3.13');
+    expect(data.version).toBe('3.14');
     expect(loaded(data)).toEqual(pool({ clearWater: WATER, steps: STEPS }));
   });
 

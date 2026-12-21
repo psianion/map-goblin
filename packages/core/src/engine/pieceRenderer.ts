@@ -3,13 +3,12 @@
 //
 // A piece is painted to its own region (its outer ring less its own holes), never to the
 // layer's floor union: that is what lets the piece under a hole show through it. In order:
-// a water piece's shore band outside its outline; the fill, crisp or with a natural soft edge
-// and faded where a soft erase went (softPiece.ts; the dressing below keeps to the outline,
-// fades or not), or for clear water its tint, rim and lines (clearWaterRenderer.ts); over water
-// its bank shade, shallow line, waterline and falls; its step rings (stepRingsRenderer.ts); a
-// floor's painted border (`edgePaint`); and a ground piece's rock rim (`ground` with `edgeMaterial`).
-// Wall art is not drawn here: stone walls stand in the walls sublayer and a walled cave's
-// rock in the materials sublayer, above every piece.
+// the fill, crisp or with a natural soft edge and faded where a soft erase went (softPiece.ts;
+// the dressing below keeps to the outline, fades or not); its step rings (stepRingsRenderer.ts);
+// a floor's painted border (`edgePaint`); and a ground piece's rock rim (`ground` with
+// `edgeMaterial`). Clear water is not drawn here: it lies over every piece and the Elevation, in
+// the water sublayer (clearWaterRenderer.ts). Wall art is not drawn here either: stone walls
+// stand in the walls sublayer and a walled cave's rock in the materials sublayer, above every piece.
 
 import { Container, Graphics, Texture } from 'pixi.js';
 import type { DungeonLayer, DungeonStyle, PieceFade, ShapeChild } from '../store/types';
@@ -17,18 +16,15 @@ import type { Polygon } from '../types/geometry';
 import { clipper2Engine } from '../geometry/Clipper2Engine';
 import { bandSetArt, bandSize } from '../assets/packCatalog';
 import { cavePockets, wallWidthPin } from '../shared/caveFloor';
-import { isWaterMaterial } from '../assets/materialKit';
 import { resolveTexture } from '../assets/textureLoader';
-import { pieceRings } from '../shared/pieces';
+import { pieceOutline, pieceRings } from '../shared/pieces';
 import { borderWidthOf, wobbleSeed } from '../shared/plateauShade';
 import { bandFillColor, drawOutlineBand, fittedFloor, type FloorFit } from './caveBandRenderer';
 import { armLateTextureRebuild, fillPolygonsWithHoles, paintTiled, shapeFloorFill, type TiledLook } from './floorWallRenderer';
-import { drawFalls, drawShore, drawWaterEdge, waterEdgeOf, type WaterEdge } from './material/materialRenderer';
 import { innerBandRamp, mouthRamp } from './softEdge';
 import { paintRamp, paintSoftPiece, softPieceReady } from './softPiece';
 import type { Ramp } from './rampMask';
 import { bakedFades } from '../shared/pieceFades';
-import { drawClearWater } from './clearWaterRenderer';
 import { drawStepRings } from './stepRingsRenderer';
 
 /** What a layer's pieces are drawn against, worked out once a rebuild. */
@@ -37,8 +33,6 @@ export interface PieceCtx {
   style: DungeonStyle;
   /** What a piece with no texture of its own paints with: its level's floor texture. */
   floorFallback: string | undefined;
-  /** Every water piece's outline on the layer: a shore stops where water meets water. */
-  water: Polygon[];
   /** A floor's paint-only overshoot (`DungeonStyle.floorBleed`), cells. */
   bleedOf(shape: ShapeChild): number;
   /** The walled floors' union was filled in one colour already: their own fills are skipped. */
@@ -55,34 +49,9 @@ export interface PieceCtx {
   mouthSeed?: number;
 }
 
-function area(ring: Polygon): number {
-  let a = 0;
-  for (let i = 0; i < ring.length; i++) {
-    const j = (i + 1) % ring.length;
-    a += ring[i][0] * ring[j][1] - ring[j][0] * ring[i][1];
-  }
-  return a / 2;
-}
-
-const outlines = new WeakMap<ShapeChild, Polygon[]>();
-
-/**
- * A piece's region as rings wound the way Clipper winds them and the fills read them: its
- * outer ring positive, its holes negative. Kept per piece: immer hands out a new object
- * exactly when the piece changed.
- */
-export function pieceOutline(shape: ShapeChild): Polygon[] {
-  const hit = outlines.get(shape);
-  if (hit) return hit;
-  const [outer, ...holes] = pieceRings(shape);
-  const out: Polygon[] = [];
-  if (outer && outer.length >= 3) {
-    out.push(area(outer) >= 0 ? outer : [...outer].reverse());
-    for (const h of holes) if (h.length >= 3) out.push(area(h) < 0 ? h : [...h].reverse());
-  }
-  outlines.set(shape, out);
-  return out;
-}
+// A piece's region (outer ring positive, holes negative), kept per piece: shared with the
+// clear water's ground (shared/clearWater.ts), which reads it without the renderer.
+export { pieceOutline };
 
 const pocketFills = new WeakMap<Polygon[], Polygon[]>();
 
@@ -110,20 +79,6 @@ export function pieceFades(shape: ShapeChild): PieceFade[] {
   const out = bakedFades(shape) ?? [];
   fadesOf.set(shape, out);
   return out;
-}
-
-/**
- * Whether a piece is water: clear water, or filled with a floor texture tagged `water`. Water
- * meeting water of either kind has no shore between the two.
- */
-export function isWaterPiece(shape: Pick<ShapeChild, 'textureId' | 'clearWater'>): boolean {
-  return !!shape.clearWater || (!!shape.textureId && isWaterMaterial(shape.textureId));
-}
-
-/** The edge a water piece draws; null for any other piece, and for clear water, which has no shore, bank or falls. */
-export function pieceWaterEdge(shape: ShapeChild): WaterEdge | null {
-  if (!shape.textureId || shape.clearWater) return null;
-  return waterEdgeOf({ material: shape.textureId, shore: shape.shore, shoreWidth: shape.shoreWidth, shallowLine: shape.shallowLine, height: shape.height });
 }
 
 /** How a piece's texture is laid: the floor's own scale, turn, offset, tint and opacity. */
@@ -254,10 +209,10 @@ export function drawPieceBorder(host: Container, layer: DungeonLayer, shape: Sha
   host.addChild(band);
 }
 
-/** Draws `shape` into `host`, after what it holds. */
+/** Draws `shape` into `host`, after what it holds. Clear water draws in its own sublayer, not here. */
 export function drawPiece(host: Container, shape: ShapeChild, ctx: PieceCtx): void {
   const outline = pieceOutline(shape);
-  if (outline.length === 0) return;
+  if (outline.length === 0 || shape.clearWater) return;
   const { layer } = ctx;
   const piece = new Container();
   piece.label = `piece-${shape.id}`;
@@ -270,16 +225,7 @@ export function drawPiece(host: Container, shape: ShapeChild, ctx: PieceCtx): vo
     piece.mask = mask;
   }
 
-  const edge = pieceWaterEdge(shape);
-  if (edge?.shore && resolveTexture(edge.shore.textureId).width <= 1) armLateTextureRebuild(layer.id, edge.shore.textureId);
-  const shored = edge ? drawShore(piece, outline, edge, ctx.water) : false;
-
-  if (shape.clearWater) {
-    // No texture of its own: a tint over what is under it, its rim and its lines (clearWaterRenderer.ts).
-    const fades = shape.fades && shape.fades.length > 0 && softPieceReady() ? pieceFades(shape) : [];
-    const key = { layerId: layer.id, pieceId: shape.id, shape: [shape.contours, shape.tangents, shape.transform, shape.fades] };
-    drawClearWater(piece, shape, outline, { key, soft: Math.max(0, shape.soft ?? 0), fades, masked: () => ctx.soft.add(shape.id) });
-  } else if (!(ctx.unionFilled && !shape.ground)) {
+  if (!(ctx.unionFilled && !shape.ground)) {
     const fill = shapeFloorFill(shape, ctx.style, ctx.floorFallback);
     const bleed = ctx.bleedOf(shape);
     // A walled floor's edge is its wall's: softness is for ground.
@@ -288,9 +234,8 @@ export function drawPiece(host: Container, shape: ShapeChild, ctx: PieceCtx): vo
     // Soft erases fade the fill through its mask, whatever the piece; with no GL they are not drawn.
     const fades = shape.fades && shape.fades.length > 0 && softPieceReady() ? pieceFades(shape) : [];
     const key = { layerId: layer.id, pieceId: shape.id, shape: [shape.contours, shape.tangents, shape.transform, shape.fades] };
-    if (fill.kind === 'texture' && ((soft > 0 && !shored) || fades.length > 0)) {
-      // Water with a shore stays crisp against it; anything else soft blends at its edge.
-      if (paintSoftPiece(piece, key, outline, fill.texture, look, shored ? 0 : soft, fades)) ctx.soft.add(shape.id);
+    if (fill.kind === 'texture' && (soft > 0 || fades.length > 0)) {
+      if (paintSoftPiece(piece, key, outline, fill.texture, look, soft, fades)) ctx.soft.add(shape.id);
     } else if (fill.kind === 'solid' && fades.length > 0) {
       // A plain colour faded: the same mask over a white tile tinted the colour.
       if (fill.waitFor) armLateTextureRebuild(layer.id, fill.waitFor);
@@ -322,10 +267,6 @@ export function drawPiece(host: Container, shape: ShapeChild, ctx: PieceCtx): vo
     }
   }
 
-  if (edge) {
-    drawWaterEdge(piece, outline, edge, shored);
-    drawFalls(piece, layer, outline);
-  }
   // A walled floor's steps, like its painted border, are drawn by the caller over the walled extras.
   if (shape.steps && !(ctx.bordersOverExtras && !shape.ground)) drawStepRings(piece, shape);
   if (shape.edgePaint && !(ctx.bordersOverExtras && !shape.ground)) drawPieceBorder(piece, layer, shape, shape.ground ? undefined : ctx.fit);

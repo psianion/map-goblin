@@ -29,6 +29,7 @@ import type { FogLook } from '../shared/fogLook';
 import type { Polygon } from '../types/geometry';
 import type { WaterBody, WaterLook } from '../shared/waterMask';
 import type { MaterialPatch } from '../shared/materialPatch';
+import type { WaterPreset } from '../shared/clearWater';
 
 // ─── Map Settings ─────────────────────────────────────────
 
@@ -393,8 +394,8 @@ export interface MaterialToolSettings {
   rockOnCut?: boolean;
   /** The texture the Terrain entry of the brush paints with. Absent = the first outdoor ground. */
   groundMaterial?: string;
-  /** The texture the Water entry of the brush paints with. Absent = the pack's still water. */
-  waterMaterial?: string;
+  /** The preset the Water entry of the brush paints next. Absent = by the ground under the stroke (`startingWater`). */
+  waterPreset?: WaterPreset;
   /**
    * Strength: the opacity a new piece takes, 0 to 1 (`ShapeChild.opacity`); erasing, how much
    * a pass takes off (below 1 it fades the piece instead of cutting it). Absent = 1.
@@ -906,7 +907,7 @@ export interface Command {
 
 // ─── Serialization ────────────────────────────────────────
 export interface SerializedMapData {
-  version: '2.0' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5' | '3.6' | '3.7' | '3.8' | '3.9' | '3.10' | '3.11' | '3.12' | '3.13';
+  version: '2.0' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5' | '3.6' | '3.7' | '3.8' | '3.9' | '3.10' | '3.11' | '3.12' | '3.13' | '3.14';
   mapSettings: MapSettings;
   grid: Pick<GridConfig, 'visible' | 'snapDivision'>;
   layers: Layer[];

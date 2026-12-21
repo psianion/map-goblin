@@ -2,6 +2,7 @@
 // patches (`materials`) and its Water brush mask (`water`) beside its floors; both now load
 // as pieces in the layer's one stack, in the order they were drawn: ground patches under the
 // floors, the other patches over them, the water on top. Nothing writes either field again.
+// Water of either kind, the mask or a piece filled with a water texture, becomes clear water.
 //
 // The patches need no Clipper, so they convert as the file is read. A band set's patch needs
 // its fill named by the pack catalog and waits in `materials` until it can be. The water mask
@@ -15,6 +16,7 @@ import { clipper2Engine } from '../geometry/Clipper2Engine';
 import { caveFloorContours } from './caveFloor';
 import { nextAuthoredName } from './authoredName';
 import { decodeWater, WATER_TEXELS_PER_CELL, type WaterBody } from './waterMask';
+import { DEEP_POND_CLARITY, presetLook, SHORE_DEFAULT } from './clearWater';
 
 /** How far a converted plain patch's edge fades, cells: what the patch renderer faded it over. */
 export const PATCH_SOFT_EDGE = 1 / 3;
@@ -158,22 +160,43 @@ export function waterMaskRings(body: WaterBody): Polygon[] {
 }
 
 /**
- * A layer's water mask as water pieces, on top of everything else on the layer (the mask was
- * drawn above its floors and patches): its outline simplified and rounded as a cave ring is,
- * filled with `textureId` (the pack's water), with no shore, as the mask had none. The mask's
- * own colours are dropped. Needs Clipper; a dry mask yields none.
+ * A layer's water mask as clear water pieces (a pond), on top of everything else on the layer
+ * (the mask was drawn above its floors and patches): its outline simplified and rounded as a
+ * cave ring is, with no shore, as the mask had none. The mask's own colours are dropped. Needs
+ * Clipper; a dry mask yields none.
  */
-export function waterToPieces(
-  body: WaterBody,
-  textureId: string,
-  children: readonly Pick<AnyChild, 'name'>[],
-  newId: () => string = () => crypto.randomUUID(),
-): ShapeChild[] {
+export function waterToPieces(body: WaterBody, children: readonly Pick<AnyChild, 'name'>[], newId: () => string = () => crypto.randomUUID()): ShapeChild[] {
   const named: Pick<AnyChild, 'name'>[] = [...children];
   return caveFloorContours(waterMaskRings(body), true).map((contours) => {
-    const piece = blankPiece(newId(), nextAuthoredName(named, 'Water'), contours, textureId);
-    piece.shore = 'none';
+    const piece = blankPiece(newId(), nextAuthoredName(named, 'Water'), contours, undefined);
+    piece.clearWater = presetLook('pond');
     named.push(piece);
     return piece;
   });
+}
+
+/** What turning texture water into clear water asks the pack catalog (materialKit's `isWaterMaterial`, `isDeepWater`). */
+export interface WaterLookup {
+  isWater: (textureId: string) => boolean;
+  isDeep: (textureId: string) => boolean;
+}
+
+/**
+ * A layer's pieces filled with a water texture as clear water: still water as a pond, the deep
+ * texture as a pond less see-through. Each keeps its outline, Height, soft edge, opacity, shore
+ * width and shallow line, and its shore as stored, or the dirt shore (`'default'`) where it had
+ * none stored, as absent was the dirt shore then. Its texture goes. Running it twice changes
+ * nothing. Hands back `children` itself when none is texture water.
+ */
+export function textureWaterToClear<C extends AnyChild>(children: C[], lookup: WaterLookup): C[] {
+  let changed = false;
+  const out = children.map((c) => {
+    if (c.childType !== 'shape' || c.clearWater || !c.textureId || !lookup.isWater(c.textureId)) return c;
+    changed = true;
+    const { textureId, ...rest } = c;
+    const clearWater = presetLook('pond');
+    if (lookup.isDeep(textureId)) clearWater.clarity = DEEP_POND_CLARITY;
+    return { ...rest, ground: true, clearWater, shore: c.shore ?? SHORE_DEFAULT } as C;
+  });
+  return changed ? out : children;
 }

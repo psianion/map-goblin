@@ -1,5 +1,5 @@
 // Older maps' brush paint loads as floor pieces: patches at load (no Clipper), the water
-// mask once Clipper is in.
+// mask once Clipper is in; water of either kind as clear water.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { setClipperModule } from '../geometry/Clipper2Engine';
 import type { DungeonLayer, SerializedMapData, ShapeChild } from '../store/types';
@@ -7,7 +7,8 @@ import type { Polygon } from '../types/geometry';
 import { createDungeonLayer } from '../store/factories';
 import { CURRENT_VERSION, SUPPORTED_VERSIONS, migrateToLatest } from '../store/migration';
 import { computeMergedFloor } from '../engine/mergedFloor';
-import { PATCH_SOFT_EDGE, patchesToPieces, waterMaskRings, waterToPieces } from './legacyPaint';
+import { PATCH_SOFT_EDGE, patchesToPieces, textureWaterToClear, waterMaskRings, waterToPieces } from './legacyPaint';
+import { DEEP_POND_CLARITY, presetLook } from './clearWater';
 import { encodeWater, paintWaterDisc, emptyWaterGrid, type WaterBody } from './waterMask';
 import { patchArea, type MaterialPatch } from './materialPatch';
 import { pieceCovers } from './pieces';
@@ -125,20 +126,48 @@ describe('the water mask as pieces', () => {
     expect(patchArea(rings)).toBeLessThan(Math.PI * 4 * 1.15 + Math.PI * 2.25 * 1.15);
   });
 
-  it('makes one water piece per pool, smoothed, filled with the water texture, with no shore', () => {
-    const pieces = waterToPieces(pond(), 'pack:wild_water_8x8_floor_A', [{ name: 'Water 1' }]);
+  it('makes one clear water piece per pool, smoothed, a pond with no texture and no shore', () => {
+    const pieces = waterToPieces(pond(), [{ name: 'Water 1' }]);
     expect(pieces).toHaveLength(2);
     expect(pieces.map((p) => p.name).sort()).toEqual(['Water 2', 'Water 3']);
-    for (const p of pieces) expect(p).toMatchObject({ ground: true, textureId: 'pack:wild_water_8x8_floor_A', shore: 'none' });
+    for (const p of pieces) {
+      expect(p).toMatchObject({ ground: true, clearWater: presetLook('pond') });
+      expect(p).not.toHaveProperty('textureId');
+      expect(p).not.toHaveProperty('shore');
+    }
     expect(pieces.some((p) => pieceCovers(p, 5, 5))).toBe(true);
     expect(pieces.some((p) => pieceCovers(p, 20, 5))).toBe(true);
     expect(pieces.some((p) => pieceCovers(p, 12, 5))).toBe(false);
   });
 });
 
+describe('texture water as clear water', () => {
+  const WATER = 'pack:wild_water_8x8_floor_A';
+  const DEEP = 'pack:wild_water_deep_8x8_floor_A';
+  const waterLookup = { isWater: (id: string) => id === WATER || id === DEEP, isDeep: (id: string) => id === DEEP };
+
+  it('turns still water into a pond and deep water into a murkier one, keeping the piece', () => {
+    const still = { ...floor('w', rect(0, 0, 4, 4)), ground: true, textureId: WATER, height: -1, soft: 0.5, opacity: 0.8, shoreWidth: 1, shallowLine: true };
+    const deep = { ...floor('d', rect(4, 0, 8, 4)), ground: true, textureId: DEEP, shore: 'none' };
+    const grass = { ...floor('g', rect(0, 4, 8, 8)), ground: true, textureId: 'pack:wild_grass_8x8_floor_A' };
+    const out = textureWaterToClear([still, deep, grass], waterLookup);
+    expect(out[0]).toMatchObject({ id: 'w', ground: true, height: -1, soft: 0.5, opacity: 0.8, shoreWidth: 1, shallowLine: true, contours: still.contours });
+    expect(out[0]).not.toHaveProperty('textureId');
+    // Its shore was the default dirt one while it had none stored: on clear water that is stored as `default`.
+    expect(out[0]).toMatchObject({ shore: 'default', clearWater: presetLook('pond') });
+    expect(out[1]).toMatchObject({ shore: 'none', clearWater: { ...presetLook('pond'), clarity: DEEP_POND_CLARITY } });
+    expect(out[2]).toBe(grass);
+  });
+
+  it('changes nothing the second time, and hands back the same children with no texture water', () => {
+    const once = textureWaterToClear([{ ...floor('w', rect(0, 0, 4, 4)), textureId: WATER }], waterLookup);
+    expect(textureWaterToClear(once, waterLookup)).toBe(once);
+  });
+});
+
 describe('map format 3.11', () => {
   it('is the version saved, and 3.10 is still read', () => {
-    expect(CURRENT_VERSION).toBe('3.13');
+    expect(CURRENT_VERSION).toBe('3.14');
     expect(SUPPORTED_VERSIONS).toContain('3.10');
   });
 

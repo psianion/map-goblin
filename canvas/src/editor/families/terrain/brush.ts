@@ -1,7 +1,7 @@
 // The Terrain and Water entries of the brush. Both are the Material brush (material.ts): the
-// same tool, the same controls, the same one stack of floor pieces. They differ only in the
-// textures listed first and remembered: ground for Terrain, water (with the shore controls,
-// which show whenever water is in hand) for Water.
+// same tool, the same controls, the same one stack of floor pieces. They differ only in what
+// they list and remember: ground textures for Terrain, the clear water presets for Water (with
+// the shore controls, which show whenever water is in hand).
 
 import { Paintbrush, Waves } from 'lucide-react';
 import { defineTool } from '@/editor/registry/define';

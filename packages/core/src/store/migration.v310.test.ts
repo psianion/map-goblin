@@ -39,7 +39,7 @@ const kit = { isBandSet: () => false, isCaveBandAsset: () => false, fillOf: (m: 
 
 describe('map format 3.10', () => {
   it('is still read, as 3.9 is', () => {
-    expect(CURRENT_VERSION).toBe('3.13');
+    expect(CURRENT_VERSION).toBe('3.14');
     expect(SUPPORTED_VERSIONS).toContain('3.9');
     expect(SUPPORTED_VERSIONS).toContain('3.10');
   });

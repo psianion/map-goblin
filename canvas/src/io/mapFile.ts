@@ -225,6 +225,11 @@ const stepRings = z
 const child313 = child312.and(z.object({ clearWater: clearWater.optional(), steps: stepRings.optional() }).passthrough());
 const layer313 = layer37.extend({ children: z.array(child313).optional(), materials: z.array(patch310).optional() }).superRefine(trace39Check);
 
+/** 3.14: clear water's Clarity and level. Out of range they are kept to range on load, as 3.13's numbers are. */
+const clearWater314 = clearWater.extend({ clarity: z.number().optional(), level: z.number().optional() });
+const child314 = child312.and(z.object({ clearWater: clearWater314.optional(), steps: stepRings.optional() }).passthrough());
+const layer314 = layer37.extend({ children: z.array(child314).optional(), materials: z.array(patch310).optional() }).superRefine(trace39Check);
+
 const v3 = (version: Exclude<Version, '2.0'>, settings: z.ZodType = mapSettings, layers: z.ZodType = layer, levels: z.ZodType = z.object({ id: z.string() }).passthrough()) =>
   z
     .object({
@@ -265,6 +270,8 @@ export const MAP_SCHEMAS: Record<Version, z.ZodType> = {
   '3.12': v3('3.12', settings311, layer312, z.object({ id: z.string(), height: z.number().optional() }).passthrough()),
   // 3.13 adds a floor piece's clear water and step rings (absent, none).
   '3.13': v3('3.13', settings311, layer313, z.object({ id: z.string(), height: z.number().optional() }).passthrough()),
+  // 3.14 adds clear water's Clarity and level (absent, clear and automatic).
+  '3.14': v3('3.14', settings311, layer314, z.object({ id: z.string(), height: z.number().optional() }).passthrough()),
 };
 
 /** The first problem with a document, said plainly. */

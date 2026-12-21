@@ -4,14 +4,15 @@
 // first and remembers (brush.ts). Size, Strength, Feather, Paint over rooms and the swatches
 // change mid-painting, so they sit in the dock; Paint or erase, Smooth, Border, whether a band set
 // paints a real floor and the piece's height are set up in the panel, and with water in hand
-// its shore, the shore's width and the shallow line.
+// (the Water entry, always clear water) its shore, the shore's width and the shallow line.
 
 import { Layers2 } from 'lucide-react';
 import { z } from 'zod';
 import { MATERIAL_BRUSH_RANGES } from '@/store/slices/tools';
 import { useStore } from '@/store/store';
 import type { BrushKind, MaterialToolSettings } from '@/store/types';
-import { brushMaterial, defaultShoreId, isClearWaterMaterial, isTextureMaterial, isWaterMaterial } from '@dnd/core/src/assets/materialKit';
+import { brushMaterial, defaultShoreId, isClearWaterMaterial, isTextureMaterial } from '@dnd/core/src/assets/materialKit';
+import { SHORE_DEFAULT } from '@dnd/core/src/shared/clearWater';
 import { SHORE_DEFAULT_WIDTH, SHORE_MAX_WIDTH, SHORE_MIN_WIDTH, shoreWidthOf } from '@dnd/core/src/shared/materialPatch';
 import { GROUND_HEIGHT_MAX, GROUND_HEIGHT_MIN, GROUND_HEIGHT_STEP, groundHeightOf } from '@dnd/core/src/shared/plateaus';
 import { FEATHER_DEFAULT, featherOf } from '@dnd/core/src/shared/pieceFades';
@@ -215,15 +216,19 @@ export const materialFloor = defineSetting<boolean>({
   visibleWhen: walledInHand,
 });
 
-/** A water texture in hand: its pieces get a shore. */
-const waterInHand = () => isWaterMaterial(materialInHand(useStore.getState()));
+/** Water in hand (the Water entry): its pieces may take a shore. */
+const waterInHand = () => isClearWaterMaterial(materialInHand(useStore.getState()));
 
 const setMaterial = (store: CoreStore, patch: Partial<MaterialToolSettings>) =>
   store.setState((s) => {
     Object.assign(s.tools.settings.material, patch);
   });
 
-/** A water patch's shore: a ground texture on the land side, or None. Absent = the dirt floor. */
+/**
+ * New water's shore: a ground texture on the land side, or None, stored as the piece will take
+ * it (the dirt floor as `default`). Absent = the shore the water starts with (a pond's dirt, a
+ * pool's none), shown as the dirt floor.
+ */
 export const materialShore = defineSetting<string>({
   id: 'material.shore',
   label: 'Shore',
@@ -235,10 +240,10 @@ export const materialShore = defineSetting<string>({
   render: ShoreField,
   visibleWhen: waterInHand,
   bind: {
-    // '' is the default shore (the dirt floor); the field shows it by name.
-    read: (s) => s.tools.settings.material.shore ?? '',
+    // '' (and the default) show as the dirt floor, by name.
+    read: (s) => (s.tools.settings.material.shore === SHORE_DEFAULT ? '' : (s.tools.settings.material.shore ?? '')),
     write: (store, v) => {
-      if (v) setMaterial(store, { shore: v === defaultShoreId() ? undefined : v });
+      if (v) setMaterial(store, { shore: v === defaultShoreId() ? SHORE_DEFAULT : v });
     },
   },
 });

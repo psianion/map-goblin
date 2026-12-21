@@ -7,7 +7,7 @@
 import { bandSetArt, getBandSet, getWallPieces, getWallSet } from '../assets/packCatalog';
 import { doorKitById, doorKitFor, doorKitKey, isKitStyle, kitWallSet } from '../assets/doorKits';
 import { pathPieceOf } from '../assets/pathKit';
-import { isWaterMaterial, materialFillId, shoreTextureOf } from '../assets/materialKit';
+import { clearWaterShoreOf, isWaterMaterial, materialFillId, shoreTextureOf } from '../assets/materialKit';
 import { cliffArt, isPaintedBorder, paintedBorderTexture } from './plateauKit';
 import { railKitFor, stairKitFor } from '../assets/stairKits';
 import type { ManifestEntry, PackManifest } from './assetPackManager';
@@ -108,8 +108,9 @@ export function collectMapTextureIds(mapData: MapTextureSource, extraIds?: reado
           case 'shape': {
             add(child.textureId);
             add(child.edgePaint);
-            // A water piece's shore, and a ground piece's rock rim.
-            if (child.textureId && isWaterMaterial(child.textureId)) add(shoreTextureOf(child.shore));
+            // A water piece's shore (an older map's texture water, as it was stored), and a ground piece's rock rim.
+            if (child.clearWater) add(clearWaterShoreOf(child.shore));
+            else if (child.textureId && isWaterMaterial(child.textureId)) add(shoreTextureOf(child.shore));
             if (child.ground && child.edgeMaterial) for (const e of bandSetArt(child.edgeMaterial).values()) add(e.id);
             // A floor a preset pinned keeps its outline's wall set (wallLook.ts
             // ringStyles), which may not be the layer's.
