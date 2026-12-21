@@ -573,6 +573,12 @@ export interface ToolSettings {
    * null/absent for None, which draws a ground piece with no wall at all.
    */
   floorWalls?: string | null;
+  /** The Floor tool's Clear water fill: the next floor is a clear water ground piece. Absent = a floor of its texture. */
+  floorClearWater?: boolean;
+  /** How many step rings new floors take (`ShapeChild.steps`). Absent or 0 = none. */
+  floorSteps?: number;
+  /** Each new floor's step width, cells. Absent = the steps' default. */
+  floorStepWidth?: number;
   /** Absent on settings saved before the plateau tool: its defaults. */
   plateau?: PlateauToolSettings;
 }
@@ -900,7 +906,7 @@ export interface Command {
 
 // ─── Serialization ────────────────────────────────────────
 export interface SerializedMapData {
-  version: '2.0' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5' | '3.6' | '3.7' | '3.8' | '3.9' | '3.10' | '3.11' | '3.12';
+  version: '2.0' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5' | '3.6' | '3.7' | '3.8' | '3.9' | '3.10' | '3.11' | '3.12' | '3.13';
   mapSettings: MapSettings;
   grid: Pick<GridConfig, 'visible' | 'snapDivision'>;
   layers: Layer[];

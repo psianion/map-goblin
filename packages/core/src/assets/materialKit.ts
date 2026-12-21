@@ -80,6 +80,17 @@ export function isWaterMaterial(id: string): boolean {
   return isTextureMaterial(id) && (getCatalogEntry(id)?.tags.includes('water') ?? false);
 }
 
+/**
+ * What the Water brush paints clear water with (shared/clearWater.ts): no texture and no band
+ * set, a tint over whatever is under the piece. Never a band, so never walled and never rock.
+ */
+export const CLEAR_WATER_MATERIAL = 'clear-water';
+
+/** True for the Water brush's clear water. */
+export function isClearWaterMaterial(id: string): boolean {
+  return id === CLEAR_WATER_MATERIAL;
+}
+
 /** True for the deep water texture, whose patches lie sunk in their banks. */
 export function isDeepWater(id: string): boolean {
   return isTextureMaterial(id) && (getCatalogEntry(id)?.material ?? id.slice(id.indexOf(':') + 1)).startsWith('wild_water_deep');
@@ -126,6 +137,7 @@ export function materialLabel(setId: string): string {
 
 /** The name stem a painted piece takes, numbered on its layer: Water, Cave for a band set, else its texture's (Grass, Dirt). */
 export function pieceNameOf(material: string): string {
+  if (isClearWaterMaterial(material)) return 'Water';
   if (!isTextureMaterial(material)) return 'Cave';
   if (isWaterMaterial(material)) return 'Water';
   // The last word alone, so every grass is "Grass N" whatever its shade (Darker grass → Grass).

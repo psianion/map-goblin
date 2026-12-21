@@ -13,16 +13,25 @@ import { floorPieces } from '../../shared/floorPieces';
 import { pieceRings } from '../../shared/pieces';
 import { cutToFrame } from '../mapFrame';
 import { closingOpenings, pieceRegion } from './eraseShapes';
+import { CLEAR_WATER_TINT } from '../../shared/clearWater';
 
-type FloorLook = Pick<ShapeChild, 'opacity' | 'edgeBand' | 'height' | 'ground' | 'soft' | 'styleOverrides'>;
+type FloorLook = Pick<ShapeChild, 'opacity' | 'edgeBand' | 'height' | 'ground' | 'soft' | 'styleOverrides' | 'clearWater' | 'steps'>;
 
-/** `textureId` is the floor's own: a ground piece of an outdoor texture takes that texture's soft edge. */
+/**
+ * `textureId` is the floor's own: a ground piece of an outdoor texture takes that texture's soft
+ * edge. With Clear water picked the floor is clear water, which is always ground: Walls are
+ * None for it whatever the dock says. The dock's Steps give it step rings.
+ */
 export function newFloorLook(textureId?: string): FloorLook {
   const s = useStore.getState().tools.settings;
   const out: FloorLook = {};
   if (s.floorOpacity !== undefined && s.floorOpacity < 1) out.opacity = s.floorOpacity;
   if (s.floorHeight) out.height = s.floorHeight;
-  if (s.floorWalls) {
+  if (s.floorSteps && s.floorSteps > 0) out.steps = { count: s.floorSteps, ...(s.floorStepWidth !== undefined ? { width: s.floorStepWidth } : {}) };
+  if (s.floorClearWater) {
+    out.ground = true;
+    out.clearWater = { tint: CLEAR_WATER_TINT };
+  } else if (s.floorWalls) {
     // Walled, the set pinned on the floor's own outline. An edge band is a wall's dressing.
     out.styleOverrides = { wallTextureSetId: s.floorWalls };
     if (s.floorEdgeBand !== undefined) out.edgeBand = s.floorEdgeBand;
@@ -58,7 +67,8 @@ export function floorsOnMap(child: ShapeChild): ShapeChild[] {
  */
 export function commitNewFloor(label: string, layerId: string, child: ShapeChild): void {
   const look = newFloorLook(child.textureId);
-  const pieces = floorsOnMap(child);
+  // Clear water has no texture of its own: the layer's default is not laid on it.
+  const pieces = floorsOnMap(look.clearWater ? { ...child, textureId: undefined } : child);
   let commands: Command[] = pieces.map((piece) => new AddChildCommand(label, layerId, { ...piece, ...look }));
   const layer = useStore.getState().layers.find((l): l is DungeonLayer => l.id === layerId && l.type === 'dungeon');
   if (layer && !look.ground) commands = closingOpenings(layer, layerId, label, pieces.flatMap(pieceRegion), commands);

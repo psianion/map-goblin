@@ -5,8 +5,9 @@
 // layer's floor union: that is what lets the piece under a hole show through it. In order:
 // a water piece's shore band outside its outline; the fill, crisp or with a natural soft edge
 // and faded where a soft erase went (softPiece.ts; the dressing below keeps to the outline,
-// fades or not); over water its bank shade, shallow line, waterline and falls; a floor's
-// painted border (`edgePaint`); and a ground piece's rock rim (`ground` with `edgeMaterial`).
+// fades or not), or for clear water its tint, rim and lines (clearWaterRenderer.ts); over water
+// its bank shade, shallow line, waterline and falls; its step rings (stepRingsRenderer.ts); a
+// floor's painted border (`edgePaint`); and a ground piece's rock rim (`ground` with `edgeMaterial`).
 // Wall art is not drawn here: stone walls stand in the walls sublayer and a walled cave's
 // rock in the materials sublayer, above every piece.
 
@@ -27,6 +28,8 @@ import { innerBandRamp, mouthRamp } from './softEdge';
 import { paintRamp, paintSoftPiece, softPieceReady } from './softPiece';
 import type { Ramp } from './rampMask';
 import { bakedFades } from '../shared/pieceFades';
+import { drawClearWater } from './clearWaterRenderer';
+import { drawStepRings } from './stepRingsRenderer';
 
 /** What a layer's pieces are drawn against, worked out once a rebuild. */
 export interface PieceCtx {
@@ -109,14 +112,17 @@ export function pieceFades(shape: ShapeChild): PieceFade[] {
   return out;
 }
 
-/** Whether a piece is water: filled with a floor texture tagged `water`. */
-export function isWaterPiece(shape: Pick<ShapeChild, 'textureId'>): boolean {
-  return !!shape.textureId && isWaterMaterial(shape.textureId);
+/**
+ * Whether a piece is water: clear water, or filled with a floor texture tagged `water`. Water
+ * meeting water of either kind has no shore between the two.
+ */
+export function isWaterPiece(shape: Pick<ShapeChild, 'textureId' | 'clearWater'>): boolean {
+  return !!shape.clearWater || (!!shape.textureId && isWaterMaterial(shape.textureId));
 }
 
-/** The edge a water piece draws; null for any other piece. */
+/** The edge a water piece draws; null for any other piece, and for clear water, which has no shore, bank or falls. */
 export function pieceWaterEdge(shape: ShapeChild): WaterEdge | null {
-  if (!shape.textureId) return null;
+  if (!shape.textureId || shape.clearWater) return null;
   return waterEdgeOf({ material: shape.textureId, shore: shape.shore, shoreWidth: shape.shoreWidth, shallowLine: shape.shallowLine, height: shape.height });
 }
 
@@ -268,7 +274,12 @@ export function drawPiece(host: Container, shape: ShapeChild, ctx: PieceCtx): vo
   if (edge?.shore && resolveTexture(edge.shore.textureId).width <= 1) armLateTextureRebuild(layer.id, edge.shore.textureId);
   const shored = edge ? drawShore(piece, outline, edge, ctx.water) : false;
 
-  if (!(ctx.unionFilled && !shape.ground)) {
+  if (shape.clearWater) {
+    // No texture of its own: a tint over what is under it, its rim and its lines (clearWaterRenderer.ts).
+    const fades = shape.fades && shape.fades.length > 0 && softPieceReady() ? pieceFades(shape) : [];
+    const key = { layerId: layer.id, pieceId: shape.id, shape: [shape.contours, shape.tangents, shape.transform, shape.fades] };
+    drawClearWater(piece, shape, outline, { key, soft: Math.max(0, shape.soft ?? 0), fades, masked: () => ctx.soft.add(shape.id) });
+  } else if (!(ctx.unionFilled && !shape.ground)) {
     const fill = shapeFloorFill(shape, ctx.style, ctx.floorFallback);
     const bleed = ctx.bleedOf(shape);
     // A walled floor's edge is its wall's: softness is for ground.
@@ -315,6 +326,8 @@ export function drawPiece(host: Container, shape: ShapeChild, ctx: PieceCtx): vo
     drawWaterEdge(piece, outline, edge, shored);
     drawFalls(piece, layer, outline);
   }
+  // A walled floor's steps, like its painted border, are drawn by the caller over the walled extras.
+  if (shape.steps && !(ctx.bordersOverExtras && !shape.ground)) drawStepRings(piece, shape);
   if (shape.edgePaint && !(ctx.bordersOverExtras && !shape.ground)) drawPieceBorder(piece, layer, shape, shape.ground ? undefined : ctx.fit);
   if (shape.ground && shape.edgeMaterial) {
     // The rock rim of a ground piece: the band walk a cave gets, with no wall behind it.

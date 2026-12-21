@@ -243,6 +243,47 @@ export interface ShapeChild extends LayerChild {
    * walled floors are, as it was then. Nothing new carries it.
    */
   keptToFloors?: boolean;
+  /**
+   * Clear water: no texture of its own, a tint over whatever lies under the piece in its
+   * layer's stack (shared/clearWater.ts). Always ground. Absent = not clear water.
+   */
+  clearWater?: ClearWater;
+  /** Steps drawn as rings inside the outline (shared/stepRings.ts). Paint only. Absent = none. */
+  steps?: StepRings;
+}
+
+/** Clear water: a tint over whatever lies under the piece, with a shaded rim and pale lines. */
+export interface ClearWater {
+  /** The colour everything under the water is multiplied by. Default '#4DBDFF'. */
+  tint: string;
+  /** How strongly the tint is applied, 0 to 1 (1 = the full multiply). Absent = 1. */
+  depth?: number;
+  /** The dark ramp just inside the outline: strength 0 to 1. Absent = 0.5; 0 = none. */
+  rimShade?: number;
+  /** The rim ramp's width, cells. Absent = 0.75. */
+  rimWidth?: number;
+  /** The pale surface lines' strength, 0 to 1. Absent = 0.2; 0 = no lines. */
+  lines?: number;
+  /** How far apart the lines sit: the net's cell size, cells. Absent = 2. */
+  lineSize?: number;
+  /** How soft and wide the lines are, 0 (thin, crisp) to 1 (wide, blurred). Absent = 0.6. */
+  lineSoftness?: number;
+  /** Picks a different net. Absent = 0. */
+  lineSeed?: number;
+}
+
+/** Steps drawn as rings inside the outline, rising toward the middle. Paint only. */
+export interface StepRings {
+  /** How many steps, 1 to 12. */
+  count: number;
+  /** Each step's width, cells, 0.25 to 2. Absent = 0.5. */
+  width?: number;
+  /** The ink line on each step's edge, 0 to 1. Absent = 0.7. */
+  line?: number;
+  /** The soft shade each step casts on the one below, 0 to 1. Absent = 0.5. */
+  shade?: number;
+  /** How much each step up brightens the fill, 0 to 1. Absent = 0.3. */
+  lift?: number;
 }
 
 /**

@@ -32,6 +32,7 @@ import { layerDrawStyle, layerFloorFallback, layerLevelLook } from './levelLook'
 import { detachRoomFills, drawGroundRoomFills, drawRoomFills, hasGroundRoomFills, roomCover } from './roomFillRenderer';
 import { healLegacyPaint } from './legacyPaint';
 import { drawPiece, drawPieceBorder, isWaterPiece, pieceOutline, type PieceCtx } from './pieceRenderer';
+import { drawStepRings } from './stepRingsRenderer';
 import { paintRamp, pruneSoftMasks, rampMaskSprite } from './softPiece';
 import { mouthLines, mouthRamp } from './softEdge';
 import type { Ramp } from './rampMask';
@@ -992,8 +993,11 @@ export function rebuildDungeonLayer(layer: DungeonLayer, entry: LayerEntry): voi
   const walledExtras = (): void => {
     drawWalledExtras(floor, walled, layer, polygons, bleed, covered, fit);
     // The walled floors' painted borders go over the room looks and the older paint, as they
-    // always did. A ground piece drawn after this still covers them.
-    for (const sh of shapeChildren) if (sh.edgePaint) drawPieceBorder(floor, layer, sh, fit);
+    // always did. A ground piece drawn after this still covers them. Their step rings go under the border.
+    for (const sh of shapeChildren) {
+      if (sh.steps) drawStepRings(floor, sh);
+      if (sh.edgePaint) drawPieceBorder(floor, layer, sh, fit);
+    }
   };
 
   drawFaces(-1);

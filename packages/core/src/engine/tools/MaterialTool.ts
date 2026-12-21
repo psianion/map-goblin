@@ -15,7 +15,8 @@ import { floorPieces } from '../../shared/floorPieces';
 import { nextAuthoredName } from '../../shared/authoredName';
 import { inRingsEvenOdd } from '../../shared/pieces';
 import { clipper2Engine } from '../../geometry/Clipper2Engine';
-import { brushMaterial, isTextureMaterial, isWaterMaterial, materialFillId, pieceNameOf } from '../../assets/materialKit';
+import { brushMaterial, isClearWaterMaterial, isTextureMaterial, isWaterMaterial, materialFillId, pieceNameOf } from '../../assets/materialKit';
+import { CLEAR_WATER_TINT } from '../../shared/clearWater';
 import { carveFloors, closingOpenings, pieceRegion, shownRegion, type SoftErase } from './eraseShapes';
 import { cutToFrame } from '../mapFrame';
 import { bakedFades, clearFades, featherOf } from '../../shared/pieceFades';
@@ -93,27 +94,30 @@ export function paintCaveFloor(
 }
 
 /** What a stroke of the brush paints a ground piece with, besides its outline. */
-export type PieceLook = Pick<ShapeChild, 'textureId' | 'edgeMaterial' | 'soft' | 'shore' | 'shoreWidth' | 'shallowLine' | 'height' | 'opacity'>;
+export type PieceLook = Pick<ShapeChild, 'textureId' | 'edgeMaterial' | 'soft' | 'shore' | 'shoreWidth' | 'shallowLine' | 'height' | 'opacity' | 'clearWater'>;
 
 /**
  * The look a new ground piece of `material` takes from the brush: its texture (a band set's
  * fill), the band's rock rim with Border on, a soft edge over the brush's Feather for a
- * piece with no rim (water stays crisp), a water texture's shore, the dock's height, and
- * Strength as its opacity. Fields are set only when they say something, so two strokes of
- * the same settings compare equal.
+ * piece with no rim (water stays crisp), a water texture's shore, clear water's own look, the
+ * dock's height, and Strength as its opacity. Fields are set only when they say something, so
+ * two strokes of the same settings compare equal.
  */
 export function pieceLook(material: string, s: MaterialToolSettings): PieceLook {
   const look: PieceLook = {};
   const fill = materialFillId(material);
   if (fill) look.textureId = fill;
-  if (!isTextureMaterial(material)) {
+  if (isClearWaterMaterial(material)) {
+    // No texture, no shore, no rock: a tint over what is under it.
+    look.clearWater = { tint: CLEAR_WATER_TINT };
+  } else if (!isTextureMaterial(material)) {
     if (s.border) look.edgeMaterial = material;
   } else if (isWaterMaterial(material)) {
     if (s.shore !== undefined) look.shore = s.shore;
     if (s.shoreWidth !== undefined) look.shoreWidth = s.shoreWidth;
     if (s.shallowLine) look.shallowLine = true;
   }
-  if (!look.edgeMaterial && !isWaterMaterial(material)) {
+  if (!look.edgeMaterial && !isWaterMaterial(material) && !look.clearWater) {
     // The feathered share of the brush is the edge's width: Feather 0 paints it crisp.
     const soft = Math.round(featherOf(s) * s.radius * 100) / 100;
     if (soft > 0) look.soft = soft;
@@ -129,7 +133,9 @@ const LOOK_KEYS: (keyof PieceLook)[] = ['textureId', 'edgeMaterial', 'shore', 's
 /** Whether a ground piece has `look`, softness aside: a stroke of that look may merge into it. */
 export function hasPieceLook(shape: ShapeChild, look: PieceLook): boolean {
   if (!shape.ground || shape.keptToFloors || shape.edgePaint) return false;
-  return LOOK_KEYS.every((k) => (shape[k] ?? null) === (look[k] ?? null));
+  // Clear water is one look when its settings read the same, whatever object holds them.
+  const sameWater = JSON.stringify(shape.clearWater ?? null) === JSON.stringify(look.clearWater ?? null);
+  return sameWater && LOOK_KEYS.every((k) => (shape[k] ?? null) === (look[k] ?? null));
 }
 
 /**
@@ -341,7 +347,7 @@ export class MaterialTool implements DrawingTool {
     }
     const settings = this.settings();
     const material = brushMaterial(settings, this.type);
-    if (settings.floor && settings.border && !isTextureMaterial(material)) {
+    if (settings.floor && settings.border && !isTextureMaterial(material) && !isClearWaterMaterial(material)) {
       // Paint a real floor: the stroke lands as walled cave floor.
       // A plain texture has no band to wall it with, and a band set with Border off no rock,
       // so either always paints a ground piece.

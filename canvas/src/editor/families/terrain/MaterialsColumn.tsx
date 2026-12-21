@@ -1,7 +1,7 @@
 // The brush's swatches: one tile per installed material, its fill as the picture. The
 // Material entry lists the band sets with border art (gg-forge's cave ink) first, then the
 // plain floor textures; the Terrain entry lists the ground textures first, the Water entry
-// the water textures; the tiles stand in runs by set, under the set's name (materialRuns.ts).
+// Clear water then the water textures; the tiles stand in runs by set, under the set's name (materialRuns.ts).
 // A click picks what the next stroke of that entry paints; with a brush
 // cave or a rock-rimmed piece picked, the Material entry shows and changes its rock too.
 
@@ -15,7 +15,8 @@ import { PackThumbnailCanvas } from '@/editor/PackThumbnailCanvas';
 import type { SettingProps } from '@/editor/registry/types';
 import { SwatchPicker } from '@/editor/SwatchPicker';
 import { swatchLabel } from '@/editor/swatchLabel';
-import { brushMaterialIds, defaultShoreId, materialFillId, materialLabel, SHORE_NONE, shoreChoices } from '@dnd/core/src/assets/materialKit';
+import { brushMaterialIds, CLEAR_WATER_MATERIAL, defaultShoreId, materialFillId, materialLabel, SHORE_NONE, shoreChoices } from '@dnd/core/src/assets/materialKit';
+import { ClearWaterSwatch } from '@/editor/ClearWaterSwatch';
 import { getBandSet } from '@dnd/core/src/assets/packCatalog';
 
 /** A water piece's shore: any outdoor floor the packs ship, or None, read live as the swatches are. '' is the default (dirt). */
@@ -55,7 +56,7 @@ function Swatches({ kind }: { kind: BrushKind }) {
       title={TITLES[kind]}
       data-column="materials"
       data-testid="terrain-materials"
-      className={ids.length > 3 ? 'min-w-[201px] shrink' : undefined}
+      className={ids.length + (kind === 'water' ? 1 : 0) > 3 ? 'min-w-[201px] shrink' : undefined}
     >
       <div
         ref={row}
@@ -66,6 +67,23 @@ function Swatches({ kind }: { kind: BrushKind }) {
           if (!e.shiftKey && e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
         }}
       >
+        {kind === 'water' ? (
+          // Clear water first: no texture, a tint over whatever is under the stroke.
+          <div className="flex shrink-0 flex-col gap-1">
+            {headed ? <Caption className="h-4 truncate"> </Caption> : null}
+            <Tile
+              name="Clear water"
+              aria-label="Clear water"
+              data-tip="Clear water: tints what is under it"
+              active={picked === CLEAR_WATER_MATERIAL}
+              data-material={CLEAR_WATER_MATERIAL}
+              className="shrink-0"
+              onClick={() => pick(CLEAR_WATER_MATERIAL)}
+            >
+              <ClearWaterSwatch />
+            </Tile>
+          </div>
+        ) : null}
         {runs.map((run) => (
           <div key={run.group} data-swatch-group={run.group} className="flex shrink-0 flex-col gap-1">
             {/* A run with no set keeps the heading's room, so its tiles line up with the rest. */}

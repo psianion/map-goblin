@@ -15,6 +15,9 @@ import { layerBandOf } from './floorModel';
 import { GROUND_HEIGHT_MAX, GROUND_HEIGHT_MIN, GROUND_HEIGHT_STEP, groundHeightOf } from '@dnd/core/src/shared/plateaus';
 import { layerHasCaves } from '@dnd/core/src/engine/tools/eraseShapes';
 import { useStore } from '@/store/store';
+import type { StepRings } from '@/store/types';
+import { STEP_COUNT_MAX, STEP_WIDTH_DEFAULT, STEP_WIDTH_RANGE } from '@dnd/core/src/shared/stepRings';
+import { editChildren } from './cardWrites';
 
 export type FloorShape = 'rect' | 'polygon' | 'regular';
 
@@ -233,6 +236,88 @@ export const floorHeight = defineSetting<number>({
   },
 });
 
+/** The floors picked on any layer: the dock's Steps read and change theirs, else set the next floor's. */
+function pickedFloorIds(s: EditorState): string[] {
+  const ids = new Set(s.selection.selectedIds);
+  return s.layers.flatMap((l) => (l.type === 'dungeon' ? l.children.filter((c) => c.childType === 'shape' && ids.has(c.id)).map((c) => c.id) : []));
+}
+
+function firstPickedSteps(s: EditorState): StepRings | undefined {
+  const [id] = pickedFloorIds(s);
+  if (!id) return undefined;
+  for (const l of s.layers) {
+    if (l.type !== 'dungeon') continue;
+    const c = l.children.find((x) => x.id === id);
+    if (c?.childType === 'shape') return c.steps;
+  }
+  return undefined;
+}
+
+/**
+ * Steps: rings drawn inside the floor's outline, rising toward the middle; paint only. Sets
+ * the picked floors' steps, else the next floor's. 0 is none.
+ */
+export const floorSteps = defineSetting<number>({
+  id: 'floor.steps',
+  label: 'Steps',
+  schema: z.number().int().min(0).max(STEP_COUNT_MAX),
+  default: 0,
+  home: 'dock',
+  control: 'stepper',
+  section: 'Steps',
+  range: { min: 0, max: STEP_COUNT_MAX, step: 1 },
+  // It reads the picked floors' too, so it is not saved as the tool's own.
+  persist: false,
+  bind: {
+    read: (s) => (pickedFloorIds(s).length > 0 ? (firstPickedSteps(s)?.count ?? 0) : (s.tools.settings.floorSteps ?? 0)),
+    write: (store, n) => {
+      const ids = pickedFloorIds(store.getState());
+      if (ids.length > 0) {
+        editChildren('Steps', ids, (c) => (c.childType === 'shape' ? { steps: n > 0 ? { ...(c.steps ?? {}), count: n } : undefined } : null));
+        return;
+      }
+      store.setState((draft) => {
+        draft.tools.settings.floorSteps = n > 0 ? n : undefined;
+      });
+    },
+  },
+});
+
+/** Each step's width, cells: the picked floors', else the next floor's. Shown while there are steps. */
+export const floorStepWidth = defineSetting<number>({
+  id: 'floor.stepWidth',
+  label: 'Step width',
+  schema: z.number().min(STEP_WIDTH_RANGE.min).max(STEP_WIDTH_RANGE.max),
+  default: STEP_WIDTH_DEFAULT,
+  home: 'dock',
+  control: 'stepper',
+  section: 'Steps',
+  range: { min: STEP_WIDTH_RANGE.min, max: STEP_WIDTH_RANGE.max, step: 0.25, unit: 'sq' },
+  persist: false,
+  visibleWhen: (get) => (get('floor.steps') as number) > 0,
+  bind: {
+    read: (s) => (pickedFloorIds(s).length > 0 ? (firstPickedSteps(s)?.width ?? STEP_WIDTH_DEFAULT) : (s.tools.settings.floorStepWidth ?? STEP_WIDTH_DEFAULT)),
+    write: (store, w) => {
+      const ids = pickedFloorIds(store.getState());
+      const width = w === STEP_WIDTH_DEFAULT ? undefined : w;
+      if (ids.length > 0) {
+        editChildren('Step width', ids, (c) => (c.childType === 'shape' && c.steps ? { steps: withStepWidth(c.steps, width) } : null));
+        return;
+      }
+      store.setState((draft) => {
+        draft.tools.settings.floorStepWidth = width;
+      });
+    },
+  },
+});
+
+/** `steps` with their width set, or back on the default with none. */
+function withStepWidth(steps: StepRings, width: number | undefined): StepRings {
+  const next: StepRings = { ...steps, width };
+  if (width === undefined) delete next.width;
+  return next;
+}
+
 const k = (text: string) => ({ text, key: true });
 const t = (text: string) => ({ text });
 
@@ -274,7 +359,7 @@ export const floorTool = defineTool({
   engine: [FLOOR_ENGINE.rect, FLOOR_ENGINE.polygon, FLOOR_ENGINE.regular],
   // Curve and Node mode share the Edit column, as on walls: Curve smooths a drawn
   // polygon and bends a dragged edge in node mode.
-  settings: [floorShape, floorSides, floorWalls, editCurve, editNodeMode, floorHeight, floorMode, floorRockOnCut, gridSnap, gridSnapStep, floorEdgeBand, floorBlend, floorOpacity],
+  settings: [floorShape, floorSides, floorWalls, editCurve, editNodeMode, floorHeight, floorSteps, floorStepWidth, floorMode, floorRockOnCut, gridSnap, gridSnapStep, floorEdgeBand, floorBlend, floorOpacity],
   dock: [floorLookColumn],
   hint: (s) => (s.tools.floorMode === 'carve' ? carveHint(s) : FLOOR_HINTS[floorShapeOf(s)]),
 });

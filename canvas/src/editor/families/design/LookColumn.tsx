@@ -8,6 +8,7 @@
 // drawn. Drags in a colour picker preview live and land as one undo step when it closes.
 
 import { useMemo, useRef } from 'react';
+import type { DockColumnProps } from '@/editor/registry/types';
 import { ChevronDown } from 'lucide-react';
 import { HexColorPicker } from 'react-colorful';
 import { useShallow } from 'zustand/react/shallow';
@@ -36,12 +37,15 @@ import {
 import { PackThumbnailCanvas } from '@/editor/PackThumbnailCanvas';
 import { notify } from '@dnd/ui/toast';
 import { MIXED_SWATCH } from '@/editor/models/selectionModel';
+import { ClearWaterSwatch } from '@/editor/ClearWaterSwatch';
 import {
+  clearWaterPicked,
   floorCandidates,
   floorColourGesture,
   floorColourValue,
   floorTargetsOf,
   pickedFloorTexture,
+  pickClearWater,
   pickFloorTexture,
   pickWallSet,
   wallSetCandidates,
@@ -207,7 +211,8 @@ function FloorColourTile() {
   );
 }
 
-function FloorStrip() {
+/** `offersWater`: the Floor tool's own strip, which offers Clear water after the textures. */
+function FloorStrip({ offersWater }: { offersWater: boolean }) {
   const layer = useActiveLayer();
   const recent = useStore((s) => s.assets.recentlyUsed);
   const targets = useFloorTargets();
@@ -217,25 +222,41 @@ function FloorStrip() {
   const scopeTexture = useStore((s) => (target ? resolvedLookOf(s, target)?.floorTextureId : undefined));
   const picked = target ? scopeTexture || undefined : pickedFloorTexture(targets);
   const ids = floorCandidates(recent, picked, layer?.style.defaultTextureId).slice(0, STRIP_TILES);
+  const inHand = useStore((s) => s.tools.settings.floorClearWater);
+  // A room, area or level picked takes a texture as its look; clear water is a piece, not a look.
+  const water = !target && clearWaterPicked(targets, inHand);
   return (
     <>
       {ids.map((id) => {
         const name = getCatalogEntry(id)?.label ?? id;
         return (
-          <Tile key={id} name={name} aria-label={name} active={id === picked} disabled={!layer && !target} onClick={() => pickFloorTexture(id)}>
+          <Tile key={id} name={name} aria-label={name} active={!water && id === picked} disabled={!layer && !target} onClick={() => pickFloorTexture(id)}>
             <PackThumbnailCanvas textureId={id} fit="cover" />
           </Tile>
         );
       })}
+      {offersWater ? (
+        <Tile
+          name="Clear water"
+          aria-label="Clear water"
+          data-tip="Clear water: tints what is under it"
+          data-testid="design-floor-clear-water"
+          active={water}
+          disabled={!layer || !!target}
+          onClick={pickClearWater}
+        >
+          <ClearWaterSwatch />
+        </Tile>
+      ) : null}
     </>
   );
 }
 
-export function FloorLook() {
+export function FloorLook({ tool }: Partial<DockColumnProps>) {
   return (
     <DockColumn title="Look" control={<PresetMenu />} data-column="look" data-testid="design-floor-look">
       <FloorColourTile />
-      <FloorStrip />
+      <FloorStrip offersWater={tool?.id === 'floor'} />
       <AddTile name="From library" onClick={() => openAssets('floor')} />
     </DockColumn>
   );

@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { MATERIAL_BRUSH_RANGES } from '@/store/slices/tools';
 import { useStore } from '@/store/store';
 import type { BrushKind, MaterialToolSettings } from '@/store/types';
-import { brushMaterial, defaultShoreId, isTextureMaterial, isWaterMaterial } from '@dnd/core/src/assets/materialKit';
+import { brushMaterial, defaultShoreId, isClearWaterMaterial, isTextureMaterial, isWaterMaterial } from '@dnd/core/src/assets/materialKit';
 import { SHORE_DEFAULT_WIDTH, SHORE_MAX_WIDTH, SHORE_MIN_WIDTH, shoreWidthOf } from '@dnd/core/src/shared/materialPatch';
 import { GROUND_HEIGHT_MAX, GROUND_HEIGHT_MIN, GROUND_HEIGHT_STEP, groundHeightOf } from '@dnd/core/src/shared/plateaus';
 import { FEATHER_DEFAULT, featherOf } from '@dnd/core/src/shared/pieceFades';
@@ -32,8 +32,11 @@ export function materialInHand(s: { tools: { activeTool: string; settings: { mat
   return brushMaterial(s.tools.settings.material, brushKindOf(s));
 }
 
-/** A plain floor texture in hand: no border units to lay and no band to wall a real floor with. */
-const bandInHand = () => !isTextureMaterial(materialInHand(useStore.getState()));
+/** A band set in hand: border units to lay and a band to wall a real floor with (a texture or clear water has neither). */
+const bandInHand = () => {
+  const m = materialInHand(useStore.getState());
+  return !isTextureMaterial(m) && !isClearWaterMaterial(m);
+};
 
 /** A band set with Border on: the only brush a real floor can be walled with. */
 const walledInHand = () => bandInHand() && useStore.getState().tools.settings.material.border;
@@ -319,7 +322,8 @@ export const BRUSH_KEYS = [
 /** The status line under an entry of the brush. */
 export function brushHint(label: string) {
   return (s: EditorState) => {
-    const floor = s.tools.settings.material.floor && !isTextureMaterial(materialInHand(s));
+    const inHand = materialInHand(s);
+    const floor = s.tools.settings.material.floor && !isTextureMaterial(inHand) && !isClearWaterMaterial(inHand);
     // A stroke lands as cave floor only with Border on too; without, it paints a ground piece.
     const cave = floor && s.tools.settings.material.border;
     // On a cave's floor Erase opens the rock it crosses, unless Rock on cut edge keeps it closed.

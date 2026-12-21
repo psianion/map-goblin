@@ -39,12 +39,13 @@ import { roomContextOf, type RoomContext } from '../shared/roomFloor';
 
 /**
  * The part of a piece's render key that is its dressing: what the floor bake draws round the
- * fill at the piece's own place (soft edge, painted border, shore, rock rim). Empty for a
- * floor that carries none, so a plain floor's key reads as it always did.
+ * fill at the piece's own place (soft edge, painted border, shore, rock rim, clear water, step
+ * rings). Empty for a floor that carries none, so a plain floor's key reads as it always did.
  */
 function pieceDressingKey(c: ShapeChild): string {
-  if (!c.ground && !c.soft && !c.edgePaint && c.shore === undefined && !c.shallowLine && !c.height) return '';
-  return `:${c.ground ? 'g' : 'w'}:${c.soft ?? 0}:${c.edgePaint ?? ''}:${c.edgePaintWidth ?? ''}:${c.shore ?? ''}:${c.shoreWidth ?? ''}:${c.shallowLine ? 1 : 0}:${c.keptToFloors ? 1 : 0}:${c.edgeMaterial ?? ''}:${c.height ?? 0}`;
+  if (!c.ground && !c.soft && !c.edgePaint && c.shore === undefined && !c.shallowLine && !c.height && !c.steps) return '';
+  const pool = c.clearWater || c.steps ? `:${c.clearWater ? JSON.stringify(c.clearWater) : ''}:${c.steps ? JSON.stringify(c.steps) : ''}` : '';
+  return `:${c.ground ? 'g' : 'w'}:${c.soft ?? 0}:${c.edgePaint ?? ''}:${c.edgePaintWidth ?? ''}:${c.shore ?? ''}:${c.shoreWidth ?? ''}:${c.shallowLine ? 1 : 0}:${c.keptToFloors ? 1 : 0}:${c.edgeMaterial ?? ''}:${c.height ?? 0}${pool}`;
 }
 
 /** The compare pass's greying, made on first use and shared by every compared layer. */
