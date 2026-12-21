@@ -1,4 +1,4 @@
-# Every PR and every push to main runs the workspace checks and builds all four images.
+# Every PR and every push to main runs the workspace checks and builds all five images.
 # Only a push to main publishes them, to GHCR as :latest and :sha-<short>, which is what
 # docker-compose.yml pulls (see README).
 name: CI
@@ -30,7 +30,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r check
 
-  # nginx -t on both proxy configs, then the stack up under Compose with the trust rules
+  # nginx -t on the three proxy configs, then the stack up under Compose with the trust rules
   # checked end to end (scripts/smoke.sh). Builds the images itself: a PR's are never
   # pushed, so there is nothing to pull.
   stack:
@@ -57,6 +57,8 @@ jobs:
             dockerfile: session/client/Dockerfile
           - image: map-goblin-bot
             dockerfile: bot/Dockerfile
+          - image: map-goblin-handouts
+            dockerfile: handouts/Dockerfile
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
