@@ -89,6 +89,14 @@ export interface Flight extends FlightShape {
   rails?: { left: boolean; right: boolean; width?: number; style?: string };
   /** How many steps from its start (the end that is not `far`) fade in from the floor. Absent = none. */
   blend?: number;
+  /**
+   * The stretch of it its level shows, as distances along its line from its high end, on step
+   * edges: where it overlaps a flight going the other way on its level, or as its Shown dial says
+   * (`stairCuts.ts`). Its treads, landings, length and footprint stay whole. Absent = all of it.
+   */
+  shown?: { from: number; to: number };
+  /** The outline of just the steps it shows. Present with `shown`. */
+  shownFootprint?: Vec[];
 }
 
 // ─── Geometry ──────────────────────────────────────────────
@@ -758,6 +766,88 @@ export function flightHeightAt(f: Flight, x: number, y: number): number | null {
   if (!inFlight(f, x, y)) return null;
   const t = f.length > 0 ? Math.min(1, Math.max(0, alongFlight(f, x, y) / f.length)) : 0;
   return f.high - (f.high - f.low) * t;
+}
+
+// ─── The part a level shows ────────────────────────────────
+
+/** Whether step `t` lies inside the stretch `f` shows. */
+export function treadShown(f: Pick<Flight, 'shown'>, t: Pick<Tread, 'from' | 'to'>): boolean {
+  return !f.shown || (t.from >= f.shown.from - 1e-6 && t.to <= f.shown.to + 1e-6);
+}
+
+/** A flight's step edges, high end first: where each step starts, and where the last of each run ends; each with the middle of its cross-section. */
+export function stepEdgesAlong(f: Pick<FlightShape, 'treads'>): { s: number; at: Vec }[] {
+  const mid = (a: Vec, b: Vec): Vec => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const out: { s: number; at: Vec }[] = [];
+  f.treads.forEach((t, i) => {
+    out.push({ s: t.from, at: mid(t.corners[0], t.corners[1]) });
+    const next = f.treads[i + 1];
+    if (!next || Math.abs(next.from - t.to) > 1e-6) out.push({ s: t.to, at: mid(t.corners[3], t.corners[2]) });
+  });
+  return out;
+}
+
+/** The sides worked out for a shown stretch, by the flight's treads (kept with its shape) and the stretch. */
+const keptShownSides = new WeakMap<readonly Tread[], Map<string, { left: Vec[]; right: Vec[] }>>();
+
+/**
+ * A flight's two sides along just the stretch it shows, high end first: its own sides where it
+ * shows all. Without landings, its shown steps' own corners; with them, its sides' points that lie
+ * along the stretch, the landings' with them.
+ */
+export function shownSides(f: Pick<Flight, 'treads' | 'landings' | 'sides' | 'line' | 'shown'>): { left: Vec[]; right: Vec[] } {
+  if (!f.shown) return f.sides;
+  const { from, to } = f.shown;
+  const key = `${from}:${to}`;
+  let kept = keptShownSides.get(f.treads);
+  const hit = kept?.get(key);
+  if (hit) return hit;
+  let out: { left: Vec[]; right: Vec[] };
+  if (f.landings.length === 0) {
+    const steps = f.treads.filter((t) => treadShown(f, t));
+    const along = (a: 0 | 1, b: 2 | 3): Vec[] => {
+      const pts: Vec[] = [];
+      for (const t of steps) for (const p of [t.corners[a], t.corners[b]]) if (pts.length === 0 || Math.hypot(p[0] - pts[pts.length - 1][0], p[1] - pts[pts.length - 1][1]) > 1e-9) pts.push(p);
+      return pts;
+    };
+    out = { left: along(0, 3), right: along(1, 2) };
+  } else {
+    const within = (p: Vec) => {
+      const s = alongFlight(f, p[0], p[1]);
+      return s >= from - 1e-4 && s <= to + 1e-4;
+    };
+    out = { left: f.sides.left.filter(within), right: f.sides.right.filter(within) };
+  }
+  if (!kept) {
+    kept = new Map();
+    keptShownSides.set(f.treads, kept);
+  }
+  kept.set(key, out);
+  return out;
+}
+
+/** `f` showing only the stretch `from` to `to` along it (step edges), its outline with it; `f` itself where that is all of it. */
+export function withShown(f: Flight, from: number, to: number): Flight {
+  if (from <= 1e-6 && to >= f.length - 1e-6) return f;
+  const shown = { from, to };
+  const { left, right } = shownSides({ ...f, shown });
+  return { ...f, shown, shownFootprint: [...left, ...[...right].reverse()] };
+}
+
+/** Whether a point lies inside the steps a flight shows. */
+export function inShownFlight(f: Pick<Flight, 'footprint' | 'shownFootprint'>, x: number, y: number): boolean {
+  return inFlight({ footprint: f.shownFootprint ?? f.footprint }, x, y);
+}
+
+/** The stretch of a flight's line it shows, high end first: its whole line where it shows all. */
+export function shownLine(f: Pick<Flight, 'line' | 'shown'>): Vec[] {
+  if (!f.shown) return f.line;
+  const cum = cumulative(f.line);
+  const { from, to } = f.shown;
+  const out: Vec[] = [pointAt(f.line, cum, from)];
+  for (let i = 1; i < f.line.length - 1; i++) if (cum[i] > from && cum[i] < to) out.push(f.line[i]);
+  out.push(pointAt(f.line, cum, to));
+  return out;
 }
 
 /** The default length of a flight between two floors: their height difference, at least MIN_FLOOR_FLIGHT. */

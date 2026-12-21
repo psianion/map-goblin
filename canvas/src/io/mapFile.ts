@@ -170,7 +170,7 @@ const stairLook = {
 const spiral = z
   .object({ cx: z.number(), cy: z.number(), inner: z.number().min(0), start: z.number(), sweep: z.number().min(-360).max(360).refine((v) => Math.abs(v) >= 15, 'a spiral turns 15 degrees at the least') })
   .passthrough();
-/** 3.12: stairs drawn as a line, its nodes as one open ring, with its railings, floor blend and way up (shared/flights.ts). */
+/** 3.12: stairs drawn as a line, its nodes as one open ring, with its railings, floor blend, way up and Shown dial (shared/flights.ts). */
 const stairway = z
   .object({
     childType: z.literal('stairway'),
@@ -186,6 +186,8 @@ const stairway = z
     rails: z.object({ left: z.boolean().optional(), right: z.boolean().optional(), width: z.number().positive().optional(), style: z.string().optional() }).passthrough().optional(),
     blend: z.number().min(0).max(3).optional(),
     rises: z.boolean().optional(),
+    // How much of a flight between floors its level shows; absent, cut automatically.
+    shown: z.number().min(0).max(1).optional(),
     ...stairLook,
   })
   .passthrough();

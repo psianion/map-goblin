@@ -1,10 +1,11 @@
 // The card for stairs drawn as a line: Kit, Width, a spiral's Inner radius and Sweep, Step size
 // (or "By hand" with Reset steps), Step shadow, Shade, Shade length, its railings (Inner and Outer
-// rail on a spiral, else Left and Right rail; Rail width and Rail style while one is on), Floor blend, Leads to, Goes, Length and Curve, with
-// Flip, Edit nodes and Delete on its action row. Every row writes the
+// rail on a spiral, else Left and Right rail; Rail width and Rail style while one is on), Floor blend, Leads to, Auto cut, Shown
+// length and Continue up (leading to another level), Goes, Length and Curve, with Flip, Edit nodes, Continue up
+// and Delete on its action row. Every row writes the
 // picked flight (and its other end on the level it leads to, which the store keeps in step).
 
-import { ArrowUpDown, Trash2 } from 'lucide-react';
+import { ArrowUpDown, ChevronsUp, Trash2 } from 'lucide-react';
 import { z } from 'zod';
 import type { StairwayChild } from '@/store/types';
 import { defineCard, defineCardField } from '@/editor/registry/define';
@@ -15,6 +16,8 @@ import { useStore } from '@/store/store';
 import { nodeModeVerb } from './verbs';
 import { editChildren, editKey } from './cardWrites';
 import {
+  canContinueUp,
+  continuePickedStairsUp,
   DEFAULT_STAIRS,
   deletePickedStairway,
   flipPickedStairway,
@@ -30,6 +33,8 @@ import {
   setLeadsTo,
   setRail,
   setRailLook,
+  setShown,
+  setShownAuto,
   setSpiral,
   setStairDial,
   setStairwayDial,
@@ -37,13 +42,14 @@ import {
   stairwayLength,
   STEP_SHADOW_START,
   stepShown,
+  takesContinueUp,
   takesGoes,
   takesRails,
   takesStepShadow,
   widthPatch,
   type LeadsTo,
 } from './stairsModel';
-import { LeadsToControl, RailStyleField, StairKitField, StepsByHandField } from './StairsFields';
+import { ContinueUpField, LeadsToControl, RailStyleField, StairKitField, StepsByHandField } from './StairsFields';
 
 const patchWays = (label: string, ids: readonly string[], patch: Partial<StairwayChild>, coalesce?: string) =>
   editChildren(label, ids, (c) => (c.childType === 'stairway' ? patch : null), coalesce);
@@ -277,6 +283,47 @@ const leadsTo = defineCardField<'stairway', LeadsTo>({
   write: (_store, _ids, value) => setLeadsTo(value),
 });
 
+/** Stairs leading to another level: cut automatically where a flight going the other way overlaps them on this level, or shown as long as set. */
+const cutAuto = defineCardField<'stairway', boolean>({
+  id: 'card.stairway.cutAuto',
+  label: 'Auto cut',
+  schema: z.boolean(),
+  default: true,
+  home: 'card',
+  control: 'switch',
+  visibleWhen: (o) => !!o.toLevelId,
+  read: (o) => o.shown === undefined,
+  write: (_store, _ids, auto) => setShownAuto(auto),
+});
+
+/** Stairs leading to another level: the next flight of the stairwell, from either end. */
+const nextFlight = defineCardField<'stairway', boolean>({
+  id: 'card.stairway.nextFlight',
+  label: 'Stairwell',
+  schema: z.boolean(),
+  default: false,
+  home: 'card',
+  control: 'custom',
+  render: ContinueUpField,
+  visibleWhen: (o) => !!o.toLevelId,
+  read: () => false,
+  write: () => {},
+});
+
+/** How much of the flight this level shows, from the end on this level; never less than one step. */
+const shown = defineCardField<'stairway', number>({
+  id: 'card.stairway.shown',
+  label: 'Shown length',
+  schema: z.number().min(0).max(1),
+  default: 1,
+  home: 'card',
+  control: 'slider',
+  range: { min: 0, max: 1, step: 0.05, unit: '%' },
+  visibleWhen: (o) => !!o.toLevelId && o.shown !== undefined,
+  read: (o) => o.shown ?? 1,
+  write: (_store, _ids, value) => setShown(value),
+});
+
 const length = defineCardField<'stairway', number>({
   id: 'card.stairway.length',
   label: 'Length',
@@ -311,6 +358,17 @@ const flip: Verb = {
   run: () => flipPickedStairway(),
 };
 
+/** On a flight between floors, from either end: the next flight up, on the same line, to the level above its upper end. */
+const continueUp: Verb = {
+  id: 'continueStairsUp',
+  label: 'Continue up',
+  icon: ChevronsUp,
+  when: (s) => takesContinueUp(s as never),
+  disabled: (s) => !canContinueUp(s as never),
+  disabledHint: 'Add a level above first',
+  run: () => continuePickedStairsUp(),
+};
+
 const deleteStairs: Verb = {
   id: 'delete',
   label: 'Delete',
@@ -322,6 +380,6 @@ const deleteStairs: Verb = {
 export const stairwayCard = defineCard<'stairway'>({
   kind: 'stairway',
   title: (o) => o.name || 'Stairs',
-  verbs: [nodeModeVerb, flip, deleteStairs],
-  fields: [kit, width, innerRadius, sweep, step, byHand, stepShadowAuto, stepShadow, shadeAuto, shade, shadeLength, innerRail, outerRail, leftRail, rightRail, railWidth, railStyle, blend, leadsTo, goes, length, curve],
+  verbs: [nodeModeVerb, flip, continueUp, deleteStairs],
+  fields: [kit, width, innerRadius, sweep, step, byHand, stepShadowAuto, stepShadow, shadeAuto, shade, shadeLength, innerRail, outerRail, leftRail, rightRail, railWidth, railStyle, blend, leadsTo, cutAuto, shown, nextFlight, goes, length, curve],
 });

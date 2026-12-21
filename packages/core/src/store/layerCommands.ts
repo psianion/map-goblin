@@ -169,6 +169,7 @@ function cloneLayerContent(source: DungeonLayer, id: string, name: string, ids =
     if (out.childType === 'stairway') {
       delete out.toLevelId;
       delete out.twinId;
+      delete out.shown;
     }
     return out;
   });

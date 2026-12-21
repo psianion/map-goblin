@@ -8,7 +8,7 @@ import { caveEdges, drawnShapeRings, wallWidthPin } from '../shared/caveFloor';
 import { layerDrawStyle } from './levelLook';
 import { flattenRing } from '../shared/bezier';
 import { distanceToLine, pathwayBounds, pathwayLine } from '../shared/pathway';
-import { inFlight, stairwayLine, stairwayShape } from '../shared/flights';
+import { inShownFlight, shownLine, stairwayLine, stairwayShape, type Flight } from '../shared/flights';
 import { stairwayFlightOn } from './stairs/resolvedFlight';
 import { resolveDoors, resolveWalls } from '../shared/wallResolve';
 import { standaloneWallLook } from '../shared/wallLook';
@@ -210,9 +210,10 @@ function* childHits(
         if (distanceToLine(pathwayLine(child), { x: point[0], y: point[1] }) <= Math.max(child.width / 2, PATH_MIN_HIT)) yield child;
         break;
       case 'stairway': {
-        // Inside its steps or a landing (as drawn, on its layer), or, for a narrow one, near its line.
-        const shape = layer ? stairwayFlightOn(layer, child) : stairwayShape(child);
-        if ((shape && inFlight(shape, point[0], point[1])) || distanceToLine(stairwayLine(child), { x: point[0], y: point[1] }) <= PATH_MIN_HIT) yield child;
+        // Inside its steps or a landing (as drawn, on its layer: the part its level shows), or, for
+        // a narrow one, near its line there.
+        const shape: Pick<Flight, 'footprint' | 'shownFootprint' | 'line' | 'shown'> | null = layer ? stairwayFlightOn(layer, child) : stairwayShape(child);
+        if ((shape && inShownFlight(shape, point[0], point[1])) || distanceToLine(shape?.shown ? shownLine(shape) : stairwayLine(child), { x: point[0], y: point[1] }) <= PATH_MIN_HIT) yield child;
         break;
       }
       case 'asset':
@@ -827,9 +828,10 @@ function offSizedMap(state: { mapSettings: Parameters<typeof lockedFrame>[0] }, 
 }
 
 /**
- * Returns the axis-aligned bounding box of a child in world space.
+ * Returns the axis-aligned bounding box of a child in world space. Given its layer, stairs are
+ * boxed by the part their level shows (a marquee's pick); without, whole.
  */
-export function getChildBounds(child: AnyChild): {
+export function getChildBounds(child: AnyChild, layer?: DungeonLayer): {
   x: number;
   y: number;
   width: number;
@@ -841,7 +843,8 @@ export function getChildBounds(child: AnyChild): {
       return b ? { x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY } : { x: 0, y: 0, width: 0, height: 0 };
     }
     case 'stairway': {
-      const pts = stairwayShape(child)?.footprint ?? stairwayLine(child);
+      const flight = layer ? stairwayFlightOn(layer, child) : null;
+      const pts = flight?.shownFootprint ?? stairwayShape(child)?.footprint ?? stairwayLine(child);
       if (pts.length === 0) return { x: 0, y: 0, width: 0, height: 0 };
       const xs = pts.map((p) => p[0]);
       const ys = pts.map((p) => p[1]);
@@ -945,11 +948,12 @@ export function getChildBounds(child: AnyChild): {
 /**
  * What a child takes up on the map as an object: a light is its marker, one square centred
  * on its position (its radius is light, not the object); every other kind its bounds. A
- * marquee collects by this, a mixed selection's box wraps it, align lines it up.
+ * marquee collects by this (stairs by the part their level shows, given their layer), a mixed
+ * selection's box wraps it, align lines it up.
  */
-export function getChildFootprint(child: AnyChild): { x: number; y: number; width: number; height: number } {
+export function getChildFootprint(child: AnyChild, layer?: DungeonLayer): { x: number; y: number; width: number; height: number } {
   if (child.childType === 'light') return { x: child.position.x - 0.5, y: child.position.y - 0.5, width: 1, height: 1 };
-  return getChildBounds(child);
+  return getChildBounds(child, layer);
 }
 
 /**

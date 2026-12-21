@@ -604,6 +604,7 @@ export function createDuplicateCommand(
     if (copy.childType === 'stairway') {
       delete copy.toLevelId;
       delete copy.twinId;
+      delete copy.shown;
     }
     const gid = groupFor(child, target);
     if (gid) copy.groupId = gid;

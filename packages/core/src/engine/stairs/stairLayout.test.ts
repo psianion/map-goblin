@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { flightShape, spiralArc, stairwayFlight, type Flight, type FlightExtras } from '../../shared/flights';
+import { flightShape, spiralArc, stairwayFlight, withShown, type Flight, type FlightExtras } from '../../shared/flights';
 import type { Level, StairwayChild } from '../../shared/types';
 import { blendReach, CURVE_STRIPS, layStairs, RAIL_SHADOW, stepColumns, stepCut, stepRows, stepShades, STEP_LINE, type RailArt, type StairMeshData, type StepArt } from './stairLayout';
 
@@ -182,6 +182,55 @@ describe('a flight between two floors, and the fixes after the first look', () =
     const shades = stepShades(flight([[0, 0], [0, 2]], 1, 0.5, { shade: 0.6, shadeLength: 0 })).map((s) => s.bright);
     expect(shades.slice(0, 3)).toEqual([1, 1, 1]);
     expect(shades[3]).toBeCloseTo(0.4);
+  });
+
+  describe('cut on the middle floor of a stairwell', () => {
+    const levels3: Level[] = [{ id: 'up', name: 'Second floor', height: 4 }, { id: 'mid', name: 'First floor', height: 2 }, { id: 'down', name: 'Ground' }];
+    const four = (toLevelId: string): StairwayChild => ({ ...way(toLevelId), contours: [[[0, 0], [0, 4]]] });
+    const inkAlphas = (m: StairMeshData, f: Flight) => quads(m).filter((q) => q.ink && f.treads.some((t) => sameCorners(q.at, t.corners))).map((q) => q.alpha[0]);
+
+    it('shades the arriving flight to its full dark at the cut, its first step none', () => {
+      const whole = stairwayFlight(four('down'), { levels: levels3, levelId: 'mid' })!;
+      const cut = withShown(whole, 0, 2);
+      const laid = layStairs(cut, null, null);
+      // Its top four steps only, as ink; the shade quads over them: none on the first, all of it on the last.
+      expect(laid.ink).toHaveLength(4);
+      expect(laid.ink.every((s) => s.outline.every((p) => p[1] <= 2 + 1e-9))).toBe(true);
+      const alphas = inkAlphas(laid.steps!, cut);
+      expect(alphas).toHaveLength(3);
+      expect(alphas.at(-1)).toBeCloseTo(0.88);
+      expect(stepShades({ ...cut, treads: cut.treads.slice(0, 4) })[0].bright).toBe(1);
+    });
+
+    it('lifts the flight going up to its full light at the cut, its foot none', () => {
+      const whole = stairwayFlight(four('up'), { levels: levels3, levelId: 'mid' })!;
+      const cut = withShown(whole, 2, 4);
+      const shades = stepShades({ ...cut, treads: cut.treads.slice(4) });
+      expect(shades[0].lift).toBeCloseTo(0.264);
+      expect(shades.at(-1)!.lift).toBe(0);
+      // Its foot stands on this level: the ramp past it is laid, and nothing past the cut.
+      const laid = layStairs(cut, null, null);
+      expect(laid.ink.every((s) => s.outline.every((p) => p[1] >= 2 - 1e-9))).toBe(true);
+    });
+
+    it('lays a flight that shows all exactly as before, and a cut one fewer quads', () => {
+      const whole = stairwayFlight(four('down'), { levels: levels3, levelId: 'mid' })!;
+      expect(withShown(whole, 0, 4)).toBe(whole);
+      const all = layStairs(whole, ART, null);
+      const part = layStairs(withShown(whole, 0, 2), ART, null);
+      expect(part.steps!.indices.length).toBeLessThan(all.steps!.indices.length);
+    });
+
+    it('ends its railings at the cut, with a post there', () => {
+      const whole = { ...stairwayFlight(four('down'), { levels: levels3, levelId: 'mid' })!, rails: { left: true, right: false } };
+      const laid = layStairs(withShown(whole, 0, 2), ART, null, RAIL);
+      const ys = laid.rails!.positions.filter((_, i) => i % 2 === 1);
+      expect(Math.max(...ys)).toBeCloseTo(2);
+      const posts = laid.posts!.positions.filter((_, i) => i % 2 === 1);
+      // Two posts, one each end: at the top and at the cut.
+      expect(posts.length).toBe(8);
+      expect(Math.max(...posts)).toBeGreaterThan(1.9);
+    });
   });
 
   it('gives a landing the kit’s side line along its outer edges, shaded as the landing is', () => {

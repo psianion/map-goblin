@@ -553,6 +553,8 @@ export interface ToolSettings {
   stairBlend?: number;
   /** New stairs drawn as a line on level ground go up from their first node (`StairwayChild.rises`). Absent = down. */
   stairRises?: boolean;
+  /** How much of new stairs leading to another level shows on their own level, 0 to 1 (`StairwayChild.shown`). Absent = automatic. */
+  stairShown?: number;
   /** The entrance piece new cave mouths are laid with, by its place among its kit's of that width. Absent = the first. */
   entranceVariant?: number;
   terrainBrush: TerrainBrushSettings;

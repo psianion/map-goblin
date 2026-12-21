@@ -25,8 +25,11 @@ import {
   setLeadsTo,
   setRail,
   setRailLook,
+  setShown,
+  setShownAuto,
   setStairDial,
   setStairwayDial,
+  SHOWN_START,
   spiralRailSides,
   STEP_SHADOW_START,
   stepShown,
@@ -392,6 +395,43 @@ export const stairBlend = defineSetting<number>({
   },
 });
 
+/** The next stairs (or the picked ones) lead to another level: Auto cut and Shown length show only then. */
+const leadsAway = (get: (id: string) => unknown) => wayShape(get) && leadsToValue(useStore.getState() as never) !== 'same';
+
+/** How much of the next stairs leading to another level their own level shows: cut automatically, or set. */
+export const stairCutAuto = defineSetting<boolean>({
+  id: 'door.stairCutAuto',
+  label: 'Auto cut',
+  schema: z.boolean(),
+  default: true,
+  home: 'panel',
+  control: 'switch',
+  section: 'Stairs',
+  visibleWhen: leadsAway,
+  persist: false,
+  bind: {
+    read: (s) => dockStairway(s as never).shown === undefined,
+    write: (_store, auto) => setShownAuto(auto),
+  },
+});
+
+export const stairShown = defineSetting<number>({
+  id: 'door.stairShown',
+  label: 'Shown length',
+  schema: z.number().min(0).max(1),
+  default: SHOWN_START,
+  home: 'panel',
+  control: 'slider',
+  section: 'Stairs',
+  range: { min: 0, max: 1, step: 0.05, unit: '%' },
+  visibleWhen: (get) => leadsAway(get) && get('door.stairCutAuto') === false,
+  persist: false,
+  bind: {
+    read: (s) => dockStairway(s as never).shown ?? SHOWN_START,
+    write: (_store, v) => setShown(v),
+  },
+});
+
 /** Goes: Down / Up, for stairs that stay on their level over level ground. */
 export const stairGoes = defineSetting<'down' | 'up'>({
   id: 'door.stairGoes',
@@ -484,7 +524,7 @@ export const doorTool = defineTool({
   // Not D: that is the Design family's own key.
   key: 'S',
   engine: ['door'],
-  settings: [doorStyle, stairShape, doorWidth, stairStep, stairStepShadowAuto, stairStepShadow, stairShadeAuto, stairShade, stairShadeLength, stairInnerRail, stairOuterRail, stairLeftRail, stairRightRail, stairRailWidth, stairRailStyle, stairBlend, stairGoes, stairSpiralSweep, stairSpiralInnerAuto, stairSpiralInner, stairLeadsTo, doorAngle, doorSecret, doorFreestanding],
+  settings: [doorStyle, stairShape, doorWidth, stairStep, stairStepShadowAuto, stairStepShadow, stairShadeAuto, stairShade, stairShadeLength, stairInnerRail, stairOuterRail, stairLeftRail, stairRightRail, stairRailWidth, stairRailStyle, stairBlend, stairCutAuto, stairShown, stairGoes, stairSpiralSweep, stairSpiralInnerAuto, stairSpiralInner, stairLeadsTo, doorAngle, doorSecret, doorFreestanding],
   dock: [{ id: 'door.kit', caption: 'Kit', render: KitColumn }],
   // Picked stairs or a picked cave mouth show their card; anything else keeps the tool's panel.
   selectionPanel: DoorSelectionPanel,

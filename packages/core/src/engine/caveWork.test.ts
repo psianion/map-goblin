@@ -300,6 +300,39 @@ describe('the work a cave rebuild does', () => {
     open.close();
   }, 60_000);
 
+  it('cuts a stairwell’s two flights apart once: a second draw of the pair searches, lays and meshes nothing', async () => {
+    useFrames();
+    const mods = await freshMods();
+    const { stairWork } = await import('./stairs/stairRenderer');
+    const { cutWork } = await import('../shared/stairCuts');
+    const { stairwayFlightOn } = await import('./stairs/resolvedFlight');
+    const open = openMap(mods, { ...TESTING, file: () => withFlights(TESTING.file(), MEASURED_SET) });
+    seedStairKit(mods);
+    open.drawAll();
+    // A level above and one below, and on this level a flight to each over one line.
+    mods.store.useStore.setState((s) => {
+      s.levels.unshift({ id: 'work-up', name: 'Up', height: 5 });
+      s.levels.push({ id: 'work-down', name: 'Down', height: -5 });
+      const l = s.layers.find((x) => x.id === open.ids[0]) as DungeonLayer;
+      for (const [id, toLevelId] of [['work-up-flight', 'work-up'], ['work-down-flight', 'work-down']]) {
+        l.children.push({ id, name: 'Stairs', childType: 'stairway', visible: true, contours: [[[-120, -100], [-120, -94]]], width: 2, curve: false, toLevelId } as never);
+      }
+    });
+    const before = { ...stairWork, searches: cutWork.searches };
+    open.drawAll();
+    const layer = () => mods.store.useStore.getState().layers.find((x) => x.id === open.ids[0]) as DungeonLayer;
+    const way = (id: string) => layer().children.find((c) => c.id === id) as import('../store/types').StairwayChild;
+    expect(stairwayFlightOn(layer(), way('work-down-flight'))!.shown).toBeDefined();
+    expect(stairwayFlightOn(layer(), way('work-up-flight'))!.shown).toBeDefined();
+    // Searched once; the two cut flights laid once each.
+    expect(cutWork.searches - before.searches).toBe(1);
+    expect(stairWork.layouts - before.layouts).toBe(2);
+    const drawn = { ...stairWork, searches: cutWork.searches };
+    open.drawAll();
+    expect({ ...stairWork, searches: cutWork.searches }).toEqual(drawn);
+    open.close();
+  }, 60_000);
+
   it('lays out and meshes nothing again when a flight’s art lands late: the slot takes it in place', async () => {
     useFrames();
     const mods = await freshMods();

@@ -35,7 +35,7 @@
 // UVs are shares of the piece's whole tile (0 to 1): the renderer maps them into the texture's
 // frame in its shader, so no texture is made per step and the geometry does not wait on the art.
 
-import { alongFlight, type Flight, type Tread } from '../../shared/flights';
+import { alongFlight, shownSides, treadShown, type Flight, type Tread } from '../../shared/flights';
 
 type Vec = [number, number];
 
@@ -142,24 +142,31 @@ export interface StepShade {
 type Shade4 = [number, number, number, number];
 const black = (alpha: number): Shade4 => [1, 0, alpha, 1];
 
-/** The shade at `farDistance` cells from the far end of `f`. It reaches one step at the least. */
-function shadeAt(f: Pick<Flight, 'treads' | 'shade' | 'shadeLength' | 'length' | 'far'>, farDistance: number): StepShade {
-  const reach = Math.max(f.shadeLength * f.length, f.length / Math.max(1, f.treads.length));
+/** The stretch of a flight its shade is measured over: the part it shows, its far end at the cut. */
+const spanOf = (f: Pick<Flight, 'length' | 'shown'>): { from: number; to: number } => f.shown ?? { from: 0, to: f.length };
+
+/** The shade at `farDistance` cells from the far end of `f` (the cut, where it shows a part). It reaches one step at the least. */
+function shadeAt(f: Pick<Flight, 'treads' | 'shade' | 'shadeLength' | 'length' | 'far' | 'shown'>, farDistance: number): StepShade {
+  const { from, to } = spanOf(f);
+  const length = to - from;
+  const reach = Math.max(f.shadeLength * length, length / Math.max(1, f.treads.length));
   const k = reach > 1e-9 ? Math.pow(Math.min(1, Math.max(0, (reach - farDistance) / reach)), SHADE_POWER) : 0;
   return f.far === 'high' ? { bright: 1, lift: LIFT * f.shade * k, up: BRIGHTEN * f.shade * k } : { bright: 1 - f.shade * k, lift: 0, up: 0 };
 }
 
 /**
  * Each step's shade, high end first: measured at a point that slides from the first step's near
- * edge (the start's, so it takes none) to the last step's far edge (so it takes it all).
+ * edge (the start's, so it takes none) to the last step's far edge (so it takes it all). Over the
+ * part a flight shows (its treads only those), so the step at the cut takes it all.
  */
-export function stepShades(f: Pick<Flight, 'treads' | 'shade' | 'shadeLength' | 'length' | 'far'>): StepShade[] {
+export function stepShades(f: Pick<Flight, 'treads' | 'shade' | 'shadeLength' | 'length' | 'far' | 'shown'>): StepShade[] {
   const n = f.treads.length;
+  const { from, to } = spanOf(f);
   return f.treads.map((t, i) => {
     // Counted from the start: the high end on a flight going down, the low end on one rising.
     const j = f.far === 'low' ? i : n - 1 - i;
     const slide = n > 1 ? j / (n - 1) : 1;
-    const [near, far] = f.far === 'low' ? [f.length - t.from, f.length - t.to] : [t.to, t.from];
+    const [near, far] = f.far === 'low' ? [to - t.from, to - t.to] : [t.to - from, t.from - from];
     return shadeAt(f, near + (far - near) * slide);
   });
 }
@@ -740,11 +747,17 @@ function layRails(f: Flight, g: TreadGeo, rail: { bar: RailArt; post: RailArt },
  * steps' shadows, the shade over all of it, the ramp at its foot, and its railings over `rail`
  * where it has them and the kit has the pieces.
  */
-export function layStairs(f: Flight, art: StepArt | null, landing: LandingArt | null, rail: { bar: RailArt; post: RailArt } | null = null): StairLayout {
+export function layStairs(whole: Flight, art: StepArt | null, landing: LandingArt | null, rail: { bar: RailArt; post: RailArt } | null = null): StairLayout {
+  // A flight showing a part is laid as that part: its steps, landings and sides only there, its
+  // line and distances whole, so its edges and rims are where the whole flight's are.
+  const f: Flight = whole.shown
+    ? { ...whole, treads: whole.treads.filter((t) => treadShown(whole, t)), landings: whole.landings.filter((l) => l.at > whole.shown!.from && l.at < whole.shown!.to), sides: shownSides(whole) }
+    : whole;
   const shades = stepShades(f);
   const ink: InkStep[] = [];
   const mesh: StairMeshData = { positions: [], uvs: [], shades: [], indices: [] };
-  const farOf = (at: number) => (f.far === 'low' ? f.length - at : at);
+  const span = spanOf(f);
+  const farOf = (at: number) => (f.far === 'low' ? span.to - at : at - span.from);
   const g = treadGeo(f);
   // A rising flight brightens an opaque kit's art itself; a see-through kit's, or ink, is mixed toward white.
   const opaque = !!art && art.passes <= 1;

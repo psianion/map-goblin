@@ -390,6 +390,21 @@ describe('the settings the editor dropped', () => {
     expect(() => readMapDocument(doc({ left: true, width: 0 }))).toThrow(/rails/);
     expect(() => readMapDocument(doc({ left: true, style: 3 }))).toThrow(/rails/);
   });
+
+  it('reads a stairway’s Shown dial and keeps it through a save, still 3.12; without one it opens on Auto cut', () => {
+    const doc = (way: Record<string, unknown>) => ({
+      version: '3.12',
+      mapSettings: { name: 'Mansion' },
+      layers: [{ id: 'l1', type: 'dungeon', children: [{ id: 'w', childType: 'stairway', contours: [[[0, 0], [0, 4]]], width: 2, curve: false, toLevelId: 'up', twinId: 't', ...way }] }],
+    });
+    const good = doc({ shown: 0.45 });
+    const read = readMapDocument(structuredClone(good));
+    expect(read).toEqual(good);
+    expect(saveableMap(read as SerializedMapData)).toEqual(good);
+    expect((readMapDocument(doc({})).layers[0] as { children: { shown?: number }[] }).children[0].shown).toBeUndefined();
+    expect(() => readMapDocument(doc({ shown: 1.5 }))).toThrow(/shown/);
+    expect(() => readMapDocument(doc({ shown: 'half' }))).toThrow(/shown/);
+  });
 });
 
 describe('the document as written', () => {

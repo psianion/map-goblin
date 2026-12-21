@@ -8,7 +8,7 @@ import { DockColumn, SecondaryButton, Seg } from '@dnd/ui';
 import type { SettingProps } from '@/editor/registry/types';
 import { SwatchPicker, type Swatch } from '@/editor/SwatchPicker';
 import { swatchLabel } from '@/editor/swatchLabel';
-import { DEFAULT_STAIRS, leadsToChoices, leadsToValue, pickedStairs, pickedStairway, pickStairKit, railStyleSwatches, resetPickedSteps, stairKitSwatches, type LeadsTo } from './stairsModel';
+import { canContinueUp, continuePickedStairsUp, DEFAULT_STAIRS, leadsToChoices, leadsToValue, pickedStairs, pickedStairway, pickStairKit, railStyleSwatches, resetPickedSteps, stairKitSwatches, type LeadsTo } from './stairsModel';
 import { entranceKitSwatches, entranceKitValue, pickedEntrance, pickEntranceKit } from './entranceModel';
 import { DoorKitColumn } from './DoorFields';
 import { SelectionPanel } from '@/editor/families/select/SelectionPanel';
@@ -116,6 +116,19 @@ export function LeadsToControl({ def, onChange }: SettingProps<LeadsTo>) {
       onValueChange={(v) => onChange(v as LeadsTo)}
       options={LEADS_TO.map((o) => ({ value: o.value, label: o.label, disabled: !open[o.value] }))}
     />
+  );
+}
+
+/** Stairs leading to another level: Continue up makes the next flight of the stairwell; off, with why, where no level lies above. */
+export function ContinueUpField() {
+  const can = useStore((s) => canContinueUp(s));
+  return (
+    <span className="inline-flex items-center gap-2">
+      {!can && <span className="text-text-3">Add a level above first</span>}
+      <SecondaryButton disabled={!can} onClick={() => continuePickedStairsUp()}>
+        Continue up
+      </SecondaryButton>
+    </span>
   );
 }
 

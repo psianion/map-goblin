@@ -231,6 +231,8 @@ export interface Verb {
   active?: (state: EditorState) => boolean;
   /** Drawn disabled while this holds: Delete on a three-node outline. */
   disabled?: (state: EditorState) => boolean;
+  /** Why it is off, said on hover and focus while disabled (it stays focusable then): Continue up with no level above. */
+  disabledHint?: string;
   run: (store: CoreStore) => void;
 }
 

@@ -1884,8 +1884,8 @@ export class SelectTool implements DrawingTool {
         // Overhead props pass the marquee through while the DM is looking under them.
         // Objects locked on their own are collected, so their card can unlock them.
         if (seeUnder && child.childType === 'asset' && child.overhead) continue;
-        // A light by its marker: its radius is light, not the object.
-        const bounds = getChildFootprint(child);
+        // A light by its marker: its radius is light, not the object. Stairs by the part their level shows.
+        const bounds = getChildFootprint(child, layer);
         // A light whose icon is hidden is no target, for a box as for a click (`setLightPicking`);
         // it is counted, so a box over nothing else can say where they went.
         if (child.childType === 'light' && !lightPickable(child)) {

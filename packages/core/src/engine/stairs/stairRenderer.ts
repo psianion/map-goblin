@@ -70,7 +70,7 @@ const keptGeometry = new Map<string, MeshGeometry>();
 
 const round = (v: number): number => Math.round(v * 1e5) / 1e5;
 
-/** What a flight's layout is made from, rounded far below a pixel; the railings (sides, width, style) and the art they take only where it has them. */
+/** What a flight's layout is made from, rounded far below a pixel; the railings (sides, width, style) and the art they take only where it has them; the part it shows. */
 function layoutKey(f: Flight, art: StepArt | null, landing: LandingArt | null, rail: RailPieces | null): string {
   return JSON.stringify([
     f.line.map((p) => [round(p[0]), round(p[1])]),
@@ -90,6 +90,8 @@ function layoutKey(f: Flight, art: StepArt | null, landing: LandingArt | null, r
     f.blend === undefined ? null : round(f.blend),
     f.rails ?? null,
     f.rails && rail ? [rail.bar, rail.post] : null,
+    // The part it shows: two flights on one line, cut apart, are two layouts.
+    f.shown ? [round(f.shown.from), round(f.shown.to)] : null,
   ]);
 }
 
