@@ -1,6 +1,7 @@
-// Floor pieces as drawn (pieceRenderer.ts): a soft ground piece fades at its edge, a water
-// piece gets its shore, a ground piece with a band set its rock rim, a floor its painted
-// border; and the rock round a walled cave, which stays in the materials sublayer.
+// Floor pieces as drawn (pieceRenderer.ts): a soft ground piece fades at its edge, a ground
+// piece with a band set its rock rim, a floor its painted border; a water piece's shore and
+// shallow line as clear water takes them; and the rock round a walled cave, which stays in the
+// materials sublayer.
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { BufferImageSource, Container, Sprite, Texture, TilingSprite } from 'pixi.js';
 import type { MainModule } from 'clipper2-wasm/dist/clipper2z';
@@ -44,8 +45,8 @@ import { setClipperModule } from '../../geometry/Clipper2Engine';
 import type { DungeonLayer, DungeonStyle, ShapeChild } from '../../store/types';
 import type { Polygon } from '../../types/geometry';
 import { defaultSoftOf, GROUND_SOFT_EDGE, pieceNameOf } from '../../assets/materialKit';
-import { BANK_SHADE_ALPHA, BANK_SHADE_MAX, drawLayerMaterials, shoreRamp, SUNK_SHORE_SCALE, waterEdgeOf } from './materialRenderer';
-import { drawPiece, isWaterPiece, pieceOutline, type PieceCtx } from '../pieceRenderer';
+import { clearWaterEdge, drawLayerMaterials, shoreRamp } from './materialRenderer';
+import { drawPiece, pieceOutline, type PieceCtx } from '../pieceRenderer';
 import { rampAlphaAt } from '../rampMask';
 import { patchArea } from '../../shared/materialPatch';
 
@@ -82,9 +83,9 @@ function layerOf(children: ShapeChild[], mergedFloor: Polygon[] | null = null): 
   return { id: 'l1', type: 'dungeon', children, standaloneWalls: [], mergedFloor, style } as unknown as DungeonLayer;
 }
 
-function draw(shape: ShapeChild, layer = layerOf([shape]), water: Polygon[] = []): Container {
+function draw(shape: ShapeChild, layer = layerOf([shape])): Container {
   const into = new Container();
-  const ctx: PieceCtx = { layer, style, floorFallback: undefined, water, bleedOf: () => 0, unionFilled: false, soft: new Set() };
+  const ctx: PieceCtx = { layer, style, floorFallback: undefined, bleedOf: () => 0, unionFilled: false, soft: new Set() };
   drawPiece(into, shape, ctx);
   return into.children[0] as Container;
 }
@@ -142,25 +143,12 @@ describe('a piece’s fill', () => {
   });
 });
 
-describe('a water piece', () => {
-  it('is told by its texture', () => {
-    expect(isWaterPiece(piece({ textureId: WATER }))).toBe(true);
-    expect(isWaterPiece(piece({ textureId: GRASS }))).toBe(false);
-    expect(isWaterPiece(piece())).toBe(false);
-  });
-
-  it('defaults to a half-cell shore of the dirt floor, no shallow line, no bank shade', () => {
-    expect(waterEdgeOf({ material: WATER })).toEqual({ shore: { textureId: DIRT, width: 0.5 }, bankShade: 0, bankWidth: 0.5, shallow: false });
-    expect(waterEdgeOf({ material: GRASS })).toBeNull();
-    expect(waterEdgeOf({ material: WATER, shore: 'none' })?.shore).toBeUndefined();
-  });
-
-  it('shades the bank on deep water, and on any water sunk below the ground, darker the deeper up to a cap', () => {
-    expect(waterEdgeOf({ material: DEEP })?.bankShade).toBe(BANK_SHADE_ALPHA);
-    const sunk = waterEdgeOf({ material: WATER, height: -1 })!;
-    expect(sunk.shore?.width).toBe(0.5 * SUNK_SHORE_SCALE);
-    expect(sunk.bankShade).toBeGreaterThan(0);
-    expect(waterEdgeOf({ material: WATER, height: -10 })?.bankShade).toBe(BANK_SHADE_MAX);
+describe('a water piece’s edge', () => {
+  it('has no shore unless one is stored, the dirt floor for the default, a half cell wide', () => {
+    expect(clearWaterEdge({})).toEqual({ shore: undefined, shallow: false });
+    expect(clearWaterEdge({ shore: 'default' })).toEqual({ shore: { textureId: DIRT, width: 0.5 }, shallow: false });
+    expect(clearWaterEdge({ shore: GRASS, shoreWidth: 1, shallowLine: true })).toEqual({ shore: { textureId: GRASS, width: 1 }, shallow: true });
+    expect(clearWaterEdge({ shore: 'none' }).shore).toBeUndefined();
   });
 
   it('lays the shore on the land side only, and none where water meets water', () => {
@@ -178,22 +166,6 @@ describe('a water piece', () => {
     // Nothing of the band lies on the neighbouring water.
     for (let y = 0.5; y < 10; y += 0.5) expect(rampAlphaAt(shared, [10.1, y])).toBe(0);
     expect(rampAlphaAt(shared, [-0.1, 5])).toBeCloseTo(1, 2);
-  });
-
-  it('draws the shore under a crisp fill with a waterline, whatever its softness', () => {
-    const drawn = draw(piece({ ground: true, textureId: WATER, soft: 0.5 }), undefined, pieceOutline(piece()));
-    expect(labelled(drawn, 'material-shore')).toHaveLength(1);
-    expect(labelled(drawn, 'material-waterline')).toHaveLength(1);
-    // The shore's fill, and the water's.
-    expect(tilings(drawn)).toHaveLength(tilings(labelled(drawn, 'material-shore')[0] as Container).length + 1);
-  });
-
-  it('with no shore keeps a soft edge, and draws the shallow line when asked', () => {
-    const drawn = draw(piece({ ground: true, textureId: WATER, soft: 0.5, shore: 'none', shallowLine: true }));
-    expect(labelled(drawn, 'material-shore')).toHaveLength(0);
-    expect(labelled(drawn, 'material-waterline')).toHaveLength(0);
-    expect(labelled(drawn, 'material-shallow-line')).toHaveLength(1);
-    expect(tilings(drawn)).toHaveLength(1);
   });
 });
 

@@ -18,6 +18,35 @@ export function pieceRings(shape: ShapeChild): Polygon[] {
   return shape.contours.map((_, k) => shapeRing(shape, k));
 }
 
+function area(ring: Polygon): number {
+  let a = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const j = (i + 1) % ring.length;
+    a += ring[i][0] * ring[j][1] - ring[j][0] * ring[i][1];
+  }
+  return a / 2;
+}
+
+const outlines = new WeakMap<ShapeChild, Polygon[]>();
+
+/**
+ * A piece's region as rings wound the way Clipper winds them and the fills read them: its
+ * outer ring positive, its holes negative. Kept per piece: immer hands out a new object
+ * exactly when the piece changed.
+ */
+export function pieceOutline(shape: ShapeChild): Polygon[] {
+  const hit = outlines.get(shape);
+  if (hit) return hit;
+  const [outer, ...holes] = pieceRings(shape);
+  const out: Polygon[] = [];
+  if (outer && outer.length >= 3) {
+    out.push(area(outer) >= 0 ? outer : [...outer].reverse());
+    for (const h of holes) if (h.length >= 3) out.push(area(h) < 0 ? h : [...h].reverse());
+  }
+  outlines.set(shape, out);
+  return out;
+}
+
 function inRing(x: number, y: number, ring: Polygon): boolean {
   let hit = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {

@@ -17,7 +17,8 @@ import {
   isBandSet,
   WALL_SET_DEFAULTS,
 } from '@dnd/core/src/assets/packCatalog';
-import { isFaceTile } from '@dnd/core/src/assets/materialKit';
+import { isFaceTile, isWaterMaterial } from '@dnd/core/src/assets/materialKit';
+import { startingWaterFor } from '@dnd/core/src/engine/tools/newFloor';
 import { blockedLayerReason } from '@dnd/core/src/engine/tools/layerGuard';
 import { pickAsset } from '@dnd/core/src/store/pickAsset';
 import { notify } from '@dnd/ui/toast';
@@ -153,8 +154,10 @@ export function pickedFloorTexture(t: FloorTargets): string | undefined {
  */
 export function floorCandidates(recent: readonly string[], picked: string | undefined, layerDefault: string | undefined): string[] {
   const isFloor = ofType('floor');
-  const catalogue = preferredFirst(getEntriesByType('floor').filter((e) => !isFaceTile(e)));
-  return orderStripCandidates(recent.filter(isFloor), [picked, layerDefault, ...catalogue].filter(isFloor));
+  // No old water tile: water is clear water, the strip's own tile.
+  const offered = (id: string | undefined): id is string => isFloor(id) && !isWaterMaterial(id);
+  const catalogue = preferredFirst(getEntriesByType('floor').filter((e) => !isFaceTile(e) && !e.tags.includes('water')));
+  return orderStripCandidates(recent.filter(offered), [picked, layerDefault, ...catalogue].filter(offered));
 }
 
 /** The warning for a target that may not be written, if any. */
@@ -182,10 +185,21 @@ export function pickFloorTexture(textureId: string): void {
     return;
   }
   const t = floorTargets(store);
+  // A texture picked ends Clear water in hand: the next floor is a floor of it again.
+  if (store.tools.settings.floorClearWater) {
+    useStore.setState((s) => {
+      s.tools.settings.floorClearWater = undefined;
+    });
+  }
   const cmds: Command[] = t.parts.flatMap(({ layer, shapes }) =>
     shapes
-      .filter((s) => s.textureId !== textureId)
-      .map((s) => new UpdateChildCommand('Set Texture', layer.id, s.id, { textureId: s.textureId }, { textureId })),
+      // Clear water picked turns back into a floor of the texture; on the whole layer it is left as it is.
+      .filter((s) => (s.clearWater ? t.scope === 'selected' : s.textureId !== textureId))
+      .map((s) =>
+        s.clearWater
+          ? new UpdateChildCommand('Set Texture', layer.id, s.id, { textureId: s.textureId, clearWater: s.clearWater }, { textureId, clearWater: undefined })
+          : new UpdateChildCommand('Set Texture', layer.id, s.id, { textureId: s.textureId }, { textureId }),
+      ),
   );
   if (cmds.length > 0) {
     const reason = blockedTarget(t);
@@ -208,6 +222,54 @@ export function pickFloorTexture(textureId: string): void {
     });
   }
   store.trackRecentUse(textureId);
+}
+
+/* ── Clear water: the Floor strip's one fill that is no texture ─ */
+
+/** Whether the strip's Clear water tile is the one picked: the picked floors are all clear water, else it is in hand for the next floor. */
+export function clearWaterPicked(t: FloorTargets, inHand: boolean | undefined): boolean {
+  if (t.scope === 'selected') {
+    const shapes = t.parts.flatMap((p) => p.shapes);
+    return shapes.length > 0 && shapes.every((s) => !!s.clearWater);
+  }
+  return inHand === true;
+}
+
+/**
+ * Clear water picked in the Floor strip: the next floor drawn is a clear water ground piece
+ * (Walls read None, as it has none), and picked floors turn into clear water, one undo step,
+ * each starting as the ground under it gives (`startingWaterFor`: a pond outdoors, else a pool).
+ * Only the picked ones: with nothing picked no floor already placed changes.
+ */
+export function pickClearWater(): void {
+  const store = useStore.getState();
+  useStore.setState((s) => {
+    s.tools.settings.floorClearWater = true;
+    s.tools.settings.floorWalls = undefined;
+  });
+  const t = floorTargets(store);
+  if (t.scope !== 'selected') return;
+  const cmds: Command[] = t.parts.flatMap(({ layer, shapes }) =>
+    shapes
+      .filter((s) => !s.clearWater)
+      .map((s) => {
+        const start = startingWaterFor(layer, s);
+        return new UpdateChildCommand(
+          'Clear water',
+          layer.id,
+          s.id,
+          { clearWater: s.clearWater, ground: s.ground, textureId: s.textureId, shore: s.shore },
+          { clearWater: start.clearWater, ground: true, textureId: undefined, shore: start.shore },
+        );
+      }),
+  );
+  if (cmds.length === 0) return;
+  const reason = blockedTarget(t);
+  if (reason) {
+    notify.warning(reason);
+    return;
+  }
+  undoManager.execute(cmds.length === 1 ? cmds[0] : new CompositeCommand('Clear water', cmds));
 }
 
 /* ── Floor colour: what a floor looks like, textured or not ─ */
@@ -669,11 +731,11 @@ export function pickAssetForTool(assetId: string): void {
   if (entry?.type === 'floor') {
     const t = floorTargets(store);
     if (!selectedLookTarget(store) && t.scope !== 'selected' && BRUSH_ENTRIES.includes(tool)) {
-      // With the brush in hand a floor texture is what its next stroke paints.
+      // With the brush in hand a floor texture is what its next stroke paints. The Water entry
+      // paints clear water only: a texture leaves it as it is.
       useStore.setState((s) => {
         if (tool === 'terrain') s.tools.settings.material.groundMaterial = assetId;
-        else if (tool === 'water') s.tools.settings.material.waterMaterial = assetId;
-        else s.tools.settings.material.material = assetId;
+        else if (tool !== 'water') s.tools.settings.material.material = assetId;
       });
     } else if (t.parts.length === 0 && !t.active && !selectedLookTarget(store)) {
       notify.warning('Pick a map layer first');

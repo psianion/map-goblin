@@ -1,14 +1,16 @@
 // The brush's swatches: one tile per installed material, its fill as the picture. The
 // Material entry lists the band sets with border art (gg-forge's cave ink) first, then the
-// plain floor textures; the Terrain entry lists the ground textures first, the Water entry
-// the water textures; the tiles stand in runs by set, under the set's name (materialRuns.ts).
+// plain floor textures; the Terrain entry lists the ground textures first; the tiles stand in
+// runs by set, under the set's name (materialRuns.ts). No list offers the old water textures.
 // A click picks what the next stroke of that entry paints; with a brush
-// cave or a rock-rimmed piece picked, the Material entry shows and changes its rock too.
+// cave or a rock-rimmed piece picked, the Material entry shows and changes its rock too. The
+// Water entry shows the clear water presets instead (WaterPresets.tsx): a click sets the next
+// water painted, and the picked waters.
 
 import { useEffect, useRef } from 'react';
 import { useStore } from '@/store/store';
 import type { BrushKind, MapBuilderStore } from '@/store/types';
-import { pickMaterial, shownMaterial } from './materialPick';
+import { pickMaterial, pickWaterPreset, shownMaterial, shownWaterPreset } from './materialPick';
 import { materialRuns } from './materialRuns';
 import { Caption, DockColumn, Tile } from '@dnd/ui';
 import { PackThumbnailCanvas } from '@/editor/PackThumbnailCanvas';
@@ -16,6 +18,7 @@ import type { SettingProps } from '@/editor/registry/types';
 import { SwatchPicker } from '@/editor/SwatchPicker';
 import { swatchLabel } from '@/editor/swatchLabel';
 import { brushMaterialIds, defaultShoreId, materialFillId, materialLabel, SHORE_NONE, shoreChoices } from '@dnd/core/src/assets/materialKit';
+import { WaterPresetTiles } from '@/editor/WaterPresets';
 import { getBandSet } from '@dnd/core/src/assets/packCatalog';
 
 /** A water piece's shore: any outdoor floor the packs ship, or None, read live as the swatches are. '' is the default (dirt). */
@@ -27,7 +30,7 @@ export function ShoreField({ def, value, onChange }: SettingProps<string>) {
 
 const TITLES: Record<BrushKind, string> = { material: 'Material', terrain: 'Ground', water: 'Water' };
 
-function Swatches({ kind }: { kind: BrushKind }) {
+function Swatches({ kind }: { kind: Exclude<BrushKind, 'water'> }) {
   const picked = useStore((s) => shownMaterial(s as MapBuilderStore, kind));
   // Pack thumbnails and sets arrive after boot; re-read the catalogue when the pack list moves.
   useStore((s) => s.packs.installedPacks);
@@ -96,6 +99,22 @@ export function GroundColumn() {
   return <Swatches kind="terrain" />;
 }
 
+/** The Water entry's presets. With none picked the next water starts as the ground under it gives (a pond outdoors, a pool on a floor). */
 export function WaterColumn() {
-  return <Swatches kind="water" />;
+  const picked = useStore((s) => shownWaterPreset(s as MapBuilderStore));
+  return (
+    // Five tiles: past three the column gives way when the dock runs out of room, and scrolls.
+    <DockColumn title="Water" data-column="materials" data-testid="terrain-materials" className="min-w-[201px] shrink">
+      <div
+        role="group"
+        aria-label="Water"
+        className="flex gap-1.5 overflow-x-auto [scrollbar-color:var(--line-strong)_transparent] [scrollbar-width:thin]"
+        onWheel={(e) => {
+          if (!e.shiftKey && e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
+        }}
+      >
+        <WaterPresetTiles value={picked} onPick={pickWaterPreset} />
+      </div>
+    </DockColumn>
+  );
 }

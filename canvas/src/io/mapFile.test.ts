@@ -200,7 +200,7 @@ describe('the settings the editor dropped', () => {
   it('checks a document against its version', () => {
     expect(() => readMapDocument({ version: '3.4', mapSettings: {}, layers: [] })).toThrow(/mapSettings.name/);
     expect(() => readMapDocument({ version: '9.9' })).toThrow(/Incompatible file version/);
-    expect(Object.keys(MAP_SCHEMAS)).toEqual(['2.0', '3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '3.8', '3.9', '3.10', '3.11', '3.12']);
+    expect(Object.keys(MAP_SCHEMAS)).toEqual(['2.0', '3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '3.8', '3.9', '3.10', '3.11', '3.12', '3.13', '3.14']);
   });
 
   it('reads 3.5 with the terrain blend switch, and refuses one that is not a switch', () => {
@@ -306,6 +306,30 @@ describe('the settings the editor dropped', () => {
     expect(readMapDocument(doc('GG_Cave_Ink')).layers).toHaveLength(1);
     expect(readMapDocument(doc(undefined)).layers).toHaveLength(1);
     expect(() => readMapDocument(doc(7))).toThrow(/edgeMaterial/);
+  });
+
+  it('reads 3.13 clear water and step rings, numbers out of range too (they are kept to range on load), and refuses what is not one', () => {
+    const doc = (extra: Record<string, unknown>) => ({
+      version: '3.13',
+      mapSettings: { name: 'Ritual pool' },
+      layers: [{ id: 'l1', type: 'dungeon', children: [{ id: 'p', childType: 'shape', ground: true, ...extra }] }],
+    });
+    expect(readMapDocument(doc({ clearWater: { tint: '#4DBDFF', depth: 0.8, lines: 0.2, lineSeed: 3 }, steps: { count: 3, width: 0.5 } })).layers).toHaveLength(1);
+    expect(readMapDocument(doc({ clearWater: { tint: '#4DBDFF', depth: 7 }, steps: { count: 40 } })).layers).toHaveLength(1);
+    expect(() => readMapDocument(doc({ clearWater: { depth: 'deep' } }))).toThrow(/depth/);
+    expect(() => readMapDocument(doc({ steps: { width: 1 } }))).toThrow(/count/);
+  });
+
+  it('reads 3.14 clear water’s Clarity, level and default shore, numbers out of range too, and refuses what is not one', () => {
+    const doc = (clearWater: Record<string, unknown>) => ({
+      version: '3.14',
+      mapSettings: { name: 'Pond' },
+      layers: [{ id: 'l1', type: 'dungeon', children: [{ id: 'p', childType: 'shape', ground: true, shore: 'default', clearWater }] }],
+    });
+    expect(readMapDocument(doc({ tint: '#A8F0FF', clarity: 0.6, level: -0.5 })).layers).toHaveLength(1);
+    expect(readMapDocument(doc({ tint: '#A8F0FF', clarity: 3, level: 40 })).layers).toHaveLength(1);
+    expect(() => readMapDocument(doc({ clarity: 'clear' }))).toThrow(/clarity/);
+    expect(() => readMapDocument(doc({ level: 'brim' }))).toThrow(/level/);
   });
 
   it('reads 3.12 stairs drawn as a line, a span’s dials and a level’s height, and refuses what is not one', () => {

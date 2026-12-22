@@ -187,6 +187,38 @@ describe('toggle', () => {
     expect(error).toBeNull()
     expect(scene(next).bookcase).toEqual({ open: false, locked: false, revealed: false })
   })
+
+  it('reveals a secret door the DM opens, and it stays revealed once shut again', () => {
+    // Authored open, so the first swing shuts it, still unfound.
+    const shut = run(empty, DM, 'toggle', { id: 'bookcase' }).next
+    const opened = run(shut, DM, 'toggle', { id: 'bookcase' })
+    expect(opened.error).toBeNull()
+    expect(scene(opened.next).bookcase).toEqual({ open: true, locked: false, revealed: true })
+    // The table now sees a door where the wall was.
+    expect(Object.keys(doors.redact!(opened.next, P1).byScene[SCENE])).toContain('bookcase')
+    const closed = run(opened.next, DM, 'toggle', { id: 'bookcase' }).next
+    expect(scene(closed).bookcase).toEqual({ open: false, locked: false, revealed: true })
+    expect(Object.keys(doors.redact!(closed, P1).byScene[SCENE])).toContain('bookcase')
+  })
+
+  it('reveals nothing when a locked secret door refuses, nor on lock or unlock', () => {
+    const locked = run(empty, DM, 'lock', { id: 'bookcase' }).next
+    expect(scene(locked).bookcase).toEqual({ open: false, locked: true, revealed: false })
+    const refused = run(locked, DM, 'toggle', { id: 'bookcase' })
+    expect(refused.error?.message).toContain(DOOR_LOCKED)
+    expect(refused.next).toBe(locked)
+    expect(scene(run(locked, DM, 'unlock', { id: 'bookcase' }).next).bookcase.revealed).toBe(false)
+  })
+
+  it('swings a plain door without touching anything else', () => {
+    const opened = run(empty, DM, 'toggle', { id: 'oak' }).next
+    expect(scene(opened).oak).toEqual({ open: true, locked: false, revealed: true })
+    expect(scene(run(opened, DM, 'toggle', { id: 'oak' }).next).oak).toEqual({
+      open: false,
+      locked: false,
+      revealed: true,
+    })
+  })
 })
 
 describe('lock, unlock and reveal-secret', () => {
@@ -384,6 +416,14 @@ describe('the table log (§2.4.3)', () => {
     expect(line(fire(empty, DM, 'reveal-secret', { id: 'bookcase' }))?.action).toBe(
       'revealed-secret',
     )
+  })
+
+  it('logs the DM opening a secret door as one open, with no separate reveal', () => {
+    const shut = fire(empty, DM, 'toggle', { id: 'bookcase' })
+    const opened = fire(shut, DM, 'toggle', { id: 'bookcase' })
+    expect(opened.log?.slice(shut.log!.length)).toEqual([
+      expect.objectContaining({ action: 'opened', targetId: 'bookcase' }),
+    ])
   })
 
   it('never puts an authored name on the wire', () => {

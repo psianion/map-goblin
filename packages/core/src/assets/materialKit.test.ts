@@ -51,8 +51,9 @@ describe('materials', () => {
       'GG_Moss_Ink',
       'forge:wild_dirt_8x8_floor_A',
       'forge:wild_grass_dark_8x8_floor_A',
-      'forge:wild_water_deep_8x8_floor_A',
     ]);
+    // The old water textures are no material: water is clear water.
+    expect(materialIds()).not.toContain('forge:wild_water_deep_8x8_floor_A');
     // The cave floor and the moss floor fill band sets: not offered twice.
     expect(materialIds()).not.toContain('forge:cave_floor_8x8');
     expect(materialIds()).not.toContain('forge:moss_floor');

@@ -202,6 +202,34 @@ const child312 = child311.superRefine((c, ctx) => {
 });
 const layer312 = layer37.extend({ children: z.array(child312).optional(), materials: z.array(patch310).optional() }).superRefine(trace39Check);
 
+/**
+ * 3.13: a floor piece's clear water and step rings (shared/types.ts ClearWater, StepRings).
+ * Numbers out of range are no reason to refuse a map: they are kept to range on load
+ * (migration.ts `clampPoolPieces`).
+ */
+const clearWater = z
+  .object({
+    tint: z.string().optional(),
+    depth: z.number().optional(),
+    rimShade: z.number().optional(),
+    rimWidth: z.number().optional(),
+    lines: z.number().optional(),
+    lineSize: z.number().optional(),
+    lineSoftness: z.number().optional(),
+    lineSeed: z.number().optional(),
+  })
+  .passthrough();
+const stepRings = z
+  .object({ count: z.number(), width: z.number().optional(), line: z.number().optional(), shade: z.number().optional(), lift: z.number().optional() })
+  .passthrough();
+const child313 = child312.and(z.object({ clearWater: clearWater.optional(), steps: stepRings.optional() }).passthrough());
+const layer313 = layer37.extend({ children: z.array(child313).optional(), materials: z.array(patch310).optional() }).superRefine(trace39Check);
+
+/** 3.14: clear water's Clarity and level. Out of range they are kept to range on load, as 3.13's numbers are. */
+const clearWater314 = clearWater.extend({ clarity: z.number().optional(), level: z.number().optional() });
+const child314 = child312.and(z.object({ clearWater: clearWater314.optional(), steps: stepRings.optional() }).passthrough());
+const layer314 = layer37.extend({ children: z.array(child314).optional(), materials: z.array(patch310).optional() }).superRefine(trace39Check);
+
 const v3 = (version: Exclude<Version, '2.0'>, settings: z.ZodType = mapSettings, layers: z.ZodType = layer, levels: z.ZodType = z.object({ id: z.string() }).passthrough()) =>
   z
     .object({
@@ -240,6 +268,10 @@ export const MAP_SCHEMAS: Record<Version, z.ZodType> = {
   '3.11': v3('3.11', settings311, layer311),
   // 3.12 adds stairways, a stair span's dials and length, and a level's height (absent, 0).
   '3.12': v3('3.12', settings311, layer312, z.object({ id: z.string(), height: z.number().optional() }).passthrough()),
+  // 3.13 adds a floor piece's clear water and step rings (absent, none).
+  '3.13': v3('3.13', settings311, layer313, z.object({ id: z.string(), height: z.number().optional() }).passthrough()),
+  // 3.14 adds clear water's Clarity and level (absent, clear and automatic).
+  '3.14': v3('3.14', settings311, layer314, z.object({ id: z.string(), height: z.number().optional() }).passthrough()),
 };
 
 /** The first problem with a document, said plainly. */

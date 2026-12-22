@@ -12,7 +12,7 @@ import { brushKindOf, materialInHand } from './material';
 import { formatValue } from '@/editor/surfaces/model';
 import { undoManager } from '@/store/undoManager';
 import type { DungeonLayer } from '@/store/types';
-import { brushMaterialIds } from '@dnd/core/src/assets/materialKit';
+import { brushMaterialIds, CLEAR_WATER_MATERIAL } from '@dnd/core/src/assets/materialKit';
 import { getAssetPackManager } from '@dnd/core/src/engine/assetPackInstance';
 
 const input = () => ({ rail: RAIL_TOOLS, families: [...families], shared: SHARED_SETTINGS, cards: [...cards] });
@@ -103,19 +103,20 @@ describe('the one brush under its three entries', () => {
     expect(reg.toolById('materialBrush')!.dock.map((c) => c.id)).toEqual(['material.swatches']);
     withGroundPack(() => {
       expect(brushMaterialIds('terrain').slice(0, 2)).toEqual([GRASS, DIRT]);
-      expect(brushMaterialIds('water')[0]).toBe(WATER);
-      expect([...brushMaterialIds('water')].sort()).toEqual([...brushMaterialIds('material')].sort());
+      // The old water texture is offered by neither list: the Water entry's tiles are its presets.
+      expect(brushMaterialIds('terrain')).not.toContain(WATER);
+      expect(brushMaterialIds('material')).not.toContain(WATER);
     });
   });
 
-  it('remembers a texture per entry: ground for Terrain, water for Water, the picked material for Material', () => {
+  it('remembers a texture per entry: ground for Terrain, the picked material for Material; Water always paints clear water', () => {
     withGroundPack(() => {
       const inHand = (tool: 'terrain' | 'water' | 'material') => {
         useStore.getState().setActiveTool(tool);
         return [brushKindOf(useStore.getState()), materialInHand(useStore.getState())];
       };
       expect(inHand('terrain')).toEqual(['terrain', GRASS]);
-      expect(inHand('water')).toEqual(['water', WATER]);
+      expect(inHand('water')).toEqual(['water', CLEAR_WATER_MATERIAL]);
       expect(inHand('material')).toEqual(['material', 'GG_Cave_Ink']);
       useStore.setState((s) => {
         s.tools.settings.material.groundMaterial = DIRT;
@@ -289,16 +290,17 @@ describe('Material brush settings', () => {
     expect(hint()).not.toContain('Erasing only');
   });
 
-  it('shows Shore, Shore width and Shallow line with water in hand, under any entry, and writes them for the next piece', () => {
+  it('shows Shore, Shore width and Shallow line under the Water entry only, and writes them for the next water', () => {
     withGroundPack(() => {
       useStore.getState().setActiveTool('material');
       const shown = (id: string) => reg.settingById(id)!.visibleWhen!((k) => settings.getSetting(k));
       const water = ['material.shore', 'material.shoreWidth', 'material.shallowLine'];
       for (const id of water) expect(shown(id), id).toBe(false);
+      // An old water texture in the Material entry's hand is no water to paint.
       useStore.setState((s) => {
         s.tools.settings.material.material = WATER;
       });
-      for (const id of water) expect(shown(id), id).toBe(true);
+      for (const id of water) expect(shown(id), id).toBe(false);
       // The Water entry has water in hand from the start; the Terrain entry does not.
       useStore.getState().setActiveTool('water');
       for (const id of water) expect(shown(id), id).toBe(true);
@@ -310,9 +312,10 @@ describe('Material brush settings', () => {
       expect(settings.setSetting('material.shoreWidth', 1.25)).toBe(true);
       expect(settings.setSetting('material.shallowLine', true)).toBe(true);
       expect(useStore.getState().tools.settings.material).toMatchObject({ shore: 'none', shoreWidth: 1.25, shallowLine: true });
-      // Picking the default dirt again stores nothing.
+      // Picking the dirt floor stores it as clear water's default shore, read back as the dirt floor.
       settings.setSetting('material.shore', DIRT);
-      expect(useStore.getState().tools.settings.material.shore).toBeUndefined();
+      expect(useStore.getState().tools.settings.material.shore).toBe('default');
+      expect(settings.getSetting('material.shore')).toBe('');
       expect(settings.setSetting('material.shoreWidth', 3)).toBe(false);
     });
   });

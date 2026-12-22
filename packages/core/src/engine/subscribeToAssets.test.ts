@@ -89,7 +89,7 @@ import { createDungeonLayer } from '../store/factories';
 import { toggleLightsOnPropCommand } from '../store/lightCommands';
 import { getAssetPackManager, resetAssetPackManager } from './assetPackInstance';
 import type { ManifestEntry, PackManifest } from './assetPackManager';
-import type { AssetChild, DungeonLayer, LightChild } from '../store/types';
+import type { AssetChild, DungeonLayer, LightChild, ShapeChild } from '../store/types';
 
 function asset(id: string): AssetChild {
   return {
@@ -295,6 +295,28 @@ describe('subscribeToAssets', () => {
     expect(sprite('canopy').alpha).toBeCloseTo(0.25);
     setOverheadFade('canopy', 1);
     expect(sprite('canopy').alpha).toBe(1);
+  });
+
+  it('tints a below-water prop standing in clear water on its layer by that water, and leaves the rest as they are', () => {
+    const pool: ShapeChild = {
+      id: 'pool', name: 'Water 1', childType: 'shape', visible: true, shapeType: 'polygon',
+      contours: [[[0, 0], [10, 0], [10, 10], [0, 10]]],
+      textureScale: 1, textureOffsetX: 0, textureOffsetY: 0, textureFillRotation: 0, textureTint: '#ffffff',
+      ground: true, clearWater: { tint: '#4dbdff' },
+    };
+    useStore.getState().addChild(layerId, pool);
+    useStore.getState().addChild(layerId, { ...asset('sunk'), belowWater: true, position: { x: 5, y: 5 } });
+    useStore.getState().addChild(layerId, { ...asset('dry'), position: { x: 5, y: 5 } });
+    useStore.getState().addChild(layerId, { ...asset('ashore'), belowWater: true, position: { x: 15, y: 5 } });
+    unsub = subscribeToAssets();
+    const tintOf = (id: string) => (sprite(id) as unknown as { tint: number }).tint;
+    expect(tintOf('sunk')).toBe(0x4dbdff);
+    expect(tintOf('dry')).toBe(0xffffff);
+    expect(tintOf('ashore')).toBe(0xffffff);
+
+    // Half the depth: half way from white to the tint.
+    useStore.getState().updateChild(layerId, 'pool', { clearWater: { tint: '#4dbdff', depth: 0.5 } } as never);
+    expect(tintOf('sunk')).toBe(0xa6deff);
   });
 });
 

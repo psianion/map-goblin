@@ -14,6 +14,7 @@ import { computeMergedFloor } from '../mergedFloor';
 import { FEATHER_DEFAULT, bakedFades, fadeErasedAt, fadesKeepAt, featherOf } from '../../shared/pieceFades';
 import { maskGridFor, softMaskPixels } from '../softMask';
 import { MaterialTool, paintGroundPiece, pieceLook, softErase } from './MaterialTool';
+import { CLEAR_WATER_MATERIAL } from '../../assets/materialKit';
 import type { Container } from 'pixi.js';
 import type { RenderEngine } from '../RenderEngine';
 import { carveFloors, pieceRegion } from './eraseShapes';
@@ -48,7 +49,6 @@ beforeAll(async () => {
 }, 30_000);
 
 const GRASS = 'gg-forge:wild_grass_8x8_floor_A';
-const WATER = 'gg-forge:wild_water_8x8_floor_A';
 const CAVE_FILL = 'gg-forge:cave_floor_8x8_floor_A';
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Polygon => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
@@ -129,7 +129,7 @@ describe('the brush settings', () => {
     expect(pieceLook(GRASS, settings({ radius: 3, feather: 0.5 }))).toEqual({ textureId: GRASS, soft: 1.5 });
     expect(pieceLook(GRASS, settings({ radius: 2 }))).toEqual({ textureId: GRASS, soft: 1 });
     expect(pieceLook(GRASS, settings({ radius: 3, feather: 0 }))).toEqual({ textureId: GRASS });
-    expect(pieceLook(WATER, settings({ radius: 3, feather: 0.5 })).soft).toBeUndefined();
+    expect(pieceLook(CLEAR_WATER_MATERIAL, settings({ radius: 3, feather: 0.5 })).soft).toBeUndefined();
     expect(pieceLook('GG_Cave_Ink', settings({ radius: 3, feather: 0.5, material: 'GG_Cave_Ink', border: true })).soft).toBeUndefined();
     // A band set with Border off has no rim: its fill feathers like any ground.
     expect(pieceLook('GG_Cave_Ink', settings({ radius: 3, feather: 0.5, material: 'GG_Cave_Ink' }))).toEqual({ textureId: CAVE_FILL, soft: 1.5 });

@@ -9,8 +9,10 @@ import { patchesToPieces } from '../shared/legacyPaint'
 import type { AnyChild, ShapeChild } from '../shared/types'
 import { isDenseRing, tidyRing, tidyRings } from '../shared/tidyRings'
 import { ringArea } from '../shared/plateauGround'
+import { clampClearWater } from '../shared/clearWater'
+import { clampStepRings } from '../shared/stepRings'
 
-export const CURRENT_VERSION = '3.12' as const
+export const CURRENT_VERSION = '3.14' as const
 
 /**
  * Every file version a reader must accept, oldest first. THE one list — the
@@ -34,9 +36,13 @@ export const CURRENT_VERSION = '3.12' as const
  * here) and its water mask as water pieces (once Clipper is loaded, engine/legacyPaint.ts);
  * the new fields are optional, so a floor with none is the walled floor it always was. '3.11' →
  * '3.12' is additive: stairway children (stairs drawn as a line), a stair span's dials and length,
- * and a level's height; absent, each is what a 3.11 map had.)
+ * and a level's height; absent, each is what a 3.11 map had. '3.12' → '3.13' is additive: a
+ * floor piece's clear water and its step rings; absent, the piece is what a 3.12 map had. Their
+ * numbers are kept to range on every load, see `clampPoolPieces`. '3.13' → '3.14' is additive:
+ * clear water's Clarity and level (absent, 1 and automatic), kept to range the same way; older
+ * texture water and water masks turn into clear water once the catalog is in (engine/legacyPaint.ts).)
  */
-export const SUPPORTED_VERSIONS: readonly SerializedMapData['version'][] = ['2.0', '3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '3.8', '3.9', '3.10', '3.11', '3.12']
+export const SUPPORTED_VERSIONS: readonly SerializedMapData['version'][] = ['2.0', '3.0', '3.1', '3.2', '3.3', '3.4', '3.5', '3.6', '3.7', '3.8', '3.9', '3.10', '3.11', '3.12', '3.13', '3.14']
 
 export function isSupportedVersion(version: unknown): version is SerializedMapData['version'] {
   return typeof version === 'string' && (SUPPORTED_VERSIONS as readonly string[]).includes(version)
@@ -108,6 +114,8 @@ export function migrateToLatest(data: V2Data | SerializedMapData, caveKit?: Cave
     result.version !== '3.9' &&
     result.version !== '3.10' &&
     result.version !== '3.11' &&
+    result.version !== '3.12' &&
+    result.version !== '3.13' &&
     result.version !== CURRENT_VERSION
   ) {
     throw new Error(
@@ -132,7 +140,37 @@ export function migrateToLatest(data: V2Data | SerializedMapData, caveKit?: Cave
   layers = patchesToPieces(layers, { fillOf: caveKit?.fillOf, nameOf: caveKit?.nameOf, whole: caveKit?.whole })
   // Brush outlines stored before they were tidied are tidied, and the crumbs erases left go.
   layers = tidyBrushOutlines(layers)
+  // A piece's clear water and steps, out of range in a hand-edited file, draw as their nearest good values.
+  layers = clampPoolPieces(layers)
   return layers === migrated.layers ? migrated : { ...migrated, layers }
+}
+
+/**
+ * Every floor piece's clear water and step rings kept to their ranges (shared/clearWater.ts,
+ * shared/stepRings.ts); a field that is no look at all is dropped. Pure, and a second run
+ * changes nothing. Hands back `layers` itself when nothing changed.
+ */
+export function clampPoolPieces<L extends SerializedMapData['layers'][number]>(layers: L[]): L[] {
+  let changed = false
+  const out = layers.map((layer) => {
+    if (layer.type !== 'dungeon' || !layer.children) return layer
+    let touched = false
+    const children = layer.children.map((c) => {
+      if (c.childType !== 'shape' || (c.clearWater === undefined && c.steps === undefined)) return c
+      const clearWater = c.clearWater === undefined ? undefined : (clampClearWater(c.clearWater) ?? undefined)
+      const steps = c.steps === undefined ? undefined : (clampStepRings(c.steps) ?? undefined)
+      if (clearWater === c.clearWater && steps === c.steps) return c
+      touched = true
+      const next: ShapeChild = { ...c, clearWater, steps }
+      if (clearWater === undefined) delete next.clearWater
+      if (steps === undefined) delete next.steps
+      return next
+    })
+    if (!touched) return layer
+    changed = true
+    return { ...layer, children }
+  })
+  return changed ? out : layers
 }
 
 /** A brush-made piece smaller than this, in square cells, with fades or a dense outline, is an erase's crumb. */

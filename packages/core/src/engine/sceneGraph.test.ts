@@ -9,7 +9,7 @@ function fakeSceneGraph(): SceneGraph {
 }
 
 describe('addLayerToScene', () => {
-  it('orders dungeon sublayers ground, floor, materials, water, paths, plateau tops, plateau edges, shadows, grid, walls, wall marks, doors, objects, labels', () => {
+  it('orders dungeon sublayers ground, floor, materials, paths, plateau tops, plateau edges, water, shadows, grid, walls, wall marks, doors, objects, labels', () => {
     const sceneGraph = fakeSceneGraph();
     const entry = addLayerToScene({} as RenderEngine, sceneGraph, 'layer-1', 'dungeon');
 
@@ -17,10 +17,10 @@ describe('addLayerToScene', () => {
       'sublayer-ground',
       'sublayer-floor',
       'sublayer-materials',
-      'sublayer-water',
       'sublayer-paths',
       'sublayer-plateau-tops',
       'sublayer-plateau-edges',
+      'sublayer-water',
       'sublayer-shadows',
       'sublayer-grid',
       'sublayer-walls',

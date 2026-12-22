@@ -10,6 +10,7 @@
 // itself, has no border units, and its edge is drawn soft (materialRenderer.ts).
 
 import { getBandSet, getBandSetIds, getCatalogEntry, getEntriesByType, qualifyTextureId, type CatalogEntry } from './packCatalog';
+import { SHORE_DEFAULT } from '../shared/clearWater';
 
 /** The material a new patch takes when none is picked. */
 export const DEFAULT_MATERIAL = 'GG_Cave_Ink';
@@ -27,10 +28,19 @@ function isCaveGround(entry: Pick<CatalogEntry, 'tags'>): boolean {
   return entry.tags.includes('cave') && !entry.tags.includes('face');
 }
 
-/** The installed floor textures tagged `outdoor`, then the cave floors: the ground the brushes paint plain. */
+/** An old water texture (a floor tagged `water`): offered by no list any more, as water is clear water. */
+const isWaterTile = (entry: Pick<CatalogEntry, 'tags'>): boolean => entry.tags.includes('water');
+
+/** The installed floor textures tagged `outdoor`, then the cave floors: the ground the brushes paint plain. No water. */
 export function outdoorFloorIds(): string[] {
-  const floors = getEntriesByType('floor');
+  const floors = getEntriesByType('floor').filter((e) => !isWaterTile(e));
   return [...floors.filter((e) => e.tags.includes('outdoor')), ...floors.filter((e) => !e.tags.includes('outdoor') && isCaveGround(e))].map((e) => e.id);
+}
+
+/** True for outdoor ground (a floor tagged `outdoor` that is no cave floor): new water over it starts as a pond. */
+export function isOutdoorGround(id: string | undefined): boolean {
+  const entry = id ? getCatalogEntry(id) : undefined;
+  return !!entry && entry.tags.includes('outdoor') && !isCaveGround(entry);
 }
 
 /** True for a slope face tile: a floor tagged `face`, offered by the slope's Face picker and nowhere else. */
@@ -38,9 +48,9 @@ export function isFaceTile(entry: Pick<CatalogEntry, 'tags'>): boolean {
   return entry.tags.includes('face');
 }
 
-/** The installed floor textures less the slope face tiles: what every list of floors offers. */
+/** The installed floor textures less the slope face tiles and the old water tiles: what every list of floors offers. */
 export function floorTextureEntries(): CatalogEntry[] {
-  return getEntriesByType('floor').filter((e) => !isFaceTile(e));
+  return getEntriesByType('floor').filter((e) => !isFaceTile(e) && !isWaterTile(e));
 }
 
 /** The Face picker's order of the face tiles, by material; any other comes after these. */
@@ -75,9 +85,20 @@ export function materialIds(): string[] {
   return [...sets, ...outdoorFloorIds().filter((id) => !fills.has(id))];
 }
 
-/** True for a plain floor texture material tagged `water`: its patches get a shore. */
+/** True for a plain floor texture tagged `water`: an older map's water, which turns into clear water as it opens. */
 export function isWaterMaterial(id: string): boolean {
   return isTextureMaterial(id) && (getCatalogEntry(id)?.tags.includes('water') ?? false);
+}
+
+/**
+ * What the Water brush paints with, always (shared/clearWater.ts): no texture and no band
+ * set, a tint over whatever is under the piece. Never a band, so never walled and never rock.
+ */
+export const CLEAR_WATER_MATERIAL = 'clear-water';
+
+/** True for the Water brush's clear water. */
+export function isClearWaterMaterial(id: string): boolean {
+  return id === CLEAR_WATER_MATERIAL;
 }
 
 /** True for the deep water texture, whose patches lie sunk in their banks. */
@@ -93,10 +114,16 @@ export function defaultShoreId(): string | undefined {
   return getEntriesByType('floor').find((e) => e.tags.includes('outdoor') && e.tags.includes('dirt'))?.id;
 }
 
-/** The texture a water patch's stored `shore` draws with; undefined for none. */
+/** The texture an older water patch's stored `shore` draws with; undefined for none. */
 export function shoreTextureOf(shore: string | undefined): string | undefined {
   if (shore === SHORE_NONE) return undefined;
   return shore ?? defaultShoreId();
+}
+
+/** The texture a clear water piece's stored `shore` draws with; undefined for none. */
+export function clearWaterShoreOf(shore: string | undefined): string | undefined {
+  if (shore === undefined || shore === SHORE_NONE) return undefined;
+  return shore === SHORE_DEFAULT ? defaultShoreId() : shore;
 }
 
 /** A floor name's last word that reads first: wild_grass_dark → Darker grass. */
@@ -126,6 +153,7 @@ export function materialLabel(setId: string): string {
 
 /** The name stem a painted piece takes, numbered on its layer: Water, Cave for a band set, else its texture's (Grass, Dirt). */
 export function pieceNameOf(material: string): string {
+  if (isClearWaterMaterial(material)) return 'Water';
   if (!isTextureMaterial(material)) return 'Cave';
   if (isWaterMaterial(material)) return 'Water';
   // The last word alone, so every grass is "Grass N" whatever its shade (Darker grass → Grass).
@@ -149,21 +177,10 @@ export function defaultSoftOf(textureId: string | undefined): number | undefined
   return (tags.includes('outdoor') && !tags.includes('water')) || (entry && isCaveGround(entry)) ? GROUND_SOFT_EDGE : undefined;
 }
 
-/** The installed water textures: floors tagged `water`. */
-export function waterTextureIds(): string[] {
-  return getEntriesByType('floor').filter((e) => e.tags.includes('water')).map((e) => e.id);
-}
-
 /** The installed outdoor ground textures that are not water, then the cave floors: what the Terrain entry of the brush lists first. */
 export function groundTextureIds(): string[] {
   const floors = getEntriesByType('floor');
   return [...floors.filter((e) => e.tags.includes('outdoor') && !e.tags.includes('water')), ...floors.filter((e) => !e.tags.includes('outdoor') && isCaveGround(e))].map((e) => e.id);
-}
-
-/** The installed water texture an older map's water mask is filled with: still water before deep. */
-export function defaultWaterId(): string | undefined {
-  const waters = waterTextureIds();
-  return waters.find((id) => !isDeepWater(id)) ?? waters[0];
 }
 
 /** The ground a new map is covered by unless another is picked: the outdoor floor tagged `grass`, else the first outdoor ground. */
@@ -172,25 +189,26 @@ export function defaultGroundId(): string | undefined {
   return (grounds.find((e) => e.tags.includes('grass') || /grass/i.test(e.material ?? e.id)) ?? grounds[0])?.id;
 }
 
-/** Every material as an entry of the brush lists it, its own kind first: ground for Terrain, water for Water, the band sets for Material. */
-export function brushMaterialIds(kind: 'material' | 'terrain' | 'water'): string[] {
+/**
+ * Every material as an entry of the brush lists it, its own kind first: ground for Terrain, the
+ * band sets for Material. The Water entry lists no materials: it paints clear water, its
+ * presets for tiles.
+ */
+export function brushMaterialIds(kind: 'material' | 'terrain'): string[] {
   const all = materialIds();
   if (kind === 'material') return all;
-  const first = kind === 'terrain' ? groundTextureIds() : waterTextureIds();
+  const first = groundTextureIds();
   return [...first, ...all.filter((id) => !first.includes(id))];
 }
 
 /**
  * What an entry of the brush paints with. The Material entry paints its picked material (a
- * band set or a texture); the Terrain and Water entries each remember a texture of their
- * own, starting on the first ground texture and the still water.
+ * band set or a texture); the Terrain entry remembers a texture of its own, starting on the
+ * first ground texture; the Water entry always paints clear water.
  */
-export function brushMaterial(
-  s: { material: string; groundMaterial?: string; waterMaterial?: string },
-  kind: 'material' | 'terrain' | 'water',
-): string {
+export function brushMaterial(s: { material: string; groundMaterial?: string }, kind: 'material' | 'terrain' | 'water'): string {
   if (kind === 'terrain') return s.groundMaterial ?? defaultGroundId() ?? s.material;
-  if (kind === 'water') return s.waterMaterial ?? defaultWaterId() ?? s.material;
+  if (kind === 'water') return CLEAR_WATER_MATERIAL;
   return s.material;
 }
 

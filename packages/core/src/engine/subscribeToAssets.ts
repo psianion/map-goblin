@@ -6,7 +6,7 @@
 import { Assets, Sprite, Texture } from 'pixi.js';
 import { useStore } from '../store/store';
 import { getLayerEntry, getOverheadContainer } from './sceneGraph';
-import type { AssetChild, Layer, LightChild } from '../store/types';
+import type { AssetChild, DungeonLayer, Layer, LightChild, ShapeChild } from '../store/types';
 import { lightPropOf } from '../assets/packCatalog';
 import { lightsByHost, shownAssetId, type LightStates } from '../shared/propLights';
 import { resolveTexture } from '../assets/textureLoader';
@@ -14,6 +14,7 @@ import { syncPropShadows } from './shadowPass';
 import { isLayerShown } from '../store/selectors';
 import { propField } from '../shared/propFields';
 import { belowWaterTint, type WaterBody } from '../shared/waterMask';
+import { clearWaterPropTint, clearWatersOf } from '../shared/clearWater';
 import type { Obb } from './tools/propPlacement';
 import { gridDivision, gridImages, syncImageGrid } from './imageGridRenderer';
 import { deskSubdividesGrid, getEditorDesk } from './editorDesk';
@@ -47,11 +48,18 @@ function applyAlpha(sprite: Sprite, childId: string): void {
   sprite.alpha = (looks.get(sprite)?.alpha ?? 1) * (fades.get(childId) ?? 1);
 }
 
+/** The water a prop may stand in: an older map's water masks, and the clear water pieces of its own layer, with the layer their ground is read from. */
+interface Waters {
+  bodies: readonly WaterBody[];
+  clear: readonly ShapeChild[];
+  layer: DungeonLayer | null;
+}
+
 /**
  * The water a prop on `layers[index]` stands in, topmost first: its own layer's, then each
- * visible layer under it on the same level.
+ * visible layer under it on the same level; and its own layer's clear water pieces.
  */
-function watersUnder(layers: readonly Layer[], index: number): WaterBody[] {
+function watersUnder(layers: readonly Layer[], index: number): Waters {
   const own = layers[index];
   const out: WaterBody[] = [];
   for (let i = index; i >= 0; i--) {
@@ -59,7 +67,7 @@ function watersUnder(layers: readonly Layer[], index: number): WaterBody[] {
     if (l.type !== 'dungeon' || l.levelId !== own.levelId || (i !== index && !l.visible)) continue;
     if (l.water) out.push(l.water);
   }
-  return out;
+  return own.type === 'dungeon' ? { bodies: out, clear: clearWatersOf(own.children), layer: own } : { bodies: out, clear: [], layer: null };
 }
 
 /**
@@ -68,7 +76,7 @@ function watersUnder(layers: readonly Layer[], index: number): WaterBody[] {
  * Note: sprite.width/height setters compute scale relative to the current texture, so
  * this must be called again after a texture swap (async load).
  */
-function syncSprite(sprite: Sprite, obj: AssetChild, waters: readonly WaterBody[]): void {
+function syncSprite(sprite: Sprite, obj: AssetChild, waters: Waters): void {
   sprite.visible = obj.visible && (looks.get(sprite)?.shown ?? true);
   applyAlpha(sprite, obj.id);
   sprite.position.set(obj.position.x, obj.position.y);
@@ -84,8 +92,11 @@ function syncSprite(sprite: Sprite, obj: AssetChild, waters: readonly WaterBody[
   // and every layer update syncs every sprite.
   sprite.scale.x = Math.abs(sprite.scale.x) * (obj.flipX ? -1 : 1);
   sprite.scale.y = Math.abs(sprite.scale.y) * (obj.flipY ? -1 : 1);
-  // Below water, the prop takes the colour of the water at its centre; dry, its own tint.
-  const tint = propField(obj, 'belowWater') ? belowWaterTint(obj.tint, waters, obj.position.x, obj.position.y) : obj.tint;
+  // Below water, the prop takes the colour of the water at its centre, at the depth there (clear
+  // water on its layer first, as that water tints the floor under it); dry, its own tint.
+  const { x, y } = obj.position;
+  const clear = () => (waters.layer && waters.clear.length > 0 ? clearWaterPropTint(obj.tint, waters.layer, waters.clear, x, y) : null);
+  const tint = propField(obj, 'belowWater') ? (clear() ?? belowWaterTint(obj.tint, waters.bodies, x, y)) : obj.tint;
   sprite.tint = parseInt(tint.replace('#', ''), 16);
 }
 
@@ -176,7 +187,7 @@ function applyTexture(
   sprite: Sprite,
   obj: AssetChild,
   spriteMap: Map<string, Sprite>,
-  waters: readonly WaterBody[],
+  waters: Waters,
   shown: string = obj.assetId,
 ): void {
   texturedAs.set(sprite, shown);

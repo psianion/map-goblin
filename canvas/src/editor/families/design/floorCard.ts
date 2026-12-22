@@ -2,6 +2,9 @@
 // Change, Tint, Opacity, the Fill fold), then Edge (Edge band, a painted border's texture and
 // width, and the layer's Floor edges). Colour shows for floors
 // without a texture, Tint and Fill for textured ones: each row only where it changes something.
+// Clear water has its own Water rows instead (its preset tiles, colour, Clarity, level with its
+// Auto switch, depth, rim and lines, then its shore, shore width and shallow line), and any
+// floor its Steps.
 
 import { z } from 'zod';
 import { selectLayerForChild } from '@/store/selectors';
@@ -21,7 +24,9 @@ import { FLOOR_VERBS, openOutlineNodes } from './verbs';
 import { drawnWallSetOf, edgeBandOf, fillOf, pickedFloors, roomPinsOver, state, unpinnedBandOf, wallSetOf, type FillValue } from './floorModel';
 import { ColourField, EdgePaintField, FillField, FloorEdgeField, LayerField, PAINTED_EDGE, PLAIN_WALLS as LAYER_WALLS, RockField, TextureField, WallsField } from './FloorFields';
 import { ShoreField } from '@/editor/families/terrain/MaterialsColumn';
-import { defaultShoreId, isWaterMaterial } from '@dnd/core/src/assets/materialKit';
+import { applyWaterPreset } from '@/editor/families/terrain/materialPick';
+import { WaterPresetField } from '@/editor/WaterPresets';
+import { defaultShoreId, SHORE_NONE } from '@dnd/core/src/assets/materialKit';
 import { SHORE_DEFAULT_WIDTH, SHORE_MAX_WIDTH, SHORE_MIN_WIDTH, shoreWidthOf } from '@dnd/core/src/shared/materialPatch';
 
 /** The softest edge the card sets, cells. */
@@ -29,6 +34,35 @@ const SOFT_MAX = 2;
 import { defaultBorderTexture } from '@dnd/core/src/engine/plateauKit';
 import { BORDER_DEFAULT_WIDTH, BORDER_MAX_WIDTH, BORDER_MIN_WIDTH, borderWidthOf } from '@dnd/core/src/shared/plateauShade';
 import { GROUND_HEIGHT_MAX, GROUND_HEIGHT_MIN, GROUND_HEIGHT_STEP, groundHeightOf } from '@dnd/core/src/shared/plateaus';
+import type { ClearWater, StepRings } from '@/store/types';
+import {
+  CLEAR_WATER_CLARITY,
+  CLEAR_WATER_DEPTH,
+  CLEAR_WATER_LINES,
+  CLEAR_WATER_LINE_SIZE,
+  CLEAR_WATER_LINE_SOFTNESS,
+  CLEAR_WATER_RIM_SHADE,
+  CLEAR_WATER_RIM_WIDTH,
+  CLEAR_WATER_TINT,
+  LINE_SEED_MAX,
+  LINE_SIZE_RANGE,
+  RIM_WIDTH_RANGE,
+  SHORE_DEFAULT,
+  WATER_PRESETS,
+  clearWaterLook,
+  presetOf,
+  waterGround,
+  type WaterPreset,
+} from '@dnd/core/src/shared/clearWater';
+import {
+  STEP_COUNT_MAX,
+  STEP_LIFT_DEFAULT,
+  STEP_LINE_DEFAULT,
+  STEP_SHADE_DEFAULT,
+  STEP_WIDTH_DEFAULT,
+  STEP_WIDTH_RANGE,
+  stepRingsLook,
+} from '@dnd/core/src/shared/stepRings';
 
 const styleOf = (o: ShapeChild): DungeonStyle | undefined => selectLayerForChild(state(), o.id)?.style;
 const fmtSq = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
@@ -95,7 +129,8 @@ const walls = defineCardField<'shape', string | null>({
   home: 'card',
   control: 'custom',
   render: WallsField,
-  visibleWhen: (o) => !isBrushCave(o),
+  // Clear water is always ground: it has no walls to pick.
+  visibleWhen: (o) => !isBrushCave(o) && !o.clearWater,
   // What its outline is drawn with: its edge band, its own pin, else its layer's set.
   read: (o) => (o.ground ? null : drawnWallSetOf(o) || o.edgeMaterial || LAYER_WALLS),
   write: (_store, ids, v) =>
@@ -180,23 +215,25 @@ const soft = defineCardField<'shape', number>({
   write: (_store, ids, v) => editChildren('Edge softness', ids, (c) => (c.childType === 'shape' ? { soft: v > 0 ? v : undefined } : null), editKey('floor.soft', ids)),
 });
 
-const isWater = (o: ShapeChild) => !!o.textureId && isWaterMaterial(o.textureId);
+const isClear = (o: ShapeChild): boolean => !!o.clearWater;
 
-/** A water piece's shore: a ground texture on the land side, or None. */
+/** A water piece's shore: a ground texture on the land side, or None. On clear water absent is None, the dirt floor stored as `default`. */
 const shore = defineCardField<'shape', string>({
   id: 'card.floor.shore',
   label: 'Shore',
   schema: z.string(),
-  default: '',
+  default: SHORE_NONE,
   home: 'card',
   control: 'custom',
   section: 'Water',
   render: ShoreField,
-  visibleWhen: isWater,
-  // '' is the default shore (the dirt floor); the field shows it by name.
-  read: (o) => o.shore ?? '',
+  visibleWhen: isClear,
+  // '' shows as the dirt floor, by name.
+  read: (o) => (o.shore === undefined || o.shore === SHORE_NONE ? SHORE_NONE : o.shore === SHORE_DEFAULT ? '' : o.shore),
   write: (_store, ids, v) => {
-    if (v) editChildren('Shore', ids, (c) => (c.childType === 'shape' ? { shore: v === defaultShoreId() ? undefined : v } : null));
+    if (!v) return;
+    const stored = v === SHORE_NONE ? undefined : v === defaultShoreId() ? SHORE_DEFAULT : v;
+    editChildren('Shore', ids, (c) => (c.childType === 'shape' ? { shore: stored } : null));
   },
 });
 
@@ -210,7 +247,7 @@ const shoreWidth = defineCardField<'shape', number>({
   control: 'stepper',
   section: 'Water',
   range: { min: SHORE_MIN_WIDTH, max: SHORE_MAX_WIDTH, step: 0.25, unit: 'sq' },
-  visibleWhen: isWater,
+  visibleWhen: (o) => isClear(o) && o.shore !== undefined && o.shore !== SHORE_NONE,
   read: (o) => shoreWidthOf(o.shoreWidth),
   write: (_store, ids, w) => editChildren('Shore width', ids, (c) => (c.childType === 'shape' ? { shoreWidth: w === SHORE_DEFAULT_WIDTH ? undefined : w } : null)),
 });
@@ -224,10 +261,235 @@ const shallowLine = defineCardField<'shape', boolean>({
   home: 'card',
   control: 'switch',
   section: 'Water',
-  visibleWhen: isWater,
+  visibleWhen: isClear,
   read: (o) => o.shallowLine === true,
   write: (_store, ids, on) => editChildren('Shallow line', ids, (c) => (c.childType === 'shape' ? { shallowLine: on ? true : undefined } : null)),
 });
+
+/* ── Clear water ───────────────────────────────────────── */
+
+/** Writes one setting of the picked clear water; its default is stored as nothing. A slider's drag folds into one undo step. */
+function writeWater<K extends keyof ClearWater>(label: string, ids: readonly string[], key: K, value: ClearWater[K], fallback: ClearWater[K], coalesce = true): void {
+  editChildren(
+    label,
+    ids,
+    (c) => {
+      if (c.childType !== 'shape' || !c.clearWater) return null;
+      const next: ClearWater = { ...c.clearWater, [key]: value };
+      if (key !== 'tint' && value === fallback) delete next[key];
+      return { clearWater: next };
+    },
+    coalesce ? editKey(`floor.water.${key}`, ids) : undefined,
+  );
+}
+
+const waterLook = (o: ShapeChild) => clearWaterLook(o.clearWater ?? { tint: CLEAR_WATER_TINT });
+
+/** The colour everything under the water is multiplied by. */
+const waterColour = defineCardField<'shape', string>({
+  id: 'card.floor.waterColour',
+  label: 'Colour',
+  schema: z.string(),
+  default: CLEAR_WATER_TINT,
+  home: 'card',
+  control: 'colour',
+  section: 'Water',
+  visibleWhen: isClear,
+  read: (o) => waterLook(o).tint,
+  write: (_store, ids, v) => writeWater('Water colour', ids, 'tint', v, CLEAR_WATER_TINT),
+});
+
+/** A 0 to 1 setting of clear water, as a slider read in per cent. */
+function waterSlider(key: 'depth' | 'rimShade' | 'lines' | 'lineSoftness' | 'clarity', label: string, fallback: number) {
+  return defineCardField<'shape', number>({
+    id: `card.floor.water.${key}`,
+    label,
+    schema: z.number().min(0).max(1),
+    default: fallback,
+    home: 'card',
+    control: 'slider',
+    section: 'Water',
+    range: { min: 0, max: 1, step: 0.05, unit: '%' },
+    visibleWhen: isClear,
+    read: (o) => waterLook(o)[key],
+    write: (_store, ids, v) => writeWater(label, ids, key, v, fallback),
+  });
+}
+
+/** A setting of clear water in cells, as a slider. */
+function waterCells(key: 'rimWidth' | 'lineSize', label: string, fallback: number, range: { min: number; max: number }) {
+  return defineCardField<'shape', number>({
+    id: `card.floor.water.${key}`,
+    label,
+    schema: z.number().min(range.min).max(range.max),
+    default: fallback,
+    home: 'card',
+    control: 'slider',
+    section: 'Water',
+    range: { min: range.min, max: range.max, step: 0.25, unit: 'sq' },
+    visibleWhen: isClear,
+    read: (o) => waterLook(o)[key],
+    write: (_store, ids, v) => writeWater(label, ids, key, v, fallback),
+  });
+}
+
+/** The preset the water's look is (colour, Clarity, rim and lines), as picture tiles; a pick sets those on the picked waters. */
+const waterPreset = defineCardField<'shape', string>({
+  id: 'card.floor.water.preset',
+  label: 'Preset',
+  schema: z.string(),
+  default: '',
+  home: 'card',
+  control: 'custom',
+  section: 'Water',
+  render: WaterPresetField,
+  visibleWhen: isClear,
+  read: (o) => (o.clearWater ? (presetOf(o.clearWater) ?? '') : ''),
+  write: (_store, ids, v) => {
+    if (WATER_PRESETS.some((p) => p.id === v)) applyWaterPreset(ids, v as WaterPreset);
+  },
+});
+
+const waterClarity = waterSlider('clarity', 'Clarity', CLEAR_WATER_CLARITY);
+
+/** The level the water stands at with none set: the highest ground under it (half a square over flat ground). */
+const autoLevel = (o: ShapeChild): number => {
+  const layer = dungeonLayerOf(o);
+  return layer ? waterGround(layer, { ...o, clearWater: { ...o.clearWater!, level: undefined } }).level : 0;
+};
+
+/** The surface height, squares, on the ground's scale: set by the slider, or the automatic level while Auto is on. */
+const waterLevel = defineCardField<'shape', number>({
+  id: 'card.floor.water.level',
+  label: 'Level',
+  schema: z.number().min(GROUND_HEIGHT_MIN).max(GROUND_HEIGHT_MAX),
+  default: 0,
+  home: 'card',
+  control: 'slider',
+  section: 'Water',
+  range: { min: GROUND_HEIGHT_MIN, max: GROUND_HEIGHT_MAX, step: GROUND_HEIGHT_STEP, unit: 'sq' },
+  visibleWhen: isClear,
+  read: (o) => waterLook(o).level ?? autoLevel(o),
+  write: (_store, ids, v) =>
+    editChildren(
+      'Water level',
+      ids,
+      (c) => (c.childType === 'shape' && c.clearWater ? { clearWater: { ...c.clearWater, level: Math.min(GROUND_HEIGHT_MAX, Math.max(GROUND_HEIGHT_MIN, v)) } } : null),
+      editKey('floor.water.level', ids),
+    ),
+});
+
+/** On, the level follows the ground under the water; off, it stays where it is now. */
+const waterLevelAuto = defineCardField<'shape', boolean>({
+  id: 'card.floor.water.levelAuto',
+  label: 'Auto level',
+  schema: z.boolean(),
+  default: true,
+  home: 'card',
+  control: 'switch',
+  section: 'Water',
+  visibleWhen: isClear,
+  read: (o) => o.clearWater?.level === undefined,
+  write: (_store, ids, on) =>
+    editChildren('Auto level', ids, (c) => {
+      if (c.childType !== 'shape' || !c.clearWater) return null;
+      const next: ClearWater = { ...c.clearWater };
+      if (on) delete next.level;
+      else next.level = autoLevel(c);
+      return { clearWater: next };
+    }),
+});
+
+const waterDepth = waterSlider('depth', 'Depth', CLEAR_WATER_DEPTH);
+const waterRimShade = waterSlider('rimShade', 'Rim shade', CLEAR_WATER_RIM_SHADE);
+const waterRimWidth = waterCells('rimWidth', 'Rim width', CLEAR_WATER_RIM_WIDTH, RIM_WIDTH_RANGE);
+const waterLines = waterSlider('lines', 'Lines', CLEAR_WATER_LINES);
+const waterLineSize = waterCells('lineSize', 'Line size', CLEAR_WATER_LINE_SIZE, LINE_SIZE_RANGE);
+const waterLineSoftness = waterSlider('lineSoftness', 'Line softness', CLEAR_WATER_LINE_SOFTNESS);
+
+/** A different net of lines, picked at random: one undo step a press. */
+const waterNewPattern = defineCardField<'shape', number>({
+  id: 'card.floor.water.lineSeed',
+  label: 'New pattern',
+  schema: z.number(),
+  default: 0,
+  home: 'card',
+  control: 'button',
+  section: 'Water',
+  visibleWhen: (o) => isClear(o) && waterLook(o).lines > 0,
+  read: (o) => waterLook(o).lineSeed,
+  write: (_store, ids) => writeWater('New pattern', ids, 'lineSeed', 1 + Math.floor(Math.random() * LINE_SEED_MAX), 0, false),
+});
+
+/* ── Steps ─────────────────────────────────────────────── */
+
+const hasSteps = (o: ShapeChild): boolean => !!o.steps;
+const stepsOf = (o: ShapeChild) => stepRingsLook(o.steps ?? { count: 1 });
+
+/** Writes one setting of the picked floors' steps; its default is stored as nothing. */
+function writeSteps<K extends Exclude<keyof StepRings, 'count'>>(label: string, ids: readonly string[], key: K, value: number, fallback: number): void {
+  editChildren(
+    label,
+    ids,
+    (c) => {
+      if (c.childType !== 'shape' || !c.steps) return null;
+      const next: StepRings = { ...c.steps, [key]: value };
+      if (value === fallback) delete next[key];
+      return { steps: next };
+    },
+    editKey(`floor.steps.${key}`, ids),
+  );
+}
+
+/** How many steps rise inside the outline; 0 takes them off. */
+const steps = defineCardField<'shape', number>({
+  id: 'card.floor.steps',
+  label: 'Steps',
+  schema: z.number().int().min(0).max(STEP_COUNT_MAX),
+  default: 0,
+  home: 'card',
+  control: 'stepper',
+  section: 'Steps',
+  range: { min: 0, max: STEP_COUNT_MAX, step: 1 },
+  read: (o) => (o.steps ? stepsOf(o).count : 0),
+  write: (_store, ids, n) =>
+    editChildren('Steps', ids, (c) => (c.childType === 'shape' ? { steps: n > 0 ? { ...(c.steps ?? {}), count: n } : undefined } : null)),
+});
+
+const stepWidth = defineCardField<'shape', number>({
+  id: 'card.floor.stepWidth',
+  label: 'Step width',
+  schema: z.number().min(STEP_WIDTH_RANGE.min).max(STEP_WIDTH_RANGE.max),
+  default: STEP_WIDTH_DEFAULT,
+  home: 'card',
+  control: 'stepper',
+  section: 'Steps',
+  range: { min: STEP_WIDTH_RANGE.min, max: STEP_WIDTH_RANGE.max, step: 0.25, unit: 'sq' },
+  visibleWhen: hasSteps,
+  read: (o) => stepsOf(o).width,
+  write: (_store, ids, w) => writeSteps('Step width', ids, 'width', w, STEP_WIDTH_DEFAULT),
+});
+
+/** A 0 to 1 setting of the steps, as a slider read in per cent. */
+function stepSlider(key: 'line' | 'shade' | 'lift', label: string, fallback: number) {
+  return defineCardField<'shape', number>({
+    id: `card.floor.steps.${key}`,
+    label,
+    schema: z.number().min(0).max(1),
+    default: fallback,
+    home: 'card',
+    control: 'slider',
+    section: 'Steps',
+    range: { min: 0, max: 1, step: 0.05, unit: '%' },
+    visibleWhen: hasSteps,
+    read: (o) => stepsOf(o)[key],
+    write: (_store, ids, v) => writeSteps(label, ids, key, v, fallback),
+  });
+}
+
+const stepLine = stepSlider('line', 'Line', STEP_LINE_DEFAULT);
+const stepShade = stepSlider('shade', 'Shade', STEP_SHADE_DEFAULT);
+const stepLift = stepSlider('lift', 'Lift', STEP_LIFT_DEFAULT);
 
 /** How many nodes the outline has, while it is open in node mode. */
 const nodes = defineCardField<'shape', string>({
@@ -253,7 +515,7 @@ const colour = defineCardField<'shape', string>({
   control: 'custom',
   section: 'Look',
   render: ColourField,
-  visibleWhen: (o) => !hasLiveTexture(o.textureId),
+  visibleWhen: (o) => !hasLiveTexture(o.textureId) && !o.clearWater,
   read: (o) => {
     const style = styleOf(o);
     return style ? floorColorOf(o, style) : '#ffffff';
@@ -281,7 +543,9 @@ const texture = defineCardField<'shape', string>({
   section: 'Look',
   render: TextureField,
   read: (o) => o.textureId ?? '',
-  write: (_store, ids, textureId) => editChildren('Set Texture', ids, () => ({ textureId: textureId || undefined })),
+  // A texture picked for clear water turns it back into a floor of that texture.
+  write: (_store, ids, textureId) =>
+    editChildren('Set Texture', ids, (c) => ({ textureId: textureId || undefined, ...(c.childType === 'shape' && c.clearWater && textureId ? { clearWater: undefined } : {}) })),
 });
 
 const tint = defineCardField<'shape', string>({
@@ -443,5 +707,11 @@ export const floorCard = defineCard<'shape'>({
   kind: 'shape',
   title: () => 'Floor',
   verbs: FLOOR_VERBS,
-  fields: [size, layer, walls, rock, wallWidth, height, nodes, colour, texture, tint, opacity, soft, fill, shore, shoreWidth, shallowLine, edgeBand, edgePaint, edgePaintWidth, floorEdges],
+  fields: [
+    size, layer, walls, rock, wallWidth, height, nodes, colour, texture, tint, opacity, soft, fill,
+    waterPreset, waterColour, waterClarity, waterLevel, waterLevelAuto, waterDepth, waterRimShade, waterRimWidth, waterLines, waterLineSize, waterLineSoftness, waterNewPattern,
+    shore, shoreWidth, shallowLine,
+    steps, stepWidth, stepLine, stepShade, stepLift,
+    edgeBand, edgePaint, edgePaintWidth, floorEdges,
+  ],
 });
