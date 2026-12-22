@@ -1,15 +1,20 @@
 import { useMemo, useRef, useState } from 'react';
 import { roomLabel } from '@dnd/core/src/shared/prep';
 import type { Handout, StoryState } from '@dnd/mechanics/story';
-import { Button, Caption, Chip, Input, PrimaryButton, Seg } from '@dnd/ui';
+import { Button, Caption, Chip, IconKeyButton, Input, PrimaryButton, Seg, cn } from '@dnd/ui';
+import { EyeOff, FlipHorizontal2, Lock, Pencil, Trash2 } from '@dnd/ui/icons';
 import { notify } from '@dnd/ui/toast';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { usePortraitUrl } from '../../shell/portrait';
 import { withoutSupersededSeats } from '../../shell/top/roster';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import { uploadArt } from '../tokens/portrait';
+import { Tip } from '../sound/SoundTiles';
 import { useMapRooms, useScenePrep } from '../triggers/scenePrep';
 import { currentAudience, stillUp, stillUpText, useStoryAudience } from './audience';
+import { HandoutReader } from './HandoutReader';
+import { openHandouts } from './openHandouts';
+import { useSides } from './sides';
 
 const send = (action: string, payload: unknown): void => useSessionStore.getState().sendCommand('story', action, payload);
 
@@ -154,23 +159,47 @@ export function StoryBody() {
   );
 }
 
-/** A handout picture at thumbnail size; nothing while it loads or when there is none. */
-function HandoutThumb({ assetId, alt }: { assetId: string | undefined; alt: string }) {
+/** A handout picture at thumbnail size, whole; nothing while it loads or when there is none. */
+function HandoutThumb({ assetId, alt, className }: { assetId: string | undefined; alt: string; className: string }) {
   const url = usePortraitUrl(assetId ?? null);
   if (!url) return null;
-  return <img src={url} alt={alt} data-testid="handout-thumb" className="h-16 w-full rounded-control object-cover" />;
+  return <img src={url} alt={alt} data-testid="handout-thumb" className={cn('w-full object-contain', className)} />;
 }
 
+/** A tile fills the strip's height and no more: the picture gives way to the rows under it. */
 function HandoutCard({ h, shown }: { h: Handout; shown: StoryState['shown'] }) {
   const isShown = shown?.handoutId === h.id;
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [reading, setReading] = useState(false);
+  const side = useSides(h);
   return (
-    <li className="flex w-40 shrink-0 flex-col gap-1 rounded-control border border-line p-1.5" data-testid="handout-card" data-shown={isShown || undefined}>
-      <HandoutThumb assetId={h.assetId} alt={h.caption} />
-      <span className="truncate text-xs text-text">{h.caption}</span>
-      {h.text && <span className="line-clamp-2 text-xs text-text-3">{h.text}</span>}
+    <li className="flex w-52 shrink-0 flex-col gap-1 rounded-control border border-line p-1.5" data-testid="handout-card" data-shown={isShown || undefined}>
+      <button
+        type="button"
+        className="relative min-h-0 flex-1 overflow-hidden rounded-control bg-panel-2 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+        onClick={() => setReading(true)}
+      >
+        {side.assetId ? (
+          <HandoutThumb assetId={side.assetId} alt={h.caption} className="absolute inset-0 h-full" />
+        ) : (
+          <span className="absolute inset-0 px-2 py-1.5 text-left text-xs whitespace-pre-wrap text-text-3">{h.text}</span>
+        )}
+      </button>
+      <div className="flex h-[26px] shrink-0 items-center gap-0.5">
+        <span className="min-w-0 flex-1 truncate text-xs text-text">{h.caption}</span>
+        {side.turn && (
+          <Tip label="Turn over">
+            <IconKeyButton size={26} icon={FlipHorizontal2} label="Turn over" data-testid="handout-turn" onClick={side.turn} />
+          </Tip>
+        )}
+        {h.card && (
+          <Tip label="Edit in Handouts">
+            <IconKeyButton size={26} icon={Pencil} label="Edit in Handouts" data-testid="handout-edit" onClick={() => void openHandouts(h.card)} />
+          </Tip>
+        )}
+      </div>
       {confirmDelete ? (
-        <div className="flex flex-wrap gap-1" data-testid="handout-delete-confirm">
+        <div className="flex h-[26px] shrink-0 items-center gap-1" data-testid="handout-delete-confirm">
           <Button variant="destructive" size="xs" data-testid="handout-delete-yes" onClick={() => send('handout-delete', { id: h.id })}>
             Delete
           </Button>
@@ -179,23 +208,47 @@ function HandoutCard({ h, shown }: { h: Handout; shown: StoryState['shown'] }) {
           </Button>
         </div>
       ) : (
-        <div className="flex flex-wrap gap-1">
-          <Button variant="outline" size="xs" data-testid="handout-show" onClick={() => send('show', { handoutId: h.id, audience: currentAudience(), mode: 'card' })}>
-            Show
-          </Button>
-          <Button variant="outline" size="xs" data-testid="handout-full" onClick={() => send('show', { handoutId: h.id, audience: currentAudience(), mode: 'full' })}>
-            Full screen
-          </Button>
-          {isShown && (
-            <Button variant="ghost" size="xs" data-testid="handout-hide" onClick={() => send('hide', {})}>
-              Hide
+        <div className="flex h-[26px] shrink-0 items-center gap-1">
+          {h.gmOnly ? (
+            <Button variant="outline" size="xs" data-testid="handout-open" onClick={() => setReading(true)}>
+              Open
             </Button>
+          ) : (
+            <>
+              <Button variant="outline" size="xs" data-testid="handout-show" onClick={() => send('show', { handoutId: h.id, audience: currentAudience(), mode: 'card' })}>
+                Show
+              </Button>
+              <Button variant="outline" size="xs" data-testid="handout-full" onClick={() => send('show', { handoutId: h.id, audience: currentAudience(), mode: 'full' })}>
+                Full screen
+              </Button>
+            </>
           )}
-          <Button variant="ghost" size="xs" data-testid="handout-delete" onClick={() => setConfirmDelete(true)}>
-            Delete
-          </Button>
+          <span className="ml-auto flex">
+            {isShown && (
+              <Tip label="Hide">
+                <IconKeyButton size={26} icon={EyeOff} label="Hide" data-testid="handout-hide" onClick={() => send('hide', {})} />
+              </Tip>
+            )}
+            <Tip label="Delete">
+              <IconKeyButton size={26} icon={Trash2} label="Delete" data-testid="handout-delete" onClick={() => setConfirmDelete(true)} />
+            </Tip>
+          </span>
         </div>
       )}
+      {(h.back || h.gmOnly) && (
+        <span className="flex h-4 shrink-0 items-center gap-1 text-xs text-text-3" data-testid="handout-side">
+          {side.gmOnly ? (
+            <>
+              <Lock aria-hidden strokeWidth={1.75} className="size-3" /> GM only
+            </>
+          ) : side.onBack ? (
+            'Back, for players'
+          ) : (
+            'Front, for players'
+          )}
+        </span>
+      )}
+      {reading && <HandoutReader handout={h} startTurned={side.onBack} onClose={() => setReading(false)} />}
     </li>
   );
 }
@@ -231,7 +284,7 @@ export function StoryStrip() {
       </ul>
       {adding ? (
         <form
-          className="flex w-56 shrink-0 flex-col gap-1"
+          className="flex w-56 shrink-0 flex-col gap-1 overflow-y-auto"
           data-testid="handout-form"
           onSubmit={(e) => {
             e.preventDefault();
@@ -244,7 +297,7 @@ export function StoryStrip() {
           }}
         >
           <Input value={caption} placeholder="Caption" aria-label="Handout caption" onChange={(e) => setCaption(e.target.value)} />
-          <HandoutThumb assetId={assetId ?? undefined} alt="Handout image" />
+          <HandoutThumb assetId={assetId ?? undefined} alt="Handout image" className="h-16 shrink-0" />
           <Button type="button" variant="outline" size="sm" className="self-start" disabled={uploading} data-testid="handout-image" onClick={() => fileRef.current?.click()}>
             {uploading ? 'Uploading…' : assetId ? 'Replace image' : 'Add image'}
           </Button>
@@ -274,9 +327,14 @@ export function StoryStrip() {
           </div>
         </form>
       ) : (
-        <Button variant="outline" size="sm" className="shrink-0 self-start" data-testid="handout-add" onClick={() => setAdding(true)}>
-          Add handout
-        </Button>
+        <div className="flex shrink-0 items-start gap-1.5">
+          <Button variant="outline" size="sm" data-testid="handout-add" onClick={() => setAdding(true)}>
+            Add handout
+          </Button>
+          <Button variant="outline" size="sm" data-testid="handout-make" onClick={() => void openHandouts()}>
+            Make in Handouts
+          </Button>
+        </div>
       )}
       {story.shown && (
         <div className="flex shrink-0 flex-col items-start gap-0.5" data-testid="story-showing">

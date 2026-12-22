@@ -1,10 +1,12 @@
+import { useState } from 'react';
 import { journalOf, type JournalEntry, type JournalKicker, type TriggersState } from '@dnd/mechanics/triggers';
-import type { StoryState } from '@dnd/mechanics/story';
+import type { Handout, StoryState } from '@dnd/mechanics/story';
 import { Caption } from '@dnd/ui';
 import { usePortraitUrl } from '../../shell/portrait';
 import { closeSheet } from '../../shell/sheets/registry';
 import { SheetFrame } from '../../shell/sheets/SheetFrame';
 import { useModuleState, useSessionStore } from '../../session/store';
+import { HandoutReader } from './HandoutReader';
 import { useMarkJournalSeen } from '../triggers/journalActivity';
 import { NoteImage } from '../triggers/NoteImage';
 
@@ -28,11 +30,35 @@ function Card({ entry, sceneId }: { entry: JournalEntry; sceneId: string | null 
   );
 }
 
-function HandoutImage({ assetId, alt }: { assetId: string; alt: string }) {
-  const url = usePortraitUrl(assetId);
-  if (!url) return null;
-  return <img src={url} alt={alt} data-testid="journal-handout-image" className="my-1 max-h-64 w-full rounded-control object-contain" />;
+/** A handout this seat was shown: its picture in small, its name and the time. Pressing it opens the reader. */
+function HandoutEntry({ handout, at }: { handout: Handout; at: number }) {
+  const [reading, setReading] = useState(false);
+  const url = usePortraitUrl(handout.assetId ?? null);
+  return (
+    <article className="overflow-hidden rounded-control border border-line bg-panel-2" data-testid="journal-handout">
+      <button
+        type="button"
+        className="flex w-full items-start gap-3 px-2.5 py-2 text-left outline-none hover:bg-panel focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+        onClick={() => setReading(true)}
+      >
+        {handout.assetId && (
+          <span className="flex h-[68px] w-12 shrink-0 items-center justify-center">
+            {url && <img src={url} alt={handout.caption} data-testid="journal-handout-image" className="max-h-full max-w-full object-contain" />}
+          </span>
+        )}
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <Caption>Handout</Caption>
+          <span className="text-sm font-medium break-words text-text">{handout.caption}</span>
+          {handout.text && <span className="line-clamp-2 text-xs text-text-2">{handout.text}</span>}
+          <time className="font-mono text-xs text-text-3">{clock(at)}</time>
+        </span>
+      </button>
+      {reading && <HandoutReader handout={handout} onClose={() => setReading(false)} />}
+    </article>
+  );
 }
+
+type SharedRow = { id: string; at: number } & ({ title: string } | { handout: Handout });
 
 /** The player's Journal sheet: every card the DM has shared, and the handouts shown to this seat. */
 export function JournalSheet() {
@@ -42,10 +68,10 @@ export function JournalSheet() {
   const entries = triggers ? journalOf(triggers) : [];
   useMarkJournalSeen(entries);
   // Read-alouds arrive as cards in the triggers journal above; handouts and title cards are the story's own.
-  const shared = (story?.journal ?? []).flatMap((j) => {
-    if (j.kind === 'title') return [{ id: j.id, at: j.sharedAt, title: j.ref, text: undefined as string | undefined, assetId: undefined as string | undefined, kind: 'Title card' }];
+  const shared = (story?.journal ?? []).flatMap((j): SharedRow[] => {
+    if (j.kind === 'title') return [{ id: j.id, at: j.sharedAt, title: j.ref }];
     const h = j.kind === 'handout' ? story?.handouts.find((x) => x.id === j.ref) : undefined;
-    return h ? [{ id: j.id, at: j.sharedAt, title: h.caption, text: h.text, assetId: h.assetId, kind: 'Handout' }] : [];
+    return h ? [{ id: j.id, at: j.sharedAt, handout: h }] : [];
   });
   return (
     <SheetFrame title="Journal" onClose={closeSheet} testId="journal-sheet">
@@ -58,15 +84,17 @@ export function JournalSheet() {
         {[...entries].reverse().map((c) => (
           <Card key={c.id} entry={c} sceneId={sceneId} />
         ))}
-        {[...shared].reverse().map((x) => (
-          <article key={x.id} className="rounded-control border border-line bg-panel-2 px-2.5 py-2" data-testid={x.kind === 'Handout' ? 'journal-handout' : 'journal-title'}>
-            <Caption>{x.kind}</Caption>
-            <p className="text-sm font-medium text-text">{x.title}</p>
-            {x.assetId && <HandoutImage assetId={x.assetId} alt={x.title} />}
-            {x.text && <p className="text-xs whitespace-pre-wrap text-text-2">{x.text}</p>}
-            <time className="font-mono text-xs text-text-3">{clock(x.at)}</time>
-          </article>
-        ))}
+        {[...shared].reverse().map((x) =>
+          'handout' in x ? (
+            <HandoutEntry key={x.id} handout={x.handout} at={x.at} />
+          ) : (
+            <article key={x.id} className="rounded-control border border-line bg-panel-2 px-2.5 py-2" data-testid="journal-title">
+              <Caption>Title card</Caption>
+              <p className="text-sm font-medium text-text">{x.title}</p>
+              <time className="font-mono text-xs text-text-3">{clock(x.at)}</time>
+            </article>
+          ),
+        )}
       </div>
     </SheetFrame>
   );

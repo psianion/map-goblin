@@ -21,6 +21,8 @@ export interface SignInState {
   nonce: string
   /** Expiry, epoch ms. */
   exp: number
+  /** The sign-in began in Handouts and goes back there; absent, it is the table's own. */
+  to?: 'handouts'
 }
 
 /** Kept apart from session tokens, which the same secret signs. */
@@ -47,10 +49,11 @@ export function readState(secret: string, value: string | null): SignInState | n
   } catch {
     return null
   }
-  const { target, role, nonce, exp } = (parsed ?? {}) as Record<string, unknown>
+  const { target, role, nonce, exp, to } = (parsed ?? {}) as Record<string, unknown>
   if (typeof target !== 'string' || typeof nonce !== 'string' || typeof exp !== 'number') return null
   if (role !== 'dm' && role !== 'player') return null
-  return { target, role, nonce, exp }
+  if (to !== undefined && to !== 'handouts') return null
+  return { target, role, nonce, exp, ...(to ? { to } : {}) }
 }
 
 export function newNonce(): string {

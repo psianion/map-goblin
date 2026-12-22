@@ -58,7 +58,7 @@ import type { ScenePrep, StoredScenePrep, SerializedMapData } from '@dnd/core/sr
 // D3 — the value comes through mechanics (pure), never a runtime @dnd/core import.
 import { journalOf, normalizePrep, roomKeysOf, type TriggersState } from '@dnd/mechanics/triggers'
 import { reauthoredDoors, type DoorsState } from '@dnd/mechanics/doors'
-import { carryDismissals, type StoryState } from '@dnd/mechanics/story'
+import { carryDismissals, type Handout, type StoryState } from '@dnd/mechanics/story'
 import type { TokensState } from '@dnd/mechanics/tokens'
 import type { DoorChild } from '@dnd/core/src/shared/types'
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol'
@@ -153,8 +153,11 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
 
   if (method === 'GET' && resource === 'health' && !id) return json(res, 200, { ok: true })
   // Answered with sign-in off too: it is how a page learns whether to offer Discord at all.
-  if (method === 'GET' && resource === 'auth' && id === 'discord' && !sub)
-    return json(res, 200, { enabled: signInOn(deps) !== null })
+  // Handouts asks for itself (`?for=handouts`): a sign-in it starts also needs its address.
+  if (method === 'GET' && resource === 'auth' && id === 'discord' && !sub) {
+    const forHandouts = new URL(req.url ?? '/', 'http://localhost').searchParams.get('for') === 'handouts'
+    return json(res, 200, { enabled: signInOn(deps) !== null && (!forHandouts || publicHandoutsUrl() !== null) })
+  }
   if (method === 'GET' && resource === 'auth' && id === 'discord' && sub === 'start' && !sub2)
     return startDiscordSignIn(deps, req, res)
   if (method === 'GET' && resource === 'auth' && id === 'discord' && sub === 'callback' && !sub2)
@@ -178,6 +181,10 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
   if (method === 'POST' && resource === 'seat' && id === 'refresh' && !sub) return refreshSeat(deps, req, res)
   if (method === 'POST' && resource === 'campaigns' && id && sub === 'handoff' && !sub2)
     return mintHandoff(deps, req, res, id)
+  if (method === 'POST' && resource === 'campaigns' && id && sub === 'story' && !sub2)
+    return postStory(deps, req, res, id)
+  if (method === 'GET' && resource === 'campaigns' && id && sub === 'story' && sub2 === 'handouts' && !sub3)
+    return listHandouts(deps, req, res, id)
   if (method === 'POST' && resource === 'handoff' && id === 'redeem' && !sub) return redeemHandoff(deps, req, res)
   if (method === 'GET' && resource === 'campaigns' && id && sub === 'export' && !sub2)
     return exportCampaign(deps, req, res, id)
@@ -342,13 +349,23 @@ function refreshSeat(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
 
 /** Where players and the DM reach the table; the bot's invite links read the same setting. */
 function publicTableUrl(): string | null {
-  const url = process.env.PUBLIC_TABLE_URL?.trim()
+  return publicUrl(process.env.PUBLIC_TABLE_URL)
+}
+
+/** Where the DM reaches Handouts, the card editor. */
+function publicHandoutsUrl(): string | null {
+  return publicUrl(process.env.PUBLIC_HANDOUTS_URL)
+}
+
+function publicUrl(setting: string | undefined): string | null {
+  const url = setting?.trim()
   return url ? url.replace(/\/+$/, '') : null
 }
 
 /**
  * POST /api/campaigns/:id/handoff — DM token in, a single-use code and the table link that
  * carries it out (decision 13). The code rides in the fragment, which no server log sees.
+ * `{to: 'handouts', card?}` answers a link to Handouts instead, opening on that card.
  */
 async function mintHandoff(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): Promise<void> {
   const dm = requireSession(deps, req, res, { campaignId, role: 'dm' })
@@ -357,6 +374,14 @@ async function mintHandoff(deps: RouteDeps, req: IncomingMessage, res: ServerRes
   // with it. Optional; an empty body is the older canvas.
   const body = await readJson(req, res)
   if (!body) return
+  if (body.to !== undefined) {
+    if (body.to !== 'handouts') return json(res, 400, { error: "a hand-over goes to the table, or to 'handouts'" })
+    const handouts = publicHandoutsUrl()
+    if (!handouts) return json(res, 503, { error: 'This table server has no PUBLIC_HANDOUTS_URL set, so it cannot say where Handouts is.' })
+    const code = deps.handoffs.mint(campaignId, dm.id)
+    const card = text(body.card)
+    return json(res, 200, { code, handoutsUrl: `${handouts}/#link=${code}${card ? `&card=${encodeURIComponent(card)}` : ''}` })
+  }
   const sceneId = text(body.sceneId)
   if (sceneId && deps.stores.scenes.get(sceneId)?.campaign_id !== campaignId) {
     return json(res, 400, { error: `no scene '${sceneId}' in this campaign` })
@@ -390,6 +415,82 @@ async function redeemHandoff(deps: RouteDeps, req: IncomingMessage, res: ServerR
     campaignName: campaign.name,
     token: issueToken(deps.hmacSecret, dm.id, campaign.id, 'dm'),
     ...(handoff.sceneId ? { sceneId: handoff.sceneId } : {}),
+  })
+}
+
+// ─── The story, over HTTP ─────────────────────────────────
+
+/** What Handouts may do to the story without a seat at the table. */
+const STORY_ACTIONS: ReadonlySet<unknown> = new Set(['handout-upsert', 'handout-delete', 'show', 'hide'])
+
+const storyOf = (deps: HttpDeps, campaignId: string): StoryState => deps.modules.readState(campaignId, 'story') as StoryState
+
+/**
+ * POST /api/campaigns/:id/story {action, payload} — DM. A handout sent from Handouts, hosted or
+ * not. At a live table it is a command like the dock's own: every seat hears it and the DM can
+ * undo it. With no table it is written for the next one, and nothing can be shown.
+ */
+async function postStory(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): Promise<void> {
+  const dm = requireSession(deps, req, res, { campaignId, role: 'dm' })
+  if (!dm) return
+  const body = await readJson(req, res)
+  if (!body) return
+  if (!STORY_ACTIONS.has(body.action)) return json(res, 400, { error: 'no such story action' })
+  const action = body.action as string
+
+  const live = deps.stores.sessions.getActiveByCampaign(campaignId)
+  if (live) {
+    const refused = deps.sessionManager.runStory(live.id, campaignId, action, body.payload, dm.id)
+    return refused ? json(res, 400, { error: refused.message }) : json(res, 200, { ok: true })
+  }
+  if (action === 'show') return json(res, 409, { error: 'the table is not hosted, so there is nobody to show it to' })
+
+  const before = storyOf(deps, campaignId)
+  const refused = deps.modules.dispatch('story', action, body.payload, {
+    campaignId,
+    sessionId: '',
+    activeSceneId: null,
+    sender: { role: 'dm', identityId: dm.id },
+    players: [],
+    broadcast: () => {},
+  })
+  if (refused) return json(res, 400, { error: refused.message })
+  if (action === 'handout-upsert' || action === 'handout-delete') {
+    dropOldPictures(deps, campaignId, before, storyOf(deps, campaignId), (body.payload as { id?: unknown }).id)
+  }
+  json(res, 200, { ok: true })
+}
+
+const picturesOf = (handout: Handout): string[] =>
+  [handout.assetId, handout.back?.assetId].filter((id): id is string => id !== undefined)
+
+/**
+ * A card written over or removed while no table is live leaves its old pictures behind. They go
+ * only when nothing can bring them back: the card was never shown, so no journal and no record
+ * holds it, and no handout uses them now.
+ */
+function dropOldPictures(deps: HttpDeps, campaignId: string, before: StoryState, after: StoryState, id: unknown): void {
+  const old = before.handouts.find((h) => h.id === id)
+  if (!old?.card || before.journal.some((j) => j.kind === 'handout' && j.ref === old.id)) return
+  const used = new Set(after.handouts.flatMap(picturesOf))
+  for (const picture of new Set(picturesOf(old))) {
+    // The id came in a payload: only a picture of this campaign is its DM's to remove.
+    if (!used.has(picture) && deps.stores.assets.get(picture)?.campaign_id === campaignId) deps.stores.assets.delete(picture)
+  }
+}
+
+/** GET /api/campaigns/:id/story/handouts — DM. What the table holds, for the marks in Handouts. */
+function listHandouts(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): void {
+  if (!requireSession(deps, req, res, { campaignId, role: 'dm' })) return
+  const story = storyOf(deps, campaignId)
+  json(res, 200, {
+    handouts: story.handouts.map((h) => ({
+      id: h.id,
+      caption: h.caption,
+      ...(h.card ? { card: h.card } : {}),
+      ...(h.gmOnly ? { gmOnly: true } : {}),
+    })),
+    shownId: story.shown?.handoutId ?? null,
   })
 }
 
@@ -446,8 +547,13 @@ function redirect(res: ServerResponse, location: string, cookie?: string): void 
   res.end()
 }
 
-/** The page a sign-in returns to: the join page for a player, the host page for a DM. */
+/**
+ * The page a sign-in returns to: the join page for a player, the host page for a DM, or Handouts
+ * for a DM who began there. Every address comes from this server's own settings.
+ */
 function signInPage(base: string, state: SignInState): string {
+  const handouts = state.to === 'handouts' ? publicHandoutsUrl() : null
+  if (handouts) return `${handouts}/`
   return state.role === 'dm' ? `${base}/host` : `${base}/join/${encodeURIComponent(state.target)}`
 }
 
@@ -459,6 +565,10 @@ type SignInRefusal = 'not-member' | 'not-the-dm' | 'banned' | 'expired' | 'denie
  * browser to Discord with a signed state, and the state's nonce in a cookie. Discord skips its
  * approval screen for someone who approved before (`prompt=none`); `&switch=1` shows it again
  * (`prompt=consent`), so the person can change account there.
+ *
+ * `?as=dm&from=handouts` is the same sign-in begun in Handouts: it hops to the table's address
+ * first, because the nonce cookie must be set where the callback lands, and carries on there as
+ * `to=handouts`, which the signed state remembers so the callback goes back to Handouts.
  */
 function startDiscordSignIn(deps: RouteDeps, req: IncomingMessage, res: ServerResponse): void {
   const on = signInOn(deps)
@@ -466,6 +576,18 @@ function startDiscordSignIn(deps: RouteDeps, req: IncomingMessage, res: ServerRe
   const params = new URL(req.url ?? '/', 'http://localhost').searchParams
   const code = text(params.get('code'))
   const campaignParam = text(params.get('campaign'))
+  const to = params.get('to')
+  if (to !== null && (to !== 'handouts' || code || params.get('as') !== 'dm')) {
+    return json(res, 400, { error: 'to is only for a DM sign-in begun in Handouts' })
+  }
+  const fromHandouts = params.get('from') === 'handouts' && params.get('as') === 'dm' && !code && !campaignParam
+  if ((to || fromHandouts) && !publicHandoutsUrl()) {
+    return json(res, 503, { error: 'This table server has no PUBLIC_HANDOUTS_URL set, so it cannot send you back to Handouts.' })
+  }
+  if (fromHandouts) {
+    const again = params.get('switch') === '1' ? '&switch=1' : ''
+    return redirect(res, `${on.base}/api/auth/discord/start?as=dm&to=handouts${again}`)
+  }
 
   let target: string
   let role: SignInState['role']
@@ -498,7 +620,13 @@ function startDiscordSignIn(deps: RouteDeps, req: IncomingMessage, res: ServerRe
   }
 
   const nonce = newNonce()
-  const state = signState(deps.hmacSecret, { target, role, nonce, exp: Date.now() + STATE_TTL_MS })
+  const state = signState(deps.hmacSecret, {
+    target,
+    role,
+    nonce,
+    exp: Date.now() + STATE_TTL_MS,
+    ...(to === 'handouts' ? { to } : {}),
+  })
   // Spelled out rather than URLSearchParams, which writes the scopes' space as `+`.
   const query = [
     ['response_type', 'code'],

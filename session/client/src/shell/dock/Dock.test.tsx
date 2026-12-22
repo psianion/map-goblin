@@ -118,10 +118,10 @@ describe('Dock', () => {
   });
 
   // F31: short tabs leave more of the map in view.
-  it('opens Fog, Sky, Scenes, Story and Dice short, and Map, Tokens, Encounter and Sound tall', () => {
+  it('opens Fog, Sky, Scenes and Dice short, and Map, Tokens, Encounter, Story and Sound tall', () => {
     // Fog is the stub `beforeEach` registers here; its real registration is in `tabs.ts`.
     const heights = Object.fromEntries(dockTabs().filter((t) => t.id !== 'fog').map((t) => [t.id, t.height ?? 'lg']));
-    expect(heights).toEqual({ map: 'lg', tokens: 'lg', encounter: 'lg', story: 'sm', world: 'sm', scenes: 'sm', dice: 'sm', sound: 'lg' });
+    expect(heights).toEqual({ map: 'lg', tokens: 'lg', encounter: 'lg', story: 'lg', world: 'sm', scenes: 'sm', dice: 'sm', sound: 'lg' });
     render(<Dock />);
     fireEvent.click(screen.getByTestId('dock-tab-dice'));
     expect(screen.getByTestId('dock-body-dice').className).toContain('h-36');

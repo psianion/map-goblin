@@ -191,3 +191,86 @@ describe('"Hide for me" (table lobby pass §4)', () => {
     expect(storyModule().redact!(old, { role: 'player', identityId: 'alice' }).titleCard).toMatchObject({ text: 'Old', dismissed: [] })
   })
 })
+
+describe('a card from Handouts: a back, GM only, and where it came from', () => {
+  const twoSided = { id: 'h1', caption: 'The mill', assetId: 'front', back: { assetId: 'back', gmOnly: true }, card: 'c1' }
+
+  it('keeps the three fields through an upsert, and leaves out what is off', () => {
+    const t = table()
+    expect(t.run(DM, 'handout-upsert', twoSided)).toBeUndefined()
+    t.run(DM, 'handout-upsert', { id: 'h2', caption: 'Goblin', assetId: 'a2', gmOnly: true, card: 'c2' })
+    t.run(DM, 'handout-upsert', { id: 'h3', caption: 'Map', assetId: 'a3', gmOnly: false, back: { assetId: 'b3', gmOnly: null } })
+    t.run(DM, 'handout-upsert', { id: 'h4', caption: 'Note', text: 'x', gmOnly: null, back: null })
+    expect(t.state().handouts).toEqual([
+      twoSided,
+      { id: 'h2', caption: 'Goblin', assetId: 'a2', gmOnly: true, card: 'c2' },
+      { id: 'h3', caption: 'Map', assetId: 'a3', back: { assetId: 'b3' } },
+      { id: 'h4', caption: 'Note', text: 'x' },
+    ])
+  })
+
+  it.each([
+    ['a back on a handout with no picture', { text: 'words', back: { assetId: 'b' } }],
+    ['a back with no picture of its own', { assetId: 'a', back: {} }],
+    ['a back that is not an object', { assetId: 'a', back: 'b' }],
+    ['a back id that is too long', { assetId: 'a', back: { assetId: 'b'.repeat(65) } }],
+    ['a back that is GM only in words', { assetId: 'a', back: { assetId: 'b', gmOnly: 'yes' } }],
+    ['GM only in words', { assetId: 'a', gmOnly: 'yes' }],
+    ['GM only as a number', { assetId: 'a', gmOnly: 1 }],
+    ['a card id that is too long', { assetId: 'a', card: 'c'.repeat(65) }],
+    ['a card id that is not text', { assetId: 'a', card: 7 }],
+  ])('refuses %s', (_what, fields) => {
+    const t = table()
+    expect(t.run(DM, 'handout-upsert', { id: 'h1', caption: 'x', ...fields })).toMatchObject({ code: 'invalid-command' })
+    expect(t.state().handouts).toEqual([])
+  })
+
+  it('a GM-only handout cannot be shown', () => {
+    const t = table()
+    t.run(DM, 'handout-upsert', { id: 'h1', caption: 'Goblin', assetId: 'a1', gmOnly: true })
+    expect(t.run(DM, 'show', { handoutId: 'h1' })).toMatchObject({ code: 'invalid-command' })
+    expect(t.state().shown).toBeNull()
+  })
+
+  it('a player is sent neither a GM-only back nor the card; the DM is sent both', () => {
+    const t = table()
+    t.run(DM, 'handout-upsert', twoSided)
+    t.run(DM, 'handout-upsert', { id: 'h2', caption: 'Map', assetId: 'a2', back: { assetId: 'b2' }, card: 'c2' })
+    t.run(DM, 'show', { handoutId: 'h1' })
+    t.run(DM, 'show', { handoutId: 'h2' })
+    const alice = t.view(ALICE)
+    expect(alice.handouts).toEqual([
+      { id: 'h1', caption: 'The mill', assetId: 'front' },
+      { id: 'h2', caption: 'Map', assetId: 'a2', back: { assetId: 'b2' } },
+    ])
+    // Idempotent: the reduced view reduced again is the same.
+    expect(storyModule().redact!(alice, { role: 'player', identityId: 'alice' })).toEqual(alice)
+    expect(t.view(DM).handouts).toEqual(t.state().handouts)
+  })
+
+  it('a player is never sent a GM-only handout, even one a journal row or a showing still names', () => {
+    const state: StoryState = {
+      handouts: [{ id: 'h1', caption: 'Goblin', assetId: 'a1', gmOnly: true }],
+      shown: { handoutId: 'h1', audience: 'all', mode: 'card', shownAt: 1, dismissed: [] },
+      titleCard: null,
+      journal: [{ id: 'j1', sharedAt: 1, kind: 'handout', ref: 'h1', audience: 'all' }],
+    }
+    expect(storyModule().redact!(state, { role: 'player', identityId: 'alice' })).toMatchObject({ handouts: [], shown: null, journal: [] })
+    expect(storyModule().redact!(state, { role: 'dm', identityId: 'dm' })).toEqual(state)
+  })
+
+  it('making a shown handout GM only takes it off show and out of the journal', () => {
+    const t = table()
+    t.run(DM, 'handout-upsert', twoSided)
+    t.run(DM, 'handout-upsert', { id: 'h2', caption: 'Map', assetId: 'a2' })
+    t.run(DM, 'show', { handoutId: 'h2' })
+    t.run(DM, 'show', { handoutId: 'h1' })
+    t.run(DM, 'handout-upsert', { ...twoSided, gmOnly: true })
+    expect(t.state().shown).toBeNull()
+    expect(t.state().journal.map((j) => j.ref)).toEqual(['h2'])
+    // Another handout made GM only leaves what is on show alone.
+    t.run(DM, 'show', { handoutId: 'h2' })
+    t.run(DM, 'handout-upsert', { ...twoSided, gmOnly: true })
+    expect(t.state().shown).toMatchObject({ handoutId: 'h2' })
+  })
+})

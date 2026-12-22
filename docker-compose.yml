@@ -39,6 +39,8 @@ services:
       # Where the canvas's "Open the table" sends the DM (http.ts mintHandoff); the bot's
       # invite links use the same address.
       PUBLIC_TABLE_URL: "${PUBLIC_TABLE_URL:-http://localhost:5622}"
+      # Where the table's "Make in Handouts" sends the DM, and where a sign-in begun there returns.
+      PUBLIC_HANDOUTS_URL: "${PUBLIC_HANDOUTS_URL:-http://localhost:5623}"
       # Discord sign-in at the table (http.ts, /api/auth/discord). Both empty = off.
       DISCORD_CLIENT_ID: "${DISCORD_CLIENT_ID:-}"
       DISCORD_CLIENT_SECRET: "${DISCORD_CLIENT_SECRET:-}"
