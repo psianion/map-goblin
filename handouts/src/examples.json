@@ -1,0 +1,760 @@
+[
+  {
+    "id": "e954e6f1-59fd-4a9c-8a54-2d255c0b0456",
+    "type": "location",
+    "twoSided": true,
+    "tint": "#e9d9b8",
+    "tintStrength": 45,
+    "head": "#7d1f2a",
+    "body": "#2a1d14",
+    "lettering": "book",
+    "sides": [
+      [
+        {
+          "id": "05802e73-5fc8-4847-a529-7fd6fc045333",
+          "kind": "image",
+          "text": {
+            "src": "",
+            "shape": "wide"
+          },
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "5cdbb196-70b2-46e0-b49d-070014fc0867",
+          "kind": "title",
+          "align": "center",
+          "text": {
+            "text": "The Drowned Mill",
+            "sub": "Harrow Ford, on the old salt road"
+          },
+          "hints": {
+            "text": "Name",
+            "sub": "Where it is"
+          },
+          "rows": []
+        },
+        {
+          "id": "c92dfcf1-10d5-4848-9d4b-43dafa27f5dc",
+          "kind": "divider",
+          "text": {},
+          "hints": {},
+          "rows": [],
+          "align": "center"
+        },
+        {
+          "id": "87c323bc-ff1d-4b5c-be33-995ad1e0c0c9",
+          "kind": "text",
+          "text": {
+            "title": "",
+            "body": "A three-storey mill leaning into the river. The wheel still turns, though the race was dammed a generation ago, and the ground floor stands a hand deep in black water.",
+            "style": "paragraph"
+          },
+          "hints": {
+            "body": "What players see first"
+          },
+          "rows": []
+        },
+        {
+          "id": "1a488b0f-a7b0-4623-bbfb-89dac6eac2ac",
+          "kind": "text",
+          "text": {
+            "title": "What you notice",
+            "body": "Flour sacks stacked against the upper windows\nA fresh rope tied off at the wheel’s axle\nNo birds on the roof. None at all.",
+            "style": "list"
+          },
+          "hints": {
+            "body": "One thing per line"
+          },
+          "rows": []
+        }
+      ],
+      [
+        {
+          "id": "9b4d6dfd-3034-4b74-8ccf-df2c6b77822d",
+          "kind": "title",
+          "align": "left",
+          "text": {
+            "text": "The Drowned Mill",
+            "sub": ""
+          },
+          "hints": {
+            "text": "Name"
+          },
+          "rows": []
+        },
+        {
+          "id": "24a1dd9f-6ce2-4384-9279-910f7f74e0b5",
+          "kind": "divider",
+          "text": {},
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "bdd10c32-d4f6-4090-a498-2f28e2d24e56",
+          "kind": "text",
+          "text": {
+            "title": "Secret",
+            "body": "The miller drowned the ford’s tithe-collector here in a dry year. The dam was built to hide the body. It didn’t stay hidden.",
+            "style": "paragraph"
+          },
+          "hints": {
+            "body": "Write here"
+          },
+          "rows": []
+        },
+        {
+          "id": "75a18c21-3d9c-4593-90a2-bb96ad46c228",
+          "kind": "text",
+          "text": {
+            "title": "Who’s here",
+            "body": "**Old Tamsin**, who still grinds flour that no one buys\n**Three drowned** under the floorboards, restless at the bell",
+            "style": "list"
+          },
+          "hints": {
+            "body": "One per line"
+          },
+          "rows": []
+        },
+        {
+          "id": "4a15148e-d52d-4bca-a29d-c915204a9bb4",
+          "kind": "text",
+          "text": {
+            "title": "Treasure",
+            "body": "The tithe chest, 214 gp in salt-crusted coin, chained to the wheel’s hub below the waterline.",
+            "style": "paragraph"
+          },
+          "hints": {
+            "body": "Write here"
+          },
+          "rows": []
+        }
+      ]
+    ]
+  },
+  {
+    "id": "c26fd7b6-bcc0-45f9-a654-b13bcdbbc7e0",
+    "type": "person",
+    "twoSided": true,
+    "tint": "",
+    "tintStrength": 40,
+    "head": "#7d1f2a",
+    "body": "#2a1d14",
+    "lettering": "book",
+    "sides": [
+      [
+        {
+          "id": "f816a4c3-f753-4e95-92b2-25cf53d6c30a",
+          "kind": "image",
+          "text": {
+            "src": "",
+            "shape": "arch"
+          },
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "4792f12a-3a45-4365-88d1-d25bb67a9c97",
+          "kind": "title",
+          "align": "center",
+          "text": {
+            "text": "Marda Quill",
+            "sub": "Harbour reeve of Saltmere"
+          },
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "838aa5cb-5530-46e1-984c-44ccfcf94139",
+          "kind": "text",
+          "align": "center",
+          "text": {
+            "title": "",
+            "body": "The toll house, dawn to dusk",
+            "style": "small"
+          },
+          "hints": {
+            "body": ""
+          },
+          "rows": []
+        },
+        {
+          "id": "2822e206-5bbc-41e2-8106-f450666e92cf",
+          "kind": "divider",
+          "text": {},
+          "hints": {},
+          "rows": [],
+          "align": "center"
+        },
+        {
+          "id": "1ca9658a-8dfb-475f-adbc-a9c7b4441b9e",
+          "kind": "text",
+          "align": "center",
+          "text": {
+            "title": "",
+            "body": "A broad woman in a tarred coat, ink to the elbows, with a brass tally-counter that she clicks when she thinks you are lying.",
+            "style": "paragraph"
+          },
+          "hints": {
+            "body": ""
+          },
+          "rows": []
+        },
+        {
+          "id": "6e1e1d4a-f05f-4bb5-8b51-06791d21a8ef",
+          "kind": "text",
+          "align": "center",
+          "text": {
+            "title": "",
+            "body": "Everything that comes off a boat has a weight, a price and an owner. So which of those are you missing?",
+            "style": "quote"
+          },
+          "hints": {
+            "body": ""
+          },
+          "rows": []
+        }
+      ],
+      [
+        {
+          "id": "ac4fd70b-7b19-41c4-aa4e-49bb27a4a036",
+          "kind": "title",
+          "align": "left",
+          "text": {
+            "text": "Marda Quill",
+            "sub": ""
+          },
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "0da40ad1-774f-412c-9671-39f500d38ab1",
+          "kind": "divider",
+          "text": {},
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "f3bbb6f6-f566-46be-97b6-b5209fc746fe",
+          "kind": "text",
+          "text": {
+            "title": "Voice and manner",
+            "body": "Slow and dry. Never raises her voice. Repeats the last word you said when she doubts it.",
+            "style": "paragraph"
+          },
+          "hints": {
+            "body": ""
+          },
+          "rows": []
+        },
+        {
+          "id": "7854284d-cb31-4cc6-86d2-128dc9391919",
+          "kind": "text",
+          "text": {
+            "title": "Wants",
+            "body": "To retire inland with her brother, and to leave the harbour books **exactly balanced** when she goes.",
+            "style": "paragraph"
+          },
+          "hints": {
+            "body": ""
+          },
+          "rows": []
+        },
+        {
+          "id": "eefd306d-7ada-4b82-9866-ea8b703684fc",
+          "kind": "text",
+          "text": {
+            "title": "Secret",
+            "body": "Eleven crates have passed through under her own seal that she never stamped. She has told nobody, because the only other person with a key is her brother.",
+            "style": "paragraph"
+          },
+          "hints": {
+            "body": ""
+          },
+          "rows": []
+        },
+        {
+          "id": "fed291c2-df8e-4823-96fd-8fcf9071b6f5",
+          "kind": "text",
+          "text": {
+            "title": "Ways to use them",
+            "body": "- Pays 50 gp to learn who is using her seal\n- Will look away once, and only once, for anyone who helps\n- Knows every captain who lies about their cargo",
+            "style": "paragraph"
+          },
+          "hints": {
+            "body": ""
+          },
+          "rows": []
+        }
+      ]
+    ]
+  },
+  {
+    "id": "d35c9ac2-c361-44bb-8852-ccdab4b4bb48",
+    "type": "letter",
+    "twoSided": false,
+    "tint": "",
+    "tintStrength": 40,
+    "head": "#7d1f2a",
+    "body": "#2a1d14",
+    "lettering": "brush",
+    "sides": [
+      [
+        {
+          "id": "2907a322-7cf2-417f-9871-a558cccf4bce",
+          "kind": "text",
+          "align": "right",
+          "text": {
+            "title": "",
+            "body": "Saltmere, the ninth night of frost",
+            "style": "paragraph"
+          },
+          "hints": {
+            "body": ""
+          },
+          "rows": []
+        },
+        {
+          "id": "148b7a33-f6d6-42b7-9212-2da3c0799394",
+          "kind": "text",
+          "text": {
+            "title": "",
+            "body": "To whoever the guild sends,",
+            "style": "paragraph"
+          },
+          "hints": {
+            "body": ""
+          },
+          "rows": []
+        },
+        {
+          "id": "935bfab4-0773-40b4-a606-49384df433de",
+          "kind": "text",
+          "text": {
+            "title": "",
+            "body": "Do not come to the toll house. I am watched there, and the man who watches me is paid better than I am.\n\nThree nights ago a crate came ashore marked with my seal. I did not press that seal. I had it opened. Inside was grave soil, still warm, and a child’s shoe.\n\nThe *Patient Margaret* sails again on the next dark tide. If you mean to stop her, be under the old net loft before the bell. Bring a lantern. **Bring salt.**\n\nBurn this when you have read it.",
+            "style": "paragraph"
+          },
+          "hints": {
+            "body": ""
+          },
+          "rows": []
+        },
+        {
+          "id": "157d08ef-e4cb-4542-b19f-4d043abefe7e",
+          "kind": "signoff",
+          "text": {
+            "closing": "In haste,",
+            "signature": "M. Quill",
+            "wax": "red",
+            "sigil": "Q"
+          },
+          "hints": {},
+          "rows": []
+        }
+      ],
+      []
+    ]
+  },
+  {
+    "id": "0dc94820-5a46-4313-a2fb-9e16358f1d6a",
+    "type": "item",
+    "twoSided": false,
+    "tint": "#d9d2c7",
+    "tintStrength": 50,
+    "head": "#7d1f2a",
+    "body": "#2a1d14",
+    "lettering": "book",
+    "sides": [
+      [
+        {
+          "id": "c4757918-b077-441d-a7f2-0af843684186",
+          "kind": "image",
+          "text": {
+            "src": "",
+            "shape": "wide"
+          },
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "f783c8f6-ef88-4198-bbd8-315c74ddd060",
+          "kind": "title",
+          "align": "center",
+          "text": {
+            "text": "The Salt-Eaten Key",
+            "sub": "Wondrous item, uncommon"
+          },
+          "hints": {
+            "text": "Name",
+            "sub": "Rarity and type"
+          },
+          "rows": []
+        },
+        {
+          "id": "baec7bf2-6def-4799-9eae-02a5d4e3e6fa",
+          "kind": "divider",
+          "text": {},
+          "hints": {},
+          "rows": [],
+          "align": "center"
+        },
+        {
+          "id": "5e8b3bfe-6075-4efa-9ebb-59d51d5ee981",
+          "kind": "text",
+          "align": "center",
+          "text": {
+            "title": "",
+            "body": "Opens any lock that has been underwater. Turn it twice and it remembers the last door it opened.",
+            "style": "paragraph"
+          },
+          "hints": {
+            "body": "What it does"
+          },
+          "rows": []
+        },
+        {
+          "id": "27d44604-d2f7-463b-8904-976de84264ad",
+          "kind": "text",
+          "align": "center",
+          "text": {
+            "title": "",
+            "body": "25 gp · weighs nothing when wet",
+            "style": "small"
+          },
+          "hints": {
+            "body": "Value, weight or attunement"
+          },
+          "rows": []
+        }
+      ],
+      []
+    ]
+  },
+  {
+    "id": "06772f24-41a9-4f9f-b69d-875e1be81f59",
+    "type": "monster",
+    "twoSided": false,
+    "tint": "",
+    "tintStrength": 40,
+    "head": "#7d1f2a",
+    "body": "#2a1d14",
+    "lettering": "book",
+    "sides": [
+      [
+        {
+          "id": "de74d14a-b637-4671-b214-3af5d9f58812",
+          "kind": "title",
+          "align": "left",
+          "text": {
+            "text": "Goblin",
+            "sub": "Small humanoid (goblinoid), neutral evil"
+          },
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "e9cacb5c-c39c-418a-b91b-3de7e7d383a3",
+          "kind": "divider",
+          "text": {},
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "f793360c-8378-4bc9-85b7-91bd19d9a163",
+          "kind": "vitals",
+          "text": {
+            "ac": "15",
+            "acNote": "leather armor, shield",
+            "hp": "7",
+            "hpNote": "2d6",
+            "speed": "30 ft."
+          },
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "47876f0d-9640-4d9f-8628-490fee088a40",
+          "kind": "scores",
+          "text": {
+            "str": "8",
+            "dex": "14",
+            "con": "10",
+            "int": "10",
+            "wis": "8",
+            "cha": "8"
+          },
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "4d28acb4-35c9-4511-b620-ae96c5a0df8d",
+          "kind": "details",
+          "text": {
+            "title": ""
+          },
+          "hints": {},
+          "rows": [
+            {
+              "name": "Skills",
+              "text": "Stealth +6"
+            },
+            {
+              "name": "Senses",
+              "text": "darkvision 60 ft., passive Perception 9"
+            },
+            {
+              "name": "Languages",
+              "text": "Common, Goblin"
+            },
+            {
+              "name": "Challenge",
+              "text": "1/4"
+            }
+          ]
+        },
+        {
+          "id": "99c9faab-40e2-44d9-8e8e-33435ecb6ba1",
+          "kind": "divider",
+          "text": {},
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "ea392ed4-4cd9-4b01-b079-2fcf8965103f",
+          "kind": "entries",
+          "text": {
+            "title": ""
+          },
+          "hints": {},
+          "rows": [
+            {
+              "name": "Nimble Escape",
+              "text": "The goblin can take the Disengage or Hide action as a bonus action on each of its turns."
+            }
+          ]
+        },
+        {
+          "id": "45a3c4c4-9613-477e-8e78-801ad0454bb6",
+          "kind": "entries",
+          "text": {
+            "title": "Actions"
+          },
+          "hints": {},
+          "rows": [
+            {
+              "name": "Scimitar",
+              "text": "*Melee Weapon Attack:* +4 to hit, reach 5 ft., one target. *Hit:* 5 (1d6 + 2) slashing damage."
+            },
+            {
+              "name": "Shortbow",
+              "text": "*Ranged Weapon Attack:* +4 to hit, range 80/320 ft., one target. *Hit:* 5 (1d6 + 2) piercing damage."
+            }
+          ]
+        },
+        {
+          "id": "6bea8d1a-ace4-4438-aa74-ab5d8f7b6ed5",
+          "kind": "text",
+          "text": {
+            "title": "",
+            "body": "SRD 5.1, Wizards of the Coast LLC, CC BY 4.0",
+            "style": "small"
+          },
+          "hints": {
+            "body": ""
+          },
+          "rows": []
+        }
+      ],
+      []
+    ]
+  },
+  {
+    "id": "8ec0dfe1-5cdd-4d0c-9048-245000f91c87",
+    "type": "monster",
+    "twoSided": false,
+    "tint": "",
+    "tintStrength": 40,
+    "head": "#7d1f2a",
+    "body": "#2a1d14",
+    "lettering": "book",
+    "sides": [
+      [
+        {
+          "id": "73dce714-8bec-4d71-840a-ee121f1e8306",
+          "kind": "title",
+          "align": "left",
+          "text": {
+            "text": "Adult Red Dragon",
+            "sub": "Huge dragon, chaotic evil"
+          },
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "e2ce99d4-4d4a-4800-90f4-393800512060",
+          "kind": "divider",
+          "text": {},
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "2ff096d2-61c9-4959-b67a-dc274101d212",
+          "kind": "vitals",
+          "text": {
+            "ac": "19",
+            "acNote": "natural armor",
+            "hp": "256",
+            "hpNote": "19d12 + 133",
+            "speed": "40 ft., climb 40 ft., fly 80 ft."
+          },
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "96f02392-d579-426f-94ab-b98c3347e068",
+          "kind": "scores",
+          "text": {
+            "str": "27",
+            "dex": "10",
+            "con": "25",
+            "int": "16",
+            "wis": "13",
+            "cha": "21"
+          },
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "400c85b8-7d97-4b78-b56f-9ee6daf08778",
+          "kind": "details",
+          "text": {
+            "title": ""
+          },
+          "hints": {},
+          "rows": [
+            {
+              "name": "Saving throws",
+              "text": "Dex +6, Con +13, Wis +7, Cha +11"
+            },
+            {
+              "name": "Skills",
+              "text": "Perception +13, Stealth +6"
+            },
+            {
+              "name": "Immune to",
+              "text": "fire"
+            },
+            {
+              "name": "Senses",
+              "text": "blindsight 60 ft., darkvision 120 ft., passive Perception 23"
+            },
+            {
+              "name": "Languages",
+              "text": "Common, Draconic"
+            },
+            {
+              "name": "Challenge",
+              "text": "17"
+            }
+          ]
+        },
+        {
+          "id": "64e66e30-9615-4262-88cc-a6e00bf15022",
+          "kind": "divider",
+          "text": {},
+          "hints": {},
+          "rows": []
+        },
+        {
+          "id": "50b651b0-385c-4482-940d-771ca34d34e1",
+          "kind": "entries",
+          "text": {
+            "title": ""
+          },
+          "hints": {},
+          "rows": [
+            {
+              "name": "Legendary Resistance (3/Day)",
+              "text": "If the dragon fails a saving throw, it can choose to succeed instead."
+            }
+          ]
+        },
+        {
+          "id": "0fb0ec4b-7c39-4fac-9e22-566802d6beef",
+          "kind": "entries",
+          "text": {
+            "title": "Actions"
+          },
+          "hints": {},
+          "rows": [
+            {
+              "name": "Multiattack",
+              "text": "The dragon can use its Frightful Presence. It then makes three attacks: one with its bite and two with its claws."
+            },
+            {
+              "name": "Bite",
+              "text": "*Melee Weapon Attack:* +14 to hit, reach 10 ft., one target. *Hit:* 19 (2d10 + 8) piercing damage plus 7 (2d6) fire damage."
+            },
+            {
+              "name": "Claw",
+              "text": "*Melee Weapon Attack:* +14 to hit, reach 5 ft., one target. *Hit:* 15 (2d6 + 8) slashing damage."
+            },
+            {
+              "name": "Tail",
+              "text": "*Melee Weapon Attack:* +14 to hit, reach 15 ft., one target. *Hit:* 17 (2d8 + 8) bludgeoning damage."
+            },
+            {
+              "name": "Frightful Presence",
+              "text": "Each creature of the dragon's choice that is within 120 ft. of the dragon and aware of it must succeed on a DC 19 Wisdom saving throw or become frightened for 1 minute. A creature can repeat the saving throw at the end of each of its turns, ending the effect on itself on a success. If a creature's saving throw is successful or the effect ends for it, the creature is immune to the dragon's Frightful Presence for the next 24 hours."
+            },
+            {
+              "name": "Fire Breath (Recharge 5–6)",
+              "text": "The dragon exhales fire in a 60-foot cone. Each creature in that area must make a DC 21 Dexterity saving throw, taking 63 (18d6) fire damage on a failed save, or half as much damage on a successful one."
+            }
+          ]
+        },
+        {
+          "id": "adb15d6e-3d6c-4215-8a2f-0aa4e16c865f",
+          "kind": "entries",
+          "text": {
+            "title": "Legendary actions"
+          },
+          "hints": {},
+          "rows": [
+            {
+              "name": "",
+              "text": "The dragon can take 3 legendary actions, choosing from the options below. Only one legendary action option can be used at a time and only at the end of another creature’s turn. The dragon regains spent legendary actions at the start of its turn."
+            },
+            {
+              "name": "Detect",
+              "text": "The dragon makes a Wisdom (Perception) check."
+            },
+            {
+              "name": "Tail Attack",
+              "text": "The dragon makes a tail attack."
+            },
+            {
+              "name": "Wing Attack (Costs 2 Actions)",
+              "text": "The dragon beats its wings. Each creature within 10 ft. of the dragon must succeed on a DC 22 Dexterity saving throw or take 15 (2d6 + 8) bludgeoning damage and be knocked prone. The dragon can then fly up to half its flying speed."
+            }
+          ]
+        },
+        {
+          "id": "6324aa77-85ad-4780-ba49-08bb08392c01",
+          "kind": "text",
+          "text": {
+            "title": "",
+            "body": "SRD 5.1, Wizards of the Coast LLC, CC BY 4.0",
+            "style": "small"
+          },
+          "hints": {
+            "body": ""
+          },
+          "rows": []
+        }
+      ],
+      []
+    ]
+  }
+]

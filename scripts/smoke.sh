@@ -17,6 +17,7 @@ export MAP_GOBLIN_TAG=${MAP_GOBLIN_TAG:-smoke}
 export DOCKER_SERVER_PORT=${DOCKER_SERVER_PORT:-5630}
 export DOCKER_EDITOR_PORT=${DOCKER_EDITOR_PORT:-5631}
 export DOCKER_TABLE_PORT=${DOCKER_TABLE_PORT:-5632}
+export DOCKER_HANDOUTS_PORT=${DOCKER_HANDOUTS_PORT:-5633}
 # Git Bash would otherwise rewrite container paths like /etc/nginx/... into Windows ones.
 export MSYS_NO_PATHCONV=1
 
@@ -32,9 +33,9 @@ trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
 
-# ─── nginx -t on both configs, before spending minutes on a build ────────────
+# ─── nginx -t on every config, before spending minutes on a build ────────────
 # Static upstreams are resolved at config test, hence the host entry.
-for conf in nginx.conf session/client/nginx.conf; do
+for conf in nginx.conf session/client/nginx.conf handouts/nginx.conf; do
   docker run --rm --add-host game-server:127.0.0.1 \
     -v "$(pwd -W 2>/dev/null || pwd)/$conf:/etc/nginx/conf.d/default.conf:ro" \
     nginx:alpine nginx -t >/dev/null 2>&1 || fail "nginx -t: $conf"
@@ -60,17 +61,22 @@ esac
 bindings() { docker inspect -f "{{index .NetworkSettings.Ports \"$2/tcp\"}}" "$(docker compose ps -q "$1")"; }
 case "$(bindings session-client 8080)" in *HostPort*) fail "session-client :8080 is published: $(bindings session-client 8080)" ;; esac
 case "$(bindings map-goblin 8080)" in *HostPort*) fail "map-goblin :8080 is published: $(bindings map-goblin 8080)" ;; esac
+case "$(bindings handouts 8080)" in *HostPort*) fail "handouts :8080 is published: $(bindings handouts 8080)" ;; esac
 pass "the tunnel entrances are not published"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$DOCKER_TABLE_PORT/")" = 200 ] || fail "table :$DOCKER_TABLE_PORT"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$DOCKER_EDITOR_PORT/")" = 200 ] || fail "editor :$DOCKER_EDITOR_PORT"
-pass "editor and table answer on the LAN ports"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$DOCKER_HANDOUTS_PORT/")" = 200 ] || fail "handouts :$DOCKER_HANDOUTS_PORT"
+pass "editor, table and handouts answer on the LAN ports"
 
 # ─── Static delivery: gzip, immutable hashed files, no-cache entry points ─────
 header() { curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' "$1" | tr -d '\r' | grep -i "^$2:" | head -1; }
-for port in "$DOCKER_EDITOR_PORT" "$DOCKER_TABLE_PORT"; do
+for port in "$DOCKER_EDITOR_PORT" "$DOCKER_TABLE_PORT" "$DOCKER_HANDOUTS_PORT"; do
   base="http://127.0.0.1:$port"
   case "$(header "$base/index.html" cache-control)" in *no-cache*) ;; *) fail ":$port index.html is not no-cache" ;; esac
-  case "$(header "$base/packs/index.json" cache-control)" in *no-cache*) ;; *) fail ":$port packs/index.json is not no-cache" ;; esac
+  # Handouts has no packs of its own.
+  if [ "$port" != "$DOCKER_HANDOUTS_PORT" ]; then
+    case "$(header "$base/packs/index.json" cache-control)" in *no-cache*) ;; *) fail ":$port packs/index.json is not no-cache" ;; esac
+  fi
   asset=$(curl -s "$base/" | grep -o '/assets/[^"]*\.js' | head -1)
   [ -n "$asset" ] || fail ":$port index.html names no hashed script"
   case "$(header "$base$asset" cache-control)" in *immutable*) ;; *) fail ":$port $asset is not immutable" ;; esac

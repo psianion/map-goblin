@@ -70,6 +70,19 @@ services:
       - game-server
     restart: unless-stopped
 
+  # The handout card editor. Browser-only; nginx serves the build and proxies /api to
+  # game-server, so cards can go to the table from the same origin (see handouts/nginx.conf).
+  handouts:
+    build:
+      context: .
+      dockerfile: handouts/Dockerfile
+    image: ghcr.io/psianion/map-goblin-handouts:${MAP_GOBLIN_TAG:-latest}
+    ports:
+      - "${DOCKER_HANDOUTS_PORT:-5623}:80"
+    depends_on:
+      - game-server
+    restart: unless-stopped
+
   # The Discord bot. Opt-in (`docker compose --profile bot up -d`): it logs into Discord
   # with the real token, and two instances on one token answer every command twice, so it
   # must not come up while `pnpm dev` is running the bot on the host. It binds no port.
@@ -106,8 +119,8 @@ services:
   # opens and no cert lives here. Opt-in (`docker compose --profile public up -d`) because
   # a dev box has no token and the container would crash-loop on an empty one. Hostname →
   # service routes are set in the Cloudflare dashboard: point them at port 8080 of
-  # `session-client` and `map-goblin`, the entrance that reads the visitor's address
-  # from Cloudflare (see nginx.conf). Pinned, so an update is a deliberate edit here.
+  # `session-client`, `map-goblin` and `handouts`, the entrance that reads the visitor's
+  # address from Cloudflare (see nginx.conf). Pinned, so an update is a deliberate edit here.
   cloudflared:
     image: cloudflare/cloudflared:2026.10.6
     profiles: [public]
@@ -117,6 +130,7 @@ services:
     depends_on:
       - map-goblin
       - session-client
+      - handouts
     restart: unless-stopped
 
 volumes:

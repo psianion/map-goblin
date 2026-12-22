@@ -1,0 +1,117 @@
+/* The card. Everything that draws a sheet lives here and nowhere else, scoped under .sheet.
+   png.ts carries this file alone into the exported image (with the embedded fonts), so it
+   depends on nothing outside it: no reset, no Tailwind base, no studio variable, no theme.
+   Paper stays paper in dark mode too.
+   Sizes inside are tied to --fs, so --scale can shrink a long card evenly and the card's
+   --text-size (set inline when the GM picks a size) can grow or shrink all of it.
+   Don't use the font shorthand with var() here: browsers drop that mix in the exported image. */
+
+/* What a page reset or Tailwind's base would otherwise change, pinned to the browser's own
+   defaults (and the old studio reset). :where() keeps these weaker than every rule below. */
+:where(.sheet), :where(.sheet) *, :where(.sheet) ::before, :where(.sheet) ::after { box-sizing: border-box; border: 0 solid currentColor; }
+:where(.sheet) :is(h1, h2, h3, p, dl, dd, ul, blockquote) { margin: 0; padding: 0; }
+:where(.sheet) h1 { font-size: 2em; font-weight: 700; }
+:where(.sheet) h4 { font-size: 1em; font-weight: 700; margin: 1.33em 0; }
+:where(.sheet) ul { list-style: disc; padding-left: 40px; }
+:where(.sheet) ol { list-style: decimal; margin: 1em 0; padding-left: 40px; }
+:where(.sheet) :is(ul, ol) ul { list-style-type: circle; }
+:where(.sheet) :is(ul, ol) :is(ul, ol) { margin: 0; }
+:where(.sheet) hr { height: 0; margin: .5em auto; border: 1px inset gray; color: gray; overflow: hidden; }
+:where(.sheet) table { text-indent: 0; border-color: gray; }
+:where(.sheet) :is(img, svg) { display: inline; vertical-align: baseline; max-width: none; height: auto; }
+:where(.sheet) :is(b, strong) { font-weight: bolder; }
+
+.sheet {
+  --fs: calc(var(--base, 14px) * var(--scale, 1) * var(--text-size, 1)); position: relative; isolation: isolate; color: var(--body); overflow-wrap: break-word;
+  font-family: 'Alegreya', serif; font-size: var(--fs); line-height: 1.32; font-style: normal; font-weight: 400; font-variant-numeric: lining-nums;
+  letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; text-align: left; white-space: normal; tab-size: 8;
+  color-scheme: light; print-color-adjust: exact; -webkit-print-color-adjust: exact;
+}
+.sheet .paper { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; }
+.sheet.back .paper { transform: scaleX(-1); }
+.sheet .defs { position: absolute; width: 0; height: 0; }
+.sheet .section + .section { margin-top: .6em; }
+.sheet .section.center { text-align: center; }
+.sheet .section.right { text-align: right; }
+
+/* Out of prints, images and thumbnails: empty fields, optional parts and editing controls.
+   The studio shows them again inside its canvas. */
+.sheet :where(.ghost) { visibility: hidden; }
+.sheet :where(.unfilled, .optional, .tools, .row-tools, .picture-pick, .empty-side) { display: none; }
+
+.sheet.item { --base: 11.5px; padding: 18px 18px 16px; }
+.sheet.spell { --base: 13px; padding: 24px 26px 22px; }
+.sheet:is(.location, .person, .personStat, .blank) { --base: 14px; padding: 28px 30px; }
+.sheet.monster { --base: 15px; padding: 36px 40px 30px; }
+.sheet.letter { --base: 15px; padding: 54px 56px 44px; }
+.sheet.notice { --base: 15px; padding: 46px 48px 40px; }
+.sheet:is(.person, .personStat).front { display: flex; flex-direction: column; justify-content: center; }
+
+/* Cinzel Decorative's small letters are small capitals. It runs wide, so titles are set a size smaller with more leading. */
+.sheet :is(h2, h3), .sheet .sigil { font-family: 'Cinzel Decorative', 'Alegreya', serif; font-weight: 700; word-spacing: .06em; color: var(--head); }
+.sheet h2 { font-size: calc(var(--fs) * 1.85); line-height: 1.15; letter-spacing: 0; text-wrap: balance; }
+.sheet h3 { font-size: calc(var(--fs) * 1.25); line-height: 1.25; letter-spacing: .01em; margin-bottom: .1em; break-after: avoid; }
+.sheet.notice .s-title:first-child h2 { font-size: calc(var(--fs) * 3.2); }
+.sheet .sub { font-style: italic; margin-top: .2em; }
+.sheet .body.small { font-size: .82em; }
+.sheet .body.quote { font-style: italic; text-wrap: balance; }
+.sheet .md > * + * { margin-top: .45em; }
+.sheet .md ul, .sheet .md ol { padding-left: 1.1em; text-align: left; }
+.sheet .center .md ul { display: inline-block; }
+.sheet .md table { border-collapse: collapse; width: 100%; }
+.sheet .md :is(th, td) { text-align: left; padding: .1em .4em .1em 0; border-bottom: 1px solid color-mix(in srgb, var(--head) 33%, transparent); }
+.sheet strong { font-weight: 700; }
+.sheet .rule { height: 5px; margin: .1em 0; background: var(--head); clip-path: polygon(0 0, 100% 45%, 100% 55%, 0 100%); }
+.sheet .s-divider.center .rule { clip-path: polygon(0 50%, 50% 0, 100% 50%, 50% 100%); }
+.sheet .s-divider.right .rule { clip-path: polygon(0 45%, 100% 0, 100% 100%, 0 55%); }
+
+.sheet.monster .flow { columns: var(--cols, 1); column-gap: 34px; }
+.sheet :is(.s-vitals, .s-scores, .s-image, .s-signoff, .s-title) { break-inside: avoid; }
+.sheet .vitals { display: grid; grid-template-columns: 1fr 1fr 1.25fr; gap: 12px; }
+.sheet .vitals dt, .sheet .scores dt { font-weight: 700; color: var(--head); line-height: 1.2; }
+.sheet .vitals dd, .sheet .speed .first { font-size: 1.75em; font-weight: 700; line-height: 1.1; }
+.sheet .speed dd { font-size: 1em; }
+.sheet .speed .edit > span { display: block; }
+.sheet .speed .ghost, .sheet .speed .editing { font-size: 1.3em; }
+.sheet .vitals .note, .sheet .scores dd.note { font-size: .93em; font-weight: 400; line-height: 1.25; }
+.sheet .scores { display: grid; grid-template-columns: repeat(6, 1fr); text-align: center; border: solid color-mix(in srgb, var(--head) 50%, transparent); border-width: 1px 0; }
+.sheet .scores > div { padding: .3em 0; }
+.sheet .scores > div + div { border-left: 1px solid color-mix(in srgb, var(--head) 25%, transparent); }
+.sheet .scores dd { font-size: 1.4em; font-weight: 700; line-height: 1.15; }
+.sheet .details .row { padding-left: 1em; text-indent: -1em; }
+.sheet .details :is(dt, dd) { display: inline; }
+.sheet .details dt { margin-right: .2em; font-weight: 700; color: var(--head); }
+.sheet .s-entries .row { margin-top: .4em; orphans: 2; widows: 2; }
+.sheet .s-entries h3 + .row { margin-top: 0; }
+.sheet .entry-name { font-style: italic; }
+.sheet .s-entries .row > .edit, .sheet .s-entries .row .md, .sheet .s-entries .row .md > p:first-child { display: inline; }
+.sheet:not(.canvas *) .unnamed .entry-name { display: none; }
+
+.sheet .picture { position: relative; margin: 0 auto; }
+.sheet .picture.arch { width: 10.3em; height: 12.2em; }
+.sheet .picture.wide { width: 100%; aspect-ratio: 16 / 10; }
+.sheet .burnt { width: 100%; height: 100%; mix-blend-mode: multiply; }
+.sheet .burnt img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; filter: sepia(.85) saturate(.8) contrast(1.15) brightness(1.04); }
+.sheet .arch .burnt img, .sheet .arch .no-picture { border-radius: 50% 50% 0 0 / 42% 42% 0 0; }
+.sheet .no-picture { width: 100%; height: 100%; border: 1.5px dashed color-mix(in srgb, var(--head) 45%, transparent); background: color-mix(in srgb, var(--head) 6%, transparent); }
+
+.sheet .signoff { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.sheet .signoff > :last-child { margin-left: auto; text-align: right; }
+.sheet .signature { font-size: 1.45em; line-height: 1.3; }
+.sheet .seal { position: relative; width: 104px; height: 104px; flex: none; rotate: -8deg; }
+.sheet .sigil { position: absolute; inset: 0; display: grid; place-items: center; font-size: 40px; line-height: 1; padding-bottom: 9px; color: inherit; }
+.sheet .sigil .edit { min-width: .5em; text-align: center; }
+.sheet .seal .ghost { font-style: normal !important; }
+
+/* Lettering: the body text's hand. Titles, stats and seals keep their own faces. */
+.sheet.lettering-brush :is(.body, .sub, .details, .s-entries .row, .signoff p) { font-family: 'Mayonice', cursive; font-size: 1.42em; line-height: 1.32; font-style: normal; }
+.sheet.lettering-typewriter :is(.body, .sub, .details, .s-entries .row, .signoff p) { font-family: 'Special Elite', monospace; font-size: 1.04em; line-height: 1.45; }
+.sheet.lettering-brush .body.small, .sheet.lettering-typewriter .body.small { font-size: 1.1em; }
+.sheet.lettering-brush .signoff .signature { font-size: 1.9em; }
+.sheet.lettering-typewriter .signoff .signature { font-size: 1.25em; }
+.sheet.lettering-brush strong, .sheet.lettering-typewriter strong { font-weight: inherit; text-decoration: underline; text-decoration-thickness: .06em; text-underline-offset: .18em; }
+
+@media print {
+  .sheet { break-inside: avoid; }
+  .sheet + .sheet { break-before: page; }
+}
