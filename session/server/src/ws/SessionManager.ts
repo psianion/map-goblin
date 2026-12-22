@@ -230,6 +230,24 @@ export class SessionManager {
   }
 
   /**
+   * A handout sent, shown or removed from Handouts while the table is live: the dock's own
+   * command, said to every seat. Recorded for undo, because undo keeps `handouts` as one value:
+   * a write it did not know of would be wiped by undoing the step before it.
+   */
+  runStory(sessionId: string, campaignId: string, action: string, payload: unknown, dmId: string): CommandError | null {
+    const refused = this.modules.dispatchRecorded('story', action, payload, {
+      campaignId,
+      sessionId,
+      activeSceneId: this.scenes({ id: sessionId, campaignId }).activeSceneId,
+      sender: { role: 'dm', identityId: dmId },
+      players: this.seatsOf(sessionId),
+      broadcast: (msg) => this.broadcaster.broadcast(sessionId, msg),
+    })
+    if (!refused) this.router.sayHistory(sessionId)
+    return refused
+  }
+
+  /**
    * Table reset — Reset map: the scene's play cleared out of every module, each change said to
    * every seat like a write, then Back to lobby as the DM, so the existing rule takes down any
    * handout and title card. The map stays loaded. The DM's undo buttons hear the cleared history.

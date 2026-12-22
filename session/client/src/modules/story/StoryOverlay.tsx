@@ -1,9 +1,78 @@
-import { useState } from 'react';
-import type { StoryState } from '@dnd/mechanics/story';
+import { useState, type ReactNode } from 'react';
+import type { Handout, StoryState } from '@dnd/mechanics/story';
 import { Button, FloatBox, cn } from '@dnd/ui';
-import { usePortraitUrl } from '../../shell/portrait';
+import { useSheet } from '../../shell/sheets/registry';
 import { useModuleState, useRole, useSessionStore } from '../../session/store';
 import { useReplaying, useReplaySince } from '../../replay/replaying';
+import { HandoutPicture, HandoutReader, HandoutView, HandoutWords } from './HandoutReader';
+import { WORDS_UNDER, hasWords, useSides } from './sides';
+
+/**
+ * One showing of a handout, full screen or beside the map. On a narrow window it sits under the
+ * sheets and the phone bar, so both stay in use.
+ */
+function Shown({ handout, mode, onHide }: { handout: Handout; mode: 'card' | 'full'; onHide?: () => void }) {
+  const hide = onHide && (
+    <Button variant="ghost" size="sm" data-testid="story-hide-for-me" onClick={onHide}>
+      Hide for me
+    </Button>
+  );
+  if (mode === 'card') return <Beside handout={handout} hide={hide} />;
+  return (
+    <div className={cn('absolute inset-0 z-40 bg-bg/90 max-sm:z-20', onHide && 'max-sm:pb-14')} data-testid="story-handout" data-mode="full">
+      <HandoutView handout={handout} actions={hide} />
+    </div>
+  );
+}
+
+/** The handout itself at the right of the map, clear of the rail, the sheet tabs and an open sheet. */
+function Beside({ handout, hide }: { handout: Handout; hide: ReactNode }) {
+  const sheet = useSheet() !== null;
+  const side = useSides(handout);
+  const [reading, setReading] = useState(false);
+  const words = hasWords(handout);
+  const read = (): void => setReading(true);
+  return (
+    <div
+      className={cn(
+        'pointer-events-none absolute z-40 flex items-center max-sm:inset-x-2 max-sm:top-16 max-sm:bottom-16 max-sm:z-20 max-sm:justify-center sm:inset-y-0',
+        sheet ? 'sm:right-[25rem] sm:max-w-[min(45vw,calc(100vw-26rem))]' : 'sm:right-20 sm:max-w-[45vw]',
+      )}
+      data-testid="story-handout"
+      data-mode="card"
+    >
+      <div className="flex max-w-full flex-col items-center gap-2 max-sm:flex-col-reverse">
+        {side.assetId === undefined ? (
+          <HandoutWords handout={handout} className="pointer-events-auto max-h-[calc(70dvh-3rem)] w-96 max-w-full" />
+        ) : (
+          <div className={cn('flex w-fit max-w-full flex-col items-center gap-2', words && 'min-w-[18rem]')}>
+            <button
+              type="button"
+              className="pointer-events-auto max-w-full cursor-zoom-in outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              onClick={read}
+            >
+              <HandoutPicture assetId={side.assetId} alt={handout.caption} className={words ? 'max-h-[calc(50dvh-3rem)]' : 'max-h-[calc(70dvh-3rem)]'} />
+            </button>
+            {words && <HandoutWords handout={handout} className={cn(WORDS_UNDER, 'pointer-events-auto max-h-[calc(20dvh-0.5rem)]')} />}
+          </div>
+        )}
+        <FloatBox className="pointer-events-auto flex h-10 max-w-full items-center gap-1 py-0 pr-1.5 pl-3">
+          <span className="mr-1 min-w-12 truncate text-xs font-medium">{handout.caption}</span>
+          {side.turn && (
+            <Button variant="ghost" size="sm" data-testid="handout-turn-over" onClick={side.turn}>
+              Turn over
+            </Button>
+          )}
+          {hide}
+          <Button variant="outline" size="sm" className="max-sm:hidden" data-testid="handout-read-closer" onClick={read}>
+            Read closer
+          </Button>
+        </FloatBox>
+      </div>
+      {reading && <HandoutReader handout={handout} startTurned={side.onBack} onClose={() => setReading(false)} />}
+    </div>
+  );
+}
 
 /**
  * What the DM shows players (4.3 Story): the handout as a card or full screen, the title card
@@ -17,7 +86,6 @@ export function StoryOverlay() {
   const [hidden, setHidden] = useState<{ handout: number | null; title: number | null }>({ handout: null, title: null });
   const shown = story?.shown ?? null;
   const handout = shown ? story?.handouts.find((h) => h.id === shown.handoutId) : undefined;
-  const image = usePortraitUrl(handout?.assetId ?? null);
   // A replay watches the night as the players saw it, from a DM seat, with nothing to put away.
   const replaying = useReplaying();
   // A card shown before the recording began is not part of the night being watched.
@@ -32,23 +100,8 @@ export function StoryOverlay() {
   return (
     <>
       {handout && shown && hidden.handout !== shown.shownAt && (since === null || shown.shownAt >= since) && (
-        <div
-          className={cn('absolute z-40 flex items-center justify-center', shown.mode === 'full' ? 'inset-0 bg-bg/90' : 'top-16 left-1/2 -translate-x-1/2')}
-          data-testid="story-handout"
-          data-mode={shown.mode}
-        >
-          <FloatBox className={cn('flex flex-col gap-2 p-4', shown.mode === 'full' ? 'max-h-full w-full max-w-2xl overflow-y-auto' : 'w-96')}>
-            <span className="text-sm font-medium text-text">{handout.caption}</span>
-            {image && <img src={image} alt={handout.caption} className="max-h-96 w-full rounded-control object-contain" />}
-            {handout.text && <p className="text-sm whitespace-pre-wrap text-text-2">{handout.text}</p>}
-            {handout.from && <span className="text-xs text-text-3">{handout.from}</span>}
-            {!replaying && (
-              <Button variant="ghost" size="sm" className="self-end" data-testid="story-hide-for-me" onClick={() => dismiss('handout', shown.shownAt)}>
-                Hide for me
-              </Button>
-            )}
-          </FloatBox>
-        </div>
+        // Keyed by the showing: the next one starts on its front, with no reader left open.
+        <Shown key={shown.shownAt} handout={handout} mode={shown.mode} onHide={replaying ? undefined : () => dismiss('handout', shown.shownAt)} />
       )}
       {title && hidden.title !== title.shownAt && (
         <div

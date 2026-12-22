@@ -67,6 +67,9 @@ pass "the tunnel entrances are not published"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$DOCKER_EDITOR_PORT/")" = 200 ] || fail "editor :$DOCKER_EDITOR_PORT"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$DOCKER_HANDOUTS_PORT/")" = 200 ] || fail "handouts :$DOCKER_HANDOUTS_PORT"
 pass "editor, table and handouts answer on the LAN ports"
+# The body, not the status: without its /api block Handouts would answer 200 from index.html.
+case "$(curl -s "http://127.0.0.1:$DOCKER_HANDOUTS_PORT/api/health")" in *'"ok":true'*) ;; *) fail "handouts /api does not reach the game server" ;; esac
+pass "handouts /api reaches the game server"
 
 # ─── Static delivery: gzip, immutable hashed files, no-cache entry points ─────
 header() { curl -s -o /dev/null -D - -H 'Accept-Encoding: gzip' "$1" | tr -d '\r' | grep -i "^$2:" | head -1; }

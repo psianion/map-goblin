@@ -1,17 +1,21 @@
 import { get, set } from 'idb-keyval'
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Button, buttonVariants, cn, FloatBox, IconKeyButton, Input, KeyHint, PanelHeader, PrimaryButton, ScrollArea, Seg, Separator, StatusChip,
+  Button, buttonVariants, cn, FloatBox, IconKeyButton, Input, KeyHint, PanelHeader, PrimaryButton, ScrollArea, Seg, Separator, StatusChip, Tooltip, TooltipContent, TooltipTrigger,
 } from '@dnd/ui'
-import { ChevronLeft, House, Plus, Redo2, Search, Undo2 } from '@dnd/ui/icons'
+import { BookOpen, ChevronLeft, House, Plus, Redo2, Search, Undo2 } from '@dnd/ui/icons'
 import { notify } from '@dnd/ui/toast'
 import { cardTitle, findSection, insertSection, newCard, placeStatBlock, toCard, TYPES, type Card, type CardType, type Section } from './cards.ts'
 import { FLOAT, MONO, ThemeToggle, Tip } from './controls.tsx'
 import examples from './examples.json'
 import { Home } from './Home.tsx'
+import { drawCard, drawSheets } from './offScreen.tsx'
 import { Dock, Panel } from './Panel.tsx'
 import { sheetToPng } from './png.ts'
+import { SendButton } from './SendBox.tsx'
+import { sentTo, time } from './send.ts'
 import { CardSheets, type Size } from './Sheet.tsx'
+import { isLive, useTable } from './useTable.ts'
 
 const toCards = (raw: unknown) => (Array.isArray(raw) ? raw : [raw]).map(toCard).filter((c) => c !== null)
 const fileName = (c: Card) => cardTitle(c).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')
@@ -19,7 +23,6 @@ const sheetsOnCanvas = () => [...document.querySelectorAll<HTMLElement>('.canvas
 /** Ends any edit in progress, so its text is shown formatted. */
 const finishEditing = () => (document.activeElement as HTMLElement | null)?.blur()
 const typing = () => !!document.activeElement?.closest('input, textarea, [contenteditable]')
-const time = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 const inches = (n: number) => Number(n.toFixed(2))
 
 function download(blob: Blob, name: string) {
@@ -62,6 +65,8 @@ function Scaled({ max, whole, children }: { max: number; whole?: boolean; childr
 }
 
 const Thumb = memo(({ card }: { card: Card }) => <Scaled max={1}><CardSheets card={card} frontOnly /></Scaled>)
+/** One side of a card as it is sent: both are laid out, so it has its real size, and the other is left out. */
+const SideThumb = memo(({ card, side }: { card: Card; side: 0 | 1 }) => <div className={side ? 'only-back' : 'only-front'}><Scaled max={1}><CardSheets card={card} /></Scaled></div>)
 
 /** Everything about the cards except the words in them. */
 const shape = (cards: Card[]) => JSON.stringify(cards.map((c) => ({
@@ -118,6 +123,13 @@ export function App() {
   const undo = useRef(history.undo)
   undo.current = history.undo
   const doneAdding = useCallback(() => setAdding(''), [])
+  const table = useTable()
+  /** Rows picked in the list, to send together, and the row last pressed. */
+  const [rows, setRows] = useState<string[]>([])
+  const lastRow = useRef('')
+  /** Which of the picked cards is being sent. */
+  const [sending, setSending] = useState(0)
+  const onCanvas = useRef('')
 
   useEffect(() => {
     get('cards').then(
@@ -168,8 +180,28 @@ export function App() {
     return () => window.removeEventListener('keydown', keys)
   })
 
+  useEffect(() => {
+    if (!rows.length) return
+    // On the way down, while a box that Esc is about to close is still there: that press is the box's.
+    const keys = (e: KeyboardEvent) => { if (e.key === 'Escape' && !typing() && !document.querySelector('[role="dialog"]')) setRows([]) }
+    window.addEventListener('keydown', keys, true)
+    return () => window.removeEventListener('keydown', keys, true)
+  }, [rows])
+
+  const open = (c: Card) => { setOpenId(c.id); setPicked([]); setSelected(''); setSide(0); setAdding(''); setView('edit') }
+
+  // A card asked for by a link or a sign-in waits for the library.
+  const { wanted } = table
+  useEffect(() => {
+    if (!cards || !wanted) return
+    table.doneWanting()
+    const found = cards.find((c) => c.id === wanted.id)
+    if (found) { open(found); wanted.found() } else wanted.missing()
+  }, [cards, wanted])
+
   if (!cards) return null
   const card = cards.find((c) => c.id === openId) ?? cards[0]
+  onCanvas.current = view === 'edit' ? card?.id : ''
 
   // Picked sections that are still on the card and shown: undo and remove can take them away.
   const onCard = (id: string) => {
@@ -194,7 +226,6 @@ export function App() {
   const toSide = (n: 0 | 1) => { pick([], ''); setSide(n) }
 
   const update = (next: Card) => history.commit(cards.map((c) => (c.id === next.id ? next : c)))
-  const open = (c: Card) => { setOpenId(c.id); toSide(0); setAdding(''); setView('edit') }
   const add = (added: Card[]) => {
     history.commit([...added, ...cards])
     open(added[0])
@@ -238,6 +269,37 @@ export function App() {
     } finally { setBusy(false) }
   }
 
+  /** The open card is drawn from the canvas, exactly as Export PNG draws it; any other out of sight. */
+  const draw = async (c: Card) => {
+    if (onCanvas.current !== c.id) return drawCard(c)
+    if (document.activeElement?.closest('.canvas')) finishEditing()
+    await new Promise((done) => setTimeout(done))
+    return drawSheets(sheetsOnCanvas())
+  }
+
+  const shown = cards.filter((c) => cardTitle(c).toLowerCase().includes(query.trim().toLowerCase()))
+  const chosen = cards.filter((c) => rows.includes(c.id))
+  const pressRow = (c: Card, e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
+    const ids = shown.map((s) => s.id)
+    const from = ids.indexOf(lastRow.current), to = ids.indexOf(c.id)
+    // Shift keeps the row it runs from, so a second Shift click changes where the run ends.
+    if (e.shiftKey && from >= 0) return setRows(ids.slice(Math.min(from, to), Math.max(from, to) + 1))
+    lastRow.current = c.id
+    if (e.ctrlKey || e.metaKey) return setRows(rows.includes(c.id) ? rows.filter((id) => id !== c.id) : [...rows, c.id])
+    setRows([])
+    open(c)
+  }
+  const sendChosen = async () => {
+    if (!table.current) return table.openBox()
+    const lost = await table.sendSeveral(chosen, draw, setSending)
+    setSending(0)
+    if (!lost) return
+    setRows([])
+    if (!lost.length) return notify.success(`Added ${chosen.length} handouts to Story.`)
+    const names = chosen.filter((c) => lost.includes(c.id)).map(cardTitle).join(', ')
+    notify.warning(`Added ${chosen.length - lost.length} of ${chosen.length} to Story. Couldn’t send ${names}.`)
+  }
+
   const openFile = async (file?: File) => {
     if (!file) return
     let found: Card[] = []
@@ -255,8 +317,6 @@ export function App() {
     </label>
   )
 
-  const shown = cards.filter((c) => cardTitle(c).toLowerCase().includes(query.trim().toLowerCase()))
-
   if (view === 'home' || !card) return (
     <div className="studio">
       {card && (
@@ -269,12 +329,22 @@ export function App() {
     </div>
   )
 
+  const status = table.current ? table.status(table.current.campaignId) : 'asking'
+
   return (
     <div className="studio editor">
       <header className={cn('where', FLOAT)}>
         <Tip label="All handouts"><IconKeyButton icon={House} label="All handouts" onClick={() => setView('home')} /></Tip>
         <h1>{cardTitle(card)}</h1>
         <span className="type-chip">{TYPES[card.type].label}</span>
+        {table.current && (
+          <Tip label="Open the table">
+            <Button variant="outline" size="sm" className="min-w-0 shrink text-text" onClick={() => table.openTable()}>
+              {isLive(status) && <span aria-hidden className="size-1.5 shrink-0 rounded-pill bg-current" />}
+              <span className="truncate leading-[1.4]">{table.current.name}{typeof status === 'object' && (isLive(status) ? ' · live' : ' · not hosted')}</span>
+            </Button>
+          </Tip>
+        )}
         {saved && <span className={cn(MONO, 'whitespace-nowrap')}>saved {time(saved)}</span>}
       </header>
 
@@ -284,7 +354,8 @@ export function App() {
         <ThemeToggle />
         <Separator orientation="vertical" className="sep" />
         <Button variant="outline" onClick={() => window.print()}>Print or PDF</Button>
-        <PrimaryButton onClick={savePng} disabled={busy}>{busy ? 'Saving…' : 'Export PNG'}</PrimaryButton>
+        <Button variant="outline" onClick={savePng} disabled={busy}>{busy ? 'Saving…' : 'Export PNG'}</Button>
+        <SendButton table={table} card={card} thumb={(n) => <SideThumb card={card} side={n} />} draw={() => draw(card)} />
       </FloatBox>
 
       <nav className={cn('library', FLOAT)} aria-label="Your handouts">
@@ -293,14 +364,32 @@ export function App() {
           <Search aria-hidden strokeWidth={1.75} className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-text-3" />
           <Input type="search" placeholder="Find a handout" className="h-7 pl-7 text-[12px]" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Find a handout" />
         </label>
+        {chosen.length > 1 && (
+          <div className="pick-bar" role="status">
+            <span>{sending ? `Sending ${sending} of ${chosen.length}` : `${chosen.length} picked`}</span>
+            <PrimaryButton disabled={!!table.busy} onClick={sendChosen}>Send to table</PrimaryButton>
+          </div>
+        )}
         <ScrollArea className="min-h-0 flex-1">
-          <div className="items">
-            {shown.map((c) => (
-              <button key={c.id} type="button" className="item" aria-current={c === card || undefined} onClick={() => open(c)}>
-                <span className="thumb" inert><Thumb card={c} /></span>
-                <span className="name">{cardTitle(c)}<small className={MONO}>{TYPES[c.type].label.toLowerCase()}{c.twoSided ? ' · 2 sides' : ''}</small></span>
-              </button>
-            ))}
+          <div className={cn('items', chosen.length > 0 && 'picking')}>
+            {shown.map((c) => {
+              const onTable = sentTo(table.memory, table.current?.campaignId, c.id) ? `On the table in ${table.current!.name}` : ''
+              return (
+                <Tooltip key={c.id} disabled={!onTable}>
+                  <TooltipTrigger render={
+                    <button
+                      type="button" className="item" aria-current={c === card || undefined}
+                      aria-pressed={chosen.length ? rows.includes(c.id) : undefined} onClick={(e) => pressRow(c, e)}
+                    />
+                  }>
+                    <span className="thumb" inert><Thumb card={c} /></span>
+                    <span className="name">{cardTitle(c)}<small className={MONO}>{TYPES[c.type].label.toLowerCase()}{c.twoSided ? ' · 2 sides' : ''}</small></span>
+                    {onTable && <><BookOpen aria-hidden strokeWidth={1.75} className="size-3.5 flex-none text-text-2" /><span className="sr-only">{onTable}</span></>}
+                  </TooltipTrigger>
+                  <TooltipContent>{onTable}</TooltipContent>
+                </Tooltip>
+              )
+            })}
             {!shown.length && <p className="empty-outline">No handout is called that.</p>}
           </div>
         </ScrollArea>

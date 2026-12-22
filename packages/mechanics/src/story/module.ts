@@ -19,6 +19,12 @@ export interface Handout {
   caption: string
   /** "From the mayor", ≤ 60. */
   from?: string
+  /** The back of a two-sided card. */
+  back?: { assetId: string; gmOnly?: true }
+  /** For the DM alone: cannot be shown and is never sent to a player. */
+  gmOnly?: true
+  /** The Handouts card this was made from. */
+  card?: string
 }
 
 export type Audience = 'all' | string[]
@@ -97,24 +103,52 @@ export function storyModule(deps: StoryDeps = {}): GameModule<StoryState> {
     // back: the journal lines addressed to them, the handout on screen if it is for them,
     // and only the handouts those name. Pure and idempotent.
     //
+    // A GM-only handout is never sent, a GM-only back is left off, and which Handouts card a
+    // handout came from is the DM's alone.
+    //
     // Table lobby pass: what a player hid for themselves is not sent to them again, and who hid
     // it is the DM's to know: a player is sent an empty list.
     redact(stored, viewer) {
       const state = normalizeStory(stored)
       if (viewer.role === 'dm') return state
       const hid = (dismissed: readonly Dismissal[]) => dismissed.some((d) => d.id === viewer.identityId)
-      const journal = state.journal.filter((j) => inAudience(j.audience, viewer))
+      const kept = new Set(state.handouts.filter((h) => h.gmOnly).map((h) => h.id))
+      const journal = state.journal.filter((j) => inAudience(j.audience, viewer) && !(j.kind === 'handout' && kept.has(j.ref)))
       const shown =
-        state.shown && inAudience(state.shown.audience, viewer) && !hid(state.shown.dismissed)
+        state.shown && !kept.has(state.shown.handoutId) && inAudience(state.shown.audience, viewer) && !hid(state.shown.dismissed)
           ? { ...state.shown, dismissed: [] }
           : null
       const titleCard = state.titleCard && !hid(state.titleCard.dismissed) ? { ...state.titleCard, dismissed: [] } : null
       const named = new Set(journal.filter((j) => j.kind === 'handout').map((j) => j.ref))
       if (shown) named.add(shown.handoutId)
-      return { ...state, journal, shown, titleCard, handouts: state.handouts.filter((h) => named.has(h.id)) }
+      return { ...state, journal, shown, titleCard, handouts: state.handouts.filter((h) => named.has(h.id)).map(forPlayer) }
     },
   }
 }
+
+/** A handout as a player holds it: no GM-only back, and no word of the card it came from. */
+function forPlayer(handout: Handout): Handout {
+  if (!handout.back?.gmOnly && handout.card === undefined) return handout
+  const { back, card: _card, ...rest } = handout
+  return back && !back.gmOnly ? { ...rest, back } : rest
+}
+
+const flag = (v: unknown, field: string): boolean => {
+  if (v === undefined || v === null || v === false) return false
+  return v === true || bad(`${field} must be true or false`)
+}
+
+function backOf(v: unknown): Handout['back'] {
+  if (v === undefined || v === null) return undefined
+  const back = obj(v, 'back')
+  return { assetId: str(back.assetId, 'back.assetId', ID_MAX), ...(flag(back.gmOnly, 'back.gmOnly') ? { gmOnly: true } : {}) }
+}
+
+/** The story with a handout taken off show and out of every journal. */
+const withdrawn = (state: StoryState, id: string): Pick<StoryState, 'shown' | 'journal'> => ({
+  shown: state.shown?.handoutId === id ? null : state.shown,
+  journal: state.journal.filter((j) => !(j.kind === 'handout' && j.ref === id)),
+})
 
 function run(action: string, p: Payload, ctx: Ctx, deps: StoryDeps): void {
   const state = ctx.state
@@ -127,15 +161,23 @@ function run(action: string, p: Payload, ctx: Ctx, deps: StoryDeps): void {
       const text = p.text === undefined || p.text === null ? undefined : str(p.text, 'text', HANDOUT_TEXT_MAX)
       const from = p.from === undefined || p.from === null ? undefined : str(p.from, 'from', FROM_MAX)
       if (!assetId && !text) bad('a handout needs an image or some text')
+      const back = backOf(p.back)
+      if (back && !assetId) bad('a handout with a back needs a picture on its front')
+      const gmOnly = flag(p.gmOnly, 'gmOnly')
+      const card = p.card === undefined || p.card === null ? undefined : str(p.card, 'card', ID_MAX)
       const handout: Handout = {
         id,
         caption: str(p.caption, 'caption', CAPTION_MAX),
         ...(assetId ? { assetId } : {}),
         ...(text ? { text } : {}),
         ...(from ? { from } : {}),
+        ...(back ? { back } : {}),
+        ...(gmOnly ? { gmOnly } : {}),
+        ...(card ? { card } : {}),
       }
       return ctx.setState({
         ...state,
+        ...(gmOnly ? withdrawn(state, id) : {}),
         handouts: exists ? state.handouts.map((h) => (h.id === id ? handout : h)) : [...state.handouts, handout],
       })
     }
@@ -145,13 +187,14 @@ function run(action: string, p: Payload, ctx: Ctx, deps: StoryDeps): void {
       return ctx.setState({
         ...state,
         handouts: state.handouts.filter((h) => h.id !== id),
-        shown: state.shown?.handoutId === id ? null : state.shown,
-        journal: state.journal.filter((j) => !(j.kind === 'handout' && j.ref === id)),
+        ...withdrawn(state, id),
       })
     }
     case 'show': {
       const handoutId = str(p.handoutId, 'handoutId', ID_MAX)
-      if (!state.handouts.some((h) => h.id === handoutId)) bad('no such handout')
+      const handout = state.handouts.find((h) => h.id === handoutId)
+      if (!handout) bad('no such handout')
+      if (handout.gmOnly) bad('that handout is for the GM only, so it cannot be shown')
       const audience = audienceOf(p.audience, ctx)
       const mode = p.mode === undefined ? 'card' : oneOf(p.mode, ['card', 'full'] as const, 'mode')
       // F27: showing a handout again replaces its journal row rather than adding a second one.

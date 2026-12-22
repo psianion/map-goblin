@@ -37,13 +37,15 @@
 .out .sep { height: 20px; margin: 0 4px; }
 
 .library { grid-area: lib; display: flex; flex-direction: column; min-height: 0; }
-.items { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; padding: 0 6px 6px; }
+.items { user-select: none; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; padding: 0 6px 6px; }
 .items > button { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: var(--radius-control); text-align: left; transition: background-color .15s; }
 .items > button:hover { background: var(--panel-2); }
-.items > button[aria-current] { background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--ink); }
+/* While rows are picked the outline is theirs, and the open card's row gives it up. */
+.items:not(.picking) > button[aria-current], .items > button[aria-pressed='true'] { background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--ink); }
 .items .thumb { width: 34px; flex: none; filter: drop-shadow(0 1px 1px #0000004d); pointer-events: none; }
 .items .name { flex: 1; min-width: 0; line-height: 1.3; overflow-wrap: anywhere; }
 .items small { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 6px 6px; padding: 4px 4px 4px 10px; border-radius: var(--radius-control); background: var(--panel-2); font-size: 12px; }
 .library footer { border-top: 1px solid var(--line); padding: 10px; display: grid; gap: 6px; }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .empty-outline { padding: 8px; font-size: 12px; color: var(--text-3); }
@@ -115,6 +117,13 @@
 .status .warning { color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status .hints { min-width: 0; overflow: hidden; }
 .zoom { margin-left: auto; }
+
+/* The box under Send to table. */
+.cover { background: var(--bg) radial-gradient(circle, var(--dot) 1px, transparent 1.6px) 5px 5px / 10px 10px; }
+.side-thumb { width: 52px; flex: none; filter: drop-shadow(0 1px 1px #0000004d); pointer-events: none; }
+:is(.only-front .sheet.back, .only-back .sheet.front) { position: absolute; visibility: hidden; }
+/* Where a card that isn't open is drawn to be sent: laid out at full size, out of sight. */
+.off-screen { position: fixed; top: 0; right: 100%; display: flex; gap: 28px; width: max-content; align-items: flex-start; text-align: left; }
 
 /* Home */
 .studio:not(.editor) { min-height: 100dvh; }
@@ -226,7 +235,7 @@
 @media print {
   html, html.dark { color-scheme: light; }
   body { background: none; }
-  .where, .out, .library, .inspector, .dock, .status, [data-sonner-toaster], .canvas .unfilled, .canvas .optional, .tools, .row-tools, .picture-pick, .empty-side { display: none !important; }
+  .where, .out, .library, .inspector, .dock, .status, .send-box, .off-screen, [data-sonner-toaster], .canvas .unfilled, .canvas .optional, .tools, .row-tools, .picture-pick, .empty-side { display: none !important; }
   .editor, .canvas, .scaled, .scaled-box, .scaled-content { display: block !important; width: auto !important; height: auto !important; min-height: 0 !important; padding: 0; margin: 0; overflow: visible; transform: none !important; }
   .canvas .sheet { filter: none; }
   .canvas .sheet::before, .canvas .sheet::after { content: none !important; }

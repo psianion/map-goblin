@@ -39,7 +39,7 @@ registerDockTab({ id: 'fog', title: 'Fog', icon: CloudFog, key: '1', height: 'sm
 registerDockTab({ id: 'map', title: 'Map', icon: MapIcon, key: '2', Body: MapBody, Strip: MapStrip, context: onScene, onMap: mapOnMap });
 registerDockTab({ id: 'tokens', title: 'Tokens', icon: Users, key: '3', layout: 'full', Body: TokensTab, context: tokensContext });
 registerDockTab({ id: 'encounter', title: 'Encounter', icon: Swords, key: '4', Body: EncounterBody, Strip: EncounterStrip, context: encounterContext, onMap: encounterOnMap });
-registerDockTab({ id: 'story', title: 'Story', icon: BookOpen, key: '5', height: 'sm', Body: StoryBody, Strip: StoryStrip });
+registerDockTab({ id: 'story', title: 'Story', icon: BookOpen, key: '5', Body: StoryBody, Strip: StoryStrip });
 registerDockTab({ id: 'world', title: 'Sky', icon: CloudSun, key: '6', height: 'sm', Body: WorldBody, context: onScene });
 registerDockTab({ id: 'scenes', title: 'Scenes', icon: Clapperboard, key: '7', height: 'sm', Body: ScenesBody, Strip: ScenesStrip });
 registerDockTab({ id: 'dice', title: 'Dice', icon: Dice5, key: '8', height: 'sm', Body: DiceBody, Strip: DiceStrip, context: diceContext });

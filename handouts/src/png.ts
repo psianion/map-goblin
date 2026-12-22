@@ -1,4 +1,5 @@
 import { getFontEmbedCSS } from 'html-to-image'
+import { pictureFor } from './send.ts'
 // The card's own styles and nothing else: no studio rule, no theme, no Tailwind base.
 import sheetCss from './sheet.css?inline'
 
@@ -17,7 +18,7 @@ async function toDataUrl(src: string): Promise<string> {
  * Draws a sheet through an SVG that carries sheet.css and the card's fonts. html-to-image's toBlob
  * isn't used because it rounds font sizes down, which wraps text differently from the preview.
  */
-export async function sheetToPng(sheet: HTMLElement, pixelRatio = 3): Promise<Blob> {
+async function draw(sheet: HTMLElement, pixelRatio: number): Promise<HTMLCanvasElement> {
   const w = sheet.offsetWidth, h = sheet.offsetHeight
   const style = document.createElement('style')
   style.textContent = (await getFontEmbedCSS(sheet)) + sheetCss
@@ -44,6 +45,32 @@ export async function sheetToPng(sheet: HTMLElement, pixelRatio = 3): Promise<Bl
   canvas.width = w * pixelRatio
   canvas.height = h * pixelRatio
   canvas.getContext('2d')!.drawImage(image, 0, 0)
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('No image was produced'))), 'image/png'))
+  return canvas
+}
+
+const toBlob = (canvas: HTMLCanvasElement, type: string, quality?: number) => new Promise<Blob>((resolve, reject) =>
+  canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('No image was produced'))), type, quality))
+
+export const sheetToPng = async (sheet: HTMLElement) => toBlob(await draw(sheet, 3), 'image/png')
+
+/** JPEG has no see-through, so the paper's torn edge goes on white. */
+function onWhite(drawing: HTMLCanvasElement): HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  canvas.width = drawing.width
+  canvas.height = drawing.height
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.drawImage(drawing, 0, 0)
+  return canvas
+}
+
+/** The same drawing as Export PNG's, small enough to send to a table. */
+export function sheetForTable(sheet: HTMLElement): Promise<Blob> {
+  const drawings = new Map<number, Promise<HTMLCanvasElement>>()
+  return pictureFor(async (type, scale, quality) => {
+    if (!drawings.has(scale)) drawings.set(scale, draw(sheet, scale))
+    const drawing = await drawings.get(scale)!
+    return toBlob(type === 'image/jpeg' ? onWhite(drawing) : drawing, type, quality)
+  })
 }

@@ -91,7 +91,7 @@ test.describe('@shell chips, keys and dock heights', () => {
     await expect(page.getByTestId('dock-body-map')).toHaveCount(0);
   });
 
-  test('Fog, Sky, Scenes, Story and Dice open short; Map, Tokens and Encounter tall', async ({ hostSession }) => {
+  test('Fog, Sky, Scenes and Dice open short; Map, Tokens, Encounter and Story tall', async ({ hostSession }) => {
     const { page } = hostSession;
     for (const [key, id, height] of [['1', 'fog', 'sm'], ['2', 'map', 'lg'], ['8', 'dice', 'sm']] as const) {
       await page.keyboard.press(key);

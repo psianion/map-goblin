@@ -178,6 +178,154 @@ describe('player side', () => {
   });
 });
 
+describe('a handout from Handouts, or any other, on screen', () => {
+  const card = { id: 'h1', caption: 'The mill', assetId: 'front', back: { assetId: 'back' }, card: '1' };
+  const put = (handout: object, more: object = {}, you = pia) =>
+    useSessionStore.setState({ you, session: session({ ...story, handouts: [handout], ...more } as never) });
+  const shown = (mode = 'card', shownAt = 7) => ({ shown: { handoutId: 'h1', audience: 'all', mode, shownAt, dismissed: [] } });
+  const picture = (within: string): string | null | undefined => screen.getByTestId(within).querySelector('img')?.getAttribute('src');
+
+  it('beside the map is the picture alone with its name, turns over, and can be hidden', () => {
+    capture();
+    put(card, shown());
+    render(<StoryOverlay />);
+    const root = screen.getByTestId('story-handout');
+    expect(root.dataset.mode).toBe('card');
+    expect(root.contains(screen.getByRole('img', { name: 'The mill' }))).toBe(true);
+    expect(root.textContent).toContain('The mill');
+    expect(picture('story-handout')).toBe('blob:front');
+    fireEvent.click(screen.getByTestId('handout-turn-over'));
+    expect(picture('story-handout')).toBe('blob:back');
+    fireEvent.click(screen.getByTestId('story-hide-for-me'));
+    expect(screen.queryByTestId('story-handout')).toBeNull();
+  });
+
+  it('draws picture and words together, and words alone where the picture would be', () => {
+    put({ id: 'h1', caption: 'Letter', assetId: 'front', text: 'Meet at dusk.', from: 'M. Quill' }, shown());
+    render(<StoryOverlay />);
+    const root = screen.getByTestId('story-handout');
+    expect(picture('story-handout')).toBe('blob:front');
+    expect(root.textContent).toContain('Meet at dusk.');
+    expect(root.textContent).toContain('M. Quill');
+    expect(screen.queryByTestId('handout-turn-over')).toBeNull();
+    act(() => put(story.handouts[0]!, shown()));
+    expect(root.querySelector('img')).toBeNull();
+    expect(root.textContent).toContain('Meet at dusk.');
+    expect(root.textContent).toContain('Letter');
+  });
+
+  it('opens in the reader from its picture or Read closer, which closes on Esc and on Close, and takes the key', () => {
+    put(card, shown());
+    render(<StoryOverlay />);
+    const under = vi.fn();
+    window.addEventListener('keydown', under);
+    fireEvent.click(screen.getByTestId('handout-read-closer'));
+    expect(picture('handout-reader')).toBe('blob:front');
+    expect(document.activeElement).toBe(screen.getByTestId('handout-reader-close'));
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByTestId('handout-reader')).toBeNull();
+    expect(under).not.toHaveBeenCalled();
+    window.removeEventListener('keydown', under);
+    fireEvent.click(screen.getByRole('img', { name: 'The mill' }));
+    fireEvent.click(screen.getByTestId('handout-reader-close'));
+    expect(screen.queryByTestId('handout-reader')).toBeNull();
+    expect(screen.getByTestId('story-handout')).toBeTruthy();
+  });
+
+  it('closes the reader on a press outside the handout, not on one inside it', () => {
+    put(card, shown());
+    render(<StoryOverlay />);
+    fireEvent.click(screen.getByTestId('handout-read-closer'));
+    const zoom = screen.getByTestId('handout-reader-picture');
+    fireEvent.click(zoom);
+    expect(zoom.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(zoom.parentElement!.parentElement!);
+    expect(screen.queryByTestId('handout-reader')).toBeNull();
+  });
+
+  it('closes the reader when its showing is replaced, and when its handout goes', () => {
+    put(card, shown());
+    render(<StoryOverlay />);
+    fireEvent.click(screen.getByTestId('handout-read-closer'));
+    act(() => put(card, shown('card', 8)));
+    expect(screen.getByTestId('story-handout')).toBeTruthy();
+    expect(screen.queryByTestId('handout-reader')).toBeNull();
+    fireEvent.click(screen.getByTestId('handout-read-closer'));
+    act(() => useSessionStore.setState({ session: session({ ...story, handouts: [], ...shown('card', 8) } as never) }));
+    expect(screen.queryByTestId('handout-reader')).toBeNull();
+  });
+
+  it('opens from the Journal, a picture or words', () => {
+    put(card);
+    render(<JournalSheet />);
+    fireEvent.click(screen.getByTestId('journal-handout-image'));
+    expect(picture('handout-reader')).toBe('blob:front');
+    fireEvent.click(screen.getByTestId('handout-reader-close'));
+    act(() => put(story.handouts[0]!));
+    fireEvent.click(screen.getByTestId('journal-handout').querySelector('button')!);
+    expect(screen.getByTestId('handout-reader').textContent).toContain('Meet at dusk.');
+  });
+
+  it('in a replay offers a back players could see, never a GM-only one', () => {
+    setReplaying(true);
+    try {
+      put(card, shown(), dm);
+      render(<StoryOverlay />);
+      expect(screen.getByTestId('handout-turn-over')).toBeTruthy();
+      act(() => put({ ...card, back: { assetId: 'back', gmOnly: true } }, shown(), dm));
+      expect(screen.queryByTestId('handout-turn-over')).toBeNull();
+      fireEvent.click(screen.getByTestId('handout-read-closer'));
+      expect(screen.queryByTestId('handout-turn-over')).toBeNull();
+    } finally {
+      setReplaying(false);
+    }
+  });
+
+  it('turns a tile over in place, says who sees each side, and still shows the handout itself', () => {
+    const sent = capture();
+    put({ ...card, back: { assetId: 'back', gmOnly: true } }, {}, dm);
+    render(<StoryStrip />);
+    expect(screen.getByTestId('handout-side').textContent).toBe('Front, for players');
+    fireEvent.click(screen.getByTestId('handout-turn'));
+    expect(screen.getByTestId('handout-thumb').getAttribute('src')).toBe('blob:back');
+    expect(screen.getByTestId('handout-side').textContent?.trim()).toBe('GM only');
+    fireEvent.click(screen.getByTestId('handout-show'));
+    expect(sent[0]).toMatchObject({ action: 'show', payload: { handoutId: 'h1' } });
+    act(() => put(card, {}, dm));
+    expect(screen.getByTestId('handout-side').textContent).toBe('Back, for players');
+  });
+
+  it('gives a GM-only tile Open and Delete, and no way to show it', () => {
+    put({ ...card, back: undefined, gmOnly: true }, {}, dm);
+    render(<StoryStrip />);
+    expect(screen.queryByTestId('handout-show')).toBeNull();
+    expect(screen.queryByTestId('handout-full')).toBeNull();
+    expect(screen.getByTestId('handout-delete')).toBeTruthy();
+    expect(screen.getByTestId('handout-side').textContent?.trim()).toBe('GM only');
+    fireEvent.click(screen.getByTestId('handout-open'));
+    expect(picture('handout-reader')).toBe('blob:front');
+  });
+
+  it('opens Handouts in a tab opened by the press, on the card from its pencil, and closes the tab on a failure', async () => {
+    put(card, {}, dm);
+    useSessionStore.setState({ token: 't' });
+    const tab = { opener: 'x', location: { href: '' }, close: vi.fn() };
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab as never);
+    const ask = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ code: 'c', handoutsUrl: 'https://handouts.example/#link=c&card=1' }));
+    render(<StoryStrip />);
+    fireEvent.click(screen.getByTestId('handout-edit'));
+    expect(open).toHaveBeenCalledWith('', '_blank');
+    await vi.waitFor(() => expect(tab.location.href).toBe('https://handouts.example/#link=c&card=1'));
+    expect(tab.opener).toBeNull();
+    expect(JSON.parse(ask.mock.calls[0]![1]!.body as string)).toEqual({ to: 'handouts', card: '1' });
+    ask.mockResolvedValueOnce(Response.json({ error: 'x' }, { status: 503 }));
+    fireEvent.click(screen.getByTestId('handout-make'));
+    await vi.waitFor(() => expect(tab.close).toHaveBeenCalled());
+    expect(JSON.parse(ask.mock.calls[1]![1]!.body as string)).toEqual({ to: 'handouts' });
+    vi.restoreAllMocks();
+  });
+});
+
 describe('a replay', () => {
   it('draws the handout and the title card on its DM seat, with nothing to hide them', () => {
     setReplaying(true);
