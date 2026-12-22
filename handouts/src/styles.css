@@ -143,6 +143,8 @@
 .types > .dashed .stagebox { background: transparent; }
 .recent .stagebox .scaled { width: 78px; filter: drop-shadow(0 1px 1px #0003) drop-shadow(0 3px 5px #0000001a); }
 .home-note { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-float); background: var(--panel); color: var(--text-2); }
+.home-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 24px; margin-top: 48px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.5; color: var(--text-3); }
+.home-foot a { color: var(--text-2); text-decoration: underline; }
 .back-to { position: fixed; top: 16px; left: 16px; z-index: 2; }
 .home-files { position: fixed; top: 16px; right: 16px; display: flex; align-items: center; gap: 6px; }
 

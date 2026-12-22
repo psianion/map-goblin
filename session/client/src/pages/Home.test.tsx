@@ -105,7 +105,10 @@ describe('Home, first visit', () => {
     expect(within(first).getByRole('heading', { name: 'Join a game' })).toBeTruthy();
     expect(within(first).getByRole('heading', { name: 'Host a game' })).toBeTruthy();
     expect(screen.getByTestId('home-yours').textContent).toContain('Nothing here yet.');
-    expect(screen.getByTestId('home-footer').textContent).toBe('Games are remembered on this browser.');
+    expect(screen.getByTestId('home-footer-note').textContent).toBe('Games are remembered on this browser.');
+    const source = screen.getByTestId('home-source');
+    expect(source.getAttribute('href')).toBe('https://github.com/psianion/map-goblin');
+    expect(source.getAttribute('target')).toBe('_blank');
     expect(screen.queryByTestId('home-continue')).toBeNull();
     // Nothing to ask about, and no Terms or Privacy on this page.
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/api/home'))).toBe(false);
@@ -131,7 +134,7 @@ describe('Home, first visit', () => {
     render(<Routed />);
     fireEvent.click(await screen.findByTestId('home-host-discord'));
     expect(auth.startDiscordSignIn).toHaveBeenCalledWith({ dm: true });
-    expect(screen.getByTestId('home-footer').textContent).toContain('Played on another browser? Sign in with Discord to bring your campaigns here.');
+    expect(screen.getByTestId('home-footer-note').textContent).toContain('Played on another browser? Sign in with Discord to bring your campaigns here.');
   });
 });
 

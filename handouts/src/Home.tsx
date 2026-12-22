@@ -2,6 +2,8 @@ import { Button, cn } from '@dnd/ui'
 import { cardTitle, newCard, TYPES, type Card, type CardType, type Section } from './cards.ts'
 import { MONO } from './controls.tsx'
 
+const SOURCE_URL = 'https://github.com/psianion/map-goblin'
+
 /** A drawing of a template: each section as the mark it makes on the page. */
 function Skeleton({ sections }: { sections: Section[] }) {
   return sections.map((s) => {
@@ -64,6 +66,8 @@ export function Home({ cards, thumb, onCreate, onOpen, onSaveAll }: {
           ))}
         </div>
       </>}
+
+      <footer className="home-foot"><span>Free and open source under the AGPL-3.0.</span><a href={SOURCE_URL} target="_blank" rel="noreferrer">Source code</a></footer>
     </main>
   )
 }

@@ -10,6 +10,8 @@ import { inviteLink } from '../shell/top/inviteCode';
 import { BIG_INK, BIG_OUTLINE, DOTS, FOCUS, SMALL_DOTS, moveInPlace, onAppLink } from './look';
 import { useAuthedPicture } from './useAuthedPicture';
 
+const SOURCE_URL = 'https://github.com/psianion/map-goblin';
+
 /** An icon-only control, or a mark, and its name, shown on hover and on focus. */
 export function Tip({ label, children }: { label: string; children: ReactElement }) {
   return (
@@ -180,18 +182,21 @@ export function HomeFooter({ firstVisit, discord }: { firstVisit: boolean; disco
     </button>
   );
   return (
-    <footer data-testid="home-footer" className="border-t border-line pt-4 text-[12px] leading-[1.5] text-text-3">
+    <footer data-testid="home-footer" className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 border-t border-line pt-4 text-[12px] leading-[1.5] text-text-3">
       {firstVisit ? (
-        <span>
+        <span data-testid="home-footer-note">
           Games are remembered on this browser.
           {discord && <> Played on another browser? {signIn} to bring your campaigns here.</>}
         </span>
       ) : (
-        <span>
+        <span data-testid="home-footer-note">
           Games are remembered on this browser.
           {discord && <> {signIn} to bring your campaigns to another one.</>}
         </span>
       )}
+      <a href={SOURCE_URL} target="_blank" rel="noreferrer" data-testid="home-source" className={cn('shrink-0 rounded-key text-text-2 underline', FOCUS)}>
+        Source code
+      </a>
     </footer>
   );
 }
