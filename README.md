@@ -58,3 +58,17 @@ pnpm -r check     # typecheck, lint and tests in every package
 ```
 
 `docker compose up -d --build` builds the images from your working tree instead of pulling them.
+
+## License
+
+Copyright (C) 2026 Sainayan Mahto
+
+The code in this repository is free software under the GNU Affero General Public License, version 3 only (`AGPL-3.0-only`). The full text is in [LICENSE](LICENSE). It comes without warranty. If you run a changed copy for other people over a network, the license asks you to offer them the source of your version. The "Source code" link on each app's home page is there for that, so point it at your own copy.
+
+The license covers the code. These files sit in the repository under their own terms:
+
+- **Map art.** The `gg-demo` and `gg-forge` packs in `canvas/public/packs` are not covered by the license above. Their terms will be stated separately.
+- **Fonts.** Cardo in `bot/assets/fonts` is under the SIL Open Font License 1.1, with its text beside it in `OFL.txt`. Mayonice in `handouts/src/fonts` is by Khurasan and keeps the terms in `mayonice-info.txt` beside it. The other typefaces are installed from Fontsource packages, each under its own license.
+- **Sounds.** The four files in `canvas/public/sounds` are CC0. `index.json` beside them names each author and source.
+- **Monsters.** `handouts/src/srd` holds material from the System Reference Document 5.1 and 5.2.1 by Wizards of the Coast LLC, licensed under CC BY 4.0. The full credit is in [handouts/README.md](handouts/README.md).
+- **Paper.** The vellum sheets in `handouts/src/papers` come from a public domain scan, credited in the same file.

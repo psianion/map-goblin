@@ -25,6 +25,8 @@ interface HomeScreenProps {
   onEnter: (options?: EnterOptions) => void;
 }
 
+const SOURCE_URL = 'https://github.com/psianion/map-goblin';
+
 /** The desk's dot grid: 1px dots every 20px, offset half a step. */
 const DOTS = 'bg-bg bg-[radial-gradient(circle,var(--dot)_1px,transparent_1.6px)] bg-[length:20px_20px] bg-[position:10px_10px]';
 
@@ -323,6 +325,16 @@ export function HomeScreen({ onEnter }: HomeScreenProps) {
             ))}
           </div>
         </section>
+
+        <footer
+          data-testid="v2-home-footer"
+          className="mt-14 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 border-t border-line pt-4 text-[12px] leading-[1.5] text-text-3 max-sm:mt-10"
+        >
+          <span>Free and open source under the AGPL-3.0.</span>
+          <a href={SOURCE_URL} target="_blank" rel="noreferrer" data-testid="v2-home-source" className={cn('shrink-0 rounded-key text-text-2 underline', FOCUS)}>
+            Source code
+          </a>
+        </footer>
       </div>
 
       <ContextMenu pos={menu.pos} onClose={closeMenu} items={menuItems} className={MENU_SKIN} captureKeys />

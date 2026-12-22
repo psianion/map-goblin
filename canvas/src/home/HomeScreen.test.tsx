@@ -140,6 +140,13 @@ describe('HomeScreen cards', () => {
     });
   });
 
+  it('links to the source code from the foot of the page', () => {
+    render(<HomeScreen onEnter={() => {}} />);
+    const source = screen.getByTestId('v2-home-source');
+    expect(source.getAttribute('href')).toBe('https://github.com/psianion/map-goblin');
+    expect(source.textContent).toBe('Source code');
+  });
+
   describe('new map modal', () => {
     // The dialog is a chunk of its own that brings the engine with it. Load it before the
     // test's clock starts, so finding the dialog is about the click and not about how long

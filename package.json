@@ -1,6 +1,7 @@
 {
   "name": "@dnd/table",
   "private": true,
+  "license": "AGPL-3.0-only",
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:canvas": "node scripts/dev.mjs --canvas",
