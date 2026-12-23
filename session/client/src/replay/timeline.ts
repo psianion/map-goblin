@@ -7,6 +7,7 @@ import { PROTOCOL_VERSION } from '@dnd/core/src/shared/protocol';
 import type { MarkEvent, PlayerInfo, ServerMessage, SessionState } from '@dnd/core/src/shared/protocol';
 import { applyForward, type OpenBody, type SceneBody, type SeatBody, type WriteBody } from '@dnd/mechanics/record';
 import type { Beat } from '@dnd/mechanics/record/beats';
+import { travels } from './shot';
 import { storyTimes, type Cue, type Span } from './storyTime';
 
 /** One row of `GET /api/sessions/:id/record`, its body parsed. */
@@ -213,8 +214,10 @@ export function buildTimeline(
     return [...up.values()].map((event) => ({ type: 'mark', event }));
   };
 
+  const rowOf = new Map(rows.map((row, i) => [row.seq, i]));
   const told = (moments: readonly Beat[]): Timeline => {
-    const { t: times, duration, spans, cues } = storyTimes(rows, moments, playing);
+    const far = travels(moments, (seq) => frames[rowOf.get(seq) ?? -1]);
+    const { t: times, duration, spans, cues } = storyTimes(rows, moments, playing, far);
     const indexAt = (t: number): number => {
       let lo = 0;
       let hi = times.length - 1;

@@ -9,9 +9,10 @@ import { cameraMoved } from '../renderer/cameraInput';
 import { useCurtain } from '../renderer/curtain/controller';
 import { useSessionStore } from '../session/store';
 import { beatAt } from './beatFixtures';
-import { exploredRect, shotFor, startDirector, useDirector, type ShotMap } from './director';
+import { startDirector, useDirector } from './director';
 import { usePlayer } from './player';
 import { replaySound, setReplaySound, setReplaying } from './replaying';
+import { exploredRect, shotFor, travels, type ShotMap } from './shot';
 import { buildTimeline, type RecordRow } from './timeline';
 
 const orla = { id: 'orla', x: 10, y: 10 };
@@ -39,8 +40,45 @@ describe('shotFor', () => {
   });
 
   it('holds still for a card, and for someone who is not on this floor', () => {
-    for (const kind of ['roll', 'roll-call', 'handout', 'title', 'read-aloud', 'ping'] as const) expect(shot(kind, ['orla'])).toBeNull();
+    for (const kind of ['handout', 'title', 'read-aloud', 'ping'] as const) expect(shot(kind, ['orla'])).toBeNull();
     expect(shot('walk', ['nobody'])).toBeNull();
+  });
+
+  it('frames whoever rolled, everyone who answered a call, and nobody for the DM', () => {
+    expect(shot('roll', ['orla'])).toEqual({ x: 5, y: 5, w: 10, h: 10 });
+    expect(shot('roll-call', ['orla', 'kit'])).toEqual({ x: 5, y: 5, w: 14, h: 10 });
+    expect(shot('roll', [])).toBeNull();
+  });
+});
+
+describe('travels', () => {
+  /** Each seq's table: where Orla and Kit stand after it. */
+  const table = (places: [number, number][]) => (seq: number) => {
+    const at = places[seq];
+    return at && { activeSceneId: 's1', modules: { tokens: { library: {}, byScene: { s1: { orla: { ...orla, x: at[0] }, kit: { ...kit, x: at[1] } } } } } };
+  };
+
+  it('is a walk or a roll by someone outside what the moment before was of', () => {
+    const door = beatAt('door', 0, 3, { tokens: ['orla'], focus: { x: 10, y: 10, w: 1, h: 1 } });
+    const near = beatAt('walk', 1, 1, { tokens: ['orla'] });
+    const far = beatAt('walk', 2, 1, { tokens: ['kit'] });
+    const same = beatAt('roll', 3, 2, { tokens: ['kit'] });
+    const back = beatAt('roll', 4, 2, { tokens: ['orla'] });
+    const dm = beatAt('roll', 5, 2, { tokens: [] });
+    const led = travels([door, near, far, same, back, dm], table([[10, 40], [11, 40], [11, 41], [11, 41], [11, 41], [11, 41]]));
+    expect([...led]).toEqual([far, back]);
+  });
+
+  it('counts from where a walk starts, not where it ends', () => {
+    const door = beatAt('door', 0, 3, { tokens: ['orla'] });
+    const arriving = beatAt('walk', 1, 1, { tokens: ['kit'] });
+    expect(travels([door, arriving], table([[10, 40], [10, 12]])).has(arriving)).toBe(true);
+    const leaving = beatAt('walk', 1, 1, { tokens: ['kit'] });
+    expect(travels([door, leaving], table([[10, 12], [10, 40]])).has(leaving)).toBe(false);
+  });
+
+  it('is nothing after a shot of the whole map', () => {
+    expect(travels([beatAt('sitting', 0, 3), beatAt('walk', 1, 1, { tokens: ['kit'] })], table([[10, 40], [10, 41]])).size).toBe(0);
   });
 });
 
@@ -119,6 +157,37 @@ describe('the runner', () => {
     expect(centre()[0]).toBeLessThan(16);
     vi.advanceTimersByTime(1300);
     expect(centre()).toEqual([16, 10]);
+  });
+
+  it('is on the walker before the first step, and on whoever rolls', () => {
+    const rows = usePlayer.getState().timeline!.rows;
+    const put = (x: number) => ({ tokens: { library: {}, byScene: { s1: { orla: { id: 'orla', x: 10, y: 10 }, kit: { id: 'kit', x, y: 10 } } } } });
+    const opening = { ...rows[0]!, kind: 'open', body: { modules: put(40), scenes: [], activeSceneId: 's1', players: [] } };
+    const beats = [beatAt('door', 0, 3, { tokens: ['orla'] }), beatAt('walk', 1, 1, { tokens: ['kit'] }), beatAt('roll', 2, 2, { tokens: ['orla'] })];
+    const timeline = buildTimeline('sess', 'c1', [opening, ...rows.slice(1)], beats);
+    const [, walk, roll] = timeline.spans;
+    expect([walk!.lead, roll!.lead]).toEqual([500, 500]);
+    useSessionStore.setState({ session: { activeSceneId: 's1', scenes: [], players: [], modules: put(40) } } as never);
+    usePlayer.setState({ timeline, t: walk!.from - 501, index: 0 });
+    vi.advanceTimersByTime(1300);
+    expect(centre()).toEqual([10, 10]);
+    usePlayer.setState({ t: walk!.from - 500 });
+    vi.advanceTimersByTime(520);
+    // Not a step taken yet.
+    expect(usePlayer.getState().index).toBe(0);
+    expect(centre()).toEqual([40, 10]);
+    usePlayer.setState({ t: roll!.from - 500, index: 1 });
+    vi.advanceTimersByTime(520);
+    expect(centre()).toEqual([10, 10]);
+  });
+
+  it('goes up to one and a half times closer than the table lets a watcher', () => {
+    usePlayer.setState({ t: 0, index: 0 });
+    const small = beatAt('reveal', 0, 3, { focus: { x: 20, y: 20, w: 0, h: 0 } });
+    usePlayer.setState({ timeline: buildTimeline('sess', 'c1', usePlayer.getState().timeline!.rows, [small]) });
+    vi.advanceTimersByTime(1300);
+    // Four cells in 600 px would be 150 a cell.
+    expect(view.scale.x).toBeCloseTo(MAX_ZOOM * 1.5, 5);
   });
 
   it('lets go at once when the watcher takes the camera, and Follow flies back', () => {

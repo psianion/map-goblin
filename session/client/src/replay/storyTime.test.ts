@@ -65,6 +65,26 @@ describe('a hold', () => {
   });
 });
 
+describe('a lead', () => {
+  it('goes before a walk the camera travels to, and its first step waits for it', () => {
+    const far = walk(1, 2, 1000);
+    const beats = [beatAt('round', 0, 2), far];
+    const without = storyTimes(rows(3, 1000), beats, all(3));
+    const led = storyTimes(rows(3, 1000), beats, all(3), new Set([far]));
+    expect(without.spans[1]).toMatchObject({ from: 1900, lead: 0 });
+    expect(led.spans[1]).toMatchObject({ from: 2400, lead: PACE.lead });
+    expect(led.t[1]).toBe(2400);
+    expect(led.duration).toBe(without.duration + PACE.lead);
+    expect(cueAt(led.cues, 2200)).toBeNull();
+  });
+
+  it('goes before the second moment of a row too', () => {
+    const roll = beatAt('roll', 0, 2, { id: '0.2' });
+    const { spans } = storyTimes(rows(1), [beatAt('round', 0, 2), roll], all(1), new Set([roll]));
+    expect(spans[1]).toMatchObject({ from: PACE.smaller + PACE.gap + PACE.lead, lead: PACE.lead });
+  });
+});
+
 it('a moment on a row out of play waits for the next one in play', () => {
   const { t, spans } = storyTimes(rows(3), [beatAt('sitting', 0, 3)], [false, false, true]);
   expect(t).toEqual([0, 0, 0]);

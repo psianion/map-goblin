@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PROTOCOL_VERSION, type PlayerInfo, type SessionState } from '@dnd/core/src/shared/protocol';
 import type { WebSocketClient } from '../../session/WebSocketClient';
 import { useSessionStore } from '../../session/store';
+import { setReplaying } from '../../replay/replaying';
 import { useTokenInteraction } from '../../modules/tokens/drag';
 import { CombatBar } from './CombatBar';
 
@@ -125,6 +126,55 @@ describe('CombatBar', () => {
     useSessionStore.setState({ session: session('running', 1) });
     rerender(<CombatBar />);
     expect(screen.queryByTestId('combat-end-turn')).toBeNull();
+  });
+});
+
+describe('CombatBar in a replay', () => {
+  afterEach(() => {
+    setReplaying(false);
+    vi.restoreAllMocks();
+  });
+  /** A row 100 px wide starting at 10, its chips 80 px apart and 40 wide. */
+  const lay = () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100);
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(40);
+    vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.tagName === 'LI' ? 10 + 80 * [...this.parentElement!.children].indexOf(this) : 10;
+    });
+  };
+  const scrolled = () => screen.getByRole('list', { name: 'Turn order' }).scrollLeft;
+  const show = (status: 'gathering' | 'running', turn = 0) => act(() => useSessionStore.setState({ you: dm, session: session(status, turn) }));
+
+  it('stands at its start while initiative is rolled, then keeps whoever has the turn in view', () => {
+    lay();
+    setReplaying(true);
+    show('gathering');
+    render(<CombatBar />);
+    expect(scrolled()).toBe(0);
+    show('running', 1);
+    expect(scrolled()).toBe(50);
+    show('gathering');
+    expect(scrolled()).toBe(0);
+  });
+
+  it('never moves the row at the live table', () => {
+    lay();
+    show('running', 1);
+    render(<CombatBar />);
+    expect(scrolled()).toBe(0);
+  });
+
+  it('keeps the status words whole, outside the row that scrolls', () => {
+    setReplaying(true);
+    for (const status of ['gathering', 'running'] as const) {
+      show(status);
+      render(<CombatBar />);
+      const words = screen.getByTestId('combat-round');
+      expect(words.className.split(' ')).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']));
+      expect(words.closest('ol')).toBeNull();
+      expect(screen.getByRole('list', { name: 'Turn order' }).className).toContain('overflow-x-auto');
+      cleanup();
+    }
   });
 });
 

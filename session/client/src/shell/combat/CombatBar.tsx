@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { FloatBox, IconKeyButton, PrimaryButton, Tooltip, TooltipContent, TooltipTrigger, cn } from '@dnd/ui';
 import { ChevronLeft, EyeOff } from '@dnd/ui/icons';
 import { useCombatBar } from '../../modules/initiative/useCombatBar';
@@ -25,6 +26,15 @@ export function CombatBar({ railed = false }: { railed?: boolean }) {
   const dm = useRole() === 'dm' && !replaying;
   const canAdvance = bar.canAdvance && !replaying;
   const { started } = useTable();
+  const row = useRef<HTMLOListElement>(null);
+  const turn = bar.order.find((c) => c.current)?.key;
+  // Nobody scrolls the order of a replay, so it keeps whoever's turn it is in view itself; before the first turn it stands at its start.
+  useLayoutEffect(() => {
+    const list = row.current;
+    if (!replaying || !list) return;
+    const chip = bar.gathering ? null : list.querySelector<HTMLElement>('[data-current]');
+    list.scrollLeft = chip ? chip.offsetLeft - list.offsetLeft - (list.clientWidth - chip.offsetWidth) / 2 : 0;
+  }, [replaying, bar.active, bar.gathering, turn]);
   if (!bar.active) return null;
   return (
     <FloatBox
@@ -37,7 +47,7 @@ export function CombatBar({ railed = false }: { railed?: boolean }) {
       {canAdvance && !bar.gathering && (
         <IconKeyButton size={28} icon={ChevronLeft} label="Previous turn" data-testid="combat-previous" onClick={bar.previous} />
       )}
-      <ol className="flex min-w-0 items-center gap-1.5 overflow-x-auto px-1 py-1.5" aria-label="Turn order">
+      <ol ref={row} className={cn('flex min-w-0 items-center gap-1.5 overflow-x-auto px-1 py-1.5', replaying && 'max-sm:gap-1')} aria-label="Turn order">
         {bar.order.map((c) => (
           <li
             key={c.key}
@@ -60,7 +70,12 @@ export function CombatBar({ railed = false }: { railed?: boolean }) {
                 <TokenPortrait name={c.name} assetId={c.imageAssetId} ring={c.ring} className={c.current ? 'size-10' : 'size-8'} />
               </button>
             ) : (
-              <TokenPortrait name={c.name} assetId={c.imageAssetId} ring={c.ring} className={c.current ? 'size-10' : 'size-8'} />
+              <TokenPortrait
+                name={c.name}
+                assetId={c.imageAssetId}
+                ring={c.ring}
+                className={cn(c.current ? 'size-10' : 'size-8', replaying && (c.current ? 'max-sm:size-8' : 'max-sm:size-7'))}
+              />
             )}
             {c.floor && (
               // Standing on another floor than the one being viewed: which.
@@ -91,7 +106,7 @@ export function CombatBar({ railed = false }: { railed?: boolean }) {
           </li>
         ))}
       </ol>
-      <span className="px-1 font-mono text-xs whitespace-nowrap text-text-2" data-testid="combat-round">
+      <span className={cn('px-1 font-mono text-xs whitespace-nowrap text-text-2', replaying && 'shrink-0')} data-testid="combat-round">
         {bar.gathering ? 'Rolling initiative' : `Round ${bar.round}`}
       </span>
       {canAdvance && !bar.gathering && (

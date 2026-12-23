@@ -7,6 +7,7 @@ import { saveDmToken } from '../session/dmTokens';
 import { useAsPlayers } from '../modules/fog/asPlayers';
 import { beatAt } from '../replay/beatFixtures';
 import { useDirector } from '../replay/director';
+import { useSessionStore } from '../session/store';
 import { usePlayer } from '../replay/player';
 import { useReplayJump } from '../replay/replaying';
 import { openSheetNow } from '../shell/sheets/registry';
@@ -281,6 +282,35 @@ describe('the story', () => {
     await play([beatAt('sitting', 0, 3)]);
     expect(screen.getByTestId('replay-caption').textContent).toBe('Nothing happened in this sitting.');
     expect((screen.getByTestId('replay-play') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("keeps the page's controls over a full-screen card of the night", async () => {
+    await play([beatAt('door', 0, 3)]);
+    const session = useSessionStore.getState().session!;
+    act(() =>
+      useSessionStore.setState({
+        session: { ...session, modules: { ...session.modules, story: { handouts: [], shown: null, titleCard: { text: 'The end', mode: 'full', shownAt: Date.now(), dismissed: [] } } } },
+      } as never),
+    );
+    const layer = (id: string) => Number(/(?:^|\s)z-\[?(\d+)/.exec(screen.getByTestId(id).className)?.[1]);
+    const card = layer('story-title-card');
+    expect(card).toBe(40);
+    for (const id of ['replay-title', 'replay-bar', 'replay-sheets', 'replay-strip']) expect(layer(id)).toBeGreaterThan(card);
+  });
+
+  it("draws each character's way in the colour of their ring", async () => {
+    await play([
+      beatAt('door', 0, 3),
+      beatAt('walk', 1, 1, { tokens: ['orla'], paths: { orla: [[1, 1], [4, 1]] } }),
+      beatAt('walk', 2, 1, { tokens: ['kit'], paths: { kit: [[1, 2], [4, 2]] } }),
+    ]);
+    const session = useSessionStore.getState().session!;
+    const tokens = { orla: { ...token('Orla', 'p1'), id: 'orla', ring: '#c2410c' }, kit: { ...token('Kit', 'p2'), id: 'kit', disposition: 'friendly' } };
+    act(() => {
+      useSessionStore.setState({ session: { ...session, modules: { ...session.modules, tokens: { library: {}, byScene: { s1: tokens } } } } } as never);
+      usePlayer.setState({ ended: true });
+    });
+    expect(screen.getAllByTestId('replay-route-line').map((l) => l.style.stroke)).toEqual(['rgb(194, 65, 12)', 'rgb(74, 222, 128)']);
   });
 
   it('offers Follow only while the watcher has the camera, and Mute keeps the setting', async () => {

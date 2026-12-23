@@ -2,11 +2,17 @@ import type { Span } from './storyTime';
 
 type Point = [number, number];
 
+/** One stretch of a character's way. */
+export interface Route {
+  token: string;
+  path: Point[];
+}
+
 /** Walks that begin this near the last one's end are one line, cells. */
 const JOIN = 1;
 
 /** Each owned token's way over one floor of one scene, in stretches: a new one starts where the last did not end. */
-export function routesOf(spans: readonly Span[], sceneId: string, onFloor: (levelId: string | undefined) => boolean, owned: ReadonlySet<string>): Point[][] {
+export function routesOf(spans: readonly Span[], sceneId: string, onFloor: (levelId: string | undefined) => boolean, owned: ReadonlySet<string>): Route[] {
   const routes = new Map<string, Point[][]>();
   for (const { beat } of spans) {
     if (beat.kind !== 'walk' || beat.sceneId !== sceneId || !onFloor(beat.levelId)) continue;
@@ -19,5 +25,5 @@ export function routesOf(spans: readonly Span[], sceneId: string, onFloor: (leve
       routes.set(token, known);
     }
   }
-  return [...routes.values()].flat();
+  return [...routes].flatMap(([token, paths]) => paths.map((path) => ({ token, path })));
 }

@@ -21,12 +21,16 @@ export const PACE = {
   readMax: 15_000,
   /** Between two moments, and between the parts of one: an attack and its damage, the answers to a call. */
   gap: 400,
+  /** Before a walk or a roll the camera has to travel to. */
+  lead: 500,
 };
 
 /** A moment's place in the replay. */
 export interface Span {
   beat: Beat;
   from: number;
+  /** The time just before `from` in which the camera gets there; 0 when it already looks that way. */
+  lead: number;
   /** Where a click on it lands: its last row, or for a walk and a roll call its first. */
   land: number;
   to: number;
@@ -82,8 +86,11 @@ function partsOf(beat: Beat): number[] {
   return [...new Set([...seqs, ...beat.seq])].sort((a, b) => a - b);
 }
 
-/** `playing`: which rows are in play; a moment on one that is not waits for the next that is. */
-export function storyTimes(rows: readonly RecordRow[], beats: readonly Beat[], playing: readonly boolean[]): StoryTimes {
+/**
+ * `playing`: which rows are in play; a moment on one that is not waits for the next that is.
+ * `far`: the moments the camera has to travel to (`travels`), which get a lead.
+ */
+export function storyTimes(rows: readonly RecordRow[], beats: readonly Beat[], playing: readonly boolean[], far: ReadonlySet<Beat> = new Set()): StoryTimes {
   const t: number[] = [];
   const spans: Span[] = [];
   const cues: Cue[] = [];
@@ -98,7 +105,7 @@ export function storyTimes(rows: readonly RecordRow[], beats: readonly Beat[], p
       return i >= 0 && i < rows.length ? [{ seq, i }] : [];
     });
     if (placed.length === 0) continue;
-    const span: Span = { beat, from: 0, land: 0, to: 0 };
+    const span: Span = { beat, from: 0, lead: far.has(beat) ? PACE.lead : 0, land: 0, to: 0 };
     spans.push(span);
     placed.forEach(({ seq, i }, k) => {
       const at = landing.get(i) ?? [];
@@ -124,15 +131,21 @@ export function storyTimes(rows: readonly RecordRow[], beats: readonly Beat[], p
       if (before && (span.beat.kind === 'roll' || span.beat.kind === 'roll-call')) at = Math.max(at, before.at + PACE.gap);
     }
     // Two walks at once are one stretch of film, with no gap between them.
-    if (here.some((p) => p.first)) {
+    const opening = here.find((p) => p.first)?.span;
+    if (opening) {
       if (begun && pace === 0) at += PACE.gap;
       begun = true;
+      // The row itself waits out the lead: a walk's first step is on it.
+      at += opening.lead;
     }
     t.push(at);
     // Several moments of one row are told one after the other.
     let cursor = at;
     for (const { span, seq, first, last } of here) {
-      if (first) span.from = cursor;
+      if (first) {
+        if (span !== opening) cursor += span.lead;
+        span.from = cursor;
+      }
       const before = lastCue.get(span);
       if (before) before.until = cursor;
       const cue: Cue = { beat: span.beat, seq, at: cursor, until: cursor };

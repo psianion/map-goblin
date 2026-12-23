@@ -73,10 +73,10 @@ export interface View {
   zoom: number;
 }
 
-/** The view that shows a rectangle whole, no closer than `MAX_ZOOM` and no wider than `floor`. */
-export function fitView(engine: RenderEngine, b: { x: number; y: number; w: number; h: number }, floor = 0): View {
+/** The view that shows a rectangle whole, no closer than `closest` and no wider than `floor`. */
+export function fitView(engine: RenderEngine, b: { x: number; y: number; w: number; h: number }, floor = 0, closest = MAX_ZOOM): View {
   const { width, height } = engine.viewport();
-  const zoom = Math.min(MAX_ZOOM, Math.max(floor, Math.min(width / Math.max(b.w, 1), height / Math.max(b.h, 1))));
+  const zoom = Math.min(closest, Math.max(floor, Math.min(width / Math.max(b.w, 1), height / Math.max(b.h, 1))));
   return { x: b.x + b.w / 2, y: b.y + b.h / 2, zoom };
 }
 
@@ -87,11 +87,11 @@ const easeInOutCubic = (t: number): number => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * 
  * Fly to a view that shows a rectangle whole: the centre and the zoom together, the zoom on a log
  * scale so it closes in at an even pace. Under reduced motion, or in no time, it is a cut.
  */
-export function flyTo(bounds: { x: number; y: number; w: number; h: number }, ms: number, floor = 0): void {
+export function flyTo(bounds: { x: number; y: number; w: number; h: number }, ms: number, floor = 0, closest = MAX_ZOOM): void {
   const engine = getEngineSingleton()?.engine;
   if (!engine) return;
   const stage = engine.stage();
-  const to = fitView(engine, bounds, floor);
+  const to = fitView(engine, bounds, floor, closest);
   const fromZoom = stage.scale.x;
   const start = engine.viewport();
   const fromX = (start.width / 2 - stage.position.x) / fromZoom;

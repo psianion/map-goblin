@@ -100,6 +100,9 @@ function StateCard({ state, onRetry }: { state: keyof typeof STATES; onRetry: ()
   );
 }
 
+/** The page's own controls sit over whatever the night shows (a title card, a handout: 40), and under menus (50). */
+const CONTROLS = 'z-[45]';
+
 const CHIP = 'shrink-0 rounded-pill border border-line text-xs text-text-2';
 
 /** The night on screen; with several in the record, a list to change it. */
@@ -159,7 +162,7 @@ function ReplayTitle() {
     return session?.scenes.find((sc) => sc.id === session.activeSceneId)?.name ?? null;
   });
   return (
-    <FloatBox className="absolute top-3 left-3 z-20 flex h-11 max-w-[calc(100%-1.5rem)] items-center gap-2 py-0 pr-2 pl-3 sm:max-w-md" data-chrome>
+    <FloatBox className={cn('absolute top-3 left-3 flex h-11 max-w-[calc(100%-1.5rem)] items-center gap-2 py-0 pr-2 pl-3 sm:max-w-md', CONTROLS)} data-chrome data-testid="replay-title">
       <span className="min-w-0 truncate text-sm font-medium text-text" data-testid="replay-scene">
         {name || 'Unnamed scene'}
       </span>
@@ -173,7 +176,7 @@ function ReplayTopRight() {
   const asPlayers = useAsPlayers((s) => s.on);
   const sheet = useSheet()?.id;
   return (
-    <FloatBox className="absolute top-3 right-3 z-20 flex h-11 items-center gap-1 px-1.5 py-0 max-sm:top-16" data-chrome>
+    <FloatBox className={cn('absolute top-3 right-3 flex h-11 items-center gap-1 px-1.5 py-0 max-sm:top-16', CONTROLS)} data-chrome data-testid="replay-bar">
       <Seg
         aria-label="Whose view"
         options={VIEWS}
@@ -306,7 +309,10 @@ function FilmStrip() {
   const { play, pause, setSpeed } = usePlayer.getState();
   return (
     <div
-      className="absolute inset-x-0 bottom-0 z-20 flex h-16 items-center gap-3 border-t border-line bg-panel px-3 max-sm:h-[92px] max-sm:flex-wrap max-sm:content-center max-sm:gap-y-1.5"
+      className={cn(
+        'absolute inset-x-0 bottom-0 flex h-16 items-center gap-3 border-t border-line bg-panel px-3 max-sm:h-[92px] max-sm:flex-wrap max-sm:content-center max-sm:gap-y-1.5',
+        CONTROLS,
+      )}
       data-testid="replay-strip"
       data-chrome
     >
@@ -386,7 +392,7 @@ function ReplayTable() {
         {ended && <EndCard />}
       </main>
       {/* The sheets end above the table's dock; on a phone the strip is 28 px taller than that. */}
-      <div className="contents max-sm:pointer-events-none max-sm:absolute max-sm:inset-x-0 max-sm:top-0 max-sm:bottom-7 max-sm:block max-sm:[&>*]:pointer-events-auto">
+      <div className={cn('pointer-events-none absolute inset-0 max-sm:bottom-7 [&>*]:pointer-events-auto', CONTROLS)} data-testid="replay-sheets">
         <SheetHost />
       </div>
       <FilmStrip />
