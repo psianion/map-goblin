@@ -7,7 +7,7 @@ import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import { useStore } from '@dnd/core/src/store/store';
 import type { DungeonLayer } from '@dnd/core/src/store/types';
 import { MAX_ZOOM } from './camera';
-import { attachCameraInput, fitMap, minZoom, zoomAbout } from './cameraInput';
+import { attachCameraInput, fitMap, minZoom, onCameraInput, zoomAbout } from './cameraInput';
 
 const VIEWPORT = { x: 0, y: 0, width: 800, height: 600 };
 
@@ -299,6 +299,28 @@ describe('attachCameraInput', () => {
     down('pointerup', { clientX: 130, clientY: 90 });
     down('pointermove', { clientX: 500, clientY: 500 });
     expect(stage.position.x).toBe(30);
+  });
+
+  it('says once per drag that the camera was taken by hand, and nothing for a click', () => {
+    const { engine } = mount(1);
+    const container = document.createElement('div');
+    container.setPointerCapture = () => undefined;
+    let told = 0;
+    const stop = onCameraInput(() => told++);
+    detach = attachCameraInput(engine, container);
+    const send = (type: string, clientX: number) => container.dispatchEvent(new MouseEvent(type, { button: 0, clientX, clientY: 0 }));
+
+    send('pointerdown', 0);
+    send('pointermove', 3);
+    expect(told).toBe(0);
+    send('pointermove', 5);
+    send('pointermove', 50);
+    expect(told).toBe(1);
+    container.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, cancelable: true }));
+    expect(told).toBe(2);
+    stop();
+    container.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, cancelable: true }));
+    expect(told).toBe(2);
   });
 
   it('ignores a right-click drag — that gesture belongs to the browser', () => {

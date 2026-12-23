@@ -63,7 +63,8 @@ import type { TokensState } from '@dnd/mechanics/tokens'
 import type { DoorChild } from '@dnd/core/src/shared/types'
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol'
 import { takeLineage } from './fog/roomLineage'
-import { playedMs, type Journal } from './modules/journal'
+import { playedMs, sittingsOf, type Journal } from './modules/journal'
+import { recordBeats } from './modules/recordBeats'
 import type { ModuleRegistry } from './modules/registry'
 import { scenesNamed, startStates } from './modules/sessionReset'
 import type { SessionManager, ViewPicture } from './ws/SessionManager'
@@ -2254,18 +2255,22 @@ function recordSession(deps: HttpDeps, req: IncomingMessage, res: ServerResponse
 }
 
 /**
- * GET /api/sessions/:id/record — DM only. The whole record in `seq` order, bodies parsed. The
- * rows still waiting to be saved are saved first, so a live session's last moments are in it.
+ * GET /api/sessions/:id/record — DM only. The whole record in `seq` order, bodies parsed, with
+ * the moments read out of it (`beats`) and its evenings (`sittings`). The rows still waiting to
+ * be saved are saved first, so a live session's last moments are in it.
  */
 function getRecord(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): void {
   const session = recordSession(deps, req, res, sessionId)
   if (!session) return
   deps.journal.flush()
-  const rows = deps.stores.journal.rows(sessionId)
-  if (rows.length === 0) return json(res, 404, { error: 'no record for this session' })
+  const stored = deps.stores.journal.rows(sessionId)
+  if (stored.length === 0) return json(res, 404, { error: 'no record for this session' })
+  const rows = stored.map((r) => ({ seq: r.seq, at: r.at, kind: r.kind, seat: r.seat, sceneId: r.scene_id, body: JSON.parse(r.body) as unknown }))
   json(res, 200, {
     session: { id: session.id, campaignId: session.campaign_id, createdAt: session.created_at, active: session.active === 1 },
-    rows: rows.map((r) => ({ seq: r.seq, at: r.at, kind: r.kind, seat: r.seat, sceneId: r.scene_id, body: JSON.parse(r.body) as unknown })),
+    rows,
+    beats: recordBeats(deps.stores, sessionId, rows),
+    sittings: sittingsOf(stored),
   })
 }
 
@@ -2317,7 +2322,8 @@ function getRecordMapImage(
 
 /**
  * GET /api/campaigns/:id/records — DM only. The sessions with a record, newest first, each with
- * how long its table was in play (`playedMs`: not the setup, the lobby or a pause).
+ * how long its table was in play (`playedMs`: not the setup, the lobby or a pause) and its
+ * evenings.
  */
 function listRecords(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, campaignId: string): void {
   if (!requireSession(deps, req, res, { campaignId, role: 'dm' })) return
@@ -2325,15 +2331,19 @@ function listRecords(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, 
   json(
     res,
     200,
-    deps.stores.journal.summaries(campaignId).map((s) => ({
-      sessionId: s.session_id,
-      createdAt: s.created_at,
-      active: s.active === 1,
-      rows: s.rows,
-      firstAt: s.first_at,
-      lastAt: s.last_at,
-      playedMs: playedMs(deps.stores.journal.rows(s.session_id)),
-    })),
+    deps.stores.journal.summaries(campaignId).map((s) => {
+      const rows = deps.stores.journal.rows(s.session_id)
+      return {
+        sessionId: s.session_id,
+        createdAt: s.created_at,
+        active: s.active === 1,
+        rows: s.rows,
+        firstAt: s.first_at,
+        lastAt: s.last_at,
+        playedMs: playedMs(rows),
+        sittings: sittingsOf(rows),
+      }
+    }),
   )
 }
 

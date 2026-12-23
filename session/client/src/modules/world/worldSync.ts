@@ -23,7 +23,7 @@ import {
 } from '@dnd/core/src/engine/worldOverride';
 import { useStore } from '@dnd/core/src/store/store';
 import { freezeOf } from '@dnd/core/src/shared/freeze';
-import { groundLevelId } from '@dnd/core/src/shared/visionGate';
+import { groundLevelId, tokenLevelId } from '@dnd/core/src/shared/visionGate';
 import type { SkyFrame } from '@dnd/core/src/shared/sky';
 import { timeOfDayAt, type Environment } from '@dnd/core/src/shared/world';
 import {
@@ -33,7 +33,8 @@ import {
   worldSkyOf,
   type TriggersState,
 } from '@dnd/mechanics/triggers';
-import type { TokensState } from '@dnd/mechanics/tokens';
+import type { Token, TokensState } from '@dnd/mechanics/tokens';
+import { isReplaying } from '../../replay/replaying';
 import { shownSceneId, useSessionStore } from '../../session/store';
 // The Sky tab's two client-only values (the slider under the DM's thumb, "Show me
 // everything lit") live in worldPrefs; this sync reads them and re-installs on any change.
@@ -69,6 +70,20 @@ function activeRoomPlaces(): Record<string, Environment> | null {
   return places;
 }
 
+/** A replay follows the party: the level most player characters stand on; a tie stays where it is. */
+function partyLevel(tokens: readonly Token[], levels: { id: string }[]): string | null {
+  const count = new Map<string, number>();
+  for (const t of tokens) {
+    if (!t.ownerId) continue;
+    const level = tokenLevelId({ levels }, t.levelId);
+    count.set(level, (count.get(level) ?? 0) + 1);
+  }
+  const most = Math.max(0, ...count.values());
+  const current = useStore.getState().ui.activeLevelId;
+  if (count.get(current) === most) return current;
+  return [...count].find(([, n]) => n === most)?.[0] ?? null;
+}
+
 /** The level this seat is looking at, or null when the map has one level (or none yet). */
 export function activeLevel(): string | null {
   const { session, you } = useSessionStore.getState();
@@ -77,6 +92,8 @@ export function activeLevel(): string | null {
   if (!sceneId || !you || levels.length <= 1) return null;
   const triggers = session?.modules?.triggers as TriggersState | undefined;
   const tokens = Object.values((session?.modules?.tokens as TokensState | undefined)?.byScene?.[sceneId] ?? {});
+  const party = isReplaying() ? partyLevel(tokens, levels) : null;
+  if (party) return party;
   const scene = sceneTriggersOf(triggers ?? { byScene: {} }, sceneId);
   return viewedLevel(scene, tokens, you, groundLevelId({ levels }));
 }

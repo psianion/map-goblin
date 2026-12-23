@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { SerializedMapData } from '@dnd/core/src/store/types'
+import type { Beat } from '@dnd/mechanics/record/beats'
 import { SCENE, firstHalf, recordMap, startTable, type Table } from '../scripts/record-script'
 import { issueToken } from './auth'
 import { startServer, type RunningServer } from './index'
-import { playedMs } from './modules/journal'
+import { playedMs, sittingsOf, type Sitting } from './modules/journal'
 
 let dir = ''
 beforeAll(() => {
@@ -34,6 +35,8 @@ function otherCampaign(server: RunningServer) {
 interface RecordAnswer {
   session: { id: string; campaignId: string; createdAt: number; active: boolean }
   rows: { seq: number; at: number; kind: string; seat: string | null; sceneId: string | null; body: unknown }[]
+  beats: Beat[]
+  sittings: Sitting[]
 }
 
 describe('the record route (§4.1) and the list (§4.3)', () => {
@@ -79,6 +82,7 @@ describe('the record route (§4.1) and the list (§4.3)', () => {
           firstAt: rows[0]!.at,
           lastAt: rows.at(-1)!.at,
           playedMs: playedMs(rows),
+          sittings: sittingsOf(rows),
         },
       ])
       expect(await (await get(server, `/api/campaigns/${other.campaignId}/records`, other.token)).json()).toEqual([])
@@ -89,6 +93,59 @@ describe('the record route (§4.1) and the list (§4.3)', () => {
       await server.close()
     }
   }, 60_000)
+})
+
+describe('the beats and the sittings of a record', () => {
+  it('come with the record and are worked out once, and a map that is gone only costs them its names', async () => {
+    const server = await boot('record-beats.db')
+    let t: Table | undefined
+    try {
+      t = await startTable(server)
+      await firstHalf(server, t)
+      const read = async () => (await (await get(server, `/api/sessions/${t!.sessionId}/record`, t!.dmToken)).json()) as RecordAnswer
+      const maps = vi.spyOn(server.stores.maps, 'get').mockReturnValue(undefined)
+      const bare = await read()
+      expect(bare.beats[0]).toMatchObject({ id: '0', kind: 'sitting', weight: 3 })
+      expect(bare.beats.some((b) => b.kind === 'door' && b.facts.door === undefined)).toBe(true)
+      expect(bare.beats.some((b) => b.kind === 'reveal')).toBe(false)
+      const asked = maps.mock.calls.length
+      expect((await read()).beats).toEqual(bare.beats)
+      expect(maps.mock.calls.length).toBe(asked)
+      maps.mockRestore()
+
+      // One more row, so the beats are read again, now with the map.
+      t.dm.command('tokens', 'move', { sceneId: SCENE, id: t.rat, x: 6.5, y: 2.5 })
+      await t.dm.sync()
+      const answer = await read()
+      expect(answer.beats.some((b) => b.kind === 'walk' && b.levelId !== undefined)).toBe(true)
+      expect(answer.beats.some((b) => (b.kind === 'door' && b.facts.rooms.length > 0) || b.kind === 'reveal')).toBe(true)
+      const [first, last] = [answer.rows[0]!, answer.rows.at(-1)!]
+      expect(answer.sittings).toEqual([
+        { n: 1, firstSeq: first.seq, lastSeq: last.seq, firstAt: first.at, lastAt: last.at, playedMs: playedMs(server.stores.journal.rows(t.sessionId)) },
+      ])
+    } finally {
+      await t?.dm.close()
+      await t?.player.close()
+      await server.close()
+    }
+  }, 60_000)
+
+  it('part at a gap over thirty minutes, and one where nothing happened is left out', () => {
+    const MIN = 60_000
+    const write = (seq: number, at: number, module: string, action = 'x') => ({ seq, at, kind: 'write', body: JSON.stringify({ module, action, role: null, changes: {} }) })
+    const rows = [
+      write(0, 0, 'tokens', 'move'),
+      write(1, 30 * MIN, 'fog'),
+      write(2, 61 * MIN, 'tokens', 'rejoin'),
+      write(3, 62 * MIN, 'fog'),
+      write(4, 100 * MIN, 'story', 'show'),
+      write(5, 101 * MIN, 'table'),
+    ]
+    expect(sittingsOf(rows)).toEqual([
+      { n: 1, firstSeq: 0, lastSeq: 1, firstAt: 0, lastAt: 30 * MIN, playedMs: 30 * MIN },
+      { n: 2, firstSeq: 4, lastSeq: 5, firstAt: 100 * MIN, lastAt: 101 * MIN, playedMs: MIN },
+    ])
+  })
 })
 
 describe('the record map routes (§4.2)', () => {

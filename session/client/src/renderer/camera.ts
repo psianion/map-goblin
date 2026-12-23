@@ -6,6 +6,7 @@
 // be safe at a shared table.
 
 import { getEngineSingleton } from '@dnd/core/src/engine/engineSingleton';
+import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import { prefersReducedMotion } from '../session/motion';
 
 /** Long enough to read as travel, short enough that nobody waits for it (PRODUCT §motion). */
@@ -57,6 +58,62 @@ export function frameWorldPoint(x: number, y: number): void {
   const step = (): void => {
     const t = (performance.now() - started) / FRAME_MS;
     at(easeOutExpo(Math.min(t, 1)));
+    if (t < 1) pending = requestAnimationFrame(step);
+  };
+  step();
+}
+
+/** Stop whatever flight is under way, where it is. */
+export const cancelFlight = (): void => cancelAnimationFrame(pending);
+
+/** A view of the map: the world point in its middle, and the zoom. */
+export interface View {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+/** The view that shows a rectangle whole, no closer than `closest` and no wider than `floor`. */
+export function fitView(engine: RenderEngine, b: { x: number; y: number; w: number; h: number }, floor = 0, closest = MAX_ZOOM): View {
+  const { width, height } = engine.viewport();
+  const zoom = Math.min(closest, Math.max(floor, Math.min(width / Math.max(b.w, 1), height / Math.max(b.h, 1))));
+  return { x: b.x + b.w / 2, y: b.y + b.h / 2, zoom };
+}
+
+/** Slow off the mark, slow to land. */
+const easeInOutCubic = (t: number): number => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+
+/**
+ * Fly to a view that shows a rectangle whole: the centre and the zoom together, the zoom on a log
+ * scale so it closes in at an even pace. Under reduced motion, or in no time, it is a cut.
+ */
+export function flyTo(bounds: { x: number; y: number; w: number; h: number }, ms: number, floor = 0, closest = MAX_ZOOM): void {
+  const engine = getEngineSingleton()?.engine;
+  if (!engine) return;
+  const stage = engine.stage();
+  const to = fitView(engine, bounds, floor, closest);
+  const fromZoom = stage.scale.x;
+  const start = engine.viewport();
+  const fromX = (start.width / 2 - stage.position.x) / fromZoom;
+  const fromY = (start.height / 2 - stage.position.y) / fromZoom;
+
+  const at = (e: number): void => {
+    const { width, height } = engine.viewport();
+    const zoom = fromZoom * (to.zoom / fromZoom) ** e;
+    stage.scale.set(zoom);
+    stage.position.set(width / 2 - (fromX + (to.x - fromX) * e) * zoom, height / 2 - (fromY + (to.y - fromY) * e) * zoom);
+  };
+
+  cancelAnimationFrame(pending);
+  if (ms <= 0 || prefersReducedMotion()) {
+    at(1);
+    return;
+  }
+
+  const started = performance.now();
+  const step = (): void => {
+    const t = (performance.now() - started) / ms;
+    at(easeInOutCubic(Math.min(t, 1)));
     if (t < 1) pending = requestAnimationFrame(step);
   };
   step();

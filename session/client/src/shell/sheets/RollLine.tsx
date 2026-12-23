@@ -11,6 +11,23 @@ import { pinCard } from '../../modules/rolls/pinHandout';
 import { KIND_MARK, MODE_TAG, PRIVATE_MARK, SHOWN_VERB, damageWord, isTempHp, rollLabel, spellLevel, type SheetRoll } from '../../modules/rolls/rollKinds';
 import { Mark } from '../../modules/tokens/SheetMarks';
 import type { Entry } from '../logFeed';
+import { jumpClass, jumpProps, type Jump } from './jumpLine';
+
+/** The line's time; in a replay a button, so the keyboard can follow the line too. */
+export function LineTime({ time, onJump }: { time: string; onJump: Jump }) {
+  const words = <time className="w-10 shrink-0 font-mono text-text-3">{time}</time>;
+  if (!onJump) return words;
+  return (
+    <button
+      type="button"
+      data-jump
+      aria-label={`Go to ${time}`}
+      className="flex shrink-0 self-start rounded-key outline-none focus-visible:outline-2 focus-visible:outline-focus"
+    >
+      {words}
+    </button>
+  );
+}
 
 const Num = ({ children }: { children: ReactNode }) => <span className="font-mono font-semibold text-text">{children}</span>;
 
@@ -148,7 +165,22 @@ function ShownCard({ e, card, character, canPin }: { e: Entry; card: RollCard; c
 }
 
 /** The line itself. `onApply` is the DM's: it opens the damage panel for this roll. */
-export function RollLine({ e, time, canApply, onApply, canPin }: { e: Entry; time: string; canApply: boolean; onApply: (e: Entry) => void; canPin: boolean }) {
+export function RollLine({
+  e,
+  time,
+  canApply,
+  onApply,
+  canPin,
+  onJump,
+}: {
+  e: Entry;
+  time: string;
+  canApply: boolean;
+  onApply: (e: Entry) => void;
+  canPin: boolean;
+  /** A replay's: go to the line's moment. */
+  onJump: Jump;
+}) {
   const r = e.sheet as SheetRoll;
   const mark = e.whisper && r.kind !== 'sheet-hp' ? PRIVATE_MARK : KIND_MARK[r.kind];
   const Icon = mark.icon;
@@ -207,11 +239,12 @@ export function RollLine({ e, time, canApply, onApply, canPin }: { e: Entry; tim
   }
   return (
     <li
-      className={cn('flex gap-2 text-xs text-text-2', r.kind === 'sheet-hp' && 'rounded-control bg-panel-2')}
+      className={cn('flex gap-2 text-xs text-text-2', r.kind === 'sheet-hp' && 'rounded-control bg-panel-2', jumpClass(onJump))}
       data-kind={r.kind}
       data-whisper={e.whisper || undefined}
+      {...jumpProps(e.at, onJump)}
     >
-      <time className="w-10 shrink-0 font-mono text-text-3">{time}</time>
+      <LineTime time={time} onJump={onJump} />
       <Mark words={mark.words} className="size-4">
         <Icon aria-hidden strokeWidth={1.75} className="size-3.5" />
       </Mark>

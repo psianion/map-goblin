@@ -1,5 +1,5 @@
 // The director: watches the table and brings the mixer to what `want` says should be playing.
-// One per tab, for every role, in the lobby too; silent while a replay plays (D5). Reach
+// One per tab, for every role, in the lobby too; a replay is heard from the middle of its view. Reach
 // fields are worked out per sound and door state (`HearingMap`), never on a token move: a move
 // only re-reads gains, which the mixer eases over 150 ms.
 
@@ -12,7 +12,7 @@ import { SOUND_INITIAL, type SoundState } from '@dnd/mechanics/sound';
 import type { TokensState } from '@dnd/mechanics/tokens';
 import { sceneTriggersOf, type TriggerLogEntry, type TriggersState } from '@dnd/mechanics/triggers';
 import { useTableAssets } from '../../renderer/assetLoading';
-import { isReplaying } from '../../replay/replaying';
+import { replaySound, subscribeReplay } from '../../replay/replaying';
 import { shownSceneId, useSessionStore } from '../../session/store';
 import { isInLobby, tableOf } from '../../shell/lobby/lobbyState';
 import { useTokenInteraction } from '../tokens/drag';
@@ -50,7 +50,7 @@ function listenersOf(s: Session, sceneId: string, view: Listener | null): Listen
     return { x: t.x, y: t.y, ...(levelId ? { levelId } : {}) };
   };
   if (s.you?.role !== 'dm') return tokens.filter((t) => t.ownerId === s.you?.identityId).map(at);
-  const selected = useTokenInteraction.getState().selectedId;
+  const selected = replaySound().on ? null : useTokenInteraction.getState().selectedId;
   const token = selected ? tokens.find((t) => t.id === selected) : undefined;
   if (token) return [at(token)];
   return view ? [view] : [];
@@ -73,6 +73,7 @@ export function startSoundDirector(): () => void {
   let paintAsked = false;
   let paintTimer: ReturnType<typeof setTimeout> | undefined;
   let seenScene: string | null = null;
+  let seenSeeks = 0;
   const seen = new Set<string>();
 
   const update = (): void => {
@@ -80,19 +81,19 @@ export function startSoundDirector(): () => void {
     const session = s.session;
     const core = useStore.getState();
     const lobby = isInLobby(s);
-    const replaying = isReplaying();
+    const replay = replaySound();
     const settings = readSoundSettings();
     const selected = useTokenInteraction.getState().selectedId;
     const drawn = useTableAssets.getState().firstSceneDone;
     const m = session?.modules;
     const next = [
       m?.sound, m?.table, m?.initiative, m?.tokens, m?.triggers, s.loadedScene, s.you, session?.activeSceneId,
-      core.layers, core.levels, core.ui.activeLevelId, selected, view, settings, replaying, lobby, lobbyPainted, drawn,
+      core.layers, core.levels, core.ui.activeLevelId, selected, view, settings, replay, lobby, lobbyPainted, drawn,
     ];
     if (next.length === deps.length && next.every((d, i) => d === deps[i])) return;
     deps = next;
 
-    if (!session || !s.you || replaying) {
+    if (!session || !s.you || (replay.on && replay.paused)) {
       mixer.apply([]);
       return;
     }
@@ -130,14 +131,16 @@ export function startSoundDirector(): () => void {
     const triggers = m?.triggers as TriggersState | undefined;
     if (!sceneId || !triggers) return;
     const { log } = sceneTriggersOf(triggers, sceneId);
-    if (seenScene !== sceneId) {
+    // So are the lines a jump in a replay brought.
+    if (seenScene !== sceneId || seenSeeks !== replay.seeks) {
       seenScene = sceneId;
+      seenSeeks = replay.seeks;
       seen.clear();
       newCues(log, seen);
       return;
     }
     for (const line of newCues(log, seen)) {
-      if (!sound.on || !line.sound) continue;
+      if (!sound.on || !line.sound || (replay.on && !replay.cues)) continue;
       const cue = line.sound;
       const { gain, muffled } = cueGain(cue, input, (levelId) =>
         cue.x === undefined || cue.y === undefined ? null : map.cueField({ x: cue.x, y: cue.y, range: cue.range ?? 6 }, levelId),
@@ -169,6 +172,7 @@ export function startSoundDirector(): () => void {
     useTokenInteraction.subscribe(update),
     useTableAssets.subscribe(update),
     subscribeSoundSettings(update),
+    subscribeReplay(update),
   ];
   const debug = window as Window & { __soundProbe?: () => ReturnType<typeof mixer.probe> };
   const probe = () => mixer.probe();

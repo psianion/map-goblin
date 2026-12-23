@@ -17,6 +17,7 @@ vi.mock('@dnd/core/src/shared/hearing', async (importOriginal) => {
   };
 });
 
+const { setReplaySound, setReplaying } = await import('../../replay/replaying');
 const { mixer } = await import('./mixer');
 const { newCues, startSoundDirector } = await import('./director');
 
@@ -93,6 +94,61 @@ describe('sound director', () => {
     seat(7.5, [old, fresh]);
     expect(once).toHaveBeenCalledTimes(1);
     expect(once).toHaveBeenCalledWith('click', 0.5, false);
+  });
+});
+
+describe('a replay', () => {
+  const cue = (id: string): TriggerLogEntry => ({ id, at: 0, kind: 'sound', text: '', toPlayers: true, sound: { soundId: 'click', volume: 1 } });
+  let stop: () => void;
+  let applied: ReturnType<typeof vi.spyOn>;
+  let once: ReturnType<typeof vi.spyOn>;
+  let seeks = 0;
+  beforeEach(() => {
+    applied = vi.spyOn(mixer, 'apply');
+    once = vi.spyOn(mixer, 'playOnce').mockImplementation(() => undefined);
+    seat(6.5, [cue('a')]);
+    setReplaying(true);
+    stop = startSoundDirector();
+  });
+  afterEach(() => {
+    stop();
+    setReplaying(false);
+    vi.restoreAllMocks();
+  });
+  const voices = () => (applied.mock.lastCall![0] as unknown[]).length;
+  /** What the player does around a jump. */
+  const jump = (log: TriggerLogEntry[]) => {
+    setReplaySound({ cues: false });
+    seat(6.5, log);
+    setReplaySound({ seeks: ++seeks });
+    setReplaySound({ cues: true });
+  };
+
+  it('is silent while it stands still, and heard while it plays', () => {
+    expect(voices()).toBe(0);
+    setReplaySound({ paused: false, cues: true });
+    expect(voices()).toBeGreaterThan(0);
+    setReplaySound({ paused: true, cues: false });
+    expect(voices()).toBe(0);
+  });
+
+  it('plays a cue as its row is played, none that a jump brings, and again after a jump back', () => {
+    setReplaySound({ paused: false, cues: true });
+    expect(once).not.toHaveBeenCalled();
+    seat(6.5, [cue('a'), cue('b')]);
+    expect(once).toHaveBeenCalledTimes(1);
+    jump([cue('a'), cue('b'), cue('c'), cue('d')]);
+    expect(once).toHaveBeenCalledTimes(1);
+    jump([cue('a')]);
+    seat(6.5, [cue('a'), cue('b')]);
+    expect(once).toHaveBeenCalledTimes(2);
+  });
+
+  it('plays none at 4×, nor later the ones it passed', () => {
+    setReplaySound({ paused: false, cues: false });
+    seat(6.5, [cue('a'), cue('b')]);
+    setReplaySound({ cues: true });
+    expect(once).not.toHaveBeenCalled();
   });
 });
 

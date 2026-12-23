@@ -6,6 +6,9 @@
 import { PROTOCOL_VERSION } from '@dnd/core/src/shared/protocol';
 import type { MarkEvent, PlayerInfo, ServerMessage, SessionState } from '@dnd/core/src/shared/protocol';
 import { applyForward, type OpenBody, type SceneBody, type SeatBody, type WriteBody } from '@dnd/mechanics/record';
+import type { Beat } from '@dnd/mechanics/record/beats';
+import { travels } from './shot';
+import { storyTimes, type Cue, type Span } from './storyTime';
 
 /** One row of `GET /api/sessions/:id/record`, its body parsed. */
 export interface RecordRow {
@@ -19,7 +22,7 @@ export interface RecordRow {
 
 /** The table after one row. Module states share structure with the frame before. */
 export interface Frame {
-  /** Playback ms, counted in play only, from the first row in play. */
+  /** Playback ms, by the story's own time (`storyTime.ts`), from the first row in play. */
   t: number;
   modules: Record<string, unknown>;
   scenes: SessionState['scenes'];
@@ -27,19 +30,24 @@ export interface Frame {
   players: PlayerInfo[];
 }
 
-/** A quiet stretch in play longer than this plays as this long. */
-export const IDLE_CAP_MS = 2000;
-
 /** The seat a replay is watched from: a DM's, so every module arrives as the DM saw it. */
 export const REPLAY_SEAT: PlayerInfo = { identityId: 'replay', name: 'Replay', role: 'dm', connected: true };
 
 export interface Timeline {
   rows: readonly RecordRow[];
+  /** The sitting's first row; the ones before it take no time. */
+  first: number;
   frames: readonly Frame[];
   /** Per frame: whether the table was in play after that row (see {@link inPlay}). */
   playing: readonly boolean[];
-  /** The last frame's `t`: played time only. */
+  /** Up to the end of the last hold. */
   duration: number;
+  /** The moments being told, and when. */
+  spans: readonly Span[];
+  /** What the caption line and the roll card show, and when. */
+  cues: readonly Cue[];
+  /** The same night, telling these moments. */
+  retold(beats: readonly Beat[]): Timeline;
   /** What the live table was sent for row `i`. */
   step(i: number): ServerMessage[];
   /** One `session-state` holding frame `i` whole. */
@@ -50,21 +58,24 @@ export interface Timeline {
   indexAt(t: number): number;
 }
 
-const EMPTY: Frame = { t: 0, modules: {}, scenes: [], activeSceneId: null, players: [] };
+/** A frame before it has its time. */
+type Table = Omit<Frame, 't'>;
 
-function next(prev: Frame, row: RecordRow, t: number): Frame {
+const EMPTY: Table = { modules: {}, scenes: [], activeSceneId: null, players: [] };
+
+function next(prev: Table, row: RecordRow): Table {
   switch (row.kind) {
     case 'open':
     case 'sync': {
       const body = row.body as OpenBody;
-      return { t, modules: { ...body.modules }, scenes: body.scenes, activeSceneId: body.activeSceneId, players: [...body.players] };
+      return { modules: { ...body.modules }, scenes: body.scenes, activeSceneId: body.activeSceneId, players: [...body.players] };
     }
     case 'write': {
       const modules = { ...prev.modules };
       for (const [name, changes] of Object.entries((row.body as WriteBody).changes)) {
         modules[name] = applyForward(modules[name], changes);
       }
-      return { ...prev, t, modules };
+      return { ...prev, modules };
     }
     case 'scene': {
       const { sceneId, mapId } = row.body as SceneBody;
@@ -73,16 +84,16 @@ function next(prev: Frame, row: RecordRow, t: number): Frame {
       const scenes = known
         ? prev.scenes.map((s) => (s.id === sceneId ? { ...s, mapId } : s))
         : [...prev.scenes, { id: sceneId, name: '', mapId }];
-      return { ...prev, t, scenes, activeSceneId: sceneId };
+      return { ...prev, scenes, activeSceneId: sceneId };
     }
     case 'seat': {
       const player = seatPlayer(row.body as SeatBody);
       const known = prev.players.some((p) => p.identityId === player.identityId);
       const players = known ? prev.players.map((p) => (p.identityId === player.identityId ? player : p)) : [...prev.players, player];
-      return { ...prev, t, players };
+      return { ...prev, players };
     }
     default:
-      return { ...prev, t };
+      return { ...prev };
   }
 }
 
@@ -92,37 +103,6 @@ const seatPlayer = (body: SeatBody): PlayerInfo => ({
   role: body.role === 'dm' ? 'dm' : 'player',
   connected: body.event === 'join',
 });
-
-type Showing = { shownAt?: number } | null | undefined;
-const shownAt = (modules: Record<string, unknown>, key: 'shown' | 'titleCard'): number | null =>
-  ((modules.story as Record<string, Showing> | undefined)?.[key]?.shownAt ?? null);
-const fighting = (modules: Record<string, unknown>): boolean => {
-  const status = (modules.initiative as { status?: string } | undefined)?.status;
-  return status !== undefined && status !== 'idle';
-};
-
-/**
- * The rows the scrubber marks taller: a scene change, a handout or title card shown, a fight
- * starting or ending. Only rows in play, each against the last row in play before it, so a
- * scene switched while paused is marked where play resumes and the lobby marks nothing.
- */
-export function landmarks(timeline: Timeline): number[] {
-  const out: number[] = [];
-  let was: Frame | null = null;
-  timeline.frames.forEach((f, i) => {
-    if (!timeline.playing[i]) return;
-    const before = was;
-    was = f;
-    if (!before) return;
-    const shown = (key: 'shown' | 'titleCard') => {
-      const at = shownAt(f.modules, key);
-      return at !== null && at !== shownAt(before.modules, key);
-    };
-    const moved = timeline.rows[i]!.kind === 'scene' || f.activeSceneId !== before.activeSceneId;
-    if (moved || shown('shown') || shown('titleCard') || fighting(f.modules) !== fighting(before.modules)) out.push(i);
-  });
-  return out;
-}
 
 type TableSlice = { started?: boolean; paused?: boolean } | undefined;
 
@@ -141,7 +121,7 @@ const tableInPlay = (modules: Record<string, unknown>): boolean => {
  * moment later. So every frame before the record's first `table.sync` takes the state that sync
  * says, which is what the session's row held all along.
  */
-function playingOf(rows: readonly RecordRow[], frames: readonly Frame[]): boolean[] {
+function playingOf(rows: readonly RecordRow[], frames: readonly Table[]): boolean[] {
   const playing = frames.map((f) => tableInPlay(f.modules));
   const sync = rows.findIndex((r) => r.kind === 'write' && (r.body as WriteBody).module === 'table' && (r.body as WriteBody).action === 'sync');
   for (let i = 0; i < sync; i++) playing[i] = playing[sync]!;
@@ -151,22 +131,29 @@ function playingOf(rows: readonly RecordRow[], frames: readonly Frame[]): boolea
 /** Whether frame `i` is played: rows out of play take no time and are never stopped on. */
 export const inPlay = (timeline: Timeline, i: number): boolean => timeline.playing[i] ?? false;
 
-export function buildTimeline(sessionId: string, campaignId: string, rows: readonly RecordRow[]): Timeline {
-  const frames: Frame[] = [];
+/**
+ * `beats` are the moments to tell: every row's time comes from them, and without any the night
+ * takes no time. `sitting` is the evening to play, the whole record without one: the rows before it are the
+ * table as it stood when the evening began, and the rows after it are left out.
+ */
+export function buildTimeline(
+  sessionId: string,
+  campaignId: string,
+  record: readonly RecordRow[],
+  beats: readonly Beat[] = [],
+  sitting?: { firstSeq: number; lastSeq: number },
+): Timeline {
+  const rows = sitting ? record.filter((r) => r.seq <= sitting.lastSeq) : record;
+  const first = sitting ? Math.max(rows.findIndex((r) => r.seq >= sitting.firstSeq), 0) : 0;
+  const frames: Table[] = [];
   let prev = EMPTY;
   for (let i = 0; i < rows.length; i++) {
-    prev = next(prev, rows[i]!, 0);
+    prev = next(prev, rows[i]!);
     frames.push(prev);
   }
-  // Playback time counts only the stretches in play: a row after one out of play (the lobby, a
-  // pause) comes at once, so the setup, the lobby and every pause take no time, and the first
-  // row in play is time 0. Each row made its own frame object, so `t` is set on it in place.
-  const playing = playingOf(rows, frames);
-  let t = 0;
-  for (let i = 1; i < frames.length; i++) {
-    if (playing[i - 1]) t += Math.min(Math.max(rows[i]!.at - rows[i - 1]!.at, 0), IDLE_CAP_MS);
-    frames[i]!.t = t;
-  }
+  // Playback time counts only the moments in play: the setup, the lobby and every pause take no
+  // time, and the first row in play is time 0.
+  const playing = playingOf(rows, frames).map((on, i) => on && i >= first);
 
   const snapshot = (i: number): ServerMessage => {
     const f = frames[i]!;
@@ -227,16 +214,21 @@ export function buildTimeline(sessionId: string, campaignId: string, rows: reado
     return [...up.values()].map((event) => ({ type: 'mark', event }));
   };
 
-  const indexAt = (t: number): number => {
-    let lo = 0;
-    let hi = frames.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (frames[mid]!.t <= t) lo = mid;
-      else hi = mid - 1;
-    }
-    return lo;
+  const rowOf = new Map(rows.map((row, i) => [row.seq, i]));
+  const told = (moments: readonly Beat[]): Timeline => {
+    const far = travels(moments, (seq) => frames[rowOf.get(seq) ?? -1]);
+    const { t: times, duration, spans, cues } = storyTimes(rows, moments, playing, far);
+    const indexAt = (t: number): number => {
+      let lo = 0;
+      let hi = times.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (times[mid]! <= t) lo = mid;
+        else hi = mid - 1;
+      }
+      return Math.max(lo, 0);
+    };
+    return { rows, first, frames: frames.map((f, i) => ({ ...f, t: times[i]! })), playing, duration, spans, cues, retold: told, step, snapshot, standing, indexAt };
   };
-
-  return { rows, frames, playing, duration: frames.at(-1)?.t ?? 0, step, snapshot, standing, indexAt };
+  return told(beats);
 }

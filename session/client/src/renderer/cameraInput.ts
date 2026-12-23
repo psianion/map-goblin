@@ -72,6 +72,23 @@ function mapExtent(): Extent | null {
   };
 }
 
+/** The whole map as a rectangle of cells; null with nothing on it yet. */
+export function mapRect(): { x: number; y: number; w: number; h: number } | null {
+  const e = mapExtent();
+  return e && { x: e.cx - e.w / 2, y: e.cy - e.h / 2, w: e.w, h: e.h };
+}
+
+const inputListeners = new Set<() => void>();
+/** Told when the camera is moved by hand: a drag begins, the wheel, the keys, the zoom buttons. */
+export function onCameraInput(listener: () => void): () => void {
+  inputListeners.add(listener);
+  return () => inputListeners.delete(listener);
+}
+export const cameraMoved = (): void => inputListeners.forEach((tell) => tell());
+
+/** A press that moves less than this is a click, not a drag, px. */
+const DRAG_PX = 3;
+
 const zoomThatFits = (e: Extent, width: number, height: number): number =>
   Math.min(MAX_ZOOM, Math.min(width / e.w, height / e.h) * FIT_MARGIN);
 
@@ -166,6 +183,9 @@ export function attachCameraInput(engine: RenderEngine, container: HTMLElement):
   let panning = false;
   let lastX = 0;
   let lastY = 0;
+  let downX = 0;
+  let downY = 0;
+  let dragged = false;
 
   const onPointerDown = (e: PointerEvent) => {
     // A player's seat while the DM has paused the table: the camera holds still.
@@ -173,14 +193,19 @@ export function attachCameraInput(engine: RenderEngine, container: HTMLElement):
     // Middle drags the map always; left only because nothing above claimed the press.
     if (e.button !== 0 && e.button !== 1) return;
     panning = true;
-    lastX = e.clientX;
-    lastY = e.clientY;
+    dragged = false;
+    lastX = downX = e.clientX;
+    lastY = downY = e.clientY;
     container.setPointerCapture(e.pointerId);
     e.preventDefault();
   };
 
   const onPointerMove = (e: PointerEvent) => {
     if (!panning) return;
+    if (!dragged && Math.hypot(e.clientX - downX, e.clientY - downY) > DRAG_PX) {
+      dragged = true;
+      cameraMoved();
+    }
     stage.position.x += e.clientX - lastX;
     stage.position.y += e.clientY - lastY;
     lastX = e.clientX;
@@ -197,6 +222,7 @@ export function attachCameraInput(engine: RenderEngine, container: HTMLElement):
     // scroll and never the browser's own zoom (trackpad pinch arrives here as ctrl+wheel).
     e.preventDefault();
     if (frozenNow()) return;
+    cameraMoved();
     const rect = container.getBoundingClientRect();
     zoomAbout(
       stage,
@@ -220,12 +246,14 @@ export function attachCameraInput(engine: RenderEngine, container: HTMLElement):
           : 0;
     if (factor) {
       e.preventDefault();
+      cameraMoved();
       zoomAbout(stage, width / 2, height / 2, factor, minZoom(engine), MAX_ZOOM);
       return;
     }
     // The way back from anywhere — the same view the table opened on.
     if (e.key === '0') {
       e.preventDefault();
+      cameraMoved();
       fitMap(engine);
     }
   };

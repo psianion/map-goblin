@@ -5,6 +5,7 @@ import { PROTOCOL_VERSION, type PlayerInfo, type SessionState } from '@dnd/core/
 import { useStore } from '@dnd/core/src/store/store';
 import { tableAllLit, tableRoomPlaces, tableWorld, tableWorldSnaps } from '@dnd/core/src/engine/worldOverride';
 import type { RoomEdit, TriggersState } from '@dnd/mechanics/triggers';
+import { setReplaying } from '../../replay/replaying';
 import { useSessionStore } from '../../session/store';
 import { syncWorldToScene } from './worldSync';
 import { dmLit, setDarknessPreview, setDmLit } from './worldPrefs';
@@ -60,6 +61,7 @@ afterEach(() => {
   stop = null;
   setDarknessPreview(null);
   setDmLit(false);
+  setReplaying(false);
 });
 
 describe('syncWorldToScene', () => {
@@ -106,6 +108,29 @@ describe('syncWorldToScene', () => {
     pinned.byScene['scene-1']!.seatLevel = { p1: first };
     seat(player, pinned, { t1: { id: 't1', ownerId: 'p1', levelId: 'L2', x: 0, y: 0 } });
     expect(useStore.getState().ui.activeLevelId).toBe(first);
+  });
+
+  it('a replay follows the level most player characters stand on, and a tie stays put', () => {
+    useStore.setState((s) => {
+      s.levels = [
+        { ...s.levels[0]!, id: 'up', name: 'Up' },
+        { ...s.levels[0]!, id: 'ground', name: 'Ground' },
+      ];
+      s.ui.activeLevelId = 'ground';
+    });
+    const at = (levelId?: string, ownerId: string | null = 'p1') => ({ x: 1, y: 1, ownerId, ...(levelId ? { levelId } : {}) });
+    const upstairs = { a: at('up'), b: at('up'), c: at(), m1: at('ground', null), m2: at('ground', null) };
+    seat(dm, triggers({ time: 'day' }), upstairs);
+    stop = syncWorldToScene();
+    expect(useStore.getState().ui.activeLevelId).toBe('ground');
+
+    setReplaying(true);
+    seat(dm, triggers({ time: 'day' }), upstairs);
+    expect(useStore.getState().ui.activeLevelId).toBe('up');
+    seat(dm, triggers({ time: 'day' }), { a: at('up'), c: at() });
+    expect(useStore.getState().ui.activeLevelId).toBe('up');
+    seat(dm, triggers({ time: 'day' }), { a: at('ground'), b: at('up'), c: at() });
+    expect(useStore.getState().ui.activeLevelId).toBe('ground');
   });
 
   it('hands the sky back on cleanup', () => {
