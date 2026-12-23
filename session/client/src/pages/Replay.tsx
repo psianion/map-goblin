@@ -1,28 +1,46 @@
-import { useEffect, useMemo, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import { Button, FloatBox, IconKeyButton, LoadingScreen, PrimaryButton, SecondaryButton, Seg, Separator } from '@dnd/ui';
-import { Pause, Play, ScrollText } from '@dnd/ui/icons';
+import { memo, useEffect, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+  FloatBox,
+  IconKeyButton,
+  LoadingScreen,
+  PrimaryButton,
+  SecondaryButton,
+  Seg,
+  Separator,
+  cn,
+} from '@dnd/ui';
+import { Bookmark, ChevronDown, Pause, Play, ScrollText } from '@dnd/ui/icons';
 import { useAsPlayers } from '../modules/fog/asPlayers';
 import { StoryOverlay } from '../modules/story/StoryOverlay';
 import { GameRenderer } from '../renderer/GameRenderer';
 import { UnderCurtain } from '../renderer/curtain/UnderCurtain';
+import { ChaptersSheet } from '../replay/ChaptersSheet';
+import { chapterFrom, momentsOf } from '../replay/chapters';
+import { clock } from '../replay/clock';
 import { usePlayer, type ReplaySpeed, type ReplayStatus } from '../replay/player';
-import { landmarks } from '../replay/timeline';
+import { ran, replayPath, sittingDate } from '../replay/sittings';
+import { Tip } from '../replay/Tip';
+import { useMoments } from '../replay/useMoments';
 import { navigate } from '../router';
 import { useSessionStore } from '../session/store';
 import { CombatBar } from '../shell/combat/CombatBar';
 import { useMapLayers } from '../shell/mapLayers';
 import { MarksLayer } from '../shell/marks/MarksLayer';
 import { SheetHost } from '../shell/sheets/SheetHost';
-import { toggleSheet, useSheet } from '../shell/sheets/registry';
+import { closeSheet, openSheetNow, registerSheet, toggleSheet, useSheet } from '../shell/sheets/registry';
 import { ZoomControls } from '../shell/ZoomControls';
 // The Log sheet, and the sheets beside it.
 import '../shell/sheets';
 
-/** `m:ss`, minutes uncapped. */
-const clock = (ms: number): string => {
-  const s = Math.floor(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-};
+registerSheet({ id: 'chapters', Component: ChaptersSheet, roles: ['dm'] });
 
 const SPEEDS: { value: string; label: string; testId: string }[] = [
   { value: '1', label: '1×', testId: 'replay-speed-1' },
@@ -77,32 +95,78 @@ function StateCard({ state, onRetry }: { state: keyof typeof STATES; onRetry: ()
   );
 }
 
+const CHIP = 'shrink-0 rounded-pill border border-line text-xs text-text-2';
+
+/** The night on screen; with several in the record, a list to change it. */
+function DateChip() {
+  // The day the sitting began: the session row can be days older than the night played on it.
+  const startedAt = usePlayer((s) => s.timeline?.rows[s.timeline.first]?.at ?? null);
+  const sittings = usePlayer((s) => s.sittings);
+  const sitting = usePlayer((s) => s.sitting);
+  const sessionId = usePlayer((s) => s.session?.id);
+  if (startedAt === null) return null;
+  const date = new Date(startedAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+  if (sittings.length < 2 || !sitting || !sessionId) {
+    return (
+      <span className={cn(CHIP, 'px-2.5 py-0.5')} data-testid="replay-date">
+        {date}
+      </span>
+    );
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className={cn(
+          CHIP,
+          'inline-flex items-center gap-1 py-0.5 pr-1.5 pl-2.5 outline-none hover:bg-panel-2 hover:text-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus data-[popup-open]:bg-panel-2 data-[popup-open]:text-text',
+        )}
+        data-testid="replay-date"
+      >
+        {date}
+        <ChevronDown aria-hidden strokeWidth={1.75} className="size-3" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Sittings</DropdownMenuLabel>
+        </DropdownMenuGroup>
+        <DropdownMenuRadioGroup value={sitting.n} onValueChange={(n) => n !== sitting.n && navigate(replayPath(sessionId, n as number))}>
+          {[...sittings].reverse().map((s) => (
+            <DropdownMenuRadioItem
+              key={s.n}
+              value={s.n}
+              data-testid="replay-sitting"
+              className="gap-2 pr-2 pl-7 [&>[data-slot=dropdown-menu-radio-item-indicator]]:right-auto [&>[data-slot=dropdown-menu-radio-item-indicator]]:left-2"
+            >
+              {sittingDate(s.firstAt)}
+              <span className="ml-auto font-mono text-[11px] text-text-3">{ran(s.playedMs)}</span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 /** Top left: the scene on screen and the night it was played. */
 function ReplayTitle() {
   const name = useSessionStore((s) => {
     const session = s.session;
     return session?.scenes.find((sc) => sc.id === session.activeSceneId)?.name ?? null;
   });
-  // The day the record began: the session row can be days older than the night played on it.
-  const startedAt = usePlayer((s) => s.timeline?.rows[0]?.at ?? null);
   return (
     <FloatBox className="absolute top-3 left-3 z-20 flex h-11 max-w-[calc(100%-1.5rem)] items-center gap-2 py-0 pr-2 pl-3 sm:max-w-md" data-chrome>
       <span className="min-w-0 truncate text-sm font-medium text-text" data-testid="replay-scene">
         {name || 'Unnamed scene'}
       </span>
-      {startedAt !== null && (
-        <span className="shrink-0 rounded-pill border border-line px-2.5 py-0.5 text-xs text-text-2" data-testid="replay-date">
-          {new Date(startedAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}
-        </span>
-      )}
+      <DateChip />
     </FloatBox>
   );
 }
 
-/** Top right: whose eyes the map is drawn for, the Log, and the zoom. */
+/** Top right: whose eyes the map is drawn for, the Chapters, the Log, and the zoom. */
 function ReplayTopRight() {
   const asPlayers = useAsPlayers((s) => s.on);
-  const logOpen = useSheet()?.id === 'log';
+  const sheet = useSheet()?.id;
   return (
     <FloatBox className="absolute top-3 right-3 z-20 flex h-11 items-center gap-1 px-1.5 py-0 max-sm:top-16" data-chrome>
       <Seg
@@ -112,7 +176,10 @@ function ReplayTopRight() {
         onValueChange={(v) => useAsPlayers.getState().set(v === 'players')}
       />
       <Separator orientation="vertical" className="mx-1 h-5" />
-      <SecondaryButton icon={ScrollText} active={logOpen} data-testid="replay-log" onClick={() => toggleSheet('log')}>
+      <SecondaryButton icon={Bookmark} active={sheet === 'chapters'} data-testid="replay-chapters" onClick={() => toggleSheet('chapters')}>
+        Chapters
+      </SecondaryButton>
+      <SecondaryButton icon={ScrollText} active={sheet === 'log'} data-testid="replay-log" onClick={() => toggleSheet('log')}>
         Log
       </SecondaryButton>
       <Separator orientation="vertical" className="mx-1 h-5 max-sm:hidden" />
@@ -121,23 +188,40 @@ function ReplayTopRight() {
   );
 }
 
-/** The scrubber: a tick per row, taller ones where the night turned, and the playhead. */
+/** A tall mark per chapter, a short tick per smaller moment, each with its sentence and time. */
+const Marks = memo(function Marks({ duration }: { duration: number }) {
+  return useMoments().map(({ beat, index, t, text }) => (
+    <Tip
+      key={beat.id}
+      words={
+        <>
+          <span className="max-w-[60ch] truncate leading-normal">{text}</span>
+          <span className="font-mono">{clock(t)}</span>
+        </>
+      }
+    >
+      <button
+        type="button"
+        aria-label={`${text} ${clock(t)}`}
+        data-testid="replay-mark"
+        data-row={index}
+        data-chapter={beat.weight === 3 || undefined}
+        className="absolute inset-y-0 w-[7px] -translate-x-1/2 cursor-pointer rounded-key outline-none focus-visible:outline-2 focus-visible:outline-focus"
+        style={{ left: `${(t / duration) * 100}%` }}
+        onClick={() => usePlayer.getState().seekRow(index)}
+      >
+        <span className={cn('absolute left-1/2 -translate-x-1/2', beat.weight === 3 ? 'inset-y-1 w-0.5 bg-text-2' : 'inset-y-3 w-px bg-text-3')} />
+      </button>
+    </Tip>
+  ));
+});
+
+/** The scrubber: the night's moments along a line, and the playhead. */
 function Scrubber() {
   const timeline = usePlayer((s) => s.timeline)!;
   const t = usePlayer((s) => s.t);
   const track = useRef<HTMLDivElement>(null);
   const duration = Math.max(timeline.duration, 1);
-  const ticks = useMemo(() => {
-    const tall = new Set(landmarks(timeline));
-    const at = (i: number) => ((timeline.frames[i]!.t / duration) * 1000).toFixed(1);
-    let short = '';
-    let long = '';
-    timeline.frames.forEach((_, i) => {
-      if (tall.has(i)) long += `M${at(i)} 4V28`;
-      else short += `M${at(i)} 12V20`;
-    });
-    return { short, long };
-  }, [timeline, duration]);
 
   const seekAt = (e: PointerEvent<HTMLDivElement>) => {
     const box = track.current?.getBoundingClientRect();
@@ -145,6 +229,8 @@ function Scrubber() {
     usePlayer.getState().seek(((e.clientX - box.left) / box.width) * timeline.duration);
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    // With Shift they are the chapters' keys.
+    if (e.shiftKey) return;
     const by = e.key === 'ArrowRight' ? 5000 : e.key === 'ArrowLeft' ? -5000 : 0;
     if (!by) return;
     e.preventDefault();
@@ -155,29 +241,33 @@ function Scrubber() {
   return (
     <div
       ref={track}
-      role="slider"
-      tabIndex={0}
-      aria-label="Playback position"
-      aria-valuemin={0}
-      aria-valuemax={Math.round(timeline.duration / 1000)}
-      aria-valuenow={Math.round(t / 1000)}
-      aria-valuetext={`${clock(t)} of ${clock(timeline.duration)}`}
-      data-testid="replay-scrubber"
-      className="relative h-8 min-w-0 flex-1 cursor-pointer touch-none rounded-control outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
+      className="relative h-8 min-w-0 flex-1 cursor-pointer touch-none"
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
-        seekAt(e);
+        // A press on a mark goes to its moment, and a drag from it scrubs like any other.
+        const mark = (e.target as HTMLElement).closest<HTMLElement>('[data-row]');
+        if (mark) usePlayer.getState().seekRow(Number(mark.dataset.row));
+        else seekAt(e);
       }}
       onPointerMove={(e) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) seekAt(e);
+        // A press trembles; only a move that leaves the spot scrubs.
+        if (e.currentTarget.hasPointerCapture(e.pointerId) && (e.movementX !== 0 || e.movementY !== 0)) seekAt(e);
       }}
-      onKeyDown={onKey}
     >
-      <svg aria-hidden viewBox="0 0 1000 32" preserveAspectRatio="none" className="absolute inset-0 size-full">
-        <line x1="0" y1="16" x2="1000" y2="16" className="stroke-line" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-        <path d={ticks.short} className="stroke-text-3" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-        <path d={ticks.long} className="stroke-text-2" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-      </svg>
+      <div
+        role="slider"
+        tabIndex={0}
+        aria-label="Playback position"
+        aria-valuemin={0}
+        aria-valuemax={Math.round(timeline.duration / 1000)}
+        aria-valuenow={Math.round(t / 1000)}
+        aria-valuetext={`${clock(t)} of ${clock(timeline.duration)}`}
+        data-testid="replay-scrubber"
+        className="absolute inset-0 rounded-control outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus"
+        onKeyDown={onKey}
+      />
+      <span aria-hidden className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-line" />
+      <Marks duration={duration} />
       <span aria-hidden className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 rounded-pill bg-ink" style={{ left: at }} />
     </div>
   );
@@ -196,13 +286,15 @@ function FilmStrip() {
       data-testid="replay-strip"
       data-chrome
     >
-      <IconKeyButton
-        size={36}
-        icon={playing ? Pause : Play}
-        label={playing ? 'Pause' : 'Play'}
-        data-testid="replay-play"
-        onClick={playing ? pause : play}
-      />
+      <Tip words={playing ? 'Pause' : 'Play'}>
+        <IconKeyButton
+          size={36}
+          icon={playing ? Pause : Play}
+          label={playing ? 'Pause' : 'Play'}
+          data-testid="replay-play"
+          onClick={playing ? pause : play}
+        />
+      </Tip>
       <Seg aria-label="Speed" options={SPEEDS} value={String(speed)} onValueChange={(v) => setSpeed(Number(v) as ReplaySpeed)} />
       <Scrubber />
       <span className="shrink-0 font-mono text-xs whitespace-nowrap text-text-2 tabular-nums" data-testid="replay-time">
@@ -212,12 +304,21 @@ function FilmStrip() {
   );
 }
 
-/** Space plays and pauses, unless a field or a button has the key. */
-function useSpaceToggles(): void {
+/** Space plays and pauses, unless a field or a button has the key; Shift and an arrow go a chapter on or back. */
+function useReplayKeys(): void {
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.code !== 'Space' || e.repeat) return;
       const target = e.target as HTMLElement | null;
+      if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+        const { timeline, beats, index, seekRow } = usePlayer.getState();
+        if (!timeline) return;
+        e.preventDefault();
+        const chapter = chapterFrom(momentsOf(timeline, beats, useAsPlayers.getState().on), index, e.key === 'ArrowRight' ? 1 : -1);
+        if (chapter) seekRow(chapter.index);
+        return;
+      }
+      if (e.code !== 'Space' || e.repeat) return;
       if (target?.closest('input, textarea, select, button, [contenteditable="true"]')) return;
       e.preventDefault();
       const { playing, play, pause } = usePlayer.getState();
@@ -232,7 +333,7 @@ function useSpaceToggles(): void {
 /** The table as it was, drawn by the live table's own renderer and layers, with the strip under it. */
 function ReplayTable() {
   useMapLayers('dm');
-  useSpaceToggles();
+  useReplayKeys();
   return (
     <div data-page="replay" className="relative h-full bg-bg text-text">
       <main className="absolute inset-x-0 top-0 bottom-16">
@@ -258,17 +359,21 @@ function Shell({ children }: { children: ReactNode }) {
 }
 
 /**
- * Session replay (plan §5.4): `/replay/<sessionId>`, DM only. A recorded session played on the
- * table screen, paused on its first moment until Play.
+ * Session replay (plan §5.4): `/replay/<sessionId>?sitting=<n>`, DM only. One evening of a
+ * recorded session (the latest when none is named) played on the table screen, paused on its
+ * first moment until Play.
  */
-export default function Replay({ sessionId }: { sessionId: string }) {
+export default function Replay({ sessionId, sitting }: { sessionId: string; sitting?: number }) {
   const status = usePlayer((s) => s.status);
   const found = usePlayer((s) => s.timeline !== null);
 
   useEffect(() => {
-    void usePlayer.getState().load(sessionId);
-    return () => usePlayer.getState().unload();
-  }, [sessionId]);
+    void usePlayer.getState().load(sessionId, sitting);
+    return () => {
+      usePlayer.getState().unload();
+      if (openSheetNow()?.id === 'chapters') closeSheet();
+    };
+  }, [sessionId, sitting]);
 
   if (status === 'ready') return <ReplayTable />;
   if (status === 'idle' || status === 'loading') {
@@ -278,5 +383,5 @@ export default function Replay({ sessionId }: { sessionId: string }) {
       </Shell>
     );
   }
-  return <StateCard state={status} onRetry={() => void usePlayer.getState().load(sessionId)} />;
+  return <StateCard state={status} onRetry={() => void usePlayer.getState().load(sessionId, sitting)} />;
 }

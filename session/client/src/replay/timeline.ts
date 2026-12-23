@@ -35,6 +35,8 @@ export const REPLAY_SEAT: PlayerInfo = { identityId: 'replay', name: 'Replay', r
 
 export interface Timeline {
   rows: readonly RecordRow[];
+  /** The sitting's first row; the ones before it take no time. */
+  first: number;
   frames: readonly Frame[];
   /** Per frame: whether the table was in play after that row (see {@link inPlay}). */
   playing: readonly boolean[];
@@ -93,37 +95,6 @@ const seatPlayer = (body: SeatBody): PlayerInfo => ({
   connected: body.event === 'join',
 });
 
-type Showing = { shownAt?: number } | null | undefined;
-const shownAt = (modules: Record<string, unknown>, key: 'shown' | 'titleCard'): number | null =>
-  ((modules.story as Record<string, Showing> | undefined)?.[key]?.shownAt ?? null);
-const fighting = (modules: Record<string, unknown>): boolean => {
-  const status = (modules.initiative as { status?: string } | undefined)?.status;
-  return status !== undefined && status !== 'idle';
-};
-
-/**
- * The rows the scrubber marks taller: a scene change, a handout or title card shown, a fight
- * starting or ending. Only rows in play, each against the last row in play before it, so a
- * scene switched while paused is marked where play resumes and the lobby marks nothing.
- */
-export function landmarks(timeline: Timeline): number[] {
-  const out: number[] = [];
-  let was: Frame | null = null;
-  timeline.frames.forEach((f, i) => {
-    if (!timeline.playing[i]) return;
-    const before = was;
-    was = f;
-    if (!before) return;
-    const shown = (key: 'shown' | 'titleCard') => {
-      const at = shownAt(f.modules, key);
-      return at !== null && at !== shownAt(before.modules, key);
-    };
-    const moved = timeline.rows[i]!.kind === 'scene' || f.activeSceneId !== before.activeSceneId;
-    if (moved || shown('shown') || shown('titleCard') || fighting(f.modules) !== fighting(before.modules)) out.push(i);
-  });
-  return out;
-}
-
 type TableSlice = { started?: boolean; paused?: boolean } | undefined;
 
 /**
@@ -151,7 +122,18 @@ function playingOf(rows: readonly RecordRow[], frames: readonly Frame[]): boolea
 /** Whether frame `i` is played: rows out of play take no time and are never stopped on. */
 export const inPlay = (timeline: Timeline, i: number): boolean => timeline.playing[i] ?? false;
 
-export function buildTimeline(sessionId: string, campaignId: string, rows: readonly RecordRow[]): Timeline {
+/**
+ * `sitting` is the evening to play, the whole record without one: the rows before it are the
+ * table as it stood when the evening began, and the rows after it are left out.
+ */
+export function buildTimeline(
+  sessionId: string,
+  campaignId: string,
+  record: readonly RecordRow[],
+  sitting?: { firstSeq: number; lastSeq: number },
+): Timeline {
+  const rows = sitting ? record.filter((r) => r.seq <= sitting.lastSeq) : record;
+  const first = sitting ? Math.max(rows.findIndex((r) => r.seq >= sitting.firstSeq), 0) : 0;
   const frames: Frame[] = [];
   let prev = EMPTY;
   for (let i = 0; i < rows.length; i++) {
@@ -161,7 +143,7 @@ export function buildTimeline(sessionId: string, campaignId: string, rows: reado
   // Playback time counts only the stretches in play: a row after one out of play (the lobby, a
   // pause) comes at once, so the setup, the lobby and every pause take no time, and the first
   // row in play is time 0. Each row made its own frame object, so `t` is set on it in place.
-  const playing = playingOf(rows, frames);
+  const playing = playingOf(rows, frames).map((on, i) => on && i >= first);
   let t = 0;
   for (let i = 1; i < frames.length; i++) {
     if (playing[i - 1]) t += Math.min(Math.max(rows[i]!.at - rows[i - 1]!.at, 0), IDLE_CAP_MS);
@@ -238,5 +220,5 @@ export function buildTimeline(sessionId: string, campaignId: string, rows: reado
     return lo;
   };
 
-  return { rows, frames, playing, duration: frames.at(-1)?.t ?? 0, step, snapshot, standing, indexAt };
+  return { rows, first, frames, playing, duration: frames.at(-1)?.t ?? 0, step, snapshot, standing, indexAt };
 }

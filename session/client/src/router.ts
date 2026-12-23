@@ -17,10 +17,26 @@ export function usePath(): string {
   );
 }
 
+export function useSearch(): string {
+  return useSyncExternalStore(
+    subscribe,
+    () => window.location.search,
+    () => '',
+  );
+}
+
+/** This page's query as the next page takes it: all but the replay's own `sitting`. */
+function carriedSearch(): string {
+  if (!new URLSearchParams(window.location.search).has('sitting')) return window.location.search;
+  const kept = new URLSearchParams(window.location.search);
+  kept.delete('sitting');
+  return kept.size > 0 ? `?${kept}` : '';
+}
+
 export function navigate(to: string): void {
   // Preserve the query string (e.g. e2e helpers' ?e2e=1) — a bare-path pushState
   // drops it before the table route mounts and creates the Pixi engine.
-  window.history.pushState(null, '', to + window.location.search);
+  window.history.pushState(null, '', to.includes('?') ? to : to + carriedSearch());
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 

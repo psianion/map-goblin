@@ -11,6 +11,7 @@
 
 import type { MarkEvent, PlayerInfo } from '@dnd/core/src/shared/protocol'
 import type { JournalChange, OpenBody, SceneBody, SeatBody, WriteBody } from '@dnd/mechanics/record'
+import { SITTING_GAP_MS } from '@dnd/mechanics/record/beats'
 import type { JournalRow, Stores } from '../db/stores'
 import type { AfterWrite, OnWritten, Written } from './registry'
 
@@ -82,14 +83,16 @@ function appended(a: readonly unknown[], b: readonly unknown[]): { drop: number;
 
 type TableFlags = { started?: boolean; paused?: boolean }
 
+type StoredRow = Pick<JournalRow, 'at' | 'kind' | 'body'>
+
 /**
- * How long a record's table was in play, in ms: started (out of the lobby) and not paused. The
+ * Per row, whether the table was in play after it: started (out of the lobby) and not paused. The
  * replay's rule (session/client/src/replay/timeline.ts), on stored rows: a record made before the
  * lobby or the pause existed was always in play, and every row before the first `table.sync`
  * write takes the state that write says, since the open row holds the slice the last session
  * left. Only rows that can touch the table are parsed.
  */
-export function playedMs(rows: readonly Pick<JournalRow, 'at' | 'kind' | 'body'>[]): number {
+function playingRows(rows: readonly StoredRow[]): boolean[] {
   let flags: TableFlags = {}
   const playing: boolean[] = []
   let sync = -1
@@ -109,9 +112,58 @@ export function playedMs(rows: readonly Pick<JournalRow, 'at' | 'kind' | 'body'>
     playing.push(flags.started !== false && flags.paused !== true)
   })
   for (let i = 0; i < sync; i++) playing[i] = playing[sync]!
+  return playing
+}
+
+/** How long a record's table was in play, in ms. */
+export function playedMs(rows: readonly StoredRow[]): number {
+  return playedBetween(rows, playingRows(rows), 0, rows.length - 1)
+}
+
+function playedBetween(rows: readonly StoredRow[], playing: readonly boolean[], first: number, last: number): number {
   let ms = 0
-  for (let i = 1; i < rows.length; i++) if (playing[i - 1]) ms += Math.max(rows[i]!.at - rows[i - 1]!.at, 0)
+  for (let i = first + 1; i <= last; i++) if (playing[i - 1]) ms += Math.max(rows[i]!.at - rows[i - 1]!.at, 0)
   return ms
+}
+
+/** One evening of a record. */
+export interface Sitting {
+  /** Counted from 1 over the sittings where something happened; it never changes. */
+  n: number
+  firstSeq: number
+  lastSeq: number
+  firstAt: number
+  lastAt: number
+  playedMs: number
+}
+
+/** The writes that count as something happening on the table. A returning seat's is not one. */
+const HAPPENED = /^\{"module":"(?:tokens|doors|rolls|initiative|story)","action":"(?!rejoin")/
+
+/** The record's evenings, oldest first: a gap over 30 minutes parts two. */
+export function sittingsOf(rows: readonly (StoredRow & Pick<JournalRow, 'seq'>)[]): Sitting[] {
+  const playing = playingRows(rows)
+  const out: Sitting[] = []
+  let first = 0
+  let happened = false
+  rows.forEach((row, i) => {
+    if (row.kind === 'write' && HAPPENED.test(row.body)) happened = true
+    const next = rows[i + 1]
+    if (next && next.at - row.at <= SITTING_GAP_MS) return
+    if (happened) {
+      out.push({
+        n: out.length + 1,
+        firstSeq: rows[first]!.seq,
+        lastSeq: row.seq,
+        firstAt: rows[first]!.at,
+        lastAt: row.at,
+        playedMs: playedBetween(rows, playing, first, i),
+      })
+    }
+    first = i + 1
+    happened = false
+  })
+  return out
 }
 
 export interface JournalDeps {

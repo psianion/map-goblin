@@ -5,6 +5,7 @@
 import { create } from 'zustand';
 import type { ServerMessage } from '@dnd/core/src/shared/protocol';
 import type { SeatBody } from '@dnd/mechanics/record';
+import type { Beat } from '@dnd/mechanics/record/beats';
 import { endpoints, setServerUrl } from '../endpoints';
 import { useAsPlayers } from '../modules/fog/asPlayers';
 import { freshDmToken, storedCampaigns } from '../session/dmTokens';
@@ -12,7 +13,8 @@ import { prefetchSceneMap, setSceneUrls, type SceneUrls } from '../session/loadS
 import { useSessionStore, type PresenceEvent } from '../session/store';
 import { useMarks } from '../shell/marks/marks';
 import { setReplaying } from './replaying';
-import { buildTimeline, type RecordRow, type Timeline } from './timeline';
+import type { Sitting } from './sittings';
+import { buildTimeline, inPlay, type RecordRow, type Timeline } from './timeline';
 
 export type ReplaySpeed = 1 | 2 | 4;
 
@@ -22,6 +24,9 @@ export type ReplayStatus = 'idle' | 'loading' | 'ready' | 'no-record' | 'not-you
 interface RecordAnswer {
   session: { id: string; campaignId: string; createdAt: number; active: boolean };
   rows: RecordRow[];
+  /** Both absent from an older server. */
+  beats?: Beat[];
+  sittings?: Sitting[];
 }
 
 /** What the record route says to a DM of the right campaign when the session has no rows. */
@@ -31,17 +36,25 @@ interface PlayerStore {
   status: ReplayStatus;
   session: RecordAnswer['session'] | null;
   timeline: Timeline | null;
+  /** The moments of the sitting being played. */
+  beats: readonly Beat[];
+  sittings: readonly Sitting[];
+  /** The sitting being played; null when the record names none. */
+  sitting: Sitting | null;
   /** The last row applied. */
   index: number;
   /** Playback ms. */
   t: number;
   playing: boolean;
   speed: ReplaySpeed;
-  load: (sessionId: string) => Promise<void>;
+  /** Without a sitting, the latest. */
+  load: (sessionId: string, sitting?: number) => Promise<void>;
   play: () => void;
   pause: () => void;
   setSpeed: (speed: ReplaySpeed) => void;
   seek: (t: number) => void;
+  /** Land on one row, exactly. A row out of play lands where play goes on. */
+  seekRow: (index: number) => void;
   /** Leaving the page: the store, the map source and the switches go back to the live table's. */
   unload: () => void;
 }
@@ -106,6 +119,8 @@ function presenceAt(timeline: Timeline, index: number): PresenceEvent[] {
   return out.slice(-100);
 }
 
+const NOTHING = { session: null, timeline: null, beats: [], sittings: [], sitting: null, index: 0, t: 0, playing: false };
+
 export const usePlayer = create<PlayerStore>()((set, get) => {
   const stop = () => {
     if (frame) cancelAnimationFrame(frame);
@@ -131,20 +146,33 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
     frame = ended ? 0 : requestAnimationFrame(tick);
   };
 
+  /** Put the whole table at row `index`, with the playhead on `t`. */
+  const land = (timeline: Timeline, index: number, t: number) => {
+    useMarks.setState({ marks: [] });
+    apply([timeline.snapshot(index), ...timeline.standing(index)]);
+    useSessionStore.setState({ presence: presenceAt(timeline, index) });
+    last = performance.now();
+    set({ t, index });
+  };
+
+  /** A Log line's moment: the first row of the evening at or after its time. */
+  const jump = (at: number) => {
+    const { timeline } = get();
+    if (!timeline) return;
+    const index = timeline.rows.findIndex((row, i) => i >= timeline.first && row.at >= at);
+    get().seekRow(index < 0 ? timeline.rows.length - 1 : index);
+  };
+
   return {
     status: 'idle',
-    session: null,
-    timeline: null,
-    index: 0,
-    t: 0,
-    playing: false,
+    ...NOTHING,
     speed: 1,
 
-    load: async (sessionId) => {
+    load: async (sessionId, wanted) => {
       const gen = ++generation;
       stop();
       setReplaying(true);
-      set({ status: 'loading', session: null, timeline: null, index: 0, t: 0, playing: false });
+      set({ status: 'loading', ...NOTHING });
       const found = await findRecord(sessionId);
       if (gen !== generation) return;
       if (typeof found === 'string') return set({ status: found });
@@ -157,8 +185,11 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
         client.close();
         useSessionStore.setState({ client: null, connection: 'closed' });
       }
-      const timeline = buildTimeline(answer.session.id, answer.session.campaignId, answer.rows);
-      setReplaying(true, answer.rows[0]?.at ?? null);
+      const sittings = answer.sittings ?? [];
+      const sitting = sittings.find((s) => s.n === wanted) ?? sittings.at(-1) ?? null;
+      const timeline = buildTimeline(answer.session.id, answer.session.campaignId, answer.rows, sitting ?? undefined);
+      const beats = (answer.beats ?? []).filter((b) => !sitting || (b.seq[0] >= sitting.firstSeq && b.seq[0] <= sitting.lastSeq));
+      setReplaying(true, timeline.rows[timeline.first]?.at ?? null, jump);
       setSceneUrls(recordUrls(answer.session.id));
       useAsPlayers.getState().set(true);
       useSessionStore.setState({ token });
@@ -167,7 +198,7 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
       const start = timeline.indexAt(0);
       apply([timeline.snapshot(start), ...timeline.standing(start)]);
       useSessionStore.setState({ presence: presenceAt(timeline, start) });
-      set({ session: answer.session, timeline, index: start });
+      set({ session: answer.session, timeline, beats, sittings, sitting, index: start });
       const first = timeline.frames[start]!;
       const scene = first.scenes.find((s) => s.id === first.activeSceneId);
       try {
@@ -200,12 +231,14 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
       const { timeline } = get();
       if (!timeline) return;
       const t = Math.min(Math.max(target, 0), timeline.duration);
-      const index = timeline.indexAt(t);
-      useMarks.setState({ marks: [] });
-      apply([timeline.snapshot(index), ...timeline.standing(index)]);
-      useSessionStore.setState({ presence: presenceAt(timeline, index) });
-      last = performance.now();
-      set({ t, index });
+      land(timeline, timeline.indexAt(t), t);
+    },
+
+    seekRow: (index) => {
+      const { timeline } = get();
+      const row = timeline?.frames[index];
+      if (!timeline || !row) return;
+      land(timeline, inPlay(timeline, index) ? index : timeline.indexAt(row.t), row.t);
     },
 
     unload: () => {
@@ -216,7 +249,7 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
       useAsPlayers.getState().set(false);
       useMarks.setState({ marks: [] });
       useSessionStore.setState({ session: null, you: null, token: null, mapData: null, loadedScene: null, presence: [] });
-      set({ status: 'idle', session: null, timeline: null, index: 0, t: 0, playing: false });
+      set({ status: 'idle', ...NOTHING });
     },
   };
 });

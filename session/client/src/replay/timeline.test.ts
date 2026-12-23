@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { MarkEvent } from '@dnd/core/src/shared/protocol';
 import { replayModules, type OpenBody, type WriteBody } from '@dnd/mechanics/record';
 import { useSessionStore } from '../session/store';
-import { IDLE_CAP_MS, REPLAY_SEAT, buildTimeline, inPlay, landmarks, type RecordRow } from './timeline';
+import { IDLE_CAP_MS, REPLAY_SEAT, buildTimeline, inPlay, type RecordRow } from './timeline';
 
 const MIN = 60_000;
 const ANN = { identityId: 'dm-1', name: 'Ann', role: 'dm' as const, connected: true };
@@ -187,32 +187,15 @@ describe('buildTimeline', () => {
     expect(timeline.frames.at(-1)!.modules).toEqual(replayModules(asStored(rows)));
   });
 
-  it('marks a scene change, a handout or title card shown, and a fight starting or ending', () => {
-    const rows = record();
-    rows.splice(
-      2,
-      0,
-      { seq: 0, ...write(1_600, { story: [{ path: ['shown'], after: { handoutId: 'h1', shownAt: 5 } }] }) },
-      { seq: 0, ...write(1_650, { initiative: [{ path: ['status'], after: 'running' }] }) },
-      { seq: 0, ...write(1_660, { initiative: [{ path: ['round'], after: 2 }] }) },
-      { seq: 0, ...write(1_670, { initiative: [{ path: ['status'], after: 'idle' }] }) },
-    );
-    rows.forEach((row, seq) => (row.seq = seq));
-    const timeline = buildTimeline('sess', 'c1', rows);
-    expect(landmarks(timeline).map((i) => rows[i]!.at)).toEqual([1_600, 1_650, 1_670, 2_100 + 10 * MIN]);
-  });
-
-  it('marks a scene switched while paused where play resumes, and nothing in the lobby', () => {
-    const rows = played([
-      open(0, { table: TABLE, tokens: {} }),
-      tableWrite(5_000, 'start', { started: true }),
-      tableWrite(6_000, 'pause', { paused: true }),
-      { at: 7_000, kind: 'scene', seat: 'dm-1', sceneId: 's2', body: { sceneId: 's2', mapId: 'm2' } },
-      tableWrite(9_000, 'pause', { paused: false }),
-    ]);
-    // The open row's table slice is the last session's (started), but no sync follows: in play.
-    const timeline = buildTimeline('sess', 'c1', rows);
-    expect(landmarks(timeline)).toEqual([4]);
+  it('plays one sitting: the rows before it are already on the table and the ones after are left out', () => {
+    const rows = played([open(0, { tokens: { byScene: { s1: { a: { x: 1 } } } } }), move(1_000, 2), move(500 * MIN, 3), move(500 * MIN + 700, 4), move(900 * MIN, 5)]);
+    const timeline = buildTimeline('sess', 'c1', rows, { firstSeq: 2, lastSeq: 3 });
+    expect(timeline.rows).toHaveLength(4);
+    expect(timeline.first).toBe(2);
+    expect(timeline.frames.map((f) => f.t)).toEqual([0, 0, 0, 700]);
+    expect(timeline.frames.map((_, i) => inPlay(timeline, i))).toEqual([false, false, true, true]);
+    expect(timeline.indexAt(0)).toBe(2);
+    expect(timeline.frames[2]!.modules.tokens).toEqual({ byScene: { s1: { a: { x: 3 } } } });
   });
 
   it('names what each row sent, and the templates still standing', () => {

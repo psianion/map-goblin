@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { RollEvent } from '@dnd/mechanics/rolls';
 import { notify } from '@dnd/ui/toast';
+import { setReplaying } from '../../replay/replaying';
 import { useSessionStore } from '../../session/store';
 import { useTokenInteraction } from '../../modules/tokens/drag';
 import { BRAM, DM, seat, sent, token, tokensState } from '../../modules/tokens/playTestSeat';
@@ -47,6 +48,30 @@ describe('a roll the table rolled (A3, B2)', () => {
     open([row({ source: 'server', characterName: undefined, mode: 'dm', visibility: 'private', requestId: 'q1', kind: 'skill', subject: 'Perception', title: 'Perception check, DC 14', total: 9, formula: '1d20+1', breakdown: '8 + 1' })]);
     expect(line('skill').textContent).toContain('Perception check, DC 14');
     expect(within(line('skill')).getByTestId('log-dice').textContent).toBe('1d20+1  8 + 1');
+  });
+});
+
+describe('a click on a line', () => {
+  afterEach(() => setReplaying(false));
+
+  it('goes to its moment in a replay, but not from a button of its own', () => {
+    const jump = vi.fn();
+    setReplaying(true, 0, jump);
+    open([
+      row({ title: 'Stealth', total: 17 }),
+      row({ id: 'r2', at: AT + 5, kind: 'attack', mode: 'everyone', title: 'Longsword', damage: [{ amount: 7, type: 'piercing' }] }),
+    ]);
+    fireEvent.click(screen.getByText('Stealth', { exact: false }));
+    expect(jump).toHaveBeenLastCalledWith(AT);
+    fireEvent.click(within(line('attack')).getByRole('button', { name: /^Go to/ }));
+    expect(jump).toHaveBeenLastCalledWith(AT + 5);
+    fireEvent.click(within(line('attack')).getByTestId('apply-to'));
+    expect(jump).toHaveBeenCalledTimes(2);
+  });
+
+  it('does nothing at a live table', () => {
+    open([row({ title: 'Stealth', total: 17 })]);
+    expect(screen.queryByRole('button', { name: /^Go to/ })).toBeNull();
   });
 });
 

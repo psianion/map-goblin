@@ -1,5 +1,5 @@
 import { Suspense, lazy } from 'react';
-import { matchRoute, usePath } from './router';
+import { matchRoute, usePath, useSearch } from './router';
 import Home from './pages/Home';
 import HostSetup from './pages/HostSetup';
 import { loadJoinPage, loadReplayPage, loadSound, loadTablePage, startRouteChunks } from './pages/routeChunks';
@@ -19,6 +19,8 @@ const SoundDirector = lazy(() => loadSound().then((m) => ({ default: m.SoundDire
 
 function Page() {
   const route = matchRoute(usePath());
+  // Which evening of a recording; the latest when the address names none.
+  const sitting = Number(new URLSearchParams(useSearch()).get('sitting')) || undefined;
 
   switch (route.name) {
     case 'host':
@@ -39,7 +41,7 @@ function Page() {
     case 'replay':
       return (
         <Suspense fallback={null}>
-          <Replay key={route.sessionId} sessionId={route.sessionId} />
+          <Replay key={`${route.sessionId}:${sitting}`} sessionId={route.sessionId} sitting={sitting} />
         </Suspense>
       );
     case 'campaign':
