@@ -164,17 +164,23 @@ describe('§13 bench: a vision update on a 60×46 map with 8 rooms', () => {
       }
     }
     const tokens = [eye('a', 7, 11), eye('b', 22, 11), eye('c', 37, 34), eye('d', 52, 34)]
-    const map = scene({ rooms, walls })
-    const started = performance.now()
-    const v = visionOf(map, tokens)
+    let best = Infinity
     let shown = 0
-    for (let col = 0; col < 60; col++) {
-      for (let row = 0; row < 46; row++) if (seen(v, col + 0.5, row + 0.5)) shown++
+    // The fastest of five: a single cold run on a shared CI box ranged from 79 to 275 ms, which
+    // measures the box and not the sweep. A fresh map each pass, so no pass reads a cached sweep.
+    for (let pass = 0; pass < 5; pass++) {
+      const map = scene({ rooms, walls })
+      shown = 0
+      const started = performance.now()
+      const v = visionOf(map, tokens)
+      for (let col = 0; col < 60; col++) {
+        for (let row = 0; row < 46; row++) if (seen(v, col + 0.5, row + 0.5)) shown++
+      }
+      best = Math.min(best, performance.now() - started)
     }
-    const ms = performance.now() - started
-    console.log(`[bench] server vision update, 60x46, 8 rooms, 4 eyes: ${ms.toFixed(1)} ms (${shown} cells seen)`)
+    console.log(`[bench] server vision update, 60x46, 8 rooms, 4 eyes: ${best.toFixed(1)} ms, fastest of 5 (${shown} cells seen)`)
     expect(shown).toBeGreaterThan(0)
     // The plan's budget is 15 ms; held loosely here so a busy CI box does not flake.
-    expect(ms).toBeLessThan(250)
+    expect(best).toBeLessThan(250)
   })
 })
