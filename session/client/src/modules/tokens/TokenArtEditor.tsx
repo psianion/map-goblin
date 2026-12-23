@@ -4,7 +4,7 @@
 // sends `pc-update` or `library-upsert`. Used in the lobby, a player's own token card and the
 // DM's Tokens tab, where it lies in a row to fit the dock.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PrimaryButton, SecondaryButton, SliderRow, Swatch, cn } from '@dnd/ui';
 import { ImagePlus } from '@dnd/ui/icons';
 import { notify } from '@dnd/ui/toast';
@@ -152,8 +152,9 @@ export function TokenArtEditor({
   };
 
   // The caller's own Save keeps what is open here: a new or moved picture, or another ring.
+  // A layout effect, because a Save pressed as soon as the picture shows must find it.
   const unsaved = changed || ring !== (initialRing ?? defaultRing);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!commitRef) return;
     commitRef.current = unsaved
       ? async () => {

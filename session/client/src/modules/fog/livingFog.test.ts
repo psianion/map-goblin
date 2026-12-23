@@ -278,7 +278,10 @@ describe('the cloud noise table', () => {
       }
     }
     const mean = (v: number[]): number => v.reduce((s, x) => s + x, 0) / v.length;
-    const sd = (v: number[]): number => Math.sqrt(mean(v.map((x) => (x - mean(v)) ** 2)));
+    const sd = (v: number[]): number => {
+      const m = mean(v);
+      return Math.sqrt(mean(v.map((x) => (x - m) ** 2)));
+    };
     expect(Math.abs(mean(table) - mean(maths))).toBeLessThan(0.01);
     expect(Math.abs(sd(table) - sd(maths))).toBeLessThan(0.01);
     // Detail: how much it changes over a small step, the same within a few per cent.

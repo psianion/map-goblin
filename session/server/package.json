@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=20000",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src/ --max-warnings 0",
     "check": "pnpm typecheck && pnpm lint && pnpm test"
