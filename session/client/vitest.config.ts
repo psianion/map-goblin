@@ -7,6 +7,8 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+    // A slow CI runner has pushed whole-page render tests past the 5 s default.
+    testTimeout: 20_000,
   },
   resolve: {
     alias: {
