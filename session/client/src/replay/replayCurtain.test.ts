@@ -12,7 +12,9 @@ import { useSessionStore } from '../session/store';
 import { curtainState } from '../renderer/curtain/controller';
 import { CLOSE_MS } from '../renderer/curtain/machine';
 import { GameRenderer } from '../renderer/GameRenderer';
+import { beatAt } from './beatFixtures';
 import { usePlayer } from './player';
+import { PACE } from './storyTime';
 import type { RecordRow } from './timeline';
 
 // The engine and everything that needs a GPU or IndexedDB: stood in for, so what runs is the
@@ -108,7 +110,9 @@ const ROOMS_LOOK = {
 };
 const token = `${btoa(JSON.stringify({ campaignId: 'c1', role: 'dm', exp: Date.now() + 30 * DAY })).replace(/=+$/, '')}.sig`;
 
-/** Rooms, then Warren lighting at 2 s of play. */
+/** Rooms, then Warren lighting once the evening's opening has held. */
+const SWITCH = PACE.chapter + PACE.gap;
+const BEATS = [beatAt('sitting', 0, 3), beatAt('scene', 1, 3, { facts: { name: 'Warren lighting' } }), beatAt('roll', 2, 2)];
 function rows(): RecordRow[] {
   return [
     {
@@ -166,7 +170,7 @@ beforeEach(async () => {
     vi.fn(async (url: string) => {
       const map = /record\/maps\/(m\d)/.exec(url)?.[1];
       if (map) return new Response(JSON.stringify(docs[map]));
-      return new Response(JSON.stringify({ session: { id: 'sess', campaignId: 'c1', createdAt: 0, active: false }, rows: rows() }));
+      return new Response(JSON.stringify({ session: { id: 'sess', campaignId: 'c1', createdAt: 0, active: false }, rows: rows(), beats: BEATS }));
     }),
   );
   await usePlayer.getState().load('sess');
@@ -197,10 +201,10 @@ describe('scene changes in a replay go through the clouds', () => {
       const before = drawn.filter((x) => 'looks' in x).at(-1) as { looks: number[][] };
       expect(before.looks[1]).toEqual([0, 0, 0]);
       drawn.length = 0;
-      if (how === 'seek') act(() => usePlayer.getState().seek(3000));
+      if (how === 'seek') act(() => usePlayer.getState().seek(SWITCH + 1000));
       else {
         usePlayer.getState().play();
-        await wait(2020);
+        await wait(SWITCH + 20);
       }
       // Each moment: the cover drawn, the blend, and whether Warren was the map in hand.
       const seen: { cover: number; mix: number; warren: boolean }[] = [];
@@ -228,15 +232,18 @@ describe('scene changes in a replay go through the clouds', () => {
 
   it('playing across a scene change: the clouds close over Rooms, Warren lands only once they are shut, then they part', async () => {
     usePlayer.getState().play();
-    // A frame past the switch at 2 s of playback.
-    await wait(2020);
+    // A frame past the switch.
+    await wait(SWITCH + 20);
     expect(useSessionStore.getState().session?.activeSceneId).toBe('s2');
     expect(curtainState().phase).toBe('closing');
     expect(clouds().style.display).toBe('');
     expect(shown()).toBe('Rooms');
 
+    // The story waits behind the clouds: none of Warren's hold runs unseen.
+    const held = usePlayer.getState().t;
     await wait(CLOSE_MS / 2);
     expect(shown()).toBe('Rooms');
+    expect(usePlayer.getState().t).toBe(held);
     await wait(CLOSE_MS / 2 + 100);
     expect(shown()).toBe('Warren');
     await wait(6000);
@@ -245,7 +252,7 @@ describe('scene changes in a replay go through the clouds', () => {
   });
 
   it('a seek that lands on another scene goes through shut clouds, not a pop, and back again', async () => {
-    act(() => usePlayer.getState().seek(3000));
+    act(() => usePlayer.getState().seek(SWITCH + 1000));
     expect(useSessionStore.getState().session?.activeSceneId).toBe('s2');
     expect(curtainState().phase).toBe('closing');
     await wait(CLOSE_MS - 100);

@@ -17,16 +17,21 @@ import {
   Separator,
   cn,
 } from '@dnd/ui';
-import { Bookmark, ChevronDown, Pause, Play, ScrollText } from '@dnd/ui/icons';
+import { Bookmark, ChevronDown, LocateFixed, Pause, Play, ScrollText, Volume2, VolumeX } from '@dnd/ui/icons';
 import { useAsPlayers } from '../modules/fog/asPlayers';
+import { setSoundSettings, useSoundSettings } from '../modules/sound/settings';
 import { StoryOverlay } from '../modules/story/StoryOverlay';
 import { GameRenderer } from '../renderer/GameRenderer';
 import { UnderCurtain } from '../renderer/curtain/UnderCurtain';
 import { ChaptersSheet } from '../replay/ChaptersSheet';
 import { chapterFrom, momentsOf } from '../replay/chapters';
 import { clock } from '../replay/clock';
+import { startDirector, useDirector } from '../replay/director';
+import { EndCard } from '../replay/EndCard';
 import { usePlayer, type ReplaySpeed, type ReplayStatus } from '../replay/player';
+import { RouteLayer } from '../replay/RouteLayer';
 import { ran, replayPath, sittingDate } from '../replay/sittings';
+import { Story } from '../replay/Story';
 import { Tip } from '../replay/Tip';
 import { useMoments } from '../replay/useMoments';
 import { navigate } from '../router';
@@ -190,7 +195,7 @@ function ReplayTopRight() {
 
 /** A tall mark per chapter, a short tick per smaller moment, each with its sentence and time. */
 const Marks = memo(function Marks({ duration }: { duration: number }) {
-  return useMoments().map(({ beat, index, t, text }) => (
+  return useMoments().map(({ beat, t, text }) => (
     <Tip
       key={beat.id}
       words={
@@ -204,11 +209,11 @@ const Marks = memo(function Marks({ duration }: { duration: number }) {
         type="button"
         aria-label={`${text} ${clock(t)}`}
         data-testid="replay-mark"
-        data-row={index}
+        data-at={t}
         data-chapter={beat.weight === 3 || undefined}
         className="absolute inset-y-0 w-[7px] -translate-x-1/2 cursor-pointer rounded-key outline-none focus-visible:outline-2 focus-visible:outline-focus"
         style={{ left: `${(t / duration) * 100}%` }}
-        onClick={() => usePlayer.getState().seekRow(index)}
+        onClick={() => usePlayer.getState().seek(t)}
       >
         <span className={cn('absolute left-1/2 -translate-x-1/2', beat.weight === 3 ? 'inset-y-1 w-0.5 bg-text-2' : 'inset-y-3 w-px bg-text-3')} />
       </button>
@@ -241,12 +246,12 @@ function Scrubber() {
   return (
     <div
       ref={track}
-      className="relative h-8 min-w-0 flex-1 cursor-pointer touch-none"
+      className="relative h-8 min-w-0 flex-1 cursor-pointer touch-none max-sm:order-first max-sm:basis-full"
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
         // A press on a mark goes to its moment, and a drag from it scrubs like any other.
-        const mark = (e.target as HTMLElement).closest<HTMLElement>('[data-row]');
-        if (mark) usePlayer.getState().seekRow(Number(mark.dataset.row));
+        const mark = (e.target as HTMLElement).closest<HTMLElement>('[data-at]');
+        if (mark) usePlayer.getState().seek(Number(mark.dataset.at));
         else seekAt(e);
       }}
       onPointerMove={(e) => {
@@ -273,16 +278,35 @@ function Scrubber() {
   );
 }
 
-/** Along the bottom: Play, the speed, the scrubber, the time. */
+/** Mute: this browser's own sound setting, the same one the table has. */
+function Mute() {
+  const { muted } = useSoundSettings();
+  const label = muted ? 'Unmute' : 'Mute';
+  return (
+    <Tip words={label}>
+      <IconKeyButton
+        size={28}
+        icon={muted ? VolumeX : Volume2}
+        label={label}
+        className="max-sm:order-3"
+        data-testid="replay-mute"
+        onClick={() => setSoundSettings({ muted: !muted })}
+      />
+    </Tip>
+  );
+}
+
+/** Along the bottom: Play, the speed, the scrubber, the time, Follow and Mute. Two rows on a phone. */
 function FilmStrip() {
   const playing = usePlayer((s) => s.playing);
   const speed = usePlayer((s) => s.speed);
   const t = usePlayer((s) => s.t);
   const duration = usePlayer((s) => s.timeline?.duration ?? 0);
+  const following = useDirector((s) => s.following);
   const { play, pause, setSpeed } = usePlayer.getState();
   return (
     <div
-      className="absolute inset-x-0 bottom-0 z-20 flex h-16 items-center gap-3 border-t border-line bg-panel px-3"
+      className="absolute inset-x-0 bottom-0 z-20 flex h-16 items-center gap-3 border-t border-line bg-panel px-3 max-sm:h-[92px] max-sm:flex-wrap max-sm:content-center max-sm:gap-y-1.5"
       data-testid="replay-strip"
       data-chrome
     >
@@ -292,14 +316,22 @@ function FilmStrip() {
           icon={playing ? Pause : Play}
           label={playing ? 'Pause' : 'Play'}
           data-testid="replay-play"
+          disabled={duration === 0}
           onClick={playing ? pause : play}
         />
       </Tip>
       <Seg aria-label="Speed" options={SPEEDS} value={String(speed)} onValueChange={(v) => setSpeed(Number(v) as ReplaySpeed)} />
       <Scrubber />
-      <span className="shrink-0 font-mono text-xs whitespace-nowrap text-text-2 tabular-nums" data-testid="replay-time">
+      <span className="shrink-0 font-mono text-xs whitespace-nowrap text-text-2 tabular-nums max-sm:order-2 max-sm:ml-auto" data-testid="replay-time">
         {clock(t)} <span className="text-text-3">/ {clock(duration)}</span>
       </span>
+      {!following && (
+        <PrimaryButton className="max-sm:order-1" data-testid="replay-follow" onClick={() => useDirector.setState({ following: true })}>
+          <LocateFixed aria-hidden strokeWidth={1.75} className="size-3.5" />
+          Follow
+        </PrimaryButton>
+      )}
+      <Mute />
     </div>
   );
 }
@@ -311,11 +343,11 @@ function useReplayKeys(): void {
       const target = e.target as HTMLElement | null;
       if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-        const { timeline, beats, index, seekRow } = usePlayer.getState();
+        const { timeline, t, seek } = usePlayer.getState();
         if (!timeline) return;
         e.preventDefault();
-        const chapter = chapterFrom(momentsOf(timeline, beats, useAsPlayers.getState().on), index, e.key === 'ArrowRight' ? 1 : -1);
-        if (chapter) seekRow(chapter.index);
+        const chapter = chapterFrom(momentsOf(timeline), t, e.key === 'ArrowRight' ? 1 : -1);
+        if (chapter) seek(chapter.t);
         return;
       }
       if (e.code !== 'Space' || e.repeat) return;
@@ -330,16 +362,19 @@ function useReplayKeys(): void {
   }, []);
 }
 
-/** The table as it was, drawn by the live table's own renderer and layers, with the strip under it. */
+/** The table as it was, drawn by the live table's own renderer and layers, told as a story over the strip. */
 function ReplayTable() {
   useMapLayers('dm');
   useReplayKeys();
+  useEffect(() => startDirector(), []);
+  const ended = usePlayer((s) => s.ended);
   return (
     <div data-page="replay" className="relative h-full bg-bg text-text">
-      <main className="absolute inset-x-0 top-0 bottom-16">
+      <main className="absolute inset-x-0 top-0 bottom-16 max-sm:bottom-[92px]">
         <div className="absolute inset-0">
           <GameRenderer />
           <UnderCurtain>
+            {ended && <RouteLayer />}
             <MarksLayer />
           </UnderCurtain>
         </div>
@@ -347,8 +382,13 @@ function ReplayTable() {
         <ReplayTopRight />
         <CombatBar />
         <StoryOverlay />
+        <Story />
+        {ended && <EndCard />}
       </main>
-      <SheetHost />
+      {/* The sheets end above the table's dock; on a phone the strip is 28 px taller than that. */}
+      <div className="contents max-sm:pointer-events-none max-sm:absolute max-sm:inset-x-0 max-sm:top-0 max-sm:bottom-7 max-sm:block max-sm:[&>*]:pointer-events-auto">
+        <SheetHost />
+      </div>
       <FilmStrip />
     </div>
   );

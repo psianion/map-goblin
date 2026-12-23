@@ -1,5 +1,5 @@
 // Session replay (plan §5.2): load a record, then play it into the session store at 1×, 2× or
-// 4×, or jump to any moment of it. Playing applies each row's frames as its time passes; a jump
+// 4× of the story's time, or jump to any moment of it. Playing applies each row's frames as its time passes; a jump
 // applies the whole table at that row. Both go through `applyServerMessage`, as the socket does.
 
 import { create } from 'zustand';
@@ -10,11 +10,13 @@ import { endpoints, setServerUrl } from '../endpoints';
 import { useAsPlayers } from '../modules/fog/asPlayers';
 import { freshDmToken, storedCampaigns } from '../session/dmTokens';
 import { prefetchSceneMap, setSceneUrls, type SceneUrls } from '../session/loadSceneMap';
+import { mixer } from '../modules/sound/mixer';
+import { useCurtain } from '../renderer/curtain/controller';
 import { useSessionStore, type PresenceEvent } from '../session/store';
 import { useMarks } from '../shell/marks/marks';
-import { setReplaying } from './replaying';
+import { replaySound, setReplaySound, setReplaying } from './replaying';
 import type { Sitting } from './sittings';
-import { buildTimeline, inPlay, type RecordRow, type Timeline } from './timeline';
+import { buildTimeline, type RecordRow, type Timeline } from './timeline';
 
 export type ReplaySpeed = 1 | 2 | 4;
 
@@ -46,6 +48,8 @@ interface PlayerStore {
   /** Playback ms. */
   t: number;
   playing: boolean;
+  /** Playback ran out: the end card is up, until any jump. */
+  ended: boolean;
   speed: ReplaySpeed;
   /** Without a sitting, the latest. */
   load: (sessionId: string, sitting?: number) => Promise<void>;
@@ -53,8 +57,6 @@ interface PlayerStore {
   pause: () => void;
   setSpeed: (speed: ReplaySpeed) => void;
   seek: (t: number) => void;
-  /** Land on one row, exactly. A row out of play lands where play goes on. */
-  seekRow: (index: number) => void;
   /** Leaving the page: the store, the map source and the switches go back to the live table's. */
   unload: () => void;
 }
@@ -92,6 +94,8 @@ async function findRecord(sessionId: string): Promise<Found> {
 
 let frame = 0;
 let last = 0;
+/** Stops listening for a change of eyes. */
+let forgetEyes = (): void => {};
 /** Bumped by every load and unload, so a load that lands late does nothing. */
 let generation = 0;
 
@@ -99,6 +103,12 @@ const apply = (msgs: readonly ServerMessage[]): void => {
   const { applyServerMessage } = useSessionStore.getState();
   for (const msg of msgs) applyServerMessage(msg);
 };
+
+/** Whether a die landed on this row: a roll, its damage, or an answer to a call. */
+const rolledOn = (timeline: Timeline, seq: number): boolean =>
+  timeline.cues.some(
+    ({ beat, seq: on }) => on === seq && (beat.kind === 'roll' || (beat.kind === 'roll-call' && beat.facts.results.some((r) => r.seq === seq))),
+  );
 
 /**
  * The Log's seat lines up to row `index`, each at its row's time. The store stamps a live
@@ -119,7 +129,7 @@ function presenceAt(timeline: Timeline, index: number): PresenceEvent[] {
   return out.slice(-100);
 }
 
-const NOTHING = { session: null, timeline: null, beats: [], sittings: [], sitting: null, index: 0, t: 0, playing: false };
+const NOTHING = { session: null, timeline: null, beats: [], sittings: [], sitting: null, index: 0, t: 0, playing: false, ended: false };
 
 export const usePlayer = create<PlayerStore>()((set, get) => {
   const stop = () => {
@@ -127,32 +137,48 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
     frame = 0;
   };
 
+  /** Tell the sound director how the replay stands. */
+  const sound = () => {
+    const { playing, speed } = get();
+    setReplaySound({ paused: !playing, cues: playing && speed < 4 });
+  };
+
   const tick = () => {
     const { timeline, t, speed, index } = get();
     if (!timeline) return;
     const now = performance.now();
-    const at = Math.min(t + (now - last) * speed, timeline.duration);
+    // Nothing is held behind the scene-change clouds: the story waits for them.
+    const clouded = () => useCurtain.getState().phase !== 'idle';
+    let at = clouded() ? t : Math.min(t + (now - last) * speed, timeline.duration);
     last = now;
     let i = index;
     let seated = false;
-    while (i + 1 < timeline.frames.length && timeline.frames[i + 1]!.t <= at) {
+    while (!clouded() && i + 1 < timeline.frames.length && timeline.frames[i + 1]!.t <= at) {
       i++;
       apply(timeline.step(i));
-      if (timeline.rows[i]!.kind === 'seat') seated = true;
+      const row = timeline.rows[i]!;
+      if (row.kind === 'seat') seated = true;
+      if (replaySound().cues && rolledOn(timeline, row.seq)) mixer.dice('rattle', true);
+      if (clouded()) at = timeline.frames[i]!.t;
     }
     if (seated) useSessionStore.setState({ presence: presenceAt(timeline, i) });
     const ended = at >= timeline.duration;
-    set({ t: at, index: i, playing: !ended });
+    set({ t: at, index: i, playing: !ended, ended });
+    if (ended) sound();
     frame = ended ? 0 : requestAnimationFrame(tick);
   };
 
   /** Put the whole table at row `index`, with the playhead on `t`. */
   const land = (timeline: Timeline, index: number, t: number) => {
     useMarks.setState({ marks: [] });
+    // Everything the jump brings is history: no cue of it sounds.
+    setReplaySound({ cues: false });
     apply([timeline.snapshot(index), ...timeline.standing(index)]);
     useSessionStore.setState({ presence: presenceAt(timeline, index) });
     last = performance.now();
-    set({ t, index });
+    setReplaySound({ seeks: replaySound().seeks + 1 });
+    set({ t, index, ended: false });
+    sound();
   };
 
   /** A Log line's moment: the first row of the evening at or after its time. */
@@ -160,7 +186,7 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
     const { timeline } = get();
     if (!timeline) return;
     const index = timeline.rows.findIndex((row, i) => i >= timeline.first && row.at >= at);
-    get().seekRow(index < 0 ? timeline.rows.length - 1 : index);
+    get().seek(timeline.frames.at(index)!.t);
   };
 
   return {
@@ -187,11 +213,22 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
       }
       const sittings = answer.sittings ?? [];
       const sitting = sittings.find((s) => s.n === wanted) ?? sittings.at(-1) ?? null;
-      const timeline = buildTimeline(answer.session.id, answer.session.campaignId, answer.rows, sitting ?? undefined);
-      const beats = (answer.beats ?? []).filter((b) => !sitting || (b.seq[0] >= sitting.firstSeq && b.seq[0] <= sitting.lastSeq));
+      const all = (answer.beats ?? []).filter((b) => !sitting || (b.seq[0] >= sitting.firstSeq && b.seq[0] <= sitting.lastSeq));
+      // A sitting that only began has nothing to tell.
+      const beats = all.some((b) => b.kind !== 'sitting') ? all : [];
+      const seenBy = (asPlayers: boolean) => (asPlayers ? beats.filter((b) => !b.secret) : beats);
+      const timeline = buildTimeline(answer.session.id, answer.session.campaignId, answer.rows, seenBy(true), sitting ?? undefined);
       setReplaying(true, timeline.rows[timeline.first]?.at ?? null, jump);
       setSceneUrls(recordUrls(answer.session.id));
       useAsPlayers.getState().set(true);
+      // Other eyes see other moments: the times are told again, from the row on screen.
+      forgetEyes();
+      forgetEyes = useAsPlayers.subscribe((now, was) => {
+        const told = get().timeline;
+        if (!told || now.on === was.on) return;
+        const next = told.retold(seenBy(now.on));
+        set({ timeline: next, t: get().ended ? next.duration : next.frames[get().index]!.t });
+      });
       useSessionStore.setState({ token });
       useMarks.setState({ marks: [] });
       // Time 0 is the table's start: the DM's setup before it is already on the table.
@@ -212,20 +249,25 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
 
     play: () => {
       const { timeline, playing, t } = get();
-      if (!timeline || playing || timeline.frames.length < 2) return;
+      if (!timeline || playing || timeline.duration === 0) return;
       // Play at the end starts the night over.
       if (t >= timeline.duration) get().seek(0);
       last = performance.now();
-      set({ playing: true });
+      set({ playing: true, ended: false });
+      sound();
       frame = requestAnimationFrame(tick);
     },
 
     pause: () => {
       stop();
       set({ playing: false });
+      sound();
     },
 
-    setSpeed: (speed) => set({ speed }),
+    setSpeed: (speed) => {
+      set({ speed });
+      sound();
+    },
 
     seek: (target) => {
       const { timeline } = get();
@@ -234,16 +276,10 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
       land(timeline, timeline.indexAt(t), t);
     },
 
-    seekRow: (index) => {
-      const { timeline } = get();
-      const row = timeline?.frames[index];
-      if (!timeline || !row) return;
-      land(timeline, inPlay(timeline, index) ? index : timeline.indexAt(row.t), row.t);
-    },
-
     unload: () => {
       generation++;
       stop();
+      forgetEyes();
       setReplaying(false);
       setSceneUrls(null);
       useAsPlayers.getState().set(false);

@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { MarkEvent } from '@dnd/core/src/shared/protocol';
 import { replayModules, type OpenBody, type WriteBody } from '@dnd/mechanics/record';
 import { useSessionStore } from '../session/store';
-import { IDLE_CAP_MS, REPLAY_SEAT, buildTimeline, inPlay, type RecordRow } from './timeline';
+import { beatAt } from './beatFixtures';
+import { PACE } from './storyTime';
+import { REPLAY_SEAT, buildTimeline, inPlay, type RecordRow } from './timeline';
 
 const MIN = 60_000;
 const ANN = { identityId: 'dm-1', name: 'Ann', role: 'dm' as const, connected: true };
@@ -113,28 +115,31 @@ describe('buildTimeline', () => {
     expect(stepped!.players.find((p) => p.identityId === 'p-1')!.connected).toBe(false);
   });
 
-  it('keeps real gaps and plays a ten-minute one as two seconds', () => {
-    const timeline = buildTimeline('sess', 'c1', record());
-    const t = timeline.frames.map((f) => f.t);
-    expect(t.slice(0, 5)).toEqual([0, 500, 700, 800, 1_000]);
-    expect(t[5]! - t[4]!).toBe(IDLE_CAP_MS);
-    expect(timeline.duration).toBe(1_000 + IDLE_CAP_MS + 300);
-    expect(timeline.indexAt(0)).toBe(0);
-    expect(timeline.indexAt(750)).toBe(2);
+  it('gives each row its moment, and a ten-minute wait none', () => {
+    // A roll on row 2, a door on row 5; nothing else happened.
+    const timeline = buildTimeline('sess', 'c1', record(), [beatAt('roll', 2, 2), beatAt('door', 5, 3)]);
+    const { smaller, chapter, gap } = PACE;
+    const door = smaller + gap;
+    expect(timeline.frames.map((f) => f.t)).toEqual([0, 0, 0, smaller, smaller, door, door + chapter, door + chapter, door + chapter]);
+    expect(timeline.duration).toBe(door + chapter);
+    expect(timeline.indexAt(0)).toBe(2);
+    expect(timeline.indexAt(smaller - 1)).toBe(2);
     expect(timeline.indexAt(timeline.duration + 1)).toBe(timeline.frames.length - 1);
   });
 
   it('starts at the table start and leaves every minute of lobby out', () => {
     const rows = night();
-    const timeline = buildTimeline('sess', 'c1', rows);
+    const timeline = buildTimeline('sess', 'c1', rows, [beatAt('sitting', 0, 3), beatAt('roll', 6, 2), beatAt('roll', 10, 2)]);
     // Everything up to the start plays in no time, and the playhead's 0 is the start itself.
     expect(timeline.frames.slice(0, 6).map((f) => f.t)).toEqual([0, 0, 0, 0, 0, 0]);
     expect(timeline.indexAt(0)).toBe(5);
     expect(timeline.frames.map((_, i) => (inPlay(timeline, i) ? i : -1)).filter((i) => i >= 0)).toEqual([5, 6, 9, 10]);
-    // 1 s of play, the 2 s up to "back to the lobby", none of the lobby, then 0.5 s.
-    expect(timeline.frames.slice(5).map((f) => f.t)).toEqual([0, 1_000, 3_000, 3_000, 3_000, 3_500]);
-    expect(timeline.indexAt(3_000)).toBe(9);
-    expect(timeline.duration).toBe(3_500);
+    // The evening's opening is held on the start itself; the lobby takes none of the time.
+    const { chapter, smaller, gap } = PACE;
+    const [first, held] = [chapter + gap, chapter + gap + smaller];
+    expect(timeline.frames.slice(5).map((f) => f.t)).toEqual([0, first, held, held, held, held + gap]);
+    expect(timeline.indexAt(held)).toBe(9);
+    expect(timeline.duration).toBe(held + gap + smaller);
     // What was set up in the lobby is on the table when play starts, and at the end.
     expect(timeline.frames[5]!.modules.fog).toEqual({ byScene: { s1: { on: true } } });
     expect(timeline.frames.at(-1)!.modules).toEqual(replayModules(asStored(rows)));
@@ -150,11 +155,12 @@ describe('buildTimeline', () => {
       tableWrite(25 * MIN, 'pause', { paused: false }),
       move(25 * MIN + 700, 5),
     ]);
-    const timeline = buildTimeline('sess', 'c1', rows);
-    expect(timeline.frames.map((f) => f.t)).toEqual([0, 1_000, 1_500, 1_500, 1_500, 1_500, 2_200]);
-    expect(timeline.duration).toBe(2_200);
+    const timeline = buildTimeline('sess', 'c1', rows, [beatAt('roll', 1, 2), beatAt('roll', 6, 2)]);
+    const { smaller, gap } = PACE;
+    expect(timeline.frames.map((f) => f.t)).toEqual([0, 0, smaller, smaller, smaller, smaller, smaller + gap]);
+    expect(timeline.duration).toBe(2 * smaller + gap);
     // A jump to where the pause began lands where it ended, with the moves made during it.
-    expect(timeline.indexAt(1_500)).toBe(5);
+    expect(timeline.indexAt(smaller)).toBe(5);
     expect(timeline.frames[5]!.modules.tokens).toEqual({ byScene: { s1: { a: { x: 4 } } } });
   });
 
@@ -162,12 +168,11 @@ describe('buildTimeline', () => {
     // No table slice at all, and one from before the lobby pass (no `started`).
     for (const modules of [{ tokens: {} }, { tokens: {}, table: { paused: false, movementLocked: false } }]) {
       const rows = played([open(0, modules), move(1_000, 2), move(1_500, 3)]);
-      const timeline = buildTimeline('sess', 'c1', rows);
-      expect(timeline.frames.map((f) => f.t)).toEqual([0, 1_000, 1_500]);
+      const timeline = buildTimeline('sess', 'c1', rows, [beatAt('roll', 0, 2), beatAt('roll', 1, 2), beatAt('roll', 2, 2)]);
+      const step = PACE.smaller + PACE.gap;
+      expect(timeline.frames.map((f) => f.t)).toEqual([0, step, 2 * step]);
       expect(timeline.indexAt(0)).toBe(0);
     }
-    // The record the replay was first built on: plays as it always did.
-    expect(buildTimeline('sess', 'c1', record()).duration).toBe(1_000 + IDLE_CAP_MS + 300);
   });
 
   it('a record that never left the lobby holds still on its last frame', () => {
@@ -189,10 +194,10 @@ describe('buildTimeline', () => {
 
   it('plays one sitting: the rows before it are already on the table and the ones after are left out', () => {
     const rows = played([open(0, { tokens: { byScene: { s1: { a: { x: 1 } } } } }), move(1_000, 2), move(500 * MIN, 3), move(500 * MIN + 700, 4), move(900 * MIN, 5)]);
-    const timeline = buildTimeline('sess', 'c1', rows, { firstSeq: 2, lastSeq: 3 });
+    const timeline = buildTimeline('sess', 'c1', rows, [beatAt('sitting', 2, 3), beatAt('roll', 3, 2)], { firstSeq: 2, lastSeq: 3 });
     expect(timeline.rows).toHaveLength(4);
     expect(timeline.first).toBe(2);
-    expect(timeline.frames.map((f) => f.t)).toEqual([0, 0, 0, 700]);
+    expect(timeline.frames.map((f) => f.t)).toEqual([0, 0, 0, PACE.chapter + PACE.gap]);
     expect(timeline.frames.map((_, i) => inPlay(timeline, i))).toEqual([false, false, true, true]);
     expect(timeline.indexAt(0)).toBe(2);
     expect(timeline.frames[2]!.modules.tokens).toEqual({ byScene: { s1: { a: { x: 3 } } } });

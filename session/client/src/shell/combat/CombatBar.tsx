@@ -28,7 +28,7 @@ export function CombatBar({ railed = false }: { railed?: boolean }) {
   if (!bar.active) return null;
   return (
     <FloatBox
-      className={cn('absolute top-3 left-1/2 z-20 flex h-14 max-w-xl -translate-x-1/2 items-center gap-2 px-2 py-0', railed && started && 'sm:hidden')}
+      className={cn('absolute top-3 left-1/2 z-20 flex h-14 max-w-xl -translate-x-1/2 items-center gap-2 px-2 py-0', railed && started && 'sm:hidden', replaying && 'w-max max-w-[calc(100%-1.5rem)] sm:max-w-xl max-sm:top-[116px]')}
       data-testid="combat-bar"
       data-chrome
       role="region"

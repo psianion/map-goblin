@@ -19,7 +19,7 @@ const codesOf = ({ beat }: Moment): string[] => {
 };
 
 function ChapterLine({ moment, current }: { moment: Moment; current: boolean }) {
-  const { beat, index, t, text } = moment;
+  const { beat, t, text } = moment;
   const line = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (current) line.current?.scrollIntoView?.({ block: 'nearest' });
@@ -36,7 +36,7 @@ function ChapterLine({ moment, current }: { moment: Moment; current: boolean }) 
           beat.weight === 3 && 'font-medium text-text',
           current && 'bg-panel-3',
         )}
-        onClick={() => usePlayer.getState().seekRow(index)}
+        onClick={() => usePlayer.getState().seek(t)}
       >
         <time className="w-8 shrink-0 font-mono font-normal text-text-3">{clock(t)}</time>
         <span className="min-w-0 flex-1 break-words">
@@ -55,7 +55,7 @@ function ChapterLine({ moment, current }: { moment: Moment; current: boolean }) 
 
 export function ChaptersSheet() {
   const moments = useMoments();
-  const current = usePlayer((s) => momentAt(moments, s.index));
+  const current = usePlayer((s) => momentAt(moments, s.t));
   return (
     // Its own frame: the live sheets' one makes room for the dock, which a replay has not got.
     <FloatBox

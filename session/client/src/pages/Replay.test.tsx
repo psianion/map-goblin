@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@t
 import { prefetchSceneMap } from '../session/loadSceneMap';
 import { saveDmToken } from '../session/dmTokens';
 import { useAsPlayers } from '../modules/fog/asPlayers';
+import { beatAt } from '../replay/beatFixtures';
+import { useDirector } from '../replay/director';
 import { usePlayer } from '../replay/player';
 import { useReplayJump } from '../replay/replaying';
 import { openSheetNow } from '../shell/sheets/registry';
@@ -18,7 +20,7 @@ vi.mock('../session/loadSceneMap', async (original) => ({
 }));
 
 const DAY = 24 * 60 * 60 * 1000;
-const token = `${btoa(JSON.stringify({ campaignId: 'c1', role: 'dm', exp: Date.now() + 30 * DAY })).replace(/=+$/, '')}.sig`;
+const dmPass = `${btoa(JSON.stringify({ campaignId: 'c1', role: 'dm', exp: Date.now() + 30 * DAY })).replace(/=+$/, '')}.sig`;
 
 const RECORD = {
   session: { id: 'sess', campaignId: 'c1', createdAt: Date.UTC(2026, 10, 20), active: false },
@@ -33,6 +35,7 @@ const RECORD = {
     },
     { seq: 1, at: 61_000, kind: 'close', seat: null, sceneId: null, body: {} },
   ],
+  beats: [beatAt('door', 0, 3)],
 };
 
 const answer = (body: unknown, status = 200) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
@@ -58,7 +61,7 @@ describe('the replay page', () => {
   });
 
   it('says when the session recorded nothing', async () => {
-    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, token);
+    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, dmPass);
     vi.stubGlobal('fetch', answer({ error: 'no record for this session' }, 404));
     render(<Replay sessionId="sess" />);
     const state = await screen.findByTestId('replay-state');
@@ -67,7 +70,7 @@ describe('the replay page', () => {
   });
 
   it('says when the map would not load, and offers to try again', async () => {
-    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, token);
+    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, dmPass);
     vi.stubGlobal('fetch', answer(RECORD));
     vi.mocked(prefetchSceneMap).mockRejectedValue(new Error('Map fetch failed: 404'));
     render(<Replay sessionId="sess" />);
@@ -77,18 +80,18 @@ describe('the replay page', () => {
   });
 
   it('puts the recorded table up, paused at the start, under its scene name', async () => {
-    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, token);
+    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, dmPass);
     vi.stubGlobal('fetch', answer(RECORD));
     render(<Replay sessionId="sess" />);
     expect((await screen.findByTestId('replay-scene')).textContent).toBe('Web Gallery');
-    expect(prefetchSceneMap).toHaveBeenCalledWith('s1', 'm1', token);
+    expect(prefetchSceneMap).toHaveBeenCalledWith('s1', 'm1', dmPass);
     expect(screen.getByTestId('replay-play').getAttribute('aria-label')).toBe('Play');
     expect(screen.getByTestId('replay-time').textContent).toBe('0:00 / 0:02');
     expect(screen.getByTestId('replay-scrubber')).toBeTruthy();
   });
 
   it("dates the recording by its first row, not by the day the table's session began", async () => {
-    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, token);
+    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, dmPass);
     const first = Date.UTC(2026, 10, 28, 12);
     const rows = RECORD.rows.map((r) => ({ ...r, at: first + r.at }));
     vi.stubGlobal('fetch', answer({ session: { ...RECORD.session, createdAt: Date.UTC(2026, 10, 17, 12) }, rows }));
@@ -112,6 +115,7 @@ describe('the evening as chapters', () => {
       beat([3, 4], 2, 'roll-call', 'Perception: Orla 9.', { facts: { results: [] } }),
       beat([4, 4], 3, 'read-aloud', 'The DM read aloud.', { facts: { body: 'A gate.' } }),
       beat([5, 5], 3, 'sitting', '', { at: [90_000_000, 90_000_000] }),
+      beat([6, 6], 2, 'round', 'Round 2.'),
     ],
     sittings: [
       { n: 1, firstSeq: 0, lastSeq: 4, firstAt: 1_000, lastAt: 5_000, playedMs: 4_000 },
@@ -119,7 +123,7 @@ describe('the evening as chapters', () => {
     ],
   };
   const open = async (sitting?: number) => {
-    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, token);
+    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, dmPass);
     vi.stubGlobal('fetch', answer(evening));
     const page = render(<Replay sessionId="sess" sitting={sitting} />);
     await screen.findByTestId('replay-scene');
@@ -188,5 +192,106 @@ describe('the evening as chapters', () => {
     expect(at()).toBe(2);
     act(() => result.current!(99_000));
     expect(at()).toBe(4);
+  });
+});
+
+describe('the story', () => {
+  const token = (name: string, ownerId: string | null) => ({ id: name, name, ownerId, x: 1, y: 1, size: 'medium', kind: 'pc' });
+  const first = RECORD.rows[0]!;
+  const opened = {
+    ...first,
+    body: { ...first.body, modules: { tokens: { library: {}, byScene: { s1: { orla: token('Orla', 'p1'), kit: token('Kit', 'p2'), broom: token('Broom', null) } } } } },
+  };
+  const note = (seq: number) => ({ seq, at: 1_000 + seq * 1_000, kind: 'write', seat: null, sceneId: 's1', body: { module: 'tokens', action: 'x', role: 'dm', changes: {} } });
+  const play = async (beats: ReturnType<typeof beatAt>[]) => {
+    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, dmPass);
+    vi.stubGlobal('fetch', answer({ ...RECORD, rows: [opened, note(1), note(2), note(3), note(4)], beats }));
+    render(<Replay sessionId="sess" />);
+    await screen.findByTestId('replay-scene');
+  };
+  const goTo = (kind: string, late = 0) => act(() => usePlayer.getState().seek(usePlayer.getState().timeline!.spans.find((s) => s.beat.kind === kind)!.land + late));
+
+  it('says each moment in a line, a turn smaller, and a read-aloud with its card', async () => {
+    await play([beatAt('door', 0, 3, { text: 'Orla opened a door.' }), beatAt('walk', 1, 1), beatAt('turn', 2, 1, { text: "Kit's turn." }), beatAt('read-aloud', 3, 3, { text: 'The DM read aloud.' })]);
+    expect(screen.getByTestId('replay-caption').textContent).toBe('Orla opened a door.');
+    expect(screen.getByTestId('replay-caption').className).toContain('text-lg');
+    goTo('walk');
+    expect(screen.queryByTestId('replay-caption')).toBeNull();
+    goTo('turn');
+    expect(screen.getByTestId('replay-caption').className).toContain('text-[13px]');
+    goTo('read-aloud');
+    expect(screen.getByTestId('replay-caption').textContent).toBe('The DM read aloud.');
+    expect(screen.getByTestId('replay-read-aloud').textContent).toContain('A gate.');
+  });
+
+  it('gives a roll its card and no caption; the damage joins as it lands', async () => {
+    const roll = beatAt('roll', [1, 2], 3, { facts: { seq: 1, who: 'Orla', token: 'orla', title: 'Staff', total: 24, nat: 20, formula: '1d20+4', dice: '20 + 4', damage: [{ seq: 2, title: 'Staff damage', total: 6, formula: '1d8+2' }] } });
+    await play([beatAt('round', 0, 2), roll]);
+    act(() => usePlayer.getState().seek(usePlayer.getState().timeline!.spans[1]!.from));
+    const card = screen.getByTestId('replay-roll');
+    expect(card.textContent).toContain('OrlaStaff24');
+    expect(card.textContent).toContain('Natural 20');
+    expect(screen.getByRole('img', { name: 'Natural 20 24' })).toBeTruthy();
+    expect(screen.queryByTestId('replay-damage')).toBeNull();
+    expect(screen.queryByTestId('replay-caption')).toBeNull();
+    goTo('roll');
+    expect(screen.getByTestId('replay-damage').textContent).toContain('6');
+  });
+
+  it("shows a hidden roll only through the DM's eyes, marked so", async () => {
+    await play([beatAt('round', 0, 2), beatAt('roll', 1, 2, { secret: true, facts: { who: 'The DM', dmOnly: true } })]);
+    expect(usePlayer.getState().timeline!.spans).toHaveLength(1);
+    act(() => useAsPlayers.getState().set(false));
+    goTo('roll');
+    expect(screen.getByTestId('replay-roll').textContent).toContain('DM only');
+  });
+
+  it("adds a call's answers one by one", async () => {
+    await play([beatAt('roll-call', [0, 2], 2, { facts: { subject: 'Perception', dc: 13, results: [{ seq: 1, who: 'Orla', total: 9 }, { seq: 2, who: 'Kit', total: 17 }] } })]);
+    expect(screen.getByTestId('replay-roll-call').textContent).toContain('DC 13');
+    expect(screen.queryAllByTestId('replay-answer')).toHaveLength(0);
+    act(() => usePlayer.getState().seek(usePlayer.getState().timeline!.frames[1]!.t));
+    expect(screen.getAllByTestId('replay-answer')).toHaveLength(1);
+    act(() => usePlayer.getState().seek(usePlayer.getState().timeline!.frames[2]!.t));
+    expect(screen.getAllByTestId('replay-answer')).toHaveLength(2);
+  });
+
+  it('ends on the night in numbers, which any jump puts away', async () => {
+    await play([
+      beatAt('door', 0, 3, { facts: { rooms: [{ id: 'r1' }] } }),
+      beatAt('walk', 1, 1, { tokens: ['orla'] }),
+      beatAt('down', 2, 3, { tokens: ['kit'], facts: { name: 'Kit', owned: true } }),
+      beatAt('down', 3, 3, { tokens: ['broom'], facts: { name: 'Broom', owned: false } }),
+      beatAt('roll', 4, 2),
+    ]);
+    act(() => usePlayer.getState().seek(usePlayer.getState().timeline!.duration));
+    expect(screen.queryByTestId('replay-end')).toBeNull();
+    act(() => usePlayer.setState({ ended: true }));
+    const end = screen.getByTestId('replay-end');
+    expect(end.textContent).toContain('Web Gallery');
+    expect(end.textContent).toContain('Keep');
+    expect(screen.getAllByTestId('end-number').map((n) => n.textContent)).toEqual(['Room1', 'Door1', 'Walk1', 'Fights0', 'Rounds0', 'Roll1']);
+    expect(screen.getAllByTestId('end-who').map((n) => n.textContent)).toEqual(['Went downKIKit', 'DiedBRBroom']);
+    fireEvent.click(screen.getByTestId('end-again'));
+    expect(screen.queryByTestId('replay-end')).toBeNull();
+    expect(usePlayer.getState()).toMatchObject({ playing: true });
+  });
+
+  it('says so when nothing happened, with nothing to play', async () => {
+    await play([beatAt('sitting', 0, 3)]);
+    expect(screen.getByTestId('replay-caption').textContent).toBe('Nothing happened in this sitting.');
+    expect((screen.getByTestId('replay-play') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('offers Follow only while the watcher has the camera, and Mute keeps the setting', async () => {
+    await play([beatAt('door', 0, 3)]);
+    expect(screen.queryByTestId('replay-follow')).toBeNull();
+    act(() => useDirector.setState({ following: false }));
+    fireEvent.click(screen.getByTestId('replay-follow'));
+    expect(useDirector.getState().following).toBe(true);
+    fireEvent.click(screen.getByTestId('replay-mute'));
+    expect(screen.getByTestId('replay-mute').getAttribute('aria-label')).toBe('Unmute');
+    expect(JSON.parse(localStorage.getItem('gg.table.sound')!)).toMatchObject({ muted: true });
+    fireEvent.click(screen.getByTestId('replay-mute'));
   });
 });

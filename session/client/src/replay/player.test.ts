@@ -4,8 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TokensState } from '@dnd/mechanics/tokens';
 import { saveDmToken } from '../session/dmTokens';
 import { useSessionStore } from '../session/store';
+import { useAsPlayers } from '../modules/fog/asPlayers';
+import { useCurtain } from '../renderer/curtain/controller';
+import { beatAt } from './beatFixtures';
 import { usePlayer } from './player';
-import { isReplaying } from './replaying';
+import { isReplaying, replaySound } from './replaying';
+import { PACE } from './storyTime';
 import type { RecordRow } from './timeline';
 
 vi.mock('../session/loadSceneMap', async (original) => ({
@@ -16,7 +20,13 @@ vi.mock('../session/loadSceneMap', async (original) => ({
 const DAY = 24 * 60 * 60 * 1000;
 const token = `${btoa(JSON.stringify({ campaignId: 'c1', role: 'dm', exp: Date.now() + 30 * DAY })).replace(/=+$/, '')}.sig`;
 
-/** A token that moves at 500 ms and again at 1000 ms. */
+/** One moment on every row. */
+const BEATS = [beatAt('roll', 0, 2), beatAt('roll', 1, 2), beatAt('roll', 2, 2)];
+/** From one of them to the next. */
+const STEP = PACE.smaller + PACE.gap;
+const END = 2 * STEP + PACE.smaller;
+
+/** A token that moves twice. */
 function rows(): RecordRow[] {
   const at = (x: number) => ({ tokens: [{ path: ['byScene', 's1', 'a', 'x'], after: x }] });
   return [
@@ -47,7 +57,7 @@ beforeEach(async () => {
   saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, token);
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => new Response(JSON.stringify({ session: { id: 'sess', campaignId: 'c1', createdAt: 0, active: false }, rows: rows() }))),
+    vi.fn(async () => new Response(JSON.stringify({ session: { id: 'sess', campaignId: 'c1', createdAt: 0, active: false }, rows: rows(), beats: BEATS }))),
   );
   await usePlayer.getState().load('sess');
   vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
@@ -63,7 +73,7 @@ afterEach(() => {
 describe('the replay player', () => {
   it('loads paused on the first frame, as a DM seat that is replaying', () => {
     expect(usePlayer.getState()).toMatchObject({ status: 'ready', index: 0, t: 0, playing: false });
-    expect(usePlayer.getState().timeline!.duration).toBe(1000);
+    expect(usePlayer.getState().timeline!.duration).toBe(END);
     expect(isReplaying()).toBe(true);
     expect(useSessionStore.getState().token).toBe(token);
     expect(useSessionStore.getState().you?.role).toBe('dm');
@@ -72,29 +82,32 @@ describe('the replay player', () => {
 
   it('plays each row as its time passes and stops at the end', () => {
     usePlayer.getState().play();
-    vi.advanceTimersByTime(600);
+    vi.advanceTimersByTime(STEP + 100);
     expect(usePlayer.getState().index).toBe(1);
     expect(x()).toBe(2);
-    vi.advanceTimersByTime(600);
-    expect(usePlayer.getState()).toMatchObject({ index: 2, t: 1000, playing: false });
+    vi.advanceTimersByTime(STEP);
+    expect(usePlayer.getState()).toMatchObject({ index: 2, playing: true });
+    vi.advanceTimersByTime(PACE.smaller);
+    expect(usePlayer.getState()).toMatchObject({ index: 2, t: END, playing: false, ended: true });
     expect(x()).toBe(3);
   });
 
   it('takes half as long at 2×', () => {
     usePlayer.getState().setSpeed(2);
     usePlayer.getState().play();
-    vi.advanceTimersByTime(300);
+    vi.advanceTimersByTime(STEP / 2 + 50);
     expect(usePlayer.getState().index).toBe(1);
-    vi.advanceTimersByTime(300);
+    vi.advanceTimersByTime(END / 2);
     expect(usePlayer.getState()).toMatchObject({ index: 2, playing: false });
   });
 
   it('a jump back lands on the earlier frame', () => {
     usePlayer.getState().play();
-    vi.advanceTimersByTime(1200);
+    vi.advanceTimersByTime(END + 100);
     expect(x()).toBe(3);
-    usePlayer.getState().seek(700);
-    expect(usePlayer.getState()).toMatchObject({ index: 1, t: 700 });
+    expect(usePlayer.getState().ended).toBe(true);
+    usePlayer.getState().seek(STEP + 100);
+    expect(usePlayer.getState()).toMatchObject({ index: 1, t: STEP + 100, ended: false });
     expect(x()).toBe(2);
     usePlayer.getState().seek(0);
     expect(x()).toBe(1);
@@ -107,14 +120,14 @@ describe('the replay player', () => {
     ];
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(JSON.stringify({ session: { id: 'sess', campaignId: 'c1', createdAt: 0, active: false }, rows: seated }))),
+      vi.fn(async () => new Response(JSON.stringify({ session: { id: 'sess', campaignId: 'c1', createdAt: 0, active: false }, rows: seated, beats: BEATS }))),
     );
     await usePlayer.getState().load('sess');
     usePlayer.getState().play();
-    vi.advanceTimersByTime(1600);
+    vi.advanceTimersByTime(END + 100);
     expect(usePlayer.getState().index).toBe(3);
     expect(useSessionStore.getState().presence).toEqual([{ id: 'p-1:3', at: 11_500, name: 'Pia', kind: 'joined' }]);
-    usePlayer.getState().seek(1200);
+    usePlayer.getState().seek(END - 100);
     expect(useSessionStore.getState().presence).toEqual([]);
   });
 
@@ -143,25 +156,76 @@ describe('the replay player', () => {
     ];
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(JSON.stringify({ session: { id: 'sess', campaignId: 'c1', createdAt: 0, active: false }, rows: night }))),
+      vi.fn(async () => new Response(JSON.stringify({ session: { id: 'sess', campaignId: 'c1', createdAt: 0, active: false }, rows: night, beats: [beatAt('roll', 3, 2), beatAt('roll', 4, 2), beatAt('roll', 8, 2)] }))),
     );
     await usePlayer.getState().load('sess');
     // The DM's setup is already on the table, and nothing before the start is shown.
     expect(usePlayer.getState()).toMatchObject({ status: 'ready', index: 3, t: 0 });
     expect(x()).toBe(7);
-    expect(usePlayer.getState().timeline!.duration).toBe(1_400);
+    expect(usePlayer.getState().timeline!.duration).toBe(END);
     usePlayer.getState().play();
-    vi.advanceTimersByTime(1_050);
-    // Past the pause (at 1000) in the same breath: the move made while paused, then the resume.
+    vi.advanceTimersByTime(STEP + PACE.smaller + 50);
+    // Past the pause in the same breath: the move made while paused, then the resume.
     expect(usePlayer.getState().index).toBe(7);
     expect(x()).toBe(9);
-    vi.advanceTimersByTime(500);
-    expect(usePlayer.getState()).toMatchObject({ index: 8, t: 1_400, playing: false });
+    vi.advanceTimersByTime(PACE.gap + PACE.smaller);
+    expect(usePlayer.getState()).toMatchObject({ index: 8, t: END, playing: false });
     expect(x()).toBe(10);
     // Play at the end starts again from the table start, not from the setup.
     usePlayer.getState().play();
     expect(usePlayer.getState().index).toBe(3);
     expect(x()).toBe(7);
+  });
+
+  it('waits for the scene-change clouds before going on', () => {
+    usePlayer.getState().play();
+    useCurtain.setState({ phase: 'shut' });
+    vi.advanceTimersByTime(10_000);
+    expect(usePlayer.getState()).toMatchObject({ index: 0, t: 0, playing: true });
+    useCurtain.setState({ phase: 'idle' });
+    vi.advanceTimersByTime(STEP + 100);
+    expect(usePlayer.getState().index).toBe(1);
+  });
+
+  it("other eyes tell the night again from the same row: a secret takes time through the DM's only", async () => {
+    const secret = [beatAt('roll', 0, 2), beatAt('roll', 1, 2, { secret: true }), beatAt('roll', 2, 2)];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ session: { id: 'sess', campaignId: 'c1', createdAt: 0, active: false }, rows: rows(), beats: secret }))),
+    );
+    await usePlayer.getState().load('sess');
+    expect(usePlayer.getState().timeline!.duration).toBe(STEP + PACE.smaller);
+    usePlayer.getState().seek(STEP);
+    expect(usePlayer.getState().index).toBe(2);
+    useAsPlayers.getState().set(false);
+    expect(usePlayer.getState()).toMatchObject({ index: 2, t: 2 * STEP });
+    expect(usePlayer.getState().timeline!.duration).toBe(END);
+    useAsPlayers.getState().set(true);
+    expect(usePlayer.getState().timeline!.duration).toBe(STEP + PACE.smaller);
+  });
+
+  it('says to the sound when it stands still, when cues may play, and when it jumped', () => {
+    expect(replaySound()).toMatchObject({ on: true, paused: true, cues: false });
+    usePlayer.getState().play();
+    expect(replaySound()).toMatchObject({ paused: false, cues: true });
+    const before = replaySound().seeks;
+    usePlayer.getState().seek(STEP);
+    expect(replaySound()).toMatchObject({ paused: false, cues: true, seeks: before + 1 });
+    usePlayer.getState().setSpeed(4);
+    expect(replaySound()).toMatchObject({ paused: false, cues: false });
+    usePlayer.getState().pause();
+    expect(replaySound().paused).toBe(true);
+  });
+
+  it('a sitting with no moment stands as it was, with nothing to play', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ session: { id: 'sess', campaignId: 'c1', createdAt: 0, active: false }, rows: rows(), beats: [beatAt('sitting', 0, 3)] }))),
+    );
+    await usePlayer.getState().load('sess');
+    expect(usePlayer.getState()).toMatchObject({ index: 2, t: 0 });
+    usePlayer.getState().play();
+    expect(usePlayer.getState()).toMatchObject({ playing: false, ended: false });
   });
 
   it('leaving puts the live table back', () => {
