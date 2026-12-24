@@ -50,6 +50,7 @@ import {
   EDGE_WISP,
   FRAME_SHADOW_CELLS,
   FRAME_SHADOW_DEPTH,
+  GLOW_FRAME_CELLS,
   WALL_CUT_FROM,
   blurPasses,
   edgeRampEnds,
@@ -347,6 +348,13 @@ const FRAGMENT = /* glsl */ `
     if (uFrame.z <= uFrame.x) return 1.0;
     return step(uFrame.x, p.x) * step(p.x, uFrame.z) * step(uFrame.y, p.y) * step(p.y, uFrame.w);
   }
+  // tierPlan's glowWeight: the glow eases out over the last GLOW_FRAME_CELLS inside the frame, one
+  // straight ramp, so it does not end on a line at the edge.
+  float glowInset(vec2 p) {
+    if (uFrame.z <= uFrame.x) return 1.0;
+    vec2 d = min(p - uFrame.xy, uFrame.zw - p);
+    return clamp(min(d.x, d.y) / ${GLOW_FRAME_CELLS.toFixed(3)}, 0.0, 1.0);
+  }
   // T6 — tierPlan's onMapSample: every tier read is held on the map, a texel and a half in from
   // its edge, so neither the bilinear tap nor the coastline warp drags the void past the frame
   // in over the map (the warp did, as cloud puffs). Past the frame this reads the tier just
@@ -468,22 +476,25 @@ const FRAGMENT = /* glsl */ `
     float glow = warpGlow.b;
     // P7 — and only over the map: a torch by the edge does not warm the cover out in the void.
     float inMap = onMap(vWorld);
-    glow *= inMap;
+    // …and only over ground the party has cleared (tierPlan's glowWeight): none on the painted line
+    // and past it, so the cloud over unexplored ground keeps the fog's own colour.
+    float here = maskAt(vWorld);
+    float own = ownAt(vWorld);
+    glow *= inMap * clamp(2.0 * max(here, own) - 1.0, 0.0, 1.0) * glowInset(vWorld);
     // Pass 2 — a lamp warms a patch of the cloud and does not flatten it into one colour.
     col = mix(col, vec3(1.0, 0.80, 0.50), clamp(glow, 0.0, 1.0) * uGlow * ${GLOW_PEAK.toFixed(3)});
 
     // The coastline. T6 — the frame is the one coast it does not wander on: every read is held
     // on the map, and the cover past the frame is cut in hard by inMap rather than blurred or
     // warped. T13 — the own clearing after the warp, so it stays round and on the token.
-    float here = maskAt(vWorld);
     float m;
     if (uOneTier > 0.5) {
       // Pass 2 — the warped read alone, so the cut wanders both ways about the painted line.
       // Part 1 — and a discovered wall taken out after it all, on its own shape.
-      m = max(max(maskAt(vWorld + w * uWarp), ownAt(vWorld)), wallAt(vWorld)) * inMap;
+      m = max(max(maskAt(vWorld + w * uWarp), own), wallAt(vWorld)) * inMap;
     } else {
       // min() is the security half — lobes eat inward, bays never open outward.
-      m = max(min(here, maskAt(vWorld + w * uWarp)), ownAt(vWorld)) * inMap;
+      m = max(min(here, maskAt(vWorld + w * uWarp)), own) * inMap;
     }
 
     // T6 — the map's soft shadow on the cloud just past its edge, in the cloud's own shaded base

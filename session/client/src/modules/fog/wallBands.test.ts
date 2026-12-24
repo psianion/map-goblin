@@ -69,6 +69,14 @@ describe('the wall bands of a layer', () => {
     ]);
   });
 
+  it('runs unbroken across a door in the wall, shut or open', () => {
+    const plain = layerWallBands(layerOf(), undefined);
+    for (const state of ['closed', 'open']) {
+      const door = { id: 'door', childType: 'door', visible: true, position: [0, 2], width: 1, state } as unknown as DungeonLayer['children'][number];
+      expect(layerWallBands(layerOf({ children: [door] }), undefined)).toEqual(plain);
+    }
+  });
+
   const prop = (extra: Partial<AssetChild> = {}): AssetChild =>
     ({ id: 'throne', childType: 'asset', visible: true, position: { x: 11, y: 2.5 }, width: 2, height: 1, scale: 1, rotation: 0, ...extra }) as AssetChild;
 

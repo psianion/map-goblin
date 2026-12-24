@@ -11,6 +11,7 @@ import {
   EDGE_FEATHER_CELLS,
   FRAME_SHADOW_CELLS,
   FRAME_SHADOW_DEPTH,
+  GLOW_FRAME_CELLS,
   MASK_LIVE,
   OWN_CLEAR_FEATHER,
   WALL_BLUR_CELLS,
@@ -27,6 +28,7 @@ import {
   edgeRampEnds,
   edgeShown,
   frameShadow,
+  glowWeight,
   insetRing,
   onMapSample,
   ownClearAt,
@@ -34,6 +36,7 @@ import {
   ownDisc,
   tierPlan,
   wallCut,
+  wallCutBack,
   type DrawOp,
   type DrawPlan,
   type TierTarget,
@@ -50,6 +53,20 @@ const opened = (plan: DrawPlan, col: number, row: number): boolean => {
   if (!op) return false;
   return op.cells.data[(row * op.cells.cols + col) * 4 + 3] === 255;
 };
+
+/** Every cell of columns `c0`–`c1` and rows `r0`–`r1`. */
+const block = (c0: number, c1: number, r0: number, r1: number): [number, number][] => {
+  const cells: [number, number][] = [];
+  for (let c = c0; c <= c1; c++) for (let r = r0; r <= r1; r++) cells.push([c, r]);
+  return cells;
+};
+
+/** Whether a point lies in one of some rectangles along the grid. */
+const inRects = (polys: readonly Polygon[], x: number, y: number): boolean =>
+  polys.some((p) => {
+    const [xs, ys] = [p.map((q) => q[0]), p.map((q) => q[1])];
+    return x > Math.min(...xs) && x < Math.max(...xs) && y > Math.min(...ys) && y < Math.max(...ys);
+  });
 
 describe('tierPlan — the mask is the frame minus the cleared cells', () => {
   // The two-level fixture's question in miniature: a record per level, the plan handed one.
@@ -230,11 +247,12 @@ describe('the players’ edge (pass 2)', () => {
   });
 
   // A texel model of the mask: `R` texels a cell, the cell texture through a linear sampler,
-  // then a separable Gaussian of the soft copy's σ.
+  // then a separable Gaussian of the soft copy's σ. `painted`: rectangles filled white over the
+  // cells before the blur, where a texel's centre is inside one.
   const N = 16;
   const R = 6;
   const W = N * R;
-  const softOf = (cell: (i: number, j: number) => number, fade: number): ((x: number, y: number) => number) => {
+  const softOf = (cell: (i: number, j: number) => number, fade: number, painted: readonly Polygon[] = []): ((x: number, y: number) => number) => {
     const tent = (x: number, y: number): number => {
       const [fx, fy] = [x - 0.5, y - 0.5];
       const [i, j] = [Math.floor(fx), Math.floor(fy)];
@@ -243,7 +261,7 @@ describe('the players’ edge (pass 2)', () => {
     };
     const at = (a: Float64Array, x: number, y: number): number => a[Math.min(W - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x))];
     const c = new Float64Array(W * W);
-    for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) c[y * W + x] = tent((x + 0.5) / R, (y + 0.5) / R);
+    for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) c[y * W + x] = inRects(painted, (x + 0.5) / R, (y + 0.5) / R) ? 1 : tent((x + 0.5) / R, (y + 0.5) / R);
     const sigma = BLUR_SIGMA_PER_STRENGTH * edgeBlurCells(fade) * R;
     const rad = Math.ceil(3 * sigma);
     const k = Array.from({ length: 2 * rad + 1 }, (_, i) => Math.exp(-((i - rad) ** 2) / (2 * sigma * sigma)));
@@ -305,6 +323,27 @@ describe('the players’ edge (pass 2)', () => {
         expect(v).toBeLessThanOrEqual(prev + 1e-9);
         expect(prev - v).toBeLessThan(0.03);
         prev = v;
+      }
+    }
+  });
+
+  it('leaves no more cloud inside a wall on a half-square line than inside one on a whole line, and none across the join', () => {
+    // Clear from column 2 east, a wall down x = 1.5 or x = 2 with it.
+    const cleared = setCells(regionOf({ minX: 0, minY: 0, maxX: N, maxY: N })!, block(2, N - 1, 0, N - 1));
+    const coverWith = (x: number): ((d: number, y: number) => number) => {
+      const wall: WallBand = { points: [[x, 0], [x, N]], closed: false, half: 0.25 };
+      const cut = opsOn(tierPlan({ frame: { minX: 0, minY: 0, maxX: N, maxY: N }, cleared, walls: [wall] }), 'mask').flatMap((o) => (o.kind === 'polys' ? o.polys : []));
+      const soft = softOf((i) => (i >= 2 ? 1 : 0), 2, cut);
+      return (d, y) => edgeCover(edgeShown(soft(x + d, y), edgeRampEnds(2)), 0.5);
+    };
+    const [half, whole] = [coverWith(1.5), coverWith(2)];
+    for (const y of [6.5, 7, 7.25, 8]) {
+      let prev = 1;
+      for (let d = 0.25; d <= 2; d += 0.05) {
+        expect(half(d, y)).toBeLessThanOrEqual(whole(d, y) + 1e-9);
+        // …and it only falls going in: no dip where the opened part meets the cleared squares.
+        expect(half(d, y)).toBeLessThanOrEqual(prev + 1e-9);
+        prev = half(d, y);
       }
     }
   });
@@ -499,6 +538,30 @@ describe('the map edge, crisp (T6)', () => {
       frameShadow(FRAME.maxX + r, 4, FRAME),
       9,
     );
+  });
+
+  it('warms no cloud on or past the line the party has cleared to, whole over clear ground, and round its own token', () => {
+    // `here` is `edgeShown`: 0.5 on the painted line, under it anywhere in the fog.
+    for (const here of [0, 0.2, 0.5]) expect(glowWeight(here, 0, 12, 4, FRAME)).toBe(0);
+    expect(glowWeight(0.75, 0, 12, 4, FRAME)).toBeCloseTo(0.5, 9);
+    expect(glowWeight(1, 0, 12, 4, FRAME)).toBe(1);
+    expect(glowWeight(0, 1, 12, 4, FRAME)).toBe(1);
+    expect(glowWeight(1, 0, 12, 4, null)).toBe(1);
+  });
+
+  it('eases the glow out over the last half square inside the frame, as one straight ramp', () => {
+    for (const [at, d] of [
+      [(t: number) => glowWeight(1, 0, t, 4, FRAME), 'left'],
+      [(t: number) => glowWeight(1, 0, FRAME.maxX - t, 4, FRAME), 'right'],
+      [(t: number) => glowWeight(1, 0, 12, t, FRAME), 'top'],
+      [(t: number) => glowWeight(1, 0, 12, FRAME.maxY - t, FRAME), 'bottom'],
+    ] as const) {
+      expect(at(0), d).toBe(0);
+      expect(at(-0.5), d).toBe(0);
+      for (let t = 0; t <= GLOW_FRAME_CELLS; t += 0.05) expect(at(t), d).toBeCloseTo(t / GLOW_FRAME_CELLS, 9);
+      expect(at(GLOW_FRAME_CELLS + 0.01), d).toBe(1);
+    }
+    expect(GLOW_FRAME_CELLS).toBe(0.5);
   });
 
   // A memory running into hidden ground three cells inside the map. The analytic reference is
@@ -767,5 +830,159 @@ describe('a discovered wall (Part 1)', () => {
       for (let x = 9; x <= lo; x += 0.01) expect(probe(x, den)).toBeCloseTo(before(x, den, 10), 9);
       for (let x = hi; x <= 13; x += 0.01) expect(probe(x, den)).toBeCloseTo(before(x, den, 10), 9);
     }
+  });
+});
+
+// ── The cloud cut back to a found wall that runs through uncleared squares ──
+describe('the cut-back to a found wall', () => {
+  const MAP = { minX: 0, minY: 0, maxX: 18, maxY: 12 };
+  const line = (...points: [number, number][]): WallBand => ({ points, closed: false, half: 0.25 });
+  const recordOf = (...cells: [number, number][][]): RegionMask => setCells(regionOf(MAP)!, cells.flat());
+  const cutBack = (walls: WallBand[], cleared: RegionMask): Polygon[] => wallCutBack(discoveredWalls(walls, cleared), walls, cleared);
+  /** Checks what opens in every uncleared square, at the middles of a lattice of sixteenths, against `open`. */
+  const expectOpen = (walls: WallBand[], cleared: RegionMask, open: (x: number, y: number) => boolean): void => {
+    const polys = cutBack(walls, cleared);
+    const wrong: string[] = [];
+    for (let y = 1 / 32; y < MAP.maxY; y += 1 / 16) {
+      for (let x = 1 / 32; x < MAP.maxX; x += 1 / 16) {
+        if (getCell(cleared, Math.floor(x), Math.floor(y))) continue;
+        if (inRects(polys, x, y) !== open(x, y)) wrong.push(`${x},${y}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  };
+  const nothing = (): boolean => false;
+
+  it('reaches the wall’s centre line and no farther, joined to the middle of the cleared squares, on every side', () => {
+    const rect = (x0: number, y0: number, x1: number, y1: number): Polygon => [
+      [x0, y0],
+      [x1, y0],
+      [x1, y1],
+      [x0, y1],
+    ];
+    // A floor may start on the half-square line, or a hair off it.
+    for (const x of [1.5, 1.53]) expect(cutBack([line([x, 0], [x, 12])], recordOf(block(2, 8, 2, 9)))).toEqual([rect(x, 2, 2.5, 10)]);
+    for (const x of [16.5, 16.47]) expect(cutBack([line([x, 0], [x, 12])], recordOf(block(9, 15, 2, 9)))).toEqual([rect(15.5, 2, x, 10)]);
+    expect(cutBack([line([0, 1.5], [18, 1.5])], recordOf(block(3, 8, 2, 9)))).toEqual([rect(3, 1.5, 9, 2.5)]);
+    expect(cutBack([line([0, 10.5], [18, 10.5])], recordOf(block(3, 8, 2, 9)))).toEqual([rect(3, 9.5, 9, 10.5)]);
+  });
+
+  it('draws a wall on a whole-square line as it always was: not one draw more', () => {
+    const wall = line([2, 0], [2, 12]);
+    const cleared = recordOf(block(2, 8, 2, 9));
+    expect(cutBack([wall], cleared)).toEqual([]);
+    const plan = tierPlan({ frame: MAP, cleared, band: 0.95, walls: [wall] });
+    expect(plan.ops.map((o) => `${o.target} ${o.kind}`)).toEqual(['mask cells', 'edge sprite', 'wall lines', 'scrim rect', 'scrim polys', 'scrim lines']);
+  });
+
+  it('opens the whole square with both sides cleared, and nothing with neither', () => {
+    const wall = line([4.5, 0], [4.5, 12]);
+    expectOpen([wall], recordOf(block(1, 3, 0, 11), block(5, 8, 0, 11)), (x) => x > 4 && x < 5);
+    expectOpen([wall], recordOf(block(1, 2, 0, 11), block(6, 8, 0, 11)), nothing);
+  });
+
+  it('opens a room’s inside corner to both walls', () => {
+    const ring: WallBand = { points: [[1.5, 1.5], [9.5, 1.5], [9.5, 8.5], [1.5, 8.5]], closed: true, half: 0.4 };
+    expectOpen([ring], recordOf(block(2, 8, 2, 7)), (x, y) => x > 1.5 && x < 9.5 && y > 1.5 && y < 8.5);
+  });
+
+  it('opens the corner a room wraps round on both its sides, and nothing past either wall', () => {
+    // Solid south-east of (5.5, 5.5), its walls running east and south from there.
+    const cleared = recordOf(block(1, 9, 1, 4), block(1, 4, 5, 9));
+    expectOpen([line([12, 5.5], [5.5, 5.5], [5.5, 12])], cleared, (x, y) => (x > 5 && x < 5.5 && y > 5 && y < 10) || (y > 5 && y < 5.5 && x > 5 && x < 10));
+  });
+
+  it('opens nothing behind a second wall that stands between the square and the cleared one’s middle', () => {
+    expectOpen([line([1.5, 0], [1.5, 12]), line([2.2, 0], [2.2, 12])], recordOf(block(2, 8, 2, 9)), nothing);
+  });
+
+  it('opens nothing on the far side of a wall that ends inside a square, nor past its end', () => {
+    expectOpen([line([1.5, 0], [1.5, 5.5])], recordOf(block(2, 8, 2, 9)), (x, y) => x > 1.5 && x < 2 && y > 2 && y < 5.5);
+  });
+
+  it('opens the square a wall ends in all round where the room goes round it', () => {
+    // A wall reaching into a room from the north, its end at the middle of (5, 5).
+    const cleared = recordOf(block(1, 4, 1, 9), block(6, 9, 1, 9), block(5, 5, 6, 9));
+    expectOpen([line([5.5, 0], [5.5, 5.5])], cleared, (x, y) => x > 5 && x < 6 && y > 1 && y < 6);
+  });
+
+  it('opens nothing along a wall past the last cleared square, on either side of it', () => {
+    // The wall's own column cleared as far as row 6: rows 7 on are ground nobody has seen.
+    expectOpen([line([1.5, 0], [1.5, 12])], recordOf(block(1, 8, 2, 6)), nothing);
+    // …nor along a wall whose squares are opened from the side.
+    expectOpen([{ ...line([0, 1.5], [18, 1.5]), half: 0.5 }], recordOf(block(3, 8, 2, 9)), (x, y) => x > 3 && x < 9 && y > 1.5 && y < 2);
+  });
+
+  it('opens nothing of the room behind where two walls meet in a T', () => {
+    // The room east of x = 1.5 is seen, column 1 with it; y = 7.5 runs on into the room west.
+    const walls = [line([1.5, 0], [1.5, 12]), line([0, 7.5], [18, 7.5])];
+    expectOpen(walls, recordOf(block(1, 8, 2, 6)), (x, y) => x > 1.5 && x < 9 && y > 7 && y < 7.5);
+  });
+
+  it('joins every cleared square an opened part reaches, to its middle', () => {
+    // Column 1 cleared in rows 2 to 4 and not below: the opened part meets (1, 4) along y = 5.
+    const polys = cutBack([line([1.5, 0], [1.5, 12])], recordOf(block(2, 8, 2, 9), block(1, 1, 2, 4)));
+    for (const [x, y] of [[1.55, 4.55], [1.95, 4.95], [1.55, 5.05], [2.45, 5.05], [2.45, 9.95]] as const) expect(inRects(polys, x, y)).toBe(true);
+    for (const [x, y] of [[1.45, 4.95], [1.45, 5.05], [1.55, 4.45]] as const) expect(inRects(polys, x, y)).toBe(false);
+  });
+
+  it('opens to a kit’s rock as to a built wall, and never past a slanting one', () => {
+    const cleared = recordOf(block(2, 8, 2, 9));
+    expectOpen([{ ...line([1.5, 0], [1.5, 12]), rock: true }], cleared, (x, y) => x > 1.5 && x < 2 && y > 2 && y < 10);
+    const polys = cutBack([{ ...line([1.9, 0], [1.1, 12]), rock: true }], cleared);
+    const lineAt = (y: number): number => 1.9 - (0.8 * y) / 12;
+    for (const p of polys) for (const [x, y] of p) expect(x).toBeGreaterThanOrEqual(lineAt(y) - 1e-9);
+    // …short of its line by no more than it slants over one walk's width.
+    for (let y = 2.03; y < 10; y += 0.05) expect(inRects(polys, lineAt(y) + 0.01, y)).toBe(true);
+  });
+
+  it('opens nothing for a blocking prop, and nothing past one standing before a wall', () => {
+    const prop = (x0: number, x1: number): WallBand => ({
+      points: [[x0, 4], [x1, 4], [x1, 5], [x0, 5]],
+      closed: true,
+      half: 0,
+      filled: true,
+      reach: block(1, 3, 3, 5),
+    });
+    const cleared = recordOf(block(2, 8, 2, 9));
+    expectOpen([prop(1.2, 1.8)], cleared, nothing);
+    expectOpen([prop(1.625, 1.75), line([1.5, 0], [1.5, 12])], cleared, (x, y) => x > (y > 4 && y < 5 ? 1.75 : 1.5) && x < 2 && y > 2 && y < 10);
+  });
+
+  it('is painted into the mask before the token, erased from the scrim grown by the band, and leaves the record alone', () => {
+    const wall = line([1.5, 0], [1.5, 12]);
+    const cleared = recordOf(block(2, 8, 2, 9));
+    const given = structuredClone(cleared);
+    const token: Polygon = [
+      [4, 4],
+      [5, 4],
+      [5, 5],
+      [4, 5],
+    ];
+    const plan = tierPlan({ frame: MAP, cleared, own: [token], band: 0.95, walls: [wall] });
+    const polys = cutBack([wall], cleared);
+    expect(polys).toHaveLength(1);
+    expect(opsOn(plan, 'mask').slice(1)).toEqual([
+      { kind: 'polys', target: 'mask', polys, grow: 0, color: MASK_LIVE, blend: 'normal' },
+      { kind: 'polys', target: 'mask', polys: [token], grow: 0, color: MASK_LIVE, blend: 'normal' },
+    ]);
+    expect(opsOn(plan, 'scrim')[2]).toEqual({ kind: 'polys', target: 'scrim', polys, grow: 0.95, color: MASK_LIVE, blend: 'erase' });
+    expect(cleared).toEqual(given);
+    expect(plan.cells).toBe(7 * 8);
+  });
+
+  it('finds a built wall’s inside corner between two found stretches, and a kit’s rock not', () => {
+    // On half-square lines the last half square each side of the corner touches no cleared square.
+    const corner: WallBand = { points: [[1, 8.5], [9.5, 8.5], [9.5, 1]], closed: false, half: 0.4 };
+    const cleared = recordOf(block(2, 8, 2, 7));
+    const found = discoveredWalls([corner], cleared);
+    expect(found).toHaveLength(1);
+    expect(found[0]!.points).toContainEqual([9.5, 8.5]);
+    // One side of the corner unseen: the corner is not found.
+    expect(discoveredWalls([corner], recordOf(block(2, 7, 2, 7))).flatMap((w) => w.points)).not.toContainEqual([9.5, 8.5]);
+    // Rock is found by its own, longer reach alone.
+    const rock = discoveredWalls([{ ...corner, points: [[1, 8.85], [9.85, 8.85], [9.85, 1]], rock: true }], cleared);
+    expect(rock).toHaveLength(2);
+    expect(rock.flatMap((w) => w.points)).not.toContainEqual([9.85, 8.85]);
   });
 });
