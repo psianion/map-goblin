@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { Container, Graphics, type Sprite } from 'pixi.js';
+import { Container, Graphics, RenderTexture, RendererType, type Sprite } from 'pixi.js';
 import { PixiRenderEngine } from './PixiRenderEngine';
 
 /** Pixi's Application without a GPU: records what init was asked for and what the renderer was set to. */
@@ -55,6 +55,83 @@ describe('PixiRenderEngine.createRenderTexture', () => {
 
   it('refuses before init', () => {
     expect(() => new PixiRenderEngine().createRenderTexture(10, 10, 1)).toThrow('Engine not initialized');
+  });
+});
+
+describe('PixiRenderEngine half-float targets', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('passes the format on only when one is asked for', () => {
+    const create = vi.spyOn(RenderTexture, 'create');
+    const engine = engineAt(2);
+    const float = engine.createRenderTexture(100, 50, 1, 'rgba16float');
+    const plain = engine.createRenderTexture(100, 50, 1);
+    expect(create.mock.calls).toEqual([
+      [{ width: 100, height: 50, resolution: 1, format: 'rgba16float' }],
+      [{ width: 100, height: 50, resolution: 1 }],
+    ]);
+    expect(float.source.format).toBe('rgba16float');
+    float.destroy(true);
+    plain.destroy(true);
+  });
+
+  /** An engine whose renderer has `gl` for a context. */
+  function engineWith(gl: unknown, type: number = RendererType.WEBGL): PixiRenderEngine {
+    const engine = engineAt(1);
+    (engine as unknown as { app: unknown }).app = { renderer: { type, gl } };
+    return engine;
+  }
+
+  /** A WebGL2 context that keeps count of what is bound, with `status` for every framebuffer. */
+  function context(status: string, extension: object | null = {}) {
+    const bound: Record<string, unknown> = { unit: 'unit 3', texture: 'their texture', framebuffer: 'their framebuffer' };
+    const deleted: unknown[] = [];
+    let probes = 0;
+    const gl = {
+      FRAMEBUFFER_BINDING: 'framebuffer',
+      ACTIVE_TEXTURE: 'unit',
+      TEXTURE_BINDING_2D: 'texture',
+      FRAMEBUFFER_COMPLETE: 'complete',
+      fenceSync: () => {},
+      getExtension: () => extension,
+      getParameter: (name: string) => bound[name],
+      createTexture: () => 'our texture',
+      createFramebuffer: () => 'our framebuffer',
+      activeTexture: (unit: unknown) => { bound.unit = unit; },
+      bindTexture: (_: unknown, texture: unknown) => { bound.texture = texture; },
+      bindFramebuffer: (_: unknown, framebuffer: unknown) => { bound.framebuffer = framebuffer; },
+      texStorage2D: () => {},
+      framebufferTexture2D: () => {},
+      checkFramebufferStatus: () => {
+        probes++;
+        if (status === 'throws') throw new Error('context lost');
+        return status;
+      },
+      deleteTexture: (t: unknown) => deleted.push(t),
+      deleteFramebuffer: (f: unknown) => deleted.push(f),
+    };
+    return { gl, bound, deleted, probes: () => probes };
+  }
+
+  it('says no without a WebGL2 context', () => {
+    expect(new PixiRenderEngine().supportsFloatTargets()).toBe(false);
+    expect(engineAt(1).supportsFloatTargets()).toBe(false);
+    expect(engineWith(undefined).supportsFloatTargets()).toBe(false);
+    expect(engineWith({ getExtension: () => ({}) }).supportsFloatTargets()).toBe(false);
+    expect(engineWith(context('complete').gl, RendererType.WEBGPU).supportsFloatTargets()).toBe(false);
+    expect(engineWith(context('complete', null).gl).supportsFloatTargets()).toBe(false);
+  });
+
+  it('goes by a real framebuffer, asked once, and puts back what was bound', () => {
+    for (const [status, answer] of [['complete', true], ['incomplete', false], ['throws', false]] as const) {
+      const t = context(status);
+      const engine = engineWith(t.gl);
+      expect(engine.supportsFloatTargets()).toBe(answer);
+      expect(engine.supportsFloatTargets()).toBe(answer);
+      expect(t.probes()).toBe(1);
+      expect(t.bound).toEqual({ unit: 'unit 3', texture: 'their texture', framebuffer: 'their framebuffer' });
+      expect(t.deleted.sort()).toEqual(['our framebuffer', 'our texture']);
+    }
   });
 });
 

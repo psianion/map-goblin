@@ -15,6 +15,8 @@ import { regionGrade, type RegionLight } from '../../shared/regionGrade'
 import { animationTime, isFrozen } from '../../shared/freeze'
 import type { LightAnimation } from '../../shared/types'
 import { blurPasses } from '../../shared/plateauShade'
+import { mergeWeight } from '../../shared/lightMerge'
+import { LightMergePass } from './lightMergePass'
 import { coneAt, isMoving, motionTime } from '../../shared/lightMotion'
 import type { LightMotion } from '../../shared/types'
 
@@ -367,6 +369,8 @@ export interface LightingStats {
   hotPasses: number
   /** Duration of the last composite, ms. */
   compositeMs: number
+  /** Whether the lights merge in half-float buffers, or add up in 8-bit ones. Settled at construction. */
+  floatLights: boolean
 }
 
 /**
@@ -398,6 +402,12 @@ export interface LightingStats {
  *
  * Every light's Graphics is pooled by id and drawn in world space under its buffer's pose: a
  * pass rebuilds no geometry and allocates nothing.
+ *
+ * Where the device can draw into half-float textures (`merge`), overlapping lights merge instead
+ * of adding up (`shared/lightMerge`): the pooled lights are drawn as weights into a buffer
+ * beside each light buffer, resolved and blurred into it, and the final pass lays the static and
+ * the hot light over the grade through one mesh in place of their two sprites. Everything else,
+ * and everything on a device that cannot, is as above.
  */
 export class LightingRenderer {
   private engine: RenderEngine
@@ -407,10 +417,14 @@ export class LightingRenderer {
   private staticSpace: Space | null = null
   private gradeRT: RenderTexture | null = null
   private lightRT: RenderTexture | null = null
+  /** The static lights' weights, on the half-float path only. */
+  private lightAccRT: RenderTexture | null = null
   /** Made on the first static darkness source. */
   private darkRT: RenderTexture | null = null
   // ── The hot buffers, screen space at half resolution, made on first use ──
   private hotRT: RenderTexture | null = null
+  /** The hot lights' weights, on the half-float path only. */
+  private hotAccRT: RenderTexture | null = null
   private hotDarkRT: RenderTexture | null = null
   private compositingSprite: Sprite
   private width: number
@@ -447,6 +461,10 @@ export class LightingRenderer {
   private lightRoot = new Container()
   private lightLayer = new Container()
   private glowLayer = new Container()
+  /** The half-float path's passes; null where the lights add up in 8-bit buffers. */
+  private merge: LightMergePass | null = null
+  /** The glows' own root on the half-float path: they go on after the lights are merged and blurred. */
+  private glowRoot: Container | null = null
   private darkRoot = new Container()
   private darkLayer = new Container()
   private finalRoot = new Container()
@@ -502,6 +520,7 @@ export class LightingRenderer {
     contentPasses: 0,
     hotPasses: 0,
     compositeMs: 0,
+    floatLights: false,
   }
 
   /**
@@ -528,6 +547,9 @@ export class LightingRenderer {
     this.width = width
     this.height = height
     this.dpr = engine.viewport().dpr
+    const floatLights = engine.supportsFloatTargets?.() ?? false
+    this.stats.floatLights = floatLights
+    if (floatLights) this.merge = new LightMergePass(engine)
 
     const fw = Math.max(1, Math.ceil(width * LIGHT_FBO_SCALE))
     const fh = Math.max(1, Math.ceil(height * LIGHT_FBO_SCALE))
@@ -546,7 +568,13 @@ export class LightingRenderer {
     this.lightLayer.label = 'lightLayer'
     this.glowLayer.label = 'glowLayer'
     this.lightRoot.addChild(this.lightLayer)
-    this.lightRoot.addChild(this.glowLayer)
+    if (this.merge) {
+      this.glowRoot = new Container()
+      this.glowRoot.label = 'glowRoot'
+      this.glowRoot.addChild(this.glowLayer)
+    } else {
+      this.lightRoot.addChild(this.glowLayer)
+    }
     // RGB to 1, alpha kept.
     this.glowWhite.matrix = [0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0]
     this.glowWhite.blendMode = 'add'
@@ -600,8 +628,12 @@ export class LightingRenderer {
 
     this.finalRoot.addChild(this.finalBg)
     this.finalRoot.addChild(this.gradeSprite)
-    this.finalRoot.addChild(this.lightSprite)
-    this.finalRoot.addChild(this.hotSprite)
+    if (this.merge) {
+      this.finalRoot.addChild(this.merge.joinMesh)
+    } else {
+      this.finalRoot.addChild(this.lightSprite)
+      this.finalRoot.addChild(this.hotSprite)
+    }
     this.finalRoot.addChild(this.darkSprite)
     this.finalRoot.addChild(this.hotDarkSprite)
     this.finalRoot.addChild(this.paperSprite)
@@ -698,7 +730,12 @@ export class LightingRenderer {
     if (!was || was.width !== space.width || was.height !== space.height || !this.gradeRT) {
       this.dropStatic()
       this.gradeRT = this.engine.createRenderTexture(space.width, space.height, 1)
-      this.lightRT = this.engine.createRenderTexture(space.width, space.height, 1)
+      if (this.merge) {
+        this.lightAccRT = this.floatBuffer(space.width, space.height)
+        this.lightRT = this.floatBuffer(space.width, space.height)
+      } else {
+        this.lightRT = this.engine.createRenderTexture(space.width, space.height, 1)
+      }
     }
     this.staticSpace = space
     if (this.content && !this.contentRT) {
@@ -707,12 +744,23 @@ export class LightingRenderer {
     }
   }
 
+  /**
+   * A light buffer of the half-float path. Resolution 1 on screen too: the blur filter the hot
+   * lights go through otherwise works at that, whatever its target's density.
+   */
+  private floatBuffer(width: number, height: number): RenderTexture {
+    return this.engine.createRenderTexture(width, height, 1, 'rgba16float')
+  }
+
   private dropStatic(): void {
+    this.merge?.release()
     this.gradeRT?.destroy(true)
     this.lightRT?.destroy(true)
+    this.lightAccRT?.destroy(true)
     this.darkRT?.destroy(true)
     this.gradeRT = null
     this.lightRT = null
+    this.lightAccRT = null
     this.darkRT = null
     this.dropContentBuffers()
     this.staticSpace = null
@@ -999,7 +1047,7 @@ export class LightingRenderer {
     }
     if (drawStaticLight) {
       this.lastLightKey = lightKey
-      this.drawLights(space, this.lightRT!, posed, (id) => !hot.has(id), staticGlows, softness)
+      this.drawLights(space, this.lightRT!, this.lightAccRT, posed, (id) => !hot.has(id), staticGlows, softness)
       this.stats.lightPasses++
     }
 
@@ -1029,8 +1077,13 @@ export class LightingRenderer {
       const fw = Math.max(1, Math.ceil(this.width * S))
       const fh = Math.max(1, Math.ceil(this.height * S))
       if (hotLit.length > 0 || hotGlows.size > 0) {
-        this.hotRT ??= this.engine.createRenderTexture(fw, fh)
-        this.drawLights(hotSpace, this.hotRT, posed, (id) => hot.has(id), hotGlows, softness)
+        if (this.merge) {
+          this.hotAccRT ??= this.floatBuffer(fw, fh)
+          this.hotRT ??= this.floatBuffer(fw, fh)
+        } else {
+          this.hotRT ??= this.engine.createRenderTexture(fw, fh)
+        }
+        this.drawLights(hotSpace, this.hotRT, this.hotAccRT, posed, (id) => hot.has(id), hotGlows, softness)
         this.stats.hotPasses++
       }
       if (hotDark.length > 0) {
@@ -1093,7 +1146,8 @@ export class LightingRenderer {
     // Resolution 1, like the target: the sprite below is sized in the target's own pixels.
     const fbo = this.engine.createRenderTexture(fw, fh, 1)
     const gradeRT = this.engine.createRenderTexture(fw, fh, 1)
-    const lightRT = this.engine.createRenderTexture(fw, fh, 1)
+    const lightRT = this.merge ? this.floatBuffer(fw, fh) : this.engine.createRenderTexture(fw, fh, 1)
+    const lightAccRT = this.merge ? this.floatBuffer(fw, fh) : null
     const darkRT = this.engine.createRenderTexture(fw, fh, 1)
     // The file's own content mask: the world under the export transform, at half resolution.
     const contentRT = this.content ? this.engine.createRenderTexture(width, height, LIGHT_FBO_SCALE) : null
@@ -1125,7 +1179,7 @@ export class LightingRenderer {
       const glows = lightManager.getGlows()
       const posed = this.poseLights(lightManager, lights.filter((l) => !l.darkness), inputs, () => 1)
       this.syncGlows(glows, inputs.t)
-      this.drawLights(space, lightRT, posed, () => true, new Set(glows.map((g) => g.prop.id)), softness)
+      this.drawLights(space, lightRT, lightAccRT, posed, () => true, new Set(glows.map((g) => g.prop.id)), softness)
       this.stats.lightPasses++
       const dark = lights.filter((l) => l.darkness)
       const posedDark = this.poseDark(lightManager, dark, inputs, () => 1)
@@ -1160,9 +1214,11 @@ export class LightingRenderer {
       this.darkSprite.texture = swap[2]
       this.contentSprite.texture = swap[3]
       this.paperSprite.texture = swap[4]
+      this.merge?.release()
       fbo.destroy(true)
       gradeRT.destroy(true)
       lightRT.destroy(true)
+      lightAccRT?.destroy(true)
       darkRT.destroy(true)
       contentRT?.destroy(true)
       paperRT?.destroy(true)
@@ -1330,9 +1386,9 @@ export class LightingRenderer {
    * (Re)builds one light's geometry in its own frame, centred on the light: the swept polygon
    * filled with a white radial gradient (full to the bright edge, then the falloff to the dim
    * edge). Colour and strength are a tint and an alpha set per frame, so a sky change or a
-   * flicker never rebuilds this.
+   * flicker never rebuilds this. `asWeight` draws the falloff as the merge's weight.
    */
-  private build(e: PoolEntry, light: LightChild, verts: VisibilityVertex[], key: string): void {
+  private build(e: PoolEntry, light: LightChild, verts: VisibilityVertex[], key: string, asWeight = false): void {
     if (e.key === key) return
     e.key = key
     e.gradient?.destroy()
@@ -1347,7 +1403,8 @@ export class LightingRenderer {
     const zone = 1 - featherOffset
     for (let i = 1; i <= FALLOFF_STOPS; i++) {
       const t = i / FALLOFF_STOPS
-      colorStops.push({ offset: featherOffset + zone * t, color: stop(falloffAt(light.falloff, t)) })
+      const share = falloffAt(light.falloff, t)
+      colorStops.push({ offset: featherOffset + zone * t, color: stop(asWeight ? mergeWeight(share) : share) })
     }
     e.gradient = new FillGradient({
       type: 'radial',
@@ -1410,7 +1467,7 @@ export class LightingRenderer {
       const verts = lightManager.getOrComputePolygon(light)
       if (!verts || verts.length < 3) continue
       const e = this.entry(this.lightPool, this.lightLayer, light.id)
-      this.build(e, light, verts, geometryKey(light, lightManager))
+      this.build(e, light, verts, geometryKey(light, lightManager), this.merge !== null)
       const anim = animationFactor(light.animation, light.id, inputs.t)
       const grade = this.gradeAt(light.position.x, light.position.y, inputs)
       const [r, g, b] = gradedLight(light.color, grade)
@@ -1418,7 +1475,8 @@ export class LightingRenderer {
       e.g.scale.set(anim.radius)
       this.poseWedge(e, this.lightLayer, light, inputs.mt, anim.radius)
       e.g.tint = (r << 16) | (g << 8) | b
-      e.g.alpha = clamp01(light.intensity * headroom(grade) * easePresence(weightOf(light.id)) * anim.intensity)
+      const strength = clamp01(light.intensity * headroom(grade) * easePresence(weightOf(light.id)) * anim.intensity)
+      e.g.alpha = this.merge ? mergeWeight(strength) : strength
       posed.add(light.id)
     }
     return posed
@@ -1433,10 +1491,15 @@ export class LightingRenderer {
     this.penumbra.quality = blurPasses(this.penumbra.strength)
   }
 
-  /** One light pass into `target`: the posed lights `inPass` takes and the glows in `glowIds`, blurred once as a sum. */
+  /**
+   * One light pass into `target`: the posed lights `inPass` takes and the glows in `glowIds`, blurred once as a sum.
+   * With `acc`, the half-float path: the lights drawn there as weights, merged into `target` and
+   * blurred, then the glows laid on sharp, as they are without it.
+   */
   private drawLights(
     space: Space,
     target: RenderTexture,
+    acc: RenderTexture | null,
     posed: ReadonlySet<string>,
     inPass: (lightId: string) => boolean,
     glowIds: ReadonlySet<string>,
@@ -1447,6 +1510,17 @@ export class LightingRenderer {
     this.poseWorld(this.lightLayer, space)
     this.poseWorld(this.glowLayer, space)
     this.penumbraFor(space, softness)
+    if (this.merge && this.glowRoot && acc) {
+      const { strength, quality } = this.penumbra
+      this.lightLayer.filters = NO_FILTERS
+      this.engine.renderToTexture(this.lightRoot, acc, true, 'live')
+      this.merge.resolve(acc, target, space.width, space.height)
+      if (strength >= 0.5) this.merge.blur(target, acc, space.width, space.height, strength, quality)
+      if ([...this.glowPool.values()].some((sprite) => sprite.visible)) {
+        this.engine.renderToTexture(this.glowRoot, target, false, 'live')
+      }
+      return
+    }
     this.lightLayer.filters = this.penumbra.strength >= 0.5 ? this.penumbraFilters : NO_FILTERS
     this.engine.renderToTexture(this.lightRoot, target, true, 'live')
   }
@@ -1557,7 +1631,7 @@ export class LightingRenderer {
       }
     }
     place(this.gradeSprite, stat.grade, x, y, k)
-    place(this.lightSprite, stat.light, x, y, k)
+    if (!this.merge) place(this.lightSprite, stat.light, x, y, k)
     this.darkSprite.visible = stat.dark !== null
     if (stat.dark) place(this.darkSprite, stat.dark, x, y, k)
     this.paperSprite.visible = stat.paper !== null
@@ -1566,8 +1640,26 @@ export class LightingRenderer {
     if (this.paperOutside.visible) this.drawOutside(cam, x, y, stat.space.width * k, stat.space.height * k)
 
     const kh = hot ? cam.tpu / hot.space.tpu : 1
-    this.hotSprite.visible = !!hot?.light
-    if (hot?.light) place(this.hotSprite, hot.light, cam.ox - hot.space.ox * kh, cam.oy - hot.space.oy * kh, kh)
+    if (this.merge) {
+      this.merge.setJoin(
+        cam.width,
+        cam.height,
+        { light: stat.light, grade: stat.grade, x, y, width: stat.space.width * k, height: stat.space.height * k },
+        hot?.light
+          ? {
+              light: hot.light,
+              x: cam.ox - hot.space.ox * kh,
+              y: cam.oy - hot.space.oy * kh,
+              width: hot.space.width * kh,
+              height: hot.space.height * kh,
+            }
+          : null,
+        rgb(levelGrade),
+      )
+    } else {
+      this.hotSprite.visible = !!hot?.light
+      if (hot?.light) place(this.hotSprite, hot.light, cam.ox - hot.space.ox * kh, cam.oy - hot.space.oy * kh, kh)
+    }
     this.hotDarkSprite.visible = !!hot?.dark
     if (hot?.dark) place(this.hotDarkSprite, hot.dark, cam.ox - hot.space.ox * kh, cam.oy - hot.space.oy * kh, kh)
 
@@ -1656,8 +1748,11 @@ export class LightingRenderer {
     this.compositingSprite.height = height
     // The hot buffers are screen-sized and are made again on their next pass. The static ones
     // lie over the map at resolution 1: neither the screen's size nor its density touches them.
+    this.merge?.release()
     this.hotRT?.destroy(true)
     this.hotRT = null
+    this.hotAccRT?.destroy(true)
+    this.hotAccRT = null
     this.hotDarkRT?.destroy(true)
     this.hotDarkRT = null
     this.lastHotKey = ''
@@ -1682,10 +1777,13 @@ export class LightingRenderer {
     this.gradeBlur.destroy()
     this.spillBlur.destroy()
     this.glowWhite.destroy()
+    this.merge?.release()
     this.lightFBO.destroy(true)
     this.hotRT?.destroy(true)
+    this.hotAccRT?.destroy(true)
     this.hotDarkRT?.destroy(true)
     this.hotRT = null
+    this.hotAccRT = null
     this.hotDarkRT = null
     this.dropStatic()
     this.content = null
@@ -1694,6 +1792,13 @@ export class LightingRenderer {
     this.lightRoot.destroy({ children: true })
     this.darkRoot.destroy({ children: true })
     this.finalRoot.destroy({ children: true })
+    if (this.merge) {
+      this.glowRoot?.destroy({ children: true })
+      this.lightSprite.destroy()
+      this.hotSprite.destroy()
+      this.merge.destroy()
+      this.merge = null
+    }
   }
 }
 

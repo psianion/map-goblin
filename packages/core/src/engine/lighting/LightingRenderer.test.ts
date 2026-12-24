@@ -96,6 +96,33 @@ vi.mock('pixi.js', () => {
     destroy(): void {}
   }
   class MockRenderTexture {}
+  class MockMeshGeometry {
+    private buffers: Record<string, { data: Float32Array; update: () => void }>;
+    constructor(o: { positions: Float32Array; uvs: Float32Array }) {
+      this.buffers = { aPosition: { data: o.positions, update: () => {} }, aUV: { data: o.uvs, update: () => {} } };
+    }
+    getBuffer(name: string) { return this.buffers[name]; }
+    destroy(): void {}
+  }
+  class MockMesh extends MockContainer {
+    geometry: unknown;
+    shader: unknown;
+    constructor(o: { geometry: unknown; shader: unknown }) {
+      super();
+      this.geometry = o.geometry;
+      this.shader = o.shader;
+    }
+  }
+  // Pixi turns a plain object of { value, type } into a uniform group; a texture source stays itself.
+  const shaderFrom = (o: { resources: Record<string, Record<string, { value?: unknown }>> }) => ({
+    resources: Object.fromEntries(
+      Object.entries(o.resources).map(([name, r]) => [
+        name,
+        name.endsWith('Uniforms') ? { uniforms: Object.fromEntries(Object.entries(r).map(([k, u]) => [k, u.value])) } : r,
+      ]),
+    ),
+    destroy: () => {},
+  });
   class MockMatrix {
     a = 1;
     b = 0;
@@ -126,9 +153,12 @@ vi.mock('pixi.js', () => {
     FillGradient: MockFillGradient,
     Matrix: MockMatrix,
     RenderTexture: MockRenderTexture,
+    Mesh: MockMesh,
+    MeshGeometry: MockMeshGeometry,
+    Shader: { from: shaderFrom },
     // The icon glyphs rasterize through `lucideIcons`, which falls back to `Texture.WHITE`
     // wherever there is no 2D context — jsdom, i.e. here.
-    Texture: { WHITE: { width: 1, height: 1 }, from: () => ({ width: 1, height: 1 }) },
+    Texture: { WHITE: { width: 1, height: 1 }, from: () => ({ width: 1, height: 1 }), EMPTY: { source: {} } },
   };
 });
 vi.mock('../../assets/textureLoader', () => ({
@@ -158,6 +188,8 @@ import type { RenderEngine } from '../RenderEngine';
 import type { AssetChild, LightChild } from '../../store/types';
 import { skyFrame } from '../../shared/sky';
 import { clearFreeze } from '../../shared/freeze';
+import { mergeWeight } from '../../shared/lightMerge';
+import { blurPasses } from '../../shared/plateauShade';
 
 const light = (over: Partial<LightChild> = {}): LightChild => ({
   id: 'light-1',
@@ -247,7 +279,7 @@ describe('lightingSignature', () => {
 
 // ── The renderer on a fake engine ───────────────────────────────────────────
 
-type FakeTexture = { width: number; height: number; resolution?: number; destroy: () => void };
+type FakeTexture = { width: number; height: number; resolution?: number; format?: string; source?: object; destroy: () => void };
 
 /**
  * The map every fake table stands on: 40 by 30 cells. With the two-cell margin that is 44 by 34,
@@ -258,8 +290,8 @@ const MAP_TPU = 2048 / 44;
 const MAP_BUFFER = { width: 2048, height: Math.round(34 * MAP_TPU), resolution: 1 };
 type Node = { label?: string; children?: Node[]; visible?: boolean; fills?: unknown[]; clears?: number; alpha?: number; texture?: unknown };
 
-/** A renderer on a fake engine that records every pass as (root label, target). */
-function table(initialLights: LightChild[] = [light()], glows: AssetChild[] = []) {
+/** A renderer on a fake engine that records every pass as (root label, target). `float` gives the engine half-float targets. */
+function table(initialLights: LightChild[] = [light()], glows: AssetChild[] = [], float = false) {
   const overlay = {
     children: [] as Node[],
     addChild(c: Node) {
@@ -273,22 +305,27 @@ function table(initialLights: LightChild[] = [light()], glows: AssetChild[] = []
     },
   };
   const viewport = { width: 1280, height: 720, dpr: 1 };
-  const passes: { label: string; target: FakeTexture; root: Node; transform?: { a: number; tx: number; ty: number } }[] = [];
+  const passes: { label: string; target: FakeTexture; root: Node; clear?: boolean; transform?: { a: number; tx: number; ty: number } }[] = [];
   let made = 0;
+  const textures: FakeTexture[] = [];
   const engine = {
     overlay: () => overlay,
     viewport: () => viewport,
     worldToScreen: (wx: number, wy: number) => ({ x: wx, y: wy }),
-    createRenderTexture: (width: number, height: number, resolution?: number): FakeTexture => {
+    ...(float ? { supportsFloatTargets: () => true } : {}),
+    createRenderTexture: (width: number, height: number, resolution?: number, format?: string): FakeTexture => {
       made++;
-      return { width, height, resolution, destroy: () => {} };
+      const texture: FakeTexture = { width, height, resolution, format, source: {}, destroy: () => {} };
+      textures.push(texture);
+      return texture;
     },
-    renderToTexture: (c: unknown, texture: FakeTexture, _clear?: boolean, _shows?: string, transform?: { a: number; tx: number; ty: number }) => {
+    renderToTexture: (c: unknown, texture: FakeTexture, clear?: boolean, _shows?: string, transform?: { a: number; tx: number; ty: number }) => {
       const root = c as Node;
       passes.push({
         label: root.label || root.children?.[0]?.label || '',
         target: texture,
         root,
+        clear,
         ...(transform ? { transform: { a: transform.a, tx: transform.tx, ty: transform.ty } } : {}),
       });
     },
@@ -321,7 +358,7 @@ function table(initialLights: LightChild[] = [light()], glows: AssetChild[] = []
   const lastRoot = (label: string): Node => passes.filter((p) => p.label === label).at(-1)!.root;
   const sprite = (): { visible: boolean } =>
     overlay.children.find((c) => c.label === 'lightingComposite') as unknown as { visible: boolean };
-  return { renderer, lights, overlay, viewport, passes, labels, frame, sprite, find, lastRoot, made: () => made };
+  return { renderer, lights, overlay, viewport, passes, labels, frame, sprite, find, lastRoot, made: () => made, textures };
 }
 
 const iconCount = (overlay: { children: Node[] }): number =>
@@ -1165,5 +1202,156 @@ describe('work-count guards: static lighting lives in map space', () => {
     const passes = t.renderer.stats.lightPasses;
     t.renderer.updateAndRender(t.lights, 0, 0, 200, '#ffffff');
     expect(t.renderer.stats.lightPasses).toBe(passes);
+  });
+});
+
+// ── Merged lights: the half-float path ──────────────────────────────────────
+
+describe('merged lights, on an engine with half-float targets', () => {
+  const flicker = { kind: 'flicker' as const, speed: 1 };
+  const candle = light({ id: 'candle', animation: flicker, position: { x: 5, y: 5 } });
+  /** The blur's passes over the static buffer, both ways. */
+  const strength = Math.min(12, 0.25 * MAP_TPU) * NIGHT.penumbraScale;
+  const BLURS = Array.from({ length: 2 * blurPasses(strength) }, () => 'lightBlur');
+
+  type Join = Node & {
+    blendMode: string;
+    shader: { resources: Record<string, unknown> & { joinUniforms: { uniforms: { uHasHot: number; uStaticMap: Float32Array; uHotMap: Float32Array } } } };
+  };
+  const joinOf = (t: ReturnType<typeof table>): Join =>
+    t.lastRoot('finalRoot').children!.find((c) => c.label === 'lightJoin') as Join;
+
+  it('says which path it took', () => {
+    expect(table([light()], [], true).renderer.stats.floatLights).toBe(true);
+    expect(table().renderer.stats.floatLights).toBe(false);
+  });
+
+  it('makes its four light buffers half-float at resolution 1, and no other buffer', () => {
+    const t = table([light(), candle], [], true);
+    const float = t.textures.filter((x) => x.format === 'rgba16float');
+    expect(float.map(({ width, height, resolution }) => ({ width, height, resolution }))).toEqual([
+      MAP_BUFFER,
+      MAP_BUFFER,
+      { width: 640, height: 360, resolution: 1 },
+      { width: 640, height: 360, resolution: 1 },
+    ]);
+    expect(table([light(), candle]).textures.some((x) => x.format !== undefined)).toBe(false);
+  });
+
+  it('draws the lights, resolves them and blurs the result, ending in the light buffer', () => {
+    const t = table([light()], [], true);
+    t.passes.length = 0;
+    t.renderer.invalidate();
+    t.frame();
+    expect(BLURS.length).toBeGreaterThan(2);
+    expect(t.labels()).toEqual(['gradeRoot', 'lightRoot', 'lightResolve', ...BLURS, 'finalRoot']);
+    const acc = t.passes[1]!.target;
+    const lit = t.passes[2]!.target;
+    expect(acc).not.toBe(lit);
+    // To and fro between the two, the last pass into the light buffer.
+    t.passes.slice(3, -1).forEach((p, i) => expect(p.target).toBe(i % 2 ? lit : acc));
+    expect(t.passes.at(-2)!.target).toBe(lit);
+    expect((t.find(t.passes[1]!.root, 'lightLayer') as Node & { filters: unknown[] }).filters).toEqual([]);
+    expect(joinOf(t).shader.resources.uStatic).toBe(lit.source);
+    expect(joinOf(t).shader.resources.joinUniforms.uniforms.uHasHot).toBe(0);
+  });
+
+  it('lays the glows on last, sharp, over the blurred light', () => {
+    const t = table([light()], [prop({ glow: { strength: 0.4 } })], true);
+    t.passes.length = 0;
+    t.renderer.invalidate();
+    t.frame();
+    expect(t.labels()).toEqual(['gradeRoot', 'lightRoot', 'lightResolve', ...BLURS, 'glowRoot', 'finalRoot']);
+    const glow = t.passes.at(-2)!;
+    expect(glow).toMatchObject({ clear: false });
+    expect(glow.target).toBe(t.passes[2]!.target);
+    expect(t.find(glow.root, 'glow-brazier')!.alpha).toBeCloseTo(0.4);
+  });
+
+  it('joins the light over the grade in the place of the two light sprites', () => {
+    const t = table([light()], [], true);
+    expect(t.lastRoot('finalRoot').children!.map((c) => c.label)).toEqual([
+      'finalBg',
+      'gradeSprite',
+      'lightJoin',
+      'darkSprite',
+      'hotDarkSprite',
+      'paperSprite',
+      'paperOutside',
+    ]);
+    expect(joinOf(t).blendMode).toBe('add');
+  });
+
+  it('hands the join the static and the hot buffer where they lie under the camera', () => {
+    const t = table([light(), candle], [], true);
+    t.passes.length = 0;
+    laterBy(AMBIENT_STEP_MS, () => t.renderer.updateAndRender(t.lights, 10, 20, 4, '#ffffff'));
+    const { resources } = joinOf(t).shader;
+    const { uHasHot, uStaticMap, uHotMap } = resources.joinUniforms.uniforms;
+    expect(uHasHot).toBe(1);
+    expect(resources.uHot).toBe(t.passes.find((p) => p.label === 'lightResolve')!.target.source);
+    // The map's middle, world (20, 15), is the static buffer's middle; at half scale it is (20, -10) here.
+    expect(20 * uStaticMap[0]! + uStaticMap[2]!).toBeCloseTo(0.5, 3);
+    expect(-10 * uStaticMap[1]! + uStaticMap[3]!).toBeCloseTo(0.5, 3);
+    // The hot buffer is the view's own.
+    expect(640 * uHotMap[0]! + uHotMap[2]!).toBeCloseTo(1, 6);
+    expect(360 * uHotMap[1]! + uHotMap[3]!).toBeCloseTo(1, 6);
+  });
+
+  it('draws a pooled light at its strength raised to the merge’s power, in the same tint', () => {
+    const drawn = (float: boolean) => {
+      const t = table([light()], [], float);
+      return t.find(t.lastRoot('lightRoot'), 'light-light-1') as Node & { alpha: number; tint: number };
+    };
+    expect(drawn(true).alpha).toBeCloseTo(mergeWeight(drawn(false).alpha), 9);
+    expect(drawn(true).tint).toBe(drawn(false).tint);
+  });
+
+  it('exports through buffers of its own, then puts the live ones back', () => {
+    const t = table([light()], [], true);
+    const live = joinOf(t).shader.resources.uStatic;
+    t.passes.length = 0;
+    t.renderer.renderInto({ width: 4096, height: 3072, destroy: () => {} } as never, 128, 4096, 3072, NIGHT);
+    const lights = t.passes.filter((p) => ['lightRoot', 'lightResolve'].includes(p.label));
+    expect(lights).toHaveLength(2);
+    for (const p of lights) expect(p.target).toMatchObject({ width: 2048, height: 1536, resolution: 1, format: 'rgba16float' });
+    t.frame();
+    expect(joinOf(t).shader.resources.uStatic).toBe(live);
+  });
+
+  it('counts its passes exactly as the 8-bit path does', () => {
+    const run = (float: boolean) => {
+      let now = 1000;
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      try {
+        const t = table([light(), candle, light({ id: 'void', darkness: true, position: { x: 30, y: 20 } })], [prop()], float);
+        const step = (ms: number, x: number, zoom: number): void => {
+          now += ms;
+          t.renderer.updateAndRender(t.lights, x, 200, zoom, '#ffffff');
+        };
+        for (let i = 0; i < 10; i++) step(0, 100, 1.5); // still
+        for (let i = 0; i < 10; i++) step(0, 100 + i, 1.5); // a pan
+        for (let i = 0; i < 10; i++) step(0, 100, 1.5 + i / 10); // a zoom
+        for (let i = 0; i < 60; i++) step(1000 / 60, 100, 1.5); // a second of flicker
+        t.renderer.setSky(NOON);
+        step(16, 100, 1.5);
+        t.viewport.width = 1000;
+        step(16, 100, 1.5);
+        t.renderer.renderInto({ width: 512, height: 512, destroy: () => {} } as never, 16, 512, 512, NIGHT);
+        step(16, 100, 1.5);
+        const { recomposites, gradePasses, lightPasses, darkPasses, finalPasses, contentPasses, hotPasses } = t.renderer.stats;
+        return { recomposites, gradePasses, lightPasses, darkPasses, finalPasses, contentPasses, hotPasses };
+      } finally {
+        vi.restoreAllMocks();
+      }
+    };
+    const merged = run(true);
+    expect(merged.hotPasses).toBeGreaterThan(5);
+    expect(merged).toEqual(run(false));
+  });
+
+  it('frees everything without a fuss', () => {
+    const t = table([light(), candle], [prop()], true);
+    expect(() => t.renderer.destroy()).not.toThrow();
   });
 });
