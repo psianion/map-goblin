@@ -120,4 +120,48 @@ describe('the wall bands of a layer', () => {
     expect(JSON.stringify({ walls: moved })).toBe(`{"walls":${moved.key}}`);
     expect(levelWallBands([], [])).toBe(NO_WALLS);
   });
+
+  describe('when its layer is replaced', () => {
+    const rockLine = (half: number, x = 0): RockLine => ({ edge: [[0, 0], [6, 0]], closed: false, runs: [[[x, -0.2], [6, -0.2]]], half });
+    // One band of every kind: rock, the outline's other edges, a drawn wall, a blocking prop.
+    const full = (): DungeonLayer =>
+      layerOf({
+        rockLines: [rockLine(0.5)],
+        standaloneWalls: [wall([[10, 0], [10, 5]], { width: 1 })],
+        children: [prop({ blocksLight: true })],
+      });
+
+    it('keeps the bands, the object and the key for an equal copy, and for a copy of that', () => {
+      const layer = full();
+      const bands = layerWallBands(layer, undefined);
+      const walls = levelWallBands([layer], []);
+      expect(bands).toHaveLength(4);
+      for (const copy of [structuredClone(layer), structuredClone(layer)]) {
+        expect(layerWallBands(copy, undefined)).toBe(bands);
+        const again = levelWallBands([copy], []);
+        expect(again).toBe(walls);
+        expect(again.key).toBe(walls.key);
+      }
+    });
+
+    const changes: [string, (layer: DungeonLayer) => Partial<DungeonLayer>][] = [
+      ['a wall moved', (l) => ({ standaloneWalls: [{ ...l.standaloneWalls[0]!, points: [[10, 0], [10, 5.001]] }] })],
+      ['a wall longer by a point', (l) => ({ standaloneWalls: [{ ...l.standaloneWalls[0]!, points: [[10, 0], [10, 5], [12, 5]] }] })],
+      ['a wall added', (l) => ({ standaloneWalls: [...l.standaloneWalls, wall([[12, 0], [12, 5]])] })],
+      ['a wall removed', () => ({ standaloneWalls: [] })],
+      ['a wall’s width changed', (l) => ({ standaloneWalls: [{ ...l.standaloneWalls[0]!, width: 1.2 }] })],
+      ['rock relaid along another line', () => ({ rockLines: [rockLine(0.5, 0.1)] })],
+      ['rock relaid at another half width', () => ({ rockLines: [rockLine(0.6)] })],
+      ['a prop no longer blocking', () => ({ children: [prop()] })],
+      ['the layer hidden', () => ({ visible: false })],
+    ];
+    it.each(changes)('gives a new key for %s', (_what, change) => {
+      const layer = full();
+      const before = levelWallBands([layer], []);
+      const copy = structuredClone(layer);
+      const after = levelWallBands([{ ...copy, ...change(copy) }], []);
+      expect(after).not.toBe(before);
+      expect(after.key).not.toBe(before.key);
+    });
+  });
 });

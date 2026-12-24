@@ -182,10 +182,26 @@ function propBands(layer: DungeonLayer): WallBand[] {
   }));
 }
 
+/** Whether two lists hold the same points, number for number. */
+const sameList = (a: readonly Pt[] | undefined, b: readonly Pt[] | undefined): boolean =>
+  a === b || (!!a && !!b && a.length === b.length && a.every((p, i) => p[0] === b[i]![0] && p[1] === b[i]![1]));
+
+/** Whether two layers' bands are the same in everything the mask is drawn from: exact, so no change is ever missed. */
+const sameBands = (a: readonly WallBand[], b: readonly WallBand[]): boolean =>
+  a.length === b.length &&
+  a.every((p, i) => {
+    const q = b[i]!;
+    return p.closed === q.closed && p.half === q.half && p.filled === q.filled && p.rock === q.rock && sameList(p.points, q.points) && sameList(p.reach, q.reach);
+  });
+
 /** What a layer's bands are read from, by identity, and the bands they gave. */
 const kept = new Map<string, { keys: readonly unknown[]; bands: WallBand[] }>();
 
-/** One layer's bands, worked out again only when something they are read from is replaced. */
+/**
+ * One layer's bands, worked out again only when something they are read from is replaced. A reveal
+ * or a map fetched again replaces the layer with an equal copy: bands that come out the same are
+ * the kept array still, so the mask is not redone for walls that did not change.
+ */
 export function layerWallBands(layer: DungeonLayer, look: RoomLook | undefined): WallBand[] {
   // The children by their blocking props alone (`propOccluderKey`: one arriving, moving or
   // switched to block). The floors' own pins are left out on purpose: the table never edits them
@@ -198,6 +214,7 @@ export function layerWallBands(layer: DungeonLayer, look: RoomLook | undefined):
     const rock = (layer.rockLines ?? []).filter((line) => line.kind !== 'cliff');
     bands = [...rockBands(rock), ...outlineBands(layer, look, rock), ...drawnBands(layer, look), ...propBands(layer)];
   }
+  if (hit && sameBands(hit.bands, bands)) bands = hit.bands;
   kept.set(layer.id, { keys, bands });
   return bands;
 }
@@ -207,7 +224,7 @@ let lastKey = 0;
 
 /**
  * The bands of every dungeon layer of the level shown, each layer in its level's look. The same
- * object, key and all, until one layer's bands are worked out again.
+ * object, key and all, until one layer's bands change.
  */
 export function levelWallBands(layers: readonly DungeonLayer[], levels: readonly Level[]): WallBands {
   const parts = layers.map((layer) => layerWallBands(layer, levelOf(levels, layer).look));

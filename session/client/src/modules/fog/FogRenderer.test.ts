@@ -5,7 +5,7 @@
 // Pixi's display objects need no GPU, so the layer is inspectable in jsdom; what lands in a
 // texture is the GPU's business.
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Container, Graphics, Mesh, Sprite, Ticker, updateRenderGroupTransforms } from 'pixi.js';
 import { PROTOCOL_VERSION, type PlayerInfo, type SessionState } from '@dnd/core/src/shared/protocol';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
@@ -19,6 +19,12 @@ import { useSessionStore } from '../../session/store';
 import { useAsPlayers } from './asPlayers';
 import { GRADE_STRENGTH, cellView, fogScene, glowPools, mountPlayerFogWhenReady } from './FogRenderer';
 import { tierPlan } from './tierPlan';
+
+// The real plan, counted: the fog runs it once each time it redoes its mask.
+vi.mock('./tierPlan', async (orig) => {
+  const real = await orig<typeof import('./tierPlan')>();
+  return { ...real, tierPlan: vi.fn(real.tierPlan) };
+});
 
 const FRAME = { minX: 0, minY: 0, maxX: 20, maxY: 10 };
 const LEVELS = [
@@ -342,6 +348,41 @@ describe('the mounted fog layer', () => {
       expect(rebuilds()).toBe(before);
       useSessionStore.setState({ docShown: grown });
       expect(rebuilds()).toBe(before + 1);
+    });
+
+    it('runs the mask again for a folded reveal only when it changes a wall', async () => {
+      const walled = (x: number) =>
+        ({
+          id: 'walled',
+          type: 'dungeon',
+          levelId: 'upper',
+          visible: true,
+          locked: false,
+          rooms: [],
+          children: [],
+          mergedFloor: [],
+          standaloneWalls: [{ id: 'w1', points: [[x, 0], [x, 5]], wallType: 'normal', direction: 'both', color: '#000000', roughness: 0 }],
+          style: { wallTextureSetId: 'GG_Fieldstone', wallWidth: 0.5 },
+        }) as never;
+      const foldIn = (x: number): void => {
+        const grown = { ...(useSessionStore.getState().mapData as object) };
+        useSessionStore.setState({ mapData: grown });
+        useStore.setState({ layers: [walled(x)] });
+        useSessionStore.setState({ docShown: grown });
+      };
+      seat(player, { on: true, cleared: { upper: cleared([[3, 3]]) } }, [own, other]);
+      useStore.setState({ layers: [walled(4)] });
+      mount();
+      await flush();
+      expect(fogScene().walls.bands).toHaveLength(1);
+      const before = rebuilds();
+      const masks = vi.mocked(tierPlan).mock.calls.length;
+      foldIn(4);
+      expect(rebuilds()).toBe(before + 1);
+      expect(vi.mocked(tierPlan).mock.calls.length).toBe(masks);
+      foldIn(5);
+      expect(rebuilds()).toBe(before + 2);
+      expect(vi.mocked(tierPlan).mock.calls.length).toBe(masks + 1);
     });
 
     it('does not rebuild when the map changes in a way the fog does not read', async () => {
