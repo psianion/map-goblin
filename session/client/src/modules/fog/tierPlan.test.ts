@@ -985,4 +985,66 @@ describe('the cut-back to a found wall', () => {
     expect(rock).toHaveLength(2);
     expect(rock.flatMap((w) => w.points)).not.toContainEqual([9.85, 8.85]);
   });
+
+  describe('kept while the walls and the record are the same', () => {
+    const wall = line([1.5, 0], [1.5, 12]);
+    const cells = block(2, 8, 2, 9);
+    /** The two results the wall work gives, as a plan draws them. */
+    const workOf = (plan: DrawPlan): { found: unknown; back: unknown } => ({
+      found: opsOn(plan, 'wall').find((o) => o.kind === 'lines' && o.lines),
+      back: opsOn(plan, 'mask').find((o) => o.kind === 'polys'),
+    });
+    const arraysOf = (plan: DrawPlan): unknown[] => {
+      const { found, back } = workOf(plan) as { found: Extract<DrawOp, { kind: 'lines' }>; back: Extract<DrawOp, { kind: 'polys' }> };
+      return [found.lines, back.polys];
+    };
+
+    it('gives the same found walls and rectangles back for the same walls and an equal record, and draws the same', () => {
+      const walls = [wall];
+      const first = tierPlan({ frame: MAP, cleared: recordOf(cells), band: 0.95, walls });
+      // The record is rebuilt on every pass over the scene: equal, never the same object.
+      const again = tierPlan({ frame: MAP, cleared: recordOf(cells), band: 0.95, walls });
+      const [a, b] = [arraysOf(first), arraysOf(again)];
+      expect(b[0]).toBe(a[0]);
+      expect(b[1]).toBe(a[1]);
+      expect(again).toEqual(first);
+    });
+
+    it('keeps them through the seat’s own token and the band changing, and draws the new ones', () => {
+      const walls = [wall];
+      const token = (x: number): Polygon => [[x, 4], [x + 1, 4], [x + 1, 5], [x, 5]];
+      const cleared = recordOf(cells);
+      const first = tierPlan({ frame: MAP, cleared, own: [token(4)], band: 0.95, walls });
+      const moved = tierPlan({ frame: MAP, cleared, own: [token(5)], band: 0.5, walls });
+      expect(arraysOf(moved)[0]).toBe(arraysOf(first)[0]);
+      expect(arraysOf(moved)[1]).toBe(arraysOf(first)[1]);
+      expect(opsOn(moved, 'mask').at(-1)).toMatchObject({ polys: [token(5)] });
+      expect(opsOn(moved, 'scrim')[2]).toMatchObject({ polys: arraysOf(first)[1], grow: 0.5 });
+    });
+
+    it('works them out afresh for one cell more, other walls or another grid, as if nothing was kept', () => {
+      const walls = [wall];
+      const plan = (w: WallBand[], cleared: RegionMask): DrawPlan => tierPlan({ frame: MAP, cleared, walls: w });
+      // An array never handed over before has nothing kept for it.
+      const fresh = (w: WallBand[], cleared: RegionMask): DrawPlan => plan([...w], cleared);
+      const shifted = (by: number): RegionMask => ({ ...recordOf(cells), minX: by });
+      const other = [line([1.75, 0], [1.75, 12])];
+      for (const [w, cleared] of [
+        [walls, recordOf(cells, [[2, 10]])],
+        [walls, recordOf(cells)],
+        [other, recordOf(cells)],
+        [walls, shifted(-1)],
+        [walls, shifted(0)],
+        [walls, { ...recordOf(cells), cols: MAP.maxY, rows: MAP.maxX }],
+      ] as [WallBand[], RegionMask][]) {
+        const before = plan(walls, recordOf(cells));
+        const got = plan(w, cleared);
+        expect(got).toEqual(fresh(w, cleared));
+        if (w !== walls || cleared.minX !== 0 || cleared.cols !== 18) expect(got).not.toEqual(before);
+      }
+      const more = arraysOf(plan(walls, recordOf(cells, [[2, 10]])))[1] as Polygon[];
+      expect(inRects(more, 1.75, 10.5)).toBe(true);
+      expect(inRects(arraysOf(plan(walls, recordOf(cells)))[1] as Polygon[], 1.75, 10.5)).toBe(false);
+    });
+  });
 });

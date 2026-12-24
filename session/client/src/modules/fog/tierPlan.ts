@@ -465,7 +465,8 @@ const ON_EDGE = 1e-6;
 
 /** Whether the segment `a`→`b` runs through the inside of the cell square at (`x`, `y`), not along its edge. */
 function runsThrough(x: number, y: number, a: readonly [number, number], b: readonly [number, number]): boolean {
-  let [t0, t1] = [0, 1];
+  let t0 = 0;
+  let t1 = 1;
   for (let axis = 0; axis < 2; axis++) {
     const lo = (axis === 0 ? x : y) + ON_EDGE;
     const hi = lo + 1 - 2 * ON_EDGE;
@@ -474,11 +475,59 @@ function runsThrough(x: number, y: number, a: readonly [number, number], b: read
       if (a[axis]! <= lo || a[axis]! >= hi) return false;
       continue;
     }
-    const [u, v] = [(lo - a[axis]!) / d, (hi - a[axis]!) / d];
+    const u = (lo - a[axis]!) / d;
+    const v = (hi - a[axis]!) / d;
     t0 = Math.max(t0, Math.min(u, v));
     t1 = Math.min(t1, Math.max(u, v));
   }
   return t1 > t0;
+}
+
+/** One edge of a wall's line or a prop's ring, in cells of the record's grid. */
+interface Segment {
+  a: readonly [number, number];
+  b: readonly [number, number];
+  prop: boolean;
+}
+
+/** Hands every edge of a band to `visit`, once for each cell of the grid it runs in or along the edge of. */
+function eachCell(wall: WallBand, { minX, minY, cols, rows }: RegionMask, visit: (col: number, row: number, s: Segment) => void): void {
+  const n = wall.points.length;
+  if (n < 2 || !(wall.filled || wall.half > 0)) return;
+  const edges = wall.closed ? n : n - 1;
+  for (let i = 0; i < edges; i++) {
+    const p = wall.points[i]!;
+    const q = wall.points[(i + 1) % n]!;
+    const s: Segment = { a: [p[0] - minX, p[1] - minY], b: [q[0] - minX, q[1] - minY], prop: wall.filled === true };
+    const c0 = Math.max(0, Math.floor(Math.min(s.a[0], s.b[0]) - ON_EDGE));
+    const c1 = Math.min(cols - 1, Math.floor(Math.max(s.a[0], s.b[0]) + ON_EDGE));
+    const r0 = Math.max(0, Math.floor(Math.min(s.a[1], s.b[1]) - ON_EDGE));
+    const r1 = Math.min(rows - 1, Math.floor(Math.max(s.a[1], s.b[1]) + ON_EDGE));
+    for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) visit(col, row, s);
+  }
+}
+
+/** Whether two records lie on the same grid. */
+const sameGrid = (a: RegionMask, b: RegionMask): boolean => a.minX === b.minX && a.minY === b.minY && a.cols === b.cols && a.rows === b.rows;
+
+let lastNear: { walls: readonly WallBand[]; grid: RegionMask; near: Map<number, Segment[]> } | null = null;
+
+/**
+ * The level's wall segments in or on the edge of each cell of the grid. Kept until the walls or
+ * the grid are others: what is cleared does not come into it.
+ */
+function segmentsByCell(walls: readonly WallBand[], grid: RegionMask): Map<number, Segment[]> {
+  if (lastNear && lastNear.walls === walls && sameGrid(lastNear.grid, grid)) return lastNear.near;
+  const near = new Map<number, Segment[]>();
+  for (const wall of walls) {
+    eachCell(wall, grid, (col, row, s) => {
+      const list = near.get(row * grid.cols + col);
+      if (list) list.push(s);
+      else near.set(row * grid.cols + col, [s]);
+    });
+  }
+  lastNear = { walls, grid: { ...grid }, near };
+  return near;
 }
 
 /**
@@ -512,42 +561,17 @@ export function wallCutBack(found: readonly WallBand[], walls: readonly WallBand
     const bit = row * cols + col;
     return (bytes[bit >>> 3]! & (1 << (bit & 7))) !== 0;
   };
-  // Everything below is in cells of the grid: the walls' segments, moved to its corner.
-  interface Segment {
-    a: readonly [number, number];
-    b: readonly [number, number];
-    prop: boolean;
-  }
-  const eachCell = (wall: WallBand, visit: (col: number, row: number, s: Segment) => void): void => {
-    const n = wall.points.length;
-    if (n < 2 || !(wall.filled || wall.half > 0)) return;
-    for (let i = 0; i < (wall.closed ? n : n - 1); i++) {
-      const [p, q] = [wall.points[i]!, wall.points[(i + 1) % n]!];
-      const s: Segment = { a: [p[0] - minX, p[1] - minY], b: [q[0] - minX, q[1] - minY], prop: wall.filled === true };
-      const [c0, c1] = [Math.floor(Math.min(s.a[0], s.b[0]) - ON_EDGE), Math.floor(Math.max(s.a[0], s.b[0]) + ON_EDGE)];
-      const [r0, r1] = [Math.floor(Math.min(s.a[1], s.b[1]) - ON_EDGE), Math.floor(Math.max(s.a[1], s.b[1]) + ON_EDGE)];
-      for (let row = Math.max(0, r0); row <= Math.min(rows - 1, r1); row++) {
-        for (let col = Math.max(0, c0); col <= Math.min(cols - 1, c1); col++) visit(col, row, s);
-      }
-    }
-  };
+  // Everything below is in cells of the grid.
   const cut = new Set<number>();
   for (const wall of found) {
     if (wall.filled) continue;
-    eachCell(wall, (col, row, s) => {
-      if (!clear(col, row) && runsThrough(col, row, s.a, s.b)) cut.add(row * cols + col);
+    eachCell(wall, cleared, (col, row, s) => {
+      const key = row * cols + col;
+      if (!cut.has(key) && !clear(col, row) && runsThrough(col, row, s.a, s.b)) cut.add(key);
     });
   }
   if (cut.size === 0) return [];
-  /** The segments in or on the edge of each cell. */
-  const near = new Map<number, Segment[]>();
-  for (const wall of walls) {
-    eachCell(wall, (col, row, s) => {
-      const list = near.get(row * cols + col);
-      if (list) list.push(s);
-      else near.set(row * cols + col, [s]);
-    });
-  }
+  const near = segmentsByCell(walls, cleared);
   const segments = (col: number, row: number): readonly Segment[] => near.get(row * cols + col) ?? [];
 
   /** A way into a cell: along x or y (`axis`), towards more or less of it (`dir`). */
@@ -567,8 +591,10 @@ export function wallCutBack(found: readonly WallBand[], walls: readonly WallBand
     const mid = (lo + hi) / 2;
     let stop: number | null = null;
     for (const { a, b } of list) {
-      const [ua, ub] = [a[across]!, b[across]!];
-      const [least, most] = [Math.min(ua, ub), Math.max(ua, ub)];
+      const ua = a[across]!;
+      const ub = b[across]!;
+      const least = Math.min(ua, ub);
+      const most = Math.max(ua, ub);
       if (least === most || mid < least || mid > most) continue;
       const depth = (u: number): number => (a[axis] + ((u - ua) / (ub - ua)) * (b[axis] - a[axis]) - edge) * dir;
       const met = depth(mid);
@@ -578,16 +604,30 @@ export function wallCutBack(found: readonly WallBand[], walls: readonly WallBand
     }
     return stop === null ? null : Math.min(1, stop);
   };
-  /** Whether the cleared cell at (`col`, `row`) is seen where a walk out of it at `mid` starts. */
-  const lends = (col: number, row: number, { axis }: Way, mid: number): boolean =>
-    segments(col, row).every(({ a, b, prop }) => {
+  /** The walls that run through a cleared cell along the walks out of it. */
+  const alongside = (col: number, row: number, { axis }: Way): Segment[] =>
+    segments(col, row).filter(
+      ({ a, b, prop }) => !prop && Math.abs(b[axis] - a[axis]) >= Math.abs(b[1 - axis]! - a[1 - axis]!) && runsThrough(col, row, a, b),
+    );
+  /** Whether the cleared cell at (`col`, `row`) is seen where a walk out of it at `mid` starts, on its side of the walls `beside` it. */
+  const lends = (col: number, row: number, { axis }: Way, mid: number, beside: readonly Segment[]): boolean =>
+    beside.every(({ a, b }) => {
       const across = 1 - axis;
-      const along = b[axis] - a[axis];
-      if (prop || Math.abs(along) < Math.abs(b[across]! - a[across]!) || !runsThrough(col, row, a, b)) return true;
-      const t = Math.min(1, Math.max(0, ((axis === 0 ? col : row) + 0.5 - a[axis]) / along));
+      const t = Math.min(1, Math.max(0, ((axis === 0 ? col : row) + 0.5 - a[axis]) / (b[axis] - a[axis])));
       const side = Math.sign(mid - (a[across]! + t * (b[across]! - a[across]!)));
       return side !== 0 && (axis === 0 ? clear(col, row + side) : clear(col + side, row));
     });
+  /** How many walks the edge from `base` needs: one where every line lies straight across the whole of it, or off it. */
+  const walksOver = (list: readonly Segment[], { axis }: Way, base: number): number => {
+    const across = 1 - axis;
+    for (const { a, b } of list) {
+      const least = Math.min(a[across]!, b[across]!);
+      const most = Math.max(a[across]!, b[across]!);
+      if (least === most || most <= base || least >= base + 1) continue;
+      if (a[axis] !== b[axis] || least > base || most < base + 1) return CUT_BACK_WALKS;
+    }
+    return 1;
+  };
 
   /** What opens inside each cell, per round. */
   const first = new Map<number, Bounds[]>();
@@ -619,11 +659,14 @@ export function wallCutBack(found: readonly WallBand[], walls: readonly WallBand
       const list = [...segments(c, r), ...segments(col, row)];
       const edge = edgeOf(col, row, way);
       const base = way.axis === 0 ? row : col;
-      for (let i = 0; i < CUT_BACK_WALKS; i++) {
-        const [lo, hi] = [base + i / CUT_BACK_WALKS, base + (i + 1) / CUT_BACK_WALKS];
-        if (!lends(c, r, way, (lo + hi) / 2)) continue;
+      const beside = alongside(c, r, way);
+      const walks = beside.length > 0 ? CUT_BACK_WALKS : walksOver(list, way, base);
+      for (let i = 0; i < walks; i++) {
+        const lo = base + i / walks;
+        const hi = base + (i + 1) / walks;
+        if (!lends(c, r, way, (lo + hi) / 2, beside)) continue;
         const depth = walk(list, way, edge, lo, hi, -0.5);
-        if (depth === null) met[i] = true;
+        if (depth === null) met.fill(true, walks === 1 ? 0 : i, walks === 1 ? CUT_BACK_WALKS : i + 1);
         else if (depth > ON_EDGE) open(first, key, walked(way, edge, lo, hi, depth));
       }
       return met;
@@ -645,16 +688,19 @@ export function wallCutBack(found: readonly WallBand[], walls: readonly WallBand
     for (const way of WAYS) {
       const [col, row] = way.axis === 0 ? [(key % cols) + way.dir, Math.floor(key / cols)] : [key % cols, Math.floor(key / cols) + way.dir];
       if (!inGrid(col, row) || clear(col, row)) continue;
+      const edge = edgeOf(col, row, way);
+      const reaching = rects.filter((r) => Math.abs((way.axis === 0 ? (way.dir > 0 ? r.maxX : r.minX) : way.dir > 0 ? r.maxY : r.minY) - edge) <= ON_EDGE);
+      if (reaching.length === 0) continue;
       const list = segments(col, row);
       if (!list.some((s) => !s.prop && runsThrough(col, row, s.a, s.b))) continue;
-      const edge = edgeOf(col, row, way);
       const base = way.axis === 0 ? row : col;
-      for (const rect of rects) {
-        const reach = way.axis === 0 ? (way.dir > 0 ? rect.maxX : rect.minX) : way.dir > 0 ? rect.maxY : rect.minY;
-        if (Math.abs(reach - edge) > ON_EDGE) continue;
-        const [from, to] = way.axis === 0 ? [rect.minY, rect.maxY] : [rect.minX, rect.maxX];
-        for (let i = 0; i < CUT_BACK_WALKS; i++) {
-          const [lo, hi] = [Math.max(from, base + i / CUT_BACK_WALKS), Math.min(to, base + (i + 1) / CUT_BACK_WALKS)];
+      const walks = walksOver(list, way, base);
+      for (const rect of reaching) {
+        const from = way.axis === 0 ? rect.minY : rect.minX;
+        const to = way.axis === 0 ? rect.maxY : rect.maxX;
+        for (let i = 0; i < walks; i++) {
+          const lo = Math.max(from, base + i / walks);
+          const hi = Math.min(to, base + (i + 1) / walks);
           if (hi - lo <= ON_EDGE) continue;
           const depth = walk(list, way, edge, lo, hi, 0);
           if (depth !== null && depth > ON_EDGE) open(second, row * cols + col, walked(way, edge, lo, hi, depth));
@@ -700,6 +746,23 @@ export function wallCutBack(found: readonly WallBand[], walls: readonly WallBand
     [minX + r.maxX, minY + r.maxY],
     [minX + r.minX, minY + r.maxY],
   ]);
+}
+
+let lastWork: { walls: readonly WallBand[]; cleared: RegionMask; found: WallBand[]; back: Polygon[] } | null = null;
+
+/**
+ * The found walls and the cut-back to them, kept from the last plan while the walls are the same
+ * array and the record is equal: most rebuilds on a seat are its own token stepping, which touches
+ * neither. The walls go by identity, since `levelWallBands` hands out a new array whenever a band
+ * changes; the record by value, since the scene makes a new one each time. Both are worked out
+ * from these two alone, so nothing else can leave a kept result stale.
+ */
+function wallWork(walls: readonly WallBand[], cleared: RegionMask | undefined): { found: readonly WallBand[]; back: readonly Polygon[] } {
+  if (walls.length === 0 || !cleared) return { found: [], back: [] };
+  if (lastWork && lastWork.walls === walls && sameGrid(lastWork.cleared, cleared) && lastWork.cleared.bits === cleared.bits) return lastWork;
+  const found = discoveredWalls(walls, cleared);
+  lastWork = { walls, cleared: { ...cleared }, found, back: wallCutBack(found, walls, cleared) };
+  return lastWork;
 }
 
 /** The two native blends P0 proved into a RenderTexture on 8.17. Nothing else is allowed. */
@@ -897,8 +960,7 @@ export function tierPlan(scene: TierScene): DrawPlan {
   const own = usable(scene.own ?? []);
   const cleared = cellTexture(scene.cleared);
   // Part 1 — the walls a cleared cell touches, and what is drawn clear up to them.
-  const walls = discoveredWalls(scene.walls ?? [], scene.cleared);
-  const back = wallCutBack(walls, scene.walls ?? [], scene.cleared);
+  const { found: walls, back } = wallWork(scene.walls ?? [], scene.cleared);
   const ops: DrawOp[] = [];
   if (cleared) ops.push({ kind: 'cells', target: 'mask', cells: cleared, blurCells: 0, color: MASK_LIVE, blend: 'normal' });
   if (back.length > 0) ops.push({ kind: 'polys', target: 'mask', polys: back, grow: 0, color: MASK_LIVE, blend: 'normal' });
