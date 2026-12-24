@@ -10,6 +10,9 @@ import type { DungeonLayer, MaterialToolSettings, PieceFade, ShapeChild } from '
 import type { Polygon } from '../../types/geometry';
 import { patchArea, strokeArea } from '../../shared/materialPatch';
 import { pieceCovers } from '../../shared/pieces';
+import { smoothKeep } from '../../shared/caveFloor';
+import { tidyRings } from '../../shared/tidyRings';
+import { cutToFrame } from '../mapFrame';
 import { computeMergedFloor } from '../mergedFloor';
 import { FEATHER_DEFAULT, bakedFades, fadeErasedAt, fadesKeepAt, featherOf } from '../../shared/pieceFades';
 import { maskGridFor, softMaskPixels } from '../softMask';
@@ -17,7 +20,7 @@ import { MaterialTool, paintGroundPiece, pieceLook, softErase } from './Material
 import { CLEAR_WATER_MATERIAL } from '../../assets/materialKit';
 import type { Container } from 'pixi.js';
 import type { RenderEngine } from '../RenderEngine';
-import { carveFloors, pieceRegion } from './eraseShapes';
+import { carveFloors, eraseCrumb, pieceRegion } from './eraseShapes';
 import { snapshotChild, transformChild } from './childTransform';
 import { buildTargets, flipCommand, translation } from '../transformTargets';
 
@@ -298,6 +301,65 @@ describe('fades and cuts', () => {
     expect(patchArea(pieceRegion(byId('b')))).toBeCloseTo(0.24);
     carveFloors(layer(), layerId, [rect(0.1, -1, 2, 2)]);
     expect(shapes()).toHaveLength(0);
+  });
+
+  it('keeps the fine parts a fine brush leaves, down to its own dab', () => {
+    const cut = [rect(1.9, -1, 2.1, 1)];
+    setPieces(piece('a', rect(0, 0, 4, 0.2)));
+    carveFloors(layer(), layerId, cut, [], 'Erase', undefined, eraseCrumb(0.1));
+    expect(shapes()).toHaveLength(2);
+    setPieces(piece('b', rect(0, 0, 4, 0.2)));
+    carveFloors(layer(), layerId, cut);
+    expect(shapes()).toHaveLength(0);
+    expect(eraseCrumb(0.5)).toBe(0.5);
+    expect(eraseCrumb(3)).toBe(0.5);
+    expect(eraseCrumb(0.1)).toBeCloseTo(0.0314, 4);
+  });
+
+  it.each([0.5, 0])('cuts a fine stroke in two with a fine brush dragged across it, at Feather %s', (feather) => {
+    setPieces();
+    paintGroundPiece(layer(), layerId, strokeArea([[0, 0], [8, 0]], 0.1), GRASS, { textureId: GRASS, soft: 0.05 }, true, smoothKeep(0.1));
+    expect(shapes()).toHaveLength(1);
+    // The erase as the tool runs it on release, its stroke cut to the frame and tidied.
+    const points: [number, number][] = [[4, -1], [4, 1]];
+    const swept = tidyRings(cutToFrame(strokeArea(points, 0.1)));
+    carveFloors(layer(), layerId, swept, [], 'Erase', softErase(points, 0.1, swept, { feather, strength: 1 }), eraseCrumb(0.1));
+    expect(shapes()).toHaveLength(2);
+    const [left, right] = shapes().sort((a, b) => a.contours[0][0][0] - b.contours[0][0][0]);
+    expect(Math.max(...left.contours[0].map(([x]) => x))).toBeLessThan(4);
+    expect(Math.min(...right.contours[0].map(([x]) => x))).toBeGreaterThan(4);
+    for (const s of [left, right]) expect(patchArea(pieceRegion(s))).toBeGreaterThan(0.4);
+  });
+
+  it.each<[number, [number, number]]>([
+    [0.5, [8, 0]],
+    [1.5, [8, 0]],
+    [0.5, [8, 1.3]],
+  ])('cuts a smoothed stroke in two with a hard brush of its own size: radius %s, drawn to %s', (r, [ex, ey]) => {
+    setPieces();
+    paintGroundPiece(layer(), layerId, strokeArea([[0, 0], [ex, ey]], r), GRASS, { textureId: GRASS }, true, smoothKeep(r));
+    expect(shapes()).toHaveLength(1);
+    // At right angles through the stroke's middle, a cell past its edge each way.
+    const k = (r + 1) / Math.hypot(ex, ey);
+    const swept = tidyRings(strokeArea([[ex / 2 + ey * k, ey / 2 - ex * k], [ex / 2 - ey * k, ey / 2 + ex * k]], r));
+    carveFloors(layer(), layerId, swept, [], 'Erase', undefined, eraseCrumb(r));
+    expect(shapes()).toHaveLength(2);
+  });
+
+  it('leaves a hole open when an erase runs across it, whichever way the hole winds', () => {
+    const hole = rect(4, 4, 6, 6);
+    for (const inner of [hole, [...hole].reverse()]) {
+      setPieces(piece('a', rect(0, 0, 10, 10), { contours: [rect(0, 0, 10, 10), inner] }));
+      carveFloors(layer(), layerId, [rect(-1, 4.5, 11, 5.5)]);
+      expect(shapes().reduce((n, s) => n + patchArea(pieceRegion(s)), 0)).toBeCloseTo(88);
+    }
+  });
+
+  it('takes only the shown part of a patch kept to the floors', () => {
+    // The floor ends at x = 4: the patch shows from 2 to 4 and is hidden from there to 8.
+    setPieces(piece('room', rect(0, 0, 4, 4), { ground: undefined }), piece('patch', rect(2, 0, 8, 4), { keptToFloors: true }));
+    carveFloors(layer(), layerId, [rect(3, -1, 6, 2)]);
+    expect(patchArea(pieceRegion(byId('patch')))).toBeCloseTo(24 - 2);
   });
 });
 

@@ -49,7 +49,9 @@ describe('brush outlines on load', () => {
     saved(
       [
         piece('dirt', [circle(300, 4, 10, 10)], { ground: true }),
-        piece('crumb', [circle(40, 0.25, 30, 30)], { ground: true, fades: [{ rings: [circle(158, 1, 30, 30)], feather: 0.5 }] }),
+        piece('crumb', [circle(40, 0.04, 30, 30)], { ground: true, fades: [{ rings: [circle(158, 1, 30, 30)], feather: 0.5 }] }),
+        piece('dab', [circle(16, 0.1, 70, 70)], { ground: true }),
+        piece('fadedDab', [circle(16, 0.1, 75, 70)], { ground: true, fades: [{ rings: [circle(158, 1, 75, 70)], feather: 0.5 }] }),
         piece('floor', [rect(40, 40, 40.5, 40.5)]),
         piece('curved', [circle(300, 4, 50, 10)], { tangents: [Array.from({ length: 300 }, () => null)] }),
         piece('faded', [rect(0, 20, 10, 30)], { ground: true, fades: [{ rings: [circle(158, 1, 5, 25)], feather: 0.5, within: [circle(158, 1, 5, 25)] }] }),
@@ -70,6 +72,12 @@ describe('brush outlines on load', () => {
     expect(fade.rings[0].length).toBeLessThan(158);
     expect(fade.within![0].length).toBeLessThan(158);
     expect(dungeon(after).caveOpenings![0].length).toBeLessThan(158);
+  });
+
+  it('keeps the finest dab the brush paints, faded or not', () => {
+    const before = doc();
+    const after = migrateToLatest(before);
+    for (const id of ['dab', 'fadedDab']) expect(byId(after, id)?.contours).toEqual(byId(before, id)!.contours);
   });
 
   it('changes nothing the second time', () => {

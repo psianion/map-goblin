@@ -52,21 +52,26 @@ function simplifyRing(ring: Polygon, epsilon: number): Polygon {
   return out.length >= 3 ? out : ring;
 }
 
-/** A ring smoothed as a patch is (simplified, corners cut), then thinned again. Winding is kept. */
-export function smoothCaveRing(ring: Polygon): Polygon {
-  let out = simplifyRing(ring, SMOOTH_SIMPLIFY);
+/** How closely smoothing keeps to a stroke of a brush of `radius` cells: a quarter of the radius for a brush under 0.8 cells, so a fine stroke is not crushed. */
+export function smoothKeep(radius: number): number {
+  return Math.min(SMOOTH_SIMPLIFY, 0.25 * radius);
+}
+
+/** A ring smoothed as a patch is (simplified within `keep` cells, corners cut), then thinned again in proportion. Winding is kept. */
+export function smoothCaveRing(ring: Polygon, keep = SMOOTH_SIMPLIFY): Polygon {
+  let out = simplifyRing(ring, keep);
   if (out.length < 3) return ring;
   for (let k = 0; k < SMOOTH_PASSES; k++) out = cutCorners(out);
-  return simplifyRing(out, SMOOTH_THIN);
+  return simplifyRing(out, SMOOTH_THIN * (keep / SMOOTH_SIMPLIFY));
 }
 
 /**
  * Rings (outer rings and holes, wound opposite ways, as Clipper and a patch leave them) as
  * floor contours: one entry per outer ring, `[outer, ...holes]`, each ring smoothed first
- * with `smooth`.
+ * with `smooth`, keeping within `keep` cells of it.
  */
-export function caveFloorContours(rings: readonly Polygon[], smooth: boolean): Polygon[][] {
-  return floorPieces(smooth ? rings.map(smoothCaveRing) : [...rings]);
+export function caveFloorContours(rings: readonly Polygon[], smooth: boolean, keep?: number): Polygon[][] {
+  return floorPieces(smooth ? rings.map((r) => smoothCaveRing(r, keep)) : [...rings]);
 }
 
 /** The edge marker a cave floor carries: the material with Border on, none without. */

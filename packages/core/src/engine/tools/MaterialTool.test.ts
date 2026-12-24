@@ -7,10 +7,11 @@ import { useStore } from '../../store/store';
 import { undoManager } from '../../store/undoManager';
 import type { DungeonLayer, MaterialToolSettings, PlateauChild, ShapeChild } from '../../store/types';
 import type { Polygon } from '../../types/geometry';
-import { patchArea } from '../../shared/materialPatch';
+import { patchArea, strokeArea } from '../../shared/materialPatch';
+import { smoothKeep } from '../../shared/caveFloor';
 import { pieceCovers } from '../../shared/pieces';
 import { computeMergedFloor } from '../mergedFloor';
-import { hasPieceLook, keepToRooms, mergeTarget, paintGroundPiece, pieceLook, type PieceLook } from './MaterialTool';
+import { hasPieceLook, keepToRooms, mergeTarget, nextBrushRadius, paintGroundPiece, pieceLook, type PieceLook } from './MaterialTool';
 import { carveFloors, eraseTargets, pieceRegion, planErase } from './eraseShapes';
 
 beforeAll(async () => {
@@ -71,6 +72,50 @@ describe('what a stroke paints with', () => {
     expect(hasPieceLook(ground('a', rect(0, 0, 2, 2), DIRT), look(GRASS))).toBe(false);
     // A walled floor is never painted into, whatever its texture.
     expect(hasPieceLook(piece('a', rect(0, 0, 2, 2), { textureId: GRASS }), look(GRASS))).toBe(false);
+  });
+});
+
+describe('the brush’s size', () => {
+  it.each<[number, 1 | -1, number]>([
+    [0.1, -1, 0.1],
+    [0.1, 1, 0.2],
+    [0.3, 1, 0.4],
+    [0.9, 1, 1],
+    [1, 1, 1.5],
+    [1, -1, 0.9],
+    [1.5, -1, 1],
+    [3, 1, 3.5],
+    [3, -1, 2.5],
+    [2.7, 1, 3],
+    [2.7, -1, 2.5],
+    [12, 1, 12],
+  ])('steps from %s by %s to %s: tenths below one cell, halves from there up', (from, dir, to) => {
+    expect(nextBrushRadius(from, dir)).toBe(to);
+  });
+
+  it('smooths within a quarter of the radius, and within 0.2 cells from radius 0.8 up', () => {
+    expect(smoothKeep(0.8)).toBe(0.2);
+    expect(smoothKeep(3)).toBe(0.2);
+    expect(smoothKeep(0.5)).toBe(0.125);
+    expect(smoothKeep(0.1)).toBe(0.025);
+  });
+
+  it.each([0.1, 0.5])('keeps most of a single click smoothed, at radius %s', (r) => {
+    setPieces();
+    const raw = strokeArea([[0, 0]], r);
+    paintGroundPiece(layer(), layerId, raw, GRASS, look(GRASS), true, smoothKeep(r));
+    expect(shapes()).toHaveLength(1);
+    expect(area(shapes()[0].id) / patchArea(raw)).toBeGreaterThanOrEqual(0.8);
+  });
+
+  it('smooths a fine stroke without crushing it', () => {
+    setPieces();
+    const raw = strokeArea([[0, 0], [4, 0]], 0.1);
+    paintGroundPiece(layer(), layerId, raw, GRASS, look(GRASS), true, smoothKeep(0.1));
+    expect(shapes()).toHaveLength(1);
+    const ratio = area(shapes()[0].id) / patchArea(raw);
+    expect(ratio).toBeGreaterThan(0.85);
+    expect(ratio).toBeLessThan(1.15);
   });
 });
 

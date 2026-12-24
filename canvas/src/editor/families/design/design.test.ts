@@ -280,6 +280,7 @@ describe('the Elevation dock', () => {
     expect(settings.setSetting('elevation.brushSize', 2.5)).toBe(true);
     expect(st().tools.settings.plateau).toMatchObject({ input: 'brush', brushRadius: 2.5 });
     expect(settings.setSetting('elevation.brushSize', 40)).toBe(false);
+    expect(settings.setSetting('elevation.brushSize', 0.3)).toBe(false);
     expect(reg.toolById('elevation')!.settings.some((s) => s.id === 'edit.curve')).toBe(true);
     // The hint says the brush's keys.
     expect(JSON.stringify(reg.toolById('elevation')!.hint(st()))).toContain('size');

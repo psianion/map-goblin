@@ -10,14 +10,14 @@ import { undoManager } from '../../store/undoManager';
 import { AddChildCommand, CompositeCommand, RemoveChildCommand, UpdateChildCommand } from '../../store/commands';
 import { MATERIAL_BRUSH_RANGES } from '../../store/slices/tools';
 import { patchArea, strokeArea } from '../../shared/materialPatch';
-import { caveFloorContours, caveFloorShape, hasCaveLook, type CaveLook } from '../../shared/caveFloor';
+import { caveFloorContours, caveFloorShape, hasCaveLook, smoothKeep, type CaveLook } from '../../shared/caveFloor';
 import { floorPieces } from '../../shared/floorPieces';
 import { nextAuthoredName } from '../../shared/authoredName';
 import { inRingsEvenOdd } from '../../shared/pieces';
 import { clipper2Engine } from '../../geometry/Clipper2Engine';
 import { brushMaterial, isClearWaterMaterial, isTextureMaterial, materialFillId, pieceNameOf } from '../../assets/materialKit';
 import { presetWater, startingWater } from './newFloor';
-import { carveFloors, closingOpenings, pieceRegion, shownRegion, type SoftErase } from './eraseShapes';
+import { carveFloors, closingOpenings, eraseCrumb, pieceRegion, shownRegion, type SoftErase } from './eraseShapes';
 import { cutToFrame } from '../mapFrame';
 import { bakedFades, clearFades, featherOf } from '../../shared/pieceFades';
 import { tidyRings } from '../../shared/tidyRings';
@@ -26,28 +26,41 @@ import { plateauTopTiles, slopeFaceTiles } from '../plateauRenderer';
 /** The stroke drawn while painting: the brush's sweep, before it closes into a piece. */
 const SWEEP_PAINT = 0x8f877b;
 const SWEEP_ERASE = 0xb3261e;
-/** Points closer than this to the last, in cells, are not kept. */
+/** Points closer than this to the last, in cells, are not kept (closer than half the radius, for a brush finer than 0.2). */
 const MIN_STEP = 0.1;
 /** An overlap smaller than this, in square cells, is no overlap. */
 const TOUCH = 1e-6;
 
 /**
+ * The brush's radius one step up or down from `radius`, in cells: tenths below one cell,
+ * halves from one cell up, landing on that grid and kept to the brush's range.
+ */
+export function nextBrushRadius(radius: number, dir: 1 | -1): number {
+  const { min, max } = MATERIAL_BRUSH_RANGES.radius;
+  const step = (dir > 0 ? radius < 1 : radius <= 1) ? 0.1 : 0.5;
+  // The slack keeps a float's noise (0.3 / 0.1) from skipping or repeating a step.
+  const n = dir > 0 ? Math.floor(radius / step + 1e-6) + 1 : Math.ceil(radius / step - 1e-6) - 1;
+  return Math.min(max, Math.max(min, Math.round(n * step * 10) / 10));
+}
+
+/**
  * A stroke's area painted as cave floor, one undo step (`Paint cave floor`): the floors it
  * touches that carry the same pins (the material's fill and band, see caveFloor.ts) merge
  * with it into one, keeping the first one's id and name; a stroke touching none lands as a
- * new floor per piece, `Cave N`.
+ * new floor per piece, `Cave N`. `keep` is how closely Smooth keeps to the stroke (`smoothKeep`).
  */
 export function paintCaveFloor(
   layer: DungeonLayer,
   layerId: string,
   area: Polygon[],
   settings: Pick<MaterialToolSettings, 'material' | 'smooth' | 'border' | 'strength' | 'height'>,
+  keep?: number,
 ): void {
   const look: CaveLook = { material: settings.material, fill: materialFillId(settings.material), border: settings.border };
   // Strength is the floor's opacity and Height its height, as for a ground piece.
   if (settings.strength !== undefined && settings.strength < 1) look.opacity = Math.max(0, settings.strength);
   if (settings.height) look.height = settings.height;
-  const stroke = caveFloorContours(area, settings.smooth);
+  const stroke = caveFloorContours(area, settings.smooth, keep);
   if (stroke.length === 0) return;
   const region = stroke.flat();
   const touching = layer.children.filter(
@@ -171,10 +184,10 @@ export function mergeTarget(layer: DungeonLayer, area: Polygon[], look: PieceLoo
  * `mergeTarget` names (which keeps its id, name and place in the stack, and takes the
  * stroke's soft edge; its fades are cleared where the stroke went, so paint restores what a
  * soft erase took), else a new piece per part on top of the stack, named by its texture
- * (`Grass 1`).
+ * (`Grass 1`). `keep` is how closely Smooth keeps to the stroke (`smoothKeep`).
  */
-export function paintGroundPiece(layer: DungeonLayer, layerId: string, area: Polygon[], material: string, look: PieceLook, smooth: boolean): void {
-  const stroke = caveFloorContours(area, smooth);
+export function paintGroundPiece(layer: DungeonLayer, layerId: string, area: Polygon[], material: string, look: PieceLook, smooth: boolean, keep?: number): void {
+  const stroke = caveFloorContours(area, smooth, keep);
   if (stroke.length === 0) return;
   const region = stroke.flat();
   const label = 'Paint';
@@ -325,7 +338,7 @@ export class MaterialTool implements DrawingTool {
     const s = this.stroke;
     if (!s) return;
     const [lx, ly] = s.points[s.points.length - 1];
-    if (Math.hypot(p.x - lx, p.y - ly) < MIN_STEP) return;
+    if (Math.hypot(p.x - lx, p.y - ly) < Math.min(MIN_STEP, s.radius / 2)) return;
     s.points.push([p.x, p.y]);
     this.drawSweep();
   }
@@ -343,7 +356,7 @@ export class MaterialTool implements DrawingTool {
     if (s.erase) {
       // The stroke is tidied before it cuts, so what it leaves is no denser than it needs to be.
       const area = tidyRings(swept);
-      carveFloors(layer, s.layerId, area, [], 'Erase', softErase(s.points, s.radius, area, this.settings()));
+      carveFloors(layer, s.layerId, area, [], 'Erase', softErase(s.points, s.radius, area, this.settings()), eraseCrumb(s.radius));
       return;
     }
     const settings = this.settings();
@@ -352,14 +365,14 @@ export class MaterialTool implements DrawingTool {
       // Paint a real floor: the stroke lands as walled cave floor.
       // A plain texture has no band to wall it with, and a band set with Border off no rock,
       // so either always paints a ground piece.
-      paintCaveFloor(layer, s.layerId, swept, { material, smooth: settings.smooth, border: settings.border, strength: settings.strength, height: settings.height });
+      paintCaveFloor(layer, s.layerId, swept, { material, smooth: settings.smooth, border: settings.border, strength: settings.strength, height: settings.height }, smoothKeep(s.radius));
       return;
     }
     const area = keepToRooms(layer, swept, s.points[0], settings.overRooms === true);
     if (area.length === 0) return;
     // Water: the dock's preset, else as the ground where the stroke began starts it.
     const water = isClearWaterMaterial(material) ? (settings.waterPreset ? presetWater(settings.waterPreset) : startingWater(layer, ...s.points[0])) : undefined;
-    paintGroundPiece(layer, s.layerId, area, material, pieceLook(material, settings, water), settings.smooth);
+    paintGroundPiece(layer, s.layerId, area, material, pieceLook(material, settings, water), settings.smooth, smoothKeep(s.radius));
   }
 
   /** The sweep so far: the brush's width along the stroke, released to close into a piece. */
@@ -395,8 +408,7 @@ export class MaterialTool implements DrawingTool {
   }
 
   private resize(dir: 1 | -1): void {
-    const { radius } = MATERIAL_BRUSH_RANGES;
-    const next = Math.min(radius.max, Math.max(radius.min, this.settings().radius + dir * radius.step));
+    const next = nextBrushRadius(this.settings().radius, dir);
     useStore.setState((s) => {
       s.tools.settings.material.radius = next;
     });

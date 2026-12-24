@@ -144,7 +144,13 @@ export const materialSize = defineSetting<number>({
   section: 'Size',
   // Cells, read as a bare number beside the slider ("0.5").
   range: { ...radius },
-  path: 'material.radius',
+  bind: {
+    read: (s) => s.tools.settings.material.radius,
+    write: (store, v) =>
+      store.setState((s) => {
+        s.tools.settings.material.radius = Math.min(radius.max, Math.max(radius.min, Math.round(v * 10) / 10));
+      }),
+  },
 });
 
 /** Erasing a cave's real floor: the one case Erase can open a cave's rock. */

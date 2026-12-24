@@ -15,7 +15,7 @@ import { PAINTED_BORDER, paintedBorderArt, paintedBorderTexture } from '@dnd/cor
 import { BORDER_DEFAULT_WIDTH, BORDER_MAX_WIDTH, BORDER_MIN_WIDTH, borderWidthOf, DEFAULT_FACE_DIRECTION, faceDirectionOf } from '@dnd/core/src/shared/plateauShade';
 import { edgeOf, ownHeight } from '@dnd/core/src/shared/plateaus';
 import { setPlateauFields, type PlateauPatch } from '@dnd/core/src/store/plateauCommands';
-import { MATERIAL_BRUSH_RANGES } from '@/store/slices/tools';
+import { PLATEAU_BRUSH_RANGES } from '@/store/slices/tools';
 import { defineSetting, defineTool } from '@/editor/registry/define';
 import { editCurve } from '@/editor/registry/shared';
 import type { CoreStore, EditorState, HintLine } from '@/editor/registry/types';
@@ -140,9 +140,9 @@ export const elevationInput = defineSetting<'pen' | 'brush'>({
   },
 });
 
-const { radius } = MATERIAL_BRUSH_RANGES;
+const { radius } = PLATEAU_BRUSH_RANGES;
 
-/** The brush's radius in cells, on the Material brush's range and step. [ and ] and the wheel step it too (PlateauTool). */
+/** The brush's radius in cells, on a range and step of its own. [ and ] and the wheel step it too (PlateauTool). */
 export const elevationBrushSize = defineSetting<number>({
   id: 'elevation.brushSize',
   label: 'Size',
