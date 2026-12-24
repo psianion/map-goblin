@@ -230,6 +230,19 @@ test('a darkness source over a torch: the overlap goes darker than the torch alo
   expect(await lum(page, floor)).toBeLessThan(torchOnly - 15)
 })
 
+test('two torches meeting over one floor merge: brighter than one, well short of twice', { tag: '@lighting' }, async ({ page }) => {
+  await openWarren(page, NIGHT)
+  await darkStage(page)
+  // Four squares from each torch, the edge of their bright part: both are full there.
+  const floor = floorNear(await roomAnchor(page, 'Warren Hall'))
+  await addLight(page, { x: floor.x - 4, y: floor.y })
+  const one = await lum(page, floor)
+  await addLight(page, { x: floor.x + 4, y: floor.y })
+  const ratio = (await lum(page, floor)) / one
+  expect(ratio).toBeGreaterThan(1.12)
+  expect(ratio).toBeLessThan(1.48)
+})
+
 test('a light on level 2 does not light level 1', { tag: '@lighting' }, async ({ page }) => {
   await openWarren(page, NIGHT)
   await darkStage(page)

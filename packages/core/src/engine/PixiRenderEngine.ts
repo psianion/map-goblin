@@ -1,4 +1,4 @@
-import { Application, Container, Matrix, RenderTexture, Sprite, UPDATE_PRIORITY, type Renderer, type Ticker } from 'pixi.js';
+import { Application, Container, Matrix, RendererType, RenderTexture, Sprite, UPDATE_PRIORITY, type Renderer, type Ticker } from 'pixi.js';
 import { liveViewOf, type RenderEngine, type CameraState, type EngineOptions, type MapView } from './RenderEngine';
 import type { Point, Viewport } from '../types/geometry';
 import { classify, widen, worldKey, type FrameScope } from './frameScheduler';
@@ -45,6 +45,42 @@ function isE2E(): boolean {
   return typeof location !== 'undefined' && new URLSearchParams(location.search).get('e2e') === '1';
 }
 
+/**
+ * Whether this renderer's context can draw into a half-float texture: WebGL2, one of the two
+ * extensions that allow it, and a small framebuffer that really comes out complete. Pixi caches
+ * what it has bound, so everything touched here is put back as it was.
+ */
+function probeFloatTargets(renderer: Application['renderer']): boolean {
+  try {
+    if (renderer.type !== RendererType.WEBGL) return false;
+    const context = (renderer as unknown as { gl?: WebGLRenderingContext | WebGL2RenderingContext }).gl;
+    if (!context || !('fenceSync' in context)) return false;
+    const gl = context as WebGL2RenderingContext;
+    if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) return false;
+    const framebufferWas = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    const unitWas = gl.getParameter(gl.ACTIVE_TEXTURE) as number;
+    const textureWas = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null;
+    const texture = gl.createTexture();
+    const framebuffer = gl.createFramebuffer();
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, 4, 4);
+      // The draw binding alone: the read one may differ from it, and stays as it is.
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebuffer);
+      gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      return gl.checkFramebufferStatus(gl.DRAW_FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    } finally {
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebufferWas);
+      gl.activeTexture(unitWas);
+      gl.bindTexture(gl.TEXTURE_2D, textureWas);
+      gl.deleteFramebuffer(framebuffer);
+      gl.deleteTexture(texture);
+    }
+  } catch {
+    return false;
+  }
+}
+
 export class PixiRenderEngine implements RenderEngine {
   private app: Application | null = null;
   private worldContainer = new Container();
@@ -74,6 +110,8 @@ export class PixiRenderEngine implements RenderEngine {
   private bakeTransform = new Matrix();
   private worldAt: string | null = null;
   private drawn = 0;
+  /** What the float-target probe found; null until it is asked (`supportsFloatTargets`). */
+  private floatTargets: boolean | null = null;
 
   /** `autoStart: false` leaves the ticker stopped: frames are drawn only by explicit ticker calls. */
   async init(container: HTMLDivElement, options: EngineOptions = {}): Promise<void> {
@@ -453,13 +491,20 @@ export class PixiRenderEngine implements RenderEngine {
     };
   }
 
-  createRenderTexture(width: number, height: number, resolution = this._viewport.dpr): RenderTexture {
+  createRenderTexture(width: number, height: number, resolution = this._viewport.dpr, format?: 'rgba16float'): RenderTexture {
     if (!this.app) throw new Error('Engine not initialized');
     return RenderTexture.create({
       width,
       height,
       resolution,
+      ...(format ? { format } : {}),
     });
+  }
+
+  supportsFloatTargets(): boolean {
+    if (!this.app) return false;
+    this.floatTargets ??= probeFloatTargets(this.app.renderer);
+    return this.floatTargets;
   }
 
   renderToTexture(container: Container, texture: RenderTexture, clear = true, shows: 'live' | 'all' = 'all', transform?: Matrix): void {

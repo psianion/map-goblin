@@ -74,9 +74,12 @@ export interface RenderEngine {
   /**
    * An offscreen target of `width`x`height` logical pixels. `resolution` defaults to the
    * screen's DPR, which suits the passes that stand in for the canvas. A file (the export,
-   * map thumbnails) passes 1, so the texture holds exactly the pixels it will write.
+   * map thumbnails) passes 1, so the texture holds exactly the pixels it will write. `format`
+   * asks for half-float texels in place of 8-bit ones, where `supportsFloatTargets` says so.
    */
-  createRenderTexture(width: number, height: number, resolution?: number): RenderTexture;
+  createRenderTexture(width: number, height: number, resolution?: number, format?: 'rgba16float'): RenderTexture;
+  /** Whether a half-float texture can be drawn into on this device. Optional: an engine without it cannot. */
+  supportsFloatTargets?(): boolean;
   /**
    * `shows` is what the picture is part of on screen: 'all' (the default) when it is, or may be,
    * under the map; 'live' when it is only drawn by the screen layers over the map. `transform`,
