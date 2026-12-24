@@ -12,7 +12,7 @@ import { DEFAULT_FOG_LOOK, FOG_LOOK_RANGES } from '@dnd/core/src/shared/fogLook'
 import { CLOUD_STRATA_FRAGMENT, CLOUD_WARP_FRAGMENT, createLivingFog } from './livingFog';
 import { NOISE_TABLE_PERIOD, NOISE_TABLE_SIZE, noiseTableData } from './cloudNoise';
 import { createTierCompositor } from './tierCompositor';
-import { EDGE_WANDER, edgeRampEnds } from './tierPlan';
+import { EDGE_WANDER, GLOW_FRAME_CELLS, edgeRampEnds } from './tierPlan';
 
 /** Every sprite under a container, with the bounds it reports and the size of what it draws. */
 function spritesOf(container: Container, out: { bounds: number[]; texture: number[] }[] = []) {
@@ -83,7 +83,7 @@ describe('the players’ edge in the shader (pass 2)', () => {
     }
     // The coastline read on the player's seat is the warped one alone; a discovered wall is cut
     // after it, unwarped (Part 1).
-    expect(branches[0]).toMatch(/m = max\(max\(maskAt\(vWorld \+ w \* uWarp\), ownAt\(vWorld\)\), wallAt\(vWorld\)\) \* inMap;/);
+    expect(branches[0]).toMatch(/m = max\(max\(maskAt\(vWorld \+ w \* uWarp\), own\), wallAt\(vWorld\)\) \* inMap;/);
     // …and its one-tier mask is the soft copy stretched over the band, nothing inward-only.
     expect(fog.mesh.shader!.glProgram!.fragment).toMatch(/if \(uOneTier > 0\.5\) return edgeShown\(uv\);/);
     fog.destroy();
@@ -107,6 +107,17 @@ describe('the players’ edge in the shader (pass 2)', () => {
       expect(uniforms.uEdgeRamp[0]).toBeCloseTo(lo, 6);
       expect(uniforms.uEdgeRamp[1]).toBeCloseTo(hi, 6);
     }
+    fog.destroy();
+  });
+
+  it('warms the cloud only over ground the party has cleared, easing out inside the frame', () => {
+    const fog = make();
+    const fragment = fog.mesh.shader!.glProgram!.fragment ?? '';
+    // tierPlan's glowWeight, on the very reads the cut uses: each worked out once.
+    expect(fragment).toMatch(/glow \*= inMap \* clamp\(2\.0 \* max\(here, own\) - 1\.0, 0\.0, 1\.0\) \* glowInset\(vWorld\);/);
+    expect(fragment).toMatch(new RegExp(`clamp\\(min\\(d\\.x, d\\.y\\) / ${GLOW_FRAME_CELLS.toFixed(3).replace('.', '\\.')}, 0\\.0, 1\\.0\\)`));
+    expect(fragment.match(/ownAt\(vWorld\)/g)).toHaveLength(1);
+    expect(fragment.match(/maskAt\(vWorld\)/g)).toHaveLength(1);
     fog.destroy();
   });
 
