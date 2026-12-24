@@ -157,13 +157,13 @@ describe('the one brush under its three entries', () => {
     expect(useStore.getState().tools.settings.material.feather).toBeUndefined();
   });
 
-  it('draws Size, Strength and Feather as typed sliders: Size in cells by half steps, the others in percent by 5%', () => {
+  it('draws Size, Strength and Feather as typed sliders: Size in cells by tenth steps, the others in percent by 5%', () => {
     const def = (id: string) => reg.settingById(id)!;
-    expect(def('material.size')).toMatchObject({ control: 'slider', typed: true, range: { min: 0.5, max: 12, step: 0.5 } });
+    expect(def('material.size')).toMatchObject({ control: 'slider', typed: true, range: { min: 0.1, max: 12, step: 0.1 } });
     expect(def('material.size').range!.unit).toBeUndefined();
     expect(def('material.strength')).toMatchObject({ control: 'slider', typed: true, range: { min: 0.1, max: 1, step: 0.05, unit: '%' } });
     expect(def('material.feather')).toMatchObject({ control: 'slider', typed: true, range: { min: 0, max: 1, step: 0.05, unit: '%' } });
-    expect(formatValue(def('material.size'), 0.5)).toBe('0.5');
+    expect(formatValue(def('material.size'), 0.1)).toBe('0.1');
     expect(formatValue(def('material.strength'), 0.7)).toBe('70%');
     expect(formatValue(def('material.feather'), 0.35)).toBe('35%');
   });
@@ -184,6 +184,12 @@ describe('Material brush settings', () => {
     expect(settings.setSetting('material.floor', false)).toBe(true);
     expect(useStore.getState().tools.settings.material).toMatchObject({ material: 'GG_Cave_Ink', radius: 4, smooth: false, border: false, floor: false });
     expect(settings.setSetting('material.size', 40)).toBe(false);
+    // Size is kept in tenths of a cell, down to one.
+    expect(settings.setSetting('material.size', 0.1)).toBe(true);
+    expect(useStore.getState().tools.settings.material.radius).toBe(0.1);
+    expect(settings.setSetting('material.size', 0.26)).toBe(true);
+    expect(useStore.getState().tools.settings.material.radius).toBe(0.3);
+    expect(settings.setSetting('material.size', 0.05)).toBe(false);
     // The height new pieces take: half steps, 0 stored as nothing.
     expect(settings.getSetting('material.height')).toBe(0);
     expect(settings.setSetting('material.height', -1.5)).toBe(true);

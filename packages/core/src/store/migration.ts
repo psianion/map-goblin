@@ -173,8 +173,11 @@ export function clampPoolPieces<L extends SerializedMapData['layers'][number]>(l
   return changed ? out : layers
 }
 
-/** A brush-made piece smaller than this, in square cells, with fades or a dense outline, is an erase's crumb. */
-const CRUMB_AREA = 0.5
+/**
+ * A brush-made piece smaller than this, in square cells, with fades or a dense outline, is an
+ * erase's crumb. Well under the smallest dab the brush paints (radius 0.1, about 0.03).
+ */
+const CRUMB_AREA = 0.01
 /** A ring with fewer points than this is never thinned on load, dense or not. */
 const DENSE_MIN_POINTS = 24
 
@@ -182,7 +185,7 @@ const DENSE_MIN_POINTS = 24
  * Outlines the brush stored as a boolean handed them back, tidied (`tidyRing`), on every
  * dungeon layer: a shape's dense rings of 24 points or more (a curved shape, one with
  * `tangents`, is left alone), every fade's rings, and the layer's cave openings. A brush-made
- * piece (ground, or a cave with a rim) under half a square cell with fades or a dense outline
+ * piece (ground, or a cave with a rim) under 0.01 square cells with fades or a dense outline
  * is a crumb an erase left and is removed; nothing else is. Pure, and a second run changes
  * nothing. Hands back `layers` itself when nothing changed.
  */

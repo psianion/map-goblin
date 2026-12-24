@@ -51,6 +51,11 @@ const MIN_CUT = 1e-6;
 /** A part a cut leaves smaller than this, in square cells (and under half the piece it came from), is a crumb and goes. */
 const CRUMB = 0.5;
 
+/** The crumb size for an erase with a brush of `radius` cells: never more than its own dab, so a fine brush keeps the fine parts it leaves. */
+export function eraseCrumb(radius: number): number {
+  return Math.min(CRUMB, Math.PI * radius * radius);
+}
+
 /** The area of a piece's contours, square cells: its outer ring less its holes. */
 const contoursArea = ([outer, ...holes]: Polygon[]): number => (outer ? ringArea(outer) : 0) - holes.reduce((a, h) => a + ringArea(h), 0);
 
@@ -157,6 +162,12 @@ export interface PieceCut {
   shape: ShapeChild;
   /** What comes off it. */
   cut: Polygon[];
+  /**
+   * The erase's area as it reached the piece, not trimmed to it: what is subtracted, so the
+   * cut runs clean through the piece's edge. Trimmed first, the edge is rounded twice and a
+   * hairline of the piece can stay. Absent = `cut`.
+   */
+  area?: Polygon[];
   /** A soft erase's fade it takes as well (`softCuts`). */
   fade?: PieceFade;
 }
@@ -179,11 +190,17 @@ export interface SoftErase {
  * cut and each piece takes a fade of that depth.
  */
 export function softCuts(cuts: readonly PieceCut[], soft: SoftErase): PieceCut[] {
-  return cuts.map(({ shape, cut: hit }) => {
+  return cuts.map(({ shape, cut: hit, area }) => {
     const fade: PieceFade = { rings: tidyRings(soft.area), feather: soft.feather, within: tidyRings(hit) };
     if (soft.strength < 1) return { shape, cut: [], fade: { ...fade, depth: Math.max(0, soft.strength) } };
     const core = soft.core.length > 0 ? clipper2Engine.intersection(hit, soft.core) : [];
-    return { shape, cut: patchArea(core) > MIN_CUT ? core : [], ...(soft.feather > 0 ? { fade } : {}) };
+    const cutting = patchArea(core) > MIN_CUT;
+    return {
+      shape,
+      cut: cutting ? core : [],
+      ...(cutting ? { area: clipper2Engine.intersection(area ?? hit, soft.core) } : {}),
+      ...(soft.feather > 0 ? { fade } : {}),
+    };
   });
 }
 
@@ -211,7 +228,11 @@ export function planErase(layer: DungeonLayer, area: Polygon[], only?: ReadonlyS
     const cut = clipper2Engine.intersection(region, from);
     const hit = patchArea(cut) > MIN_CUT;
     if (hit && rooms.has(c)) caveArea ??= from;
-    if (hit) cuts.push({ shape: c, cut });
+    if (hit) {
+      // A patch kept to the floors is cut only where it shows.
+      const floor = c.keptToFloors ? layer.mergedFloor : undefined;
+      cuts.push({ shape: c, cut, area: floor && floor.length > 0 ? clipper2Engine.intersection(from, floor) : from });
+    }
     if (only) continue;
     if (isCave(c)) {
       // A cave takes the eraser alone out to its rock's reach, cut or only brushed: the floor
@@ -231,8 +252,11 @@ export interface Carve {
   flattened: boolean;
 }
 
-/** Commands that take each cut off its piece. Empty when nothing was touched; the caller wraps and executes. */
-export function cutCommands(layer: DungeonLayer, layerId: string, cuts: readonly PieceCut[], label = 'Carve out'): Carve {
+/**
+ * Commands that take each cut off its piece, dropping the parts left smaller than `crumb`
+ * square cells. Empty when nothing was touched; the caller wraps and executes.
+ */
+export function cutCommands(layer: DungeonLayer, layerId: string, cuts: readonly PieceCut[], label = 'Carve out', crumb = CRUMB): Carve {
   const commands: Command[] = [];
   let flattened = false;
   const byId = new Map(cuts.map((c) => [c.shape.id, c]));
@@ -243,7 +267,7 @@ export function cutCommands(layer: DungeonLayer, layerId: string, cuts: readonly
     const index = i + shift;
     const entry = byId.get(c.id);
     if (!entry || c.childType !== 'shape') return;
-    const { cut, fade } = entry;
+    const { cut, area, fade } = entry;
     const shape = c as ShapeChild;
     const [outer, ...holes] = drawnRings(shape);
     if (!outer) return;
@@ -268,9 +292,12 @@ export function cutCommands(layer: DungeonLayer, layerId: string, cuts: readonly
     }
     // The parts are tidied as they are stored, and crumbs the cut leaves go with what it took.
     const before = contoursArea([outer, ...holes]);
-    const pieces = floorPieces(tidyRings(clipper2Engine.difference([outer], [...holes, ...cut]))).filter((p) => {
+    // The piece's own holes come off before the area: it may run over them, and in one step a
+    // hole wound against it would cancel out and fill in.
+    const left = area ? clipper2Engine.difference(pieceRegion(shape), area) : clipper2Engine.difference([outer], [...holes, ...cut]);
+    const pieces = floorPieces(tidyRings(left)).filter((p) => {
       const a = contoursArea(p);
-      return a >= CRUMB || a >= before / 2;
+      return a >= crumb || a >= before / 2;
     });
     if (shape.tangents?.some((t) => ringHasCurves(t))) flattened = true;
     // A part keeps the fades that still reach it; a piece with none carries no field at all.
@@ -345,9 +372,10 @@ export function eraseTargets(layer: DungeonLayer, x: number, y: number, selected
  * Erase `carvePolys` from the pieces of `layer` as one undo step, by the eraser's rule; the
  * selection and Rock on cut edge are read from the store. Whether anything changed. `also`
  * rides in the same step, cut or not. With `soft` (the brush's feathered or part-strength
- * erase, `carvePolys` being its full stroke) the cuts are `softCuts`.
+ * erase, `carvePolys` being its full stroke) the cuts are `softCuts`. Parts left smaller than
+ * `crumb` square cells go (`eraseCrumb` for a brush).
  */
-export function carveFloors(layer: DungeonLayer, layerId: string, carvePolys: Polygon[], also: Command[] = [], label = 'Carve out', soft?: SoftErase): boolean {
+export function carveFloors(layer: DungeonLayer, layerId: string, carvePolys: Polygon[], also: Command[] = [], label = 'Carve out', soft?: SoftErase, crumb = CRUMB): boolean {
   const state = useStore.getState();
   const only = selectedPieceIds(layer, state.selection.selectedIds);
   const plan = planErase(layer, carvePolys, only);
@@ -370,7 +398,7 @@ export function carveFloors(layer: DungeonLayer, layerId: string, carvePolys: Po
   const cuts = !soft
     ? plan.cuts
     : softCuts(plan.cuts, soft).map((c, i) => (!opened && soft.strength >= 1 && rocky(c.shape) ? plan.cuts[i] : c));
-  const { commands, flattened } = cutCommands(layer, layerId, cuts, label);
+  const { commands, flattened } = cutCommands(layer, layerId, cuts, label, crumb);
   if (opened) commands.push(new PropertyCommand(label, { type: 'layer', layerId }, { caveOpenings: layer.caveOpenings }, { caveOpenings: opened }));
   commands.push(...also);
   if (commands.length === 0) return false;

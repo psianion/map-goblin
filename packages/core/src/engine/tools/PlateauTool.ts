@@ -8,7 +8,7 @@ import { useStore } from '../../store/store';
 import { undoManager } from '../../store/undoManager';
 import { AddChildCommand, CompositeCommand, RemoveChildCommand, UpdateChildCommand } from '../../store/commands';
 import type { Command, DungeonLayer, PlateauChild, PlateauToolSettings } from '../../store/types';
-import { MATERIAL_BRUSH_RANGES } from '../../store/slices/tools';
+import { PLATEAU_BRUSH_RANGES } from '../../store/slices/tools';
 import { resolveEditableLayer } from './layerGuard';
 import { notify } from '../../shared/notify';
 import { GROUND_MESSAGE, PLATEAU_MIN_AREA, SMALL_MESSAGE, ringArea } from '../../shared/plateauGround';
@@ -378,7 +378,7 @@ export class PlateauTool implements DrawingTool {
   }
 
   private resize(dir: 1 | -1): void {
-    const { radius } = MATERIAL_BRUSH_RANGES;
+    const { radius } = PLATEAU_BRUSH_RANGES;
     const next = Math.min(radius.max, Math.max(radius.min, this.radius() + dir * radius.step));
     const st = useStore.getState();
     st.updateToolSettings({ plateau: { ...plateauSettings(), brushRadius: next } });

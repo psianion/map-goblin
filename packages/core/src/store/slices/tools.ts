@@ -16,6 +16,11 @@ export const WATER_BRUSH_RANGES = {
 
 /** The Material brush's clamps, read by its dock too. */
 export const MATERIAL_BRUSH_RANGES = {
+  radius: { min: 0.1, max: 12, step: 0.1 },
+} as const;
+
+/** The plateau brush's clamps, read by its dock too. */
+export const PLATEAU_BRUSH_RANGES = {
   radius: { min: 0.5, max: 12, step: 0.5 },
 } as const;
 
