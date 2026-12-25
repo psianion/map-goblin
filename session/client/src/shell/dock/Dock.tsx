@@ -105,7 +105,7 @@ export function Dock() {
           </Button>
         ))}
         <span className="ml-auto truncate px-2 text-xs text-text-3" data-testid="dock-context">
-          <ContextText key={tab?.id ?? 'folded'} tab={tab} armed={inline ? text : null} />
+          <ContextText key={tab?.id ?? 'folded'} tab={tab} armed={inline ? (armed?.short ?? null) : null} />
         </span>
         <ZoomControls />
         <Tip words={`${foldLabel} (B)`}>

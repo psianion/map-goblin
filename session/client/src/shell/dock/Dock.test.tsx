@@ -179,7 +179,7 @@ describe('Dock', () => {
       useActiveTool.getState().setToolDetail('Clear');
     });
     expect(useTableShell.getState().dockTab).toBe('fog');
-    expect(screen.getByTestId('dock-context').textContent).toBe('Clearing fog, drag on the map, Esc cancels · on Testing');
+    expect(screen.getByTestId('dock-context').textContent).toBe('Clearing fog · on Testing');
     expect(screen.queryByTestId('armed-chip')).toBeNull();
     // Folded by hand, the chip names it instead.
     act(() => useTableShell.getState().foldDock());

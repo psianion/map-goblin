@@ -181,7 +181,11 @@ function Controls() {
             <span className="font-mono text-xs whitespace-nowrap text-text-2" data-testid="encounter-round">
               Round {state?.round ?? 0}
               {/* Why Previous is off, beside it and in the row it already has. */}
-              {elsewhere === null && status === 'running' && !bar.canGoBack && <span data-testid="encounter-first-turn"> · first turn</span>}
+              {elsewhere === null && status === 'running' && !bar.canGoBack && !confirmEnd && (
+                <span className="font-sans text-text-3" data-testid="encounter-first-turn">
+                  {' · first turn'}
+                </span>
+              )}
             </span>
             <PrimaryButton data-testid="encounter-next" onClick={bar.next}>
               Next
@@ -197,7 +201,7 @@ function Controls() {
             <SecondaryButton onClick={() => setConfirmEnd(false)}>Keep going</SecondaryButton>
           </span>
         ) : (
-          <SecondaryButton className={cn('min-w-0 shrink', elsewhere === null && 'ml-auto')} data-testid="encounter-end" onClick={() => setConfirmEnd(true)}>
+          <SecondaryButton className={elsewhere === null ? 'ml-auto shrink-0' : 'min-w-0 shrink'} data-testid="encounter-end" onClick={() => setConfirmEnd(true)}>
             <span className="truncate">{elsewhere === null ? 'End' : `End the encounter on ${elsewhere}`}</span>
           </SecondaryButton>
         )}

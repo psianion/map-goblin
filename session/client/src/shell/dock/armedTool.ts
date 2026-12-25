@@ -17,8 +17,10 @@ const PLACING_TAB: DockTabId = 'tokens';
 interface DockTool {
   /** The tab that owns the tool: opening any other puts it down. */
   tab: DockTabId;
-  /** What it is, the gesture, the way out. */
-  text: (detail: string | null) => string;
+  /** What it is. */
+  what: (detail: string | null) => string;
+  /** The gesture and the way out. */
+  how: string;
   /** What a click does, for the strip beside the rail. */
   hint: (detail: string | null) => string;
 }
@@ -27,23 +29,27 @@ interface DockTool {
 const DOCK_TOOLS: Partial<Record<ToolId, DockTool>> = {
   fog: {
     tab: 'fog',
-    text: (detail) => `${detail === 'Fog' ? 'Painting' : 'Clearing'} fog, drag on the map, Esc cancels`,
+    what: (detail) => `${detail === 'Fog' ? 'Painting' : 'Clearing'} fog`,
+    how: 'drag on the map, Esc cancels',
     hint: (detail) =>
       detail === 'Fog' ? 'Drag to cover ground again. Hold Alt to clear it instead.' : 'Drag to clear ground for the players. Hold Alt to cover it instead.',
   },
   sound: {
     tab: 'sound',
-    text: () => 'Placing a sound, click the map, Esc cancels',
+    what: () => 'Placing a sound',
+    how: 'click the map, Esc cancels',
     hint: () => 'Click a cell to put the sound there.',
   },
   'party-start': {
     tab: 'tokens',
-    text: () => 'Marking the party start, drag on the map, Esc cancels',
+    what: () => 'Marking the party start',
+    how: 'drag on the map, Esc cancels',
     hint: () => 'Drag a box over the cells where the party appears at Start.',
   },
   'encounter-area': {
     tab: 'encounter',
-    text: () => 'Marking the encounter area, drag on the map, Esc cancels',
+    what: () => 'Marking the encounter area',
+    how: 'drag on the map, Esc cancels',
     hint: () => 'Drag a box on the map around who fights.',
   },
 };
@@ -52,8 +58,10 @@ const DOCK_TOOLS: Partial<Record<ToolId, DockTool>> = {
 export interface ArmedTool {
   /** The dock tab that owns it; null for a rail tool. */
   tab: DockTabId | null;
-  /** The chip row's and the tab row's text. */
+  /** The chip row's text: what it is, the gesture, the way out. */
   text: string;
+  /** What it is alone, for the tab row: the whole sentence is cut there on a small screen, and the strip beside the rail has the rest. */
+  short: string;
   /** The strip's title. */
   name: string;
   /** The strip's one line on what a click does. */
@@ -69,18 +77,20 @@ export interface ArmedTool {
 export function armedTool(placingName: string | null, activeTool: ToolId | null, toolDetail: string | null): ArmedTool | null {
   const tool = activeTool ? DOCK_TOOLS[activeTool] : undefined;
   if (activeTool && tool) {
-    return { tab: tool.tab, text: tool.text(toolDetail), name: toolLabel(activeTool, toolDetail), hint: tool.hint(toolDetail), folds: false };
+    const what = tool.what(toolDetail);
+    return { tab: tool.tab, text: `${what}, ${tool.how}`, short: what, name: toolLabel(activeTool, toolDetail), hint: tool.hint(toolDetail), folds: false };
   }
   if (placingName !== null) {
     return {
       tab: PLACING_TAB,
       text: `Placing ${placingName}: click the map, Alt hides it, Esc stops`,
+      short: `Placing ${placingName}`,
       name: `Placing ${placingName}`,
       hint: 'Click the map to place it. Hold Alt to place it hidden.',
       folds: true,
     };
   }
-  if (activeTool === 'template') return { tab: null, text: 'Template', name: 'Template', hint: '', folds: true };
+  if (activeTool === 'template') return { tab: null, text: 'Template', short: 'Template', name: 'Template', hint: '', folds: true };
   return null;
 }
 
