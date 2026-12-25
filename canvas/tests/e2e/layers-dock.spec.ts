@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { firePointer, gotoApp, waitFrame } from './helpers'
+import { servePlaceholderProps } from './placeholderProps'
 import { box, openEditor, pickFromFlyout, pickTool, shot } from './shell'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -341,6 +342,8 @@ test('a double-click on a tile renames it; Escape keeps the old name', { tag: '@
 })
 
 test('dragging a tile right changes the draw order; one undo puts order and active layer back', { tag: '@layers' }, async ({ page }) => {
+  // The crates are read by their colour on the canvas, so their pack has to be there.
+  await servePlaceholderProps(page)
   await openBlank(page)
   const lower = (await layerByName(page, 'Layer 1')).id
   const upperId = await addLayer(page, 'Upper')
