@@ -1,4 +1,4 @@
-// @scenes: the Sky and Scenes tabs, and the campaign export (plan section 7). Unrun until step T.
+// @scenes: the Sky popover, the Scenes tab, and the campaign export (plan section 7). Unrun until step T.
 import { DEMO_NAME, SECOND_MAP, SECOND_NAME, expect, startTable, test } from './fixtures';
 
 test.describe('@scenes world and scenes', () => {
@@ -6,7 +6,7 @@ test.describe('@scenes world and scenes', () => {
     const { page } = hostSession;
     const player = await joinAsPlayer('Pia');
     await startTable(page, player);
-    await page.keyboard.press('6');
+    await page.getByTestId('title-world').click();
     const sky = page.getByTestId('world-body');
     await expect(sky.getByRole('button', { name: 'Day' })).toHaveAttribute('aria-pressed', 'true');
     await sky.getByRole('button', { name: 'Dusk' }).click();
@@ -19,14 +19,14 @@ test.describe('@scenes world and scenes', () => {
 
   test('Sky: Auto darkness is the start, and no weather, moon or clock controls are left', async ({ hostSession }) => {
     const { page } = hostSession;
-    await page.keyboard.press('6');
+    await page.getByTestId('title-world').click();
     const sky = page.getByTestId('world-body');
-    await expect(sky.getByText('Darkness · Auto')).toBeVisible();
-    await expect(sky.getByTestId('world-darkness-auto')).toBeDisabled();
+    await expect(sky.getByText('Auto follows the time of day.')).toBeVisible();
+    await expect(sky.getByTestId('world-darkness-auto')).toHaveAttribute('aria-pressed', 'true');
     await expect(sky.getByText(/weather|moon|speed/i)).toHaveCount(0);
   });
 
-  test('Map: a seat is pinned to a level from the Levels strip when the map has several', async ({ hostSession, joinAsPlayer }) => {
+  test('Map: a seat is pinned to a level from the Levels cards when the map has several', async ({ hostSession, joinAsPlayer }) => {
     const { page } = hostSession;
     await joinAsPlayer('Pia');
     await page.keyboard.press('2');
@@ -56,7 +56,7 @@ test.describe('@scenes world and scenes', () => {
 
   test('Scenes: import, Prepare then Switch now, delete behind its confirm', async ({ hostSession }) => {
     const { page } = hostSession;
-    await page.keyboard.press('7');
+    await page.keyboard.press('6');
     await page.getByTestId('scene-import-input').setInputFiles(SECOND_MAP);
     await expect(page.getByTestId('scene-card')).toHaveCount(2);
     // Pinned by name: a filter on Live would stop matching the moment the card goes live.
@@ -88,7 +88,7 @@ test.describe('@scenes world and scenes', () => {
 test.describe('@world scene pictures and the campaign export', () => {
   test('an imported scene is pictured once live, and the export downloads afterwards', async ({ hostSession }) => {
     const { page } = hostSession;
-    await page.keyboard.press('7');
+    await page.keyboard.press('6');
     await page.getByTestId('scene-import-input').setInputFiles(SECOND_MAP);
     const other = page.getByTestId('scene-card').filter({ hasText: SECOND_NAME });
     await other.getByTestId('scene-prepare').click();

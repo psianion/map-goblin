@@ -60,7 +60,7 @@ test.describe('@story story and dice', () => {
   test('roll modes: a public roll reaches the player, a GM only one never does', async ({ hostSession, joinAsPlayer }) => {
     const { page } = hostSession;
     const player = await seated(hostSession, joinAsPlayer, 'Bram');
-    await page.keyboard.press('8');
+    await page.keyboard.press('7');
     await page.getByTestId('dice-mode-gmonly').click();
     await page.getByTestId('dice-formula').fill('1d4+100');
     await page.getByTestId('dice-roll').click();
@@ -78,7 +78,7 @@ test.describe('@story story and dice', () => {
   test('a roll request reaches the player, the result lands on the DM card, and Share posts it', async ({ hostSession, joinAsPlayer }) => {
     const { page } = hostSession;
     const player = await seated(hostSession, joinAsPlayer, 'Bram');
-    await page.keyboard.press('8');
+    await page.keyboard.press('7');
     await page.getByTestId('ask-dc').fill('14');
     await page.getByTestId('ask-send').click();
     // The request is on the player's own portrait on the rail; the arrow unfolds the bonus in place.
@@ -100,7 +100,7 @@ test.describe('@story story and dice', () => {
 
   test('a rollable table rolls a row into the log', async ({ hostSession }) => {
     const { page } = hostSession;
-    await page.keyboard.press('8');
+    await page.keyboard.press('7');
     await page.getByTestId('table-new').click();
     await page.getByTestId('table-name').fill('Weather');
     await page.getByTestId('table-rows').fill('1-20 Rain all day');
@@ -134,12 +134,11 @@ test.describe('@story the roll pill', () => {
         return Object.values(s?.modules.tokens.byScene[s.activeSceneId] ?? {}).find((t) => t.name === 'Bram') ?? null;
       });
     await expect.poll(async () => (await bramOn(player))?.ownerId).toBe(playerId);
-    await page.keyboard.press('8');
+    await page.keyboard.press('7');
     await expect(page.getByTestId('ask-check')).toBeVisible();
     await page.getByTestId('ask-send').click();
     await page.keyboard.press('4');
     await page.getByTestId('encounter-start').click();
-    await page.getByTestId('encounter-pick-start').click();
     await expect(player.getByTestId('pill-ask-title')).toHaveText('Roll initiative');
     await player.getByTestId('pill-roll').click();
     await expect(player.locator('[data-testid="roll-pill"][data-state="result"]')).toContainText('Initiative');

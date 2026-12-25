@@ -86,7 +86,7 @@ test.describe('@phone the fix pass at phone width', () => {
     await page.keyboard.press('3');
     await page.getByRole('button', { name: 'Lock movement' }).click();
     await expect(phone.getByTestId('locked-chip')).toBeVisible();
-    await page.keyboard.press('8');
+    await page.keyboard.press('7');
     await page.getByTestId('ask-send').click();
     // No party rail on a phone: the request is on the player's own pill, bottom right.
     const card = phone.getByTestId('phone-pill').getByTestId('roll-pill');

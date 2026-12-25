@@ -2,7 +2,7 @@
 // a rejoin under the same name, and until the DM shows it again. Written, not run, in the
 // builder step.
 import type { Page } from '@playwright/test';
-import { dmCommands, expect, test } from './fixtures';
+import { expect, test } from './fixtures';
 
 /** The DM adds a handout and shows it to everyone as a card. */
 async function showLetter(dm: Page): Promise<void> {
@@ -19,16 +19,17 @@ test.describe('@story Hide for me', () => {
     const dm = hostSession.page;
     const player = await joinAsPlayer('Pia');
     await player.getByTestId('lobby-pc').filter({ hasText: 'Bram' }).click();
-    await dmCommands(hostSession.token, [{ module: 'table', action: 'start', payload: { on: true } }]);
+    // Started from the DM's own page: `dmCommands` would take the page's socket, and it would miss what follows.
+    await dm.getByTestId('lobby-start').click();
     await expect(player.getByTestId('lobby')).toBeHidden({ timeout: 30_000 });
 
     await showLetter(dm);
     await expect(player.getByTestId('story-handout')).toContainText('Meet me at the old mill.');
-    await expect(dm.getByTestId('story-showing-count')).toHaveText('Still up for 1 of 1');
+    await expect(dm.getByTestId('story-showing-count')).toHaveText('Showing · still up for 1 of 1');
 
     await player.getByTestId('story-hide-for-me').click();
     await expect(player.getByTestId('story-handout')).toBeHidden();
-    await expect(dm.getByTestId('story-showing-count')).toHaveText('Still up for 0 of 1');
+    await expect(dm.getByTestId('story-showing-count')).toHaveText('Showing · still up for 0 of 1');
 
     // A reload keeps the seat and asks the server again: still hidden.
     await player.reload();
@@ -45,7 +46,8 @@ test.describe('@story Hide for me', () => {
     await expect(again.getByTestId('title-card')).toBeVisible({ timeout: 30_000 });
     await expect(again.getByTestId('story-handout')).toHaveCount(0);
 
-    // The DM shows it again: a new showing reaches the seat.
+    // The DM shows it again: a new showing reaches the seat. While it is up, its card has Hide in Show's place.
+    await dm.getByTestId('handout-hide').click();
     await dm.getByTestId('handout-show').first().click();
     await expect(again.getByTestId('story-handout')).toContainText('Meet me at the old mill.');
   });

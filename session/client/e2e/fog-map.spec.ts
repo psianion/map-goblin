@@ -65,13 +65,14 @@ const roomsHeld = (page: Page): Promise<string[]> =>
 async function openFromHandoff(page: Page, table: Awaited<ReturnType<typeof standUpOutdoorCave>>): Promise<string> {
   const code = await mintHandoff(table, table.sceneId);
   await page.goto(`/host?e2e=1#handoff=${code}`);
-  await expect(page.getByTestId('host-map')).toBeVisible();
+  await expect(page.getByTestId('campaign-opened')).toBeVisible();
   await page.getByTestId('start-party').click();
   await page.getByTestId('host-open').click();
-  await expect(page.getByTestId('host-invite')).toBeVisible();
-  const invite = (await page.getByTestId('invite-code').textContent())!.trim();
-  await page.getByTestId('enter-table').click();
   await expect(page.locator('[data-page="table"]')).toBeVisible();
+  // The code is on the table's Invite card, which lies over the middle of the map until it is put away.
+  const card = page.getByTestId('invite-card');
+  const invite = (await card.getByTestId('invite-code').textContent())!.trim();
+  await page.getByTestId('invite-card-hide').click();
   await assertMapLoaded(page, OUTDOOR_CAVE_NAME);
   return invite;
 }
@@ -210,7 +211,8 @@ test.describe('@map the fog, on the outdoor cave', () => {
     const held = await probe(player, 'clearedCells');
     await page.getByTestId('fog-fog-all').click();
     await expect.poll(() => probe(player, 'clearedCells')).toBe(0);
-    await page.getByRole('button', { name: 'Undo' }).click();
+    // The toast's own; the top bar's names its step ("Undo Fog all").
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => probe(player, 'clearedCells')).toBe(held);
 
     // 9. The DM opens the Look sheet and changes the colour. The player's fog changes.

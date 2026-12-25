@@ -11,6 +11,9 @@ test.describe('@levels plateaus and floors', () => {
     const table = await hostMap(page, PLATEAU_TABLE, 'Plateau Table');
     // Every raised edge refuses (decision a): the DM turns the Climb kind to blocking by hand.
     await dmCommands(table.token, [{ module: 'crossings', action: 'set-blocks', payload: { kindId: 'climb', blocks: true } }]);
+    // That socket took the DM page's: the page joins again before the DM starts the table from it.
+    await page.reload();
+    await assertMapLoaded(page, 'Plateau Table');
     await page.keyboard.press('2');
     await expect(page.getByTestId('map-body')).toBeVisible();
 
@@ -34,14 +37,16 @@ test.describe('@levels plateaus and floors', () => {
     await page.keyboard.press('2');
     await page.getByTestId('map-family-levels').click();
     await expect(page.getByTestId('map-levels').locator('[data-level-id]')).toHaveCount(3);
-    await page.getByTestId('map-levels').locator('[data-level-id="level-first"]').getByTestId('level-go').click();
+    // A table opens on Level 1, the map's last stored level (here First floor); the DM looks elsewhere.
     await expect(page.getByTestId('title-level')).toContainText('First floor');
+    await page.getByTestId('map-levels').locator('[data-level-id="level-cellar"]').getByTestId('level-go').click();
+    await expect(page.getByTestId('title-level')).toContainText('Cellar');
 
     const player = await (await newContext()).newPage();
     await joinTable(player, table.inviteCode, 'Pim');
     await startTable(page, player);
     await assertMapLoaded(player, 'Tower Test');
     // Decision c: a player does not change floor; the DM's switch did not move the player's view.
-    await expect(player.getByTestId('title-level')).not.toContainText('First floor');
+    await expect(player.getByTestId('title-level')).toContainText('First floor');
   });
 });

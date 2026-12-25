@@ -27,13 +27,14 @@ import {
 async function openFromHandoff(page: Page, table: Awaited<ReturnType<typeof standUpOutdoorCave>>): Promise<string> {
   const code = await mintHandoff(table, table.sceneId);
   await page.goto(`/host?e2e=1#handoff=${code}`);
-  await expect(page.getByTestId('host-map')).toBeVisible();
+  await expect(page.getByTestId('campaign-opened')).toBeVisible();
   await page.getByTestId('start-party').click();
   await page.getByTestId('host-open').click();
-  await expect(page.getByTestId('host-invite')).toBeVisible();
-  const invite = (await page.getByTestId('invite-code').textContent())!.trim();
-  await page.getByTestId('enter-table').click();
   await expect(page.locator('[data-page="table"]')).toBeVisible();
+  // The code is on the table's Invite card, which lies over the middle of the map until it is put away.
+  const card = page.getByTestId('invite-card');
+  const invite = (await card.getByTestId('invite-code').textContent())!.trim();
+  await page.getByTestId('invite-card-hide').click();
   await assertMapLoaded(page, OUTDOOR_CAVE_NAME);
   return invite;
 }
@@ -69,6 +70,7 @@ test.describe('@cave outdoor ground, walls and a cave mouth', () => {
       .toEqual({ cave: true, door: true });
 
     // 4. Walks on dirt; refused by rock; told the door is closed.
+    await expect(player.getByTestId('loading-screen')).toBeHidden({ timeout: 30_000 });
     await dragToken(player, 'Bram', CAVE.dirt);
     await expect.poll(() => tokenAt(player, 'Bram')).toEqual(CAVE.dirt);
     await dragToken(player, 'Bram', CAVE.rock);
@@ -95,9 +97,9 @@ test.describe('@cave outdoor ground, walls and a cave mouth', () => {
     // 7. "Open the table" again: same session, same invite code.
     const again = await mintHandoff(table, table.sceneId);
     await page.goto(`/host?e2e=1#handoff=${again}`);
-    await expect(page.getByTestId('host-invite').or(page.getByTestId('host-map'))).toBeVisible();
-    if (await page.getByTestId('host-open').isVisible()) await page.getByTestId('host-open').click();
-    await expect(page.getByTestId('invite-code')).toHaveText(invite);
+    await expect(page.getByTestId('campaign-opened').getByTestId('invite-code')).toHaveText(invite);
+    await page.getByTestId('host-open').click();
+    await expect(page.locator('[data-page="table"]')).toBeVisible();
     await expect(player.getByText('The session has ended')).toHaveCount(0);
 
     // 8. The player closes the tab, reopens the link, and "Continue as" returns the token.

@@ -2,7 +2,7 @@
 // moves and zooms it inside the circle, picks a ring, and the token on the map and its
 // portrait carry the same picture and ring. Written, not run, in the builder step.
 import type { Page } from '@playwright/test';
-import { dmCommands, expect, test } from './fixtures';
+import { dmCommands, expect, test, tokenPoint } from './fixtures';
 
 /** A 300 by 200 PNG drawn in the page, as an upload the file input takes. */
 async function picture(page: Page): Promise<{ name: string; mimeType: string; buffer: Buffer }> {
@@ -74,9 +74,9 @@ test.describe('@play token art', () => {
     await expect(player.getByTestId('lobby')).toBeHidden({ timeout: 30_000 });
 
     await player.keyboard.press('f');
-    const canvas = player.getByTestId('game-canvas');
-    const size = (await canvas.boundingBox())!;
-    await canvas.click({ position: { x: size.width / 2, y: size.height / 2 } });
+    // The view flies to the token; then it is clicked where it stands.
+    await player.waitForTimeout(400);
+    await player.getByTestId('game-canvas').click({ position: await tokenPoint(player, 'Bram') });
     await player.getByTestId('token-card-edit-mine').click();
     await player.getByTestId('token-art-ring-none').click();
     await player.getByTestId('token-art-save').click();
