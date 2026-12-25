@@ -35,14 +35,22 @@ export function placeSoundAt(x: number, y: number): void {
   });
 }
 
-/** Open the card of a sound that just came back at the pending spot. */
+/** Open the card of a sound that just came back at the pending spot; with the Sound tab shut no card is drawn, so none opens. */
 export function openPendingCard(sounds: readonly PlacedSound[]): void {
   const at = usePendingSound.getState().at;
   if (!at) return;
   const fresh = [...sounds].reverse().find((s) => s.x === at.x && s.y === at.y);
   if (!fresh) return;
   usePendingSound.setState({ at: null });
-  useTableShell.getState().openCard(`sound:${fresh.id}`);
+  const shell = useTableShell.getState();
+  if (shell.dockTab === 'sound') shell.openCard(`sound:${fresh.id}`);
+}
+
+/** A refused place brings no sound back, so the spot stops waiting for one. */
+export function watchRefusedPlace(): () => void {
+  return useSessionStore.subscribe((s, prev) => {
+    if (s.lastError !== prev.lastError && s.lastError && usePendingSound.getState().at) usePendingSound.setState({ at: null });
+  });
 }
 
 /** While the tool is armed, a left press on the map drops a sound; the tool then puts itself down. */
@@ -62,9 +70,11 @@ export function mountSoundTool(engine: RenderEngine): () => void {
     canvas.style.cursor = s.activeTool === 'sound' ? 'crosshair' : canvas.style.cursor === 'crosshair' ? '' : canvas.style.cursor;
   });
   window.addEventListener('pointerdown', onDown, true);
+  const refused = watchRefusedPlace();
   return () => {
     window.removeEventListener('pointerdown', onDown, true);
     cursor();
+    refused();
     if (canvas.style.cursor === 'crosshair') canvas.style.cursor = '';
   };
 }

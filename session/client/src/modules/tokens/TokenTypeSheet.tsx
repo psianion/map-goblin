@@ -1,7 +1,7 @@
 // Table v2: the token type editor: a library def's whole make-up, across the whole Tokens tab
 // in place. Opened from the Library's "New token" (blank, starting from the values the last
 // saved type used) or a tile's pencil, and from the On the map view's Edit type. Save is one
-// `library-upsert`; the server carries the def-owned fields onto every token already placed
+// `library-upsert`; the server carries what the edit changed onto every token already placed
 // from it.
 
 import { useRef, useState } from 'react';
@@ -10,9 +10,12 @@ import { ChevronLeft, Trash2 } from '@dnd/ui/icons';
 import { notify } from '@dnd/ui/toast';
 import type { TokenDef, TokenKind, TokenSize, TokensState, Nameplate, HpVisibility } from '@dnd/mechanics/tokens';
 import { useSessionStore } from '../../session/store';
-import { HP_LABEL, KIND_DISPOSITION, KIND_LABEL, NAMEPLATE_LABEL, SIZE_LABEL, numText, parseWhole, sendTokens, useNewTokenDefaults } from './play';
+import { HP_MAX } from '@dnd/mechanics/initiative';
+import { AC_MAX, HP_LABEL, KIND_DISPOSITION, KIND_LABEL, LIBRARY_MAX, NAME_MAX, NAMEPLATE_LABEL, SIZE_LABEL, SPEED_MAX, numText, parseWhole, sendTokens, useNewTokenDefaults, wholeProblem } from './play';
+import { showInLibrary } from './tokensTabState';
 import { seatColour } from '../../shell/seatColour';
-import { DEFAULT_LIGHT, DEFAULT_SIGHT, mapScale, toCells, toUnits } from './sight';
+import { pickablePlayers } from '../../shell/top/roster';
+import { DEFAULT_LIGHT, DEFAULT_SIGHT, mapScale, toCells } from './sight';
 import { TokenArtEditor, type TokenArt } from './TokenArtEditor';
 import { DISPOSITION_COLOR } from './TokenRenderer';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
@@ -83,6 +86,20 @@ function Group({ title, className, children }: { title: string; className?: stri
   );
 }
 
+/** A field with what is wrong with it under it, on the field's own width. */
+function Field({ problem, children }: { problem: string | undefined; children: React.ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      {children}
+      {problem && (
+        <p role="alert" className="w-0 min-w-full text-xs leading-tight text-danger" data-testid="token-type-problem">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function TokenTypeEditor({ defId, onDone }: { defId?: string; onDone: () => void }) {
   // The one def, not the module: a token moving on the map leaves this editor alone.
   const def = useSessionStore((s) => (s.session?.modules.tokens as TokensState | undefined)?.library?.[defId ?? '']);
@@ -90,10 +107,24 @@ export function TokenTypeEditor({ defId, onDone }: { defId?: string; onDone: () 
   const players = useSessionStore((s) => s.session?.players ?? NO_PLAYERS).filter((p) => p.role === 'player');
   const [draft, setDraft] = useState<Draft>(() => draftOf(def, scale.value, useNewTokenDefaults.getState()));
   const [saving, setSaving] = useState(false);
+  /** Save was pressed: from then on a missing name is said. */
+  const [tried, setTried] = useState(false);
+  const full = useSessionStore((s) => !defId && Object.keys((s.session?.modules.tokens as TokensState | undefined)?.library ?? {}).length >= LIBRARY_MAX);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const commitArt = useRef<(() => Promise<TokenArt>) | null>(null);
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   const unit = scale.unit;
+  const amount = (text: string) => (text.trim() === '' ? NaN : Number(text));
+  const problems = {
+    name: draft.name.trim().length > NAME_MAX ? `At most ${NAME_MAX} characters` : tried && !draft.name.trim() ? 'A token type needs a name' : undefined,
+    hpMax: wholeProblem(draft.hpMax, 1, HP_MAX),
+    ac: wholeProblem(draft.ac, 0, AC_MAX),
+    speed: wholeProblem(draft.speed, 0, SPEED_MAX),
+    passive: wholeProblem(draft.passive, 0, AC_MAX),
+    sightRange: draft.sightOn && !(Number.isFinite(amount(draft.sightRange)) && amount(draft.sightRange) >= 0) ? 'A number, 0 or more' : undefined,
+    lightRadius: draft.lightOn && !(Number.isFinite(amount(draft.lightRadius)) && amount(draft.lightRadius) > 0) ? 'A number above 0' : undefined,
+  };
+  const wrong = Object.values(problems).some(Boolean);
   // The editor shows the ring the map draws today: the player's seat colour for a PC with a
   // player, else the disposition's.
   const owner = players.find((p) => p.identityId === draft.ownerIdentityId);
@@ -108,7 +139,7 @@ export function TokenTypeEditor({ defId, onDone }: { defId?: string; onDone: () 
 
   const send = (imageAssetId: string | null, ring: string | undefined) => {
     const name = draft.name.trim();
-    const hpMax = parseWhole(draft.hpMax, 1, 9999);
+    const hpMax = parseWhole(draft.hpMax, 1, HP_MAX);
     const range = Number(draft.sightRange);
     const radius = Number(draft.lightRadius);
     const defaults = useNewTokenDefaults.getState();
@@ -120,15 +151,13 @@ export function TokenTypeEditor({ defId, onDone }: { defId?: string; onDone: () 
       size: draft.size,
       // A new pool keeps the damage the type's tokens carry; the server works that out.
       hp: hpMax === undefined ? null : { max: hpMax, ...(def?.hp ? { current: Math.min(def.hp.current, hpMax) } : {}) },
-      ac: parseWhole(draft.ac, 0, 99) ?? null,
-      speed: parseWhole(draft.speed, 0, 999) ?? null,
-      passive: parseWhole(draft.passive, 0, 99) ?? null,
-      sight: draft.sightOn
-        ? { range: toCells(Number.isFinite(range) && range >= 0 ? range : toUnits(DEFAULT_SIGHT.range, scale), scale), angle: 360, visionMode: draft.darkvision ? 'darkvision' : 'normal' }
-        : null,
+      ac: parseWhole(draft.ac, 0, AC_MAX) ?? null,
+      speed: parseWhole(draft.speed, 0, SPEED_MAX) ?? null,
+      passive: parseWhole(draft.passive, 0, AC_MAX) ?? null,
+      sight: draft.sightOn ? { range: toCells(range, scale), angle: 360, visionMode: draft.darkvision ? 'darkvision' : 'normal' } : null,
       light: draft.lightOn
         ? (() => {
-            const dim = toCells(Number.isFinite(radius) && radius > 0 ? radius : toUnits(DEFAULT_LIGHT.dim, scale), scale);
+            const dim = toCells(radius, scale);
             return { dim, bright: dim / 2, color: draft.lightColor, angle: 360 };
           })()
         : null,
@@ -140,6 +169,7 @@ export function TokenTypeEditor({ defId, onDone }: { defId?: string; onDone: () 
     });
     // The next new token starts from what was saved here.
     defaults.set({ size: draft.size, nameplate: draft.nameplate, showHp: draft.showHp });
+    if (!defId) showInLibrary({ id: 'new', name, kind: draft.kind, imageAssetId: null, size: draft.size, disposition, sight: null, light: null });
     onDone();
   };
 
@@ -158,7 +188,8 @@ export function TokenTypeEditor({ defId, onDone }: { defId?: string; onDone: () 
 
   /** Save: whatever is open in the picture editor goes up first, then one upsert. */
   const save = () => {
-    if (!draft.name.trim()) return notify.error('A token type needs a name.');
+    setTried(true);
+    if (!draft.name.trim() || wrong || full) return;
     const pending = commitArt.current;
     if (!pending) return send(draft.imageAssetId, draft.ring);
     setSaving(true);
@@ -193,14 +224,21 @@ export function TokenTypeEditor({ defId, onDone }: { defId?: string; onDone: () 
             Back
           </SecondaryButton>
           <span className="truncate text-[13px] font-medium text-text">{def ? def.name : 'New token'}</span>
-          <span className="truncate text-xs text-text-3">{def ? `${KIND_LABEL[def.kind ?? 'npc']} type` : 'Starts from the values you used last time'}</span>
+          <span className="truncate text-xs text-text-3">
+            {full
+              ? `The library holds ${LIBRARY_MAX} token types, the most it can. Delete one first.`
+              : def
+                ? `${KIND_LABEL[def.kind ?? 'npc']} type`
+                : 'Starts from the values you used last time'}
+          </span>
           <span className="ml-auto" />
           {def && (
             <SecondaryButton icon={Trash2} className="text-danger" data-testid="token-type-delete" onClick={() => setConfirmDelete(true)}>
               Delete type
             </SecondaryButton>
           )}
-          <PrimaryButton disabled={saving} data-testid="token-type-save" onClick={save}>
+          {wrong && <span className="shrink-0 text-xs text-danger">Fix the marked fields to save.</span>}
+          <PrimaryButton disabled={saving || wrong || full} data-testid="token-type-save" onClick={save}>
             {saving ? 'Saving…' : 'Save'}
           </PrimaryButton>
         </div>
@@ -217,7 +255,9 @@ export function TokenTypeEditor({ defId, onDone }: { defId?: string; onDone: () 
           onSave={() => {}}
         >
           <Group title="Who">
-            <InputRow label="Name" className={STACKED} value={draft.name} placeholder="Goblin" data-testid="token-type-name" onChange={(e) => set({ name: e.target.value })} onKeyDown={stop} />
+            <Field problem={problems.name}>
+              <InputRow label="Name" className={STACKED} value={draft.name} maxLength={NAME_MAX} aria-invalid={!!problems.name} placeholder="Goblin" data-testid="token-type-name" onChange={(e) => set({ name: e.target.value })} onKeyDown={stop} />
+            </Field>
             <Seg
               aria-label="Kind"
               className="self-start"
@@ -230,7 +270,7 @@ export function TokenTypeEditor({ defId, onDone }: { defId?: string; onDone: () 
                 label="Player"
                 className={STACKED}
                 value={draft.ownerIdentityId || 'none'}
-                options={[{ value: 'none', label: 'Nobody yet' }, ...players.map((p) => ({ value: p.identityId, label: p.name }))]}
+                options={[{ value: 'none', label: 'Nobody yet' }, ...pickablePlayers(players, draft.ownerIdentityId).map((p) => ({ value: p.identityId, label: p.name }))]}
                 onValueChange={(v) => set({ ownerIdentityId: v === 'none' ? '' : v })}
               />
             )}
@@ -238,24 +278,36 @@ export function TokenTypeEditor({ defId, onDone }: { defId?: string; onDone: () 
           </Group>
           <Group title="Stats" className="flex shrink-0 flex-col gap-1.5">
             <div className="grid grid-cols-2 gap-x-2 gap-y-1.5">
-              <InputRow label="HP max" className={STACKED} inputMode="numeric" value={draft.hpMax} data-testid="token-type-hp" onChange={(e) => set({ hpMax: e.target.value })} onKeyDown={stop} />
-              <InputRow label="AC" className={STACKED} inputMode="numeric" value={draft.ac} data-testid="token-type-ac" onChange={(e) => set({ ac: e.target.value })} onKeyDown={stop} />
-              <InputRow label="Speed" className={STACKED} inputMode="numeric" value={draft.speed} onChange={(e) => set({ speed: e.target.value })} onKeyDown={stop} />
-              <InputRow label="Passive" className={STACKED} inputMode="numeric" value={draft.passive} onChange={(e) => set({ passive: e.target.value })} onKeyDown={stop} />
+              <Field problem={problems.hpMax}>
+                <InputRow label="HP max" className={STACKED} inputMode="numeric" value={draft.hpMax} aria-invalid={!!problems.hpMax} data-testid="token-type-hp" onChange={(e) => set({ hpMax: e.target.value })} onKeyDown={stop} />
+              </Field>
+              <Field problem={problems.ac}>
+                <InputRow label="AC" className={STACKED} inputMode="numeric" value={draft.ac} aria-invalid={!!problems.ac} data-testid="token-type-ac" onChange={(e) => set({ ac: e.target.value })} onKeyDown={stop} />
+              </Field>
+              <Field problem={problems.speed}>
+                <InputRow label="Speed" className={STACKED} inputMode="numeric" value={draft.speed} aria-invalid={!!problems.speed} data-testid="token-type-speed" onChange={(e) => set({ speed: e.target.value })} onKeyDown={stop} />
+              </Field>
+              <Field problem={problems.passive}>
+                <InputRow label="Passive" className={STACKED} inputMode="numeric" value={draft.passive} aria-invalid={!!problems.passive} data-testid="token-type-passive" onChange={(e) => set({ passive: e.target.value })} onKeyDown={stop} />
+              </Field>
             </div>
           </Group>
           <Group title="Vision and light" className="flex w-[200px] shrink-0 flex-col gap-0.5">
             <SwitchRow label="Sees" className="w-full" checked={draft.sightOn} onCheckedChange={(sightOn) => set({ sightOn })} />
             {draft.sightOn && (
               <>
-                <InputRow label={`Sight range (${unit})`} className="w-full" inputMode="decimal" value={draft.sightRange} onChange={(e) => set({ sightRange: e.target.value })} onKeyDown={stop} />
+                <Field problem={problems.sightRange}>
+                  <InputRow label={`Sight range (${unit})`} className="w-full" inputMode="decimal" value={draft.sightRange} aria-invalid={!!problems.sightRange} onChange={(e) => set({ sightRange: e.target.value })} onKeyDown={stop} />
+                </Field>
                 <SwitchRow label="Darkvision" className="w-full" checked={draft.darkvision} onCheckedChange={(darkvision) => set({ darkvision })} />
               </>
             )}
             <SwitchRow label="Carries a light" className="w-full" checked={draft.lightOn} onCheckedChange={(lightOn) => set({ lightOn })} />
             {draft.lightOn && (
               <>
-                <InputRow label={`Radius (${unit})`} className="w-full" inputMode="decimal" value={draft.lightRadius} onChange={(e) => set({ lightRadius: e.target.value })} onKeyDown={stop} />
+                <Field problem={problems.lightRadius}>
+                  <InputRow label={`Radius (${unit})`} className="w-full" inputMode="decimal" value={draft.lightRadius} aria-invalid={!!problems.lightRadius} onChange={(e) => set({ lightRadius: e.target.value })} onKeyDown={stop} />
+                </Field>
                 <ColourRow label="Colour" className="w-full" value={draft.lightColor} onValueChange={(lightColor) => set({ lightColor })} />
               </>
             )}

@@ -1364,6 +1364,23 @@ describe('room keys (prep v3)', () => {
       expect('levelId' in calls[1]).toBe(false)
     })
 
+    it('numbers on from the tokens on the scene, hidden ones too, and the turn order carries the same names', () => {
+      const calls: EncounterEffects[] = []
+      const there = (...names: string[]) => () =>
+        Object.fromEntries(names.map((name, i) => [`t${i}`, { id: `t${i}`, name, x: 0, y: 0, ownerId: null, hidden: i === 0 }]))
+      const spawnWith = (count: number, tokensOf: TriggerDeps['tokensOf']) => {
+        const key: RoomKey = { ...KEY, encounter: { name: '', monsters: [{ id: 'm1', name: 'Goblin', count }] } }
+        const mod = triggersModule(makeDeps({ prepOf: prepWith(resolvedKey({ key })), tokensOf, applyEncounter: (e) => calls.push(e) }))
+        run(mod, empty, DM, 'spawn-encounter', { roomId: 'room-1' })
+        return calls.at(-1)!
+      }
+      const second = spawnWith(3, there('Goblin 3', 'Goblin 1', 'Warg'))
+      expect(second.spawn.map((s) => s.name)).toEqual(['Goblin 4', 'Goblin 5', 'Goblin 6'])
+      expect(second.seed.map((s) => s.name)).toEqual(['Goblin 4', 'Goblin 5', 'Goblin 6'])
+      expect(spawnWith(1, there()).spawn.map((s) => s.name)).toEqual(['Goblin'])
+      expect(spawnWith(1, there('Goblin')).spawn.map((s) => s.name)).toEqual(['Goblin 2'])
+    })
+
     it('names a monster row the DM left blank, so every spawned token has a name', () => {
       const calls: EncounterEffects[] = []
       const blank = { ...KEY, encounter: { name: '', monsters: [{ id: 'm', name: '  ', count: 2 }, { id: 'n', name: '', count: 1 }] } }
@@ -1371,7 +1388,7 @@ describe('room keys (prep v3)', () => {
         makeDeps({ prepOf: prepWith(resolvedKey({ key: blank })), applyEncounter: (e) => calls.push(e) }),
       )
       expect(run(mod, empty, DM, 'spawn-encounter', { roomId: 'room-1' }).error).toBeNull()
-      expect(calls[0].spawn.map((s) => s.name)).toEqual(['Monster 1', 'Monster 2', 'Monster'])
+      expect(calls[0].spawn.map((s) => s.name)).toEqual(['Monster 1', 'Monster 2', 'Monster 3'])
     })
 
     it('never places a token outside a narrow room', () => {

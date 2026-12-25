@@ -1,6 +1,18 @@
 import { create } from 'zustand';
+import { readRemembered, remember } from '../../session/remembered';
 
-export type MapFamily = 'rooms' | 'doors' | 'lights' | 'triggers' | 'levels' | 'labels';
+export const MAP_FAMILIES = ['rooms', 'doors', 'lights', 'triggers', 'levels', 'labels'] as const;
+export type MapFamily = (typeof MAP_FAMILIES)[number];
 
-/** Which family the Map tab's strip shows. */
-export const useMapFamily = create<{ family: MapFamily }>()(() => ({ family: 'rooms' }));
+export const MAP_FAMILY_KEY = 'gg-map-family';
+
+/** Which family the Map tab's strip shows; the last one picked in this browser. */
+export const useMapFamily = create<{ family: MapFamily }>()(() => {
+  const kept = readRemembered(MAP_FAMILY_KEY);
+  return { family: MAP_FAMILIES.find((f) => f === kept) ?? 'rooms' };
+});
+
+export function setMapFamily(family: MapFamily): void {
+  useMapFamily.setState({ family });
+  remember(MAP_FAMILY_KEY, family);
+}

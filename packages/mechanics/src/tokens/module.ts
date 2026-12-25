@@ -9,6 +9,7 @@ import { ANY_ROLE, type GameModule, type ModuleContext, type Viewer } from '../c
 import { refusal as refusalText } from '../doors/types'
 import { fanAround } from './fan'
 import { sightPartyIds } from './links'
+import { highestNumber, numberedName } from './names'
 import { besideParty, cellKey, partySpots, standsAt, targetLevel } from './party'
 import {
   CLEAR_EFFECTS,
@@ -69,6 +70,7 @@ import {
   parseSheet,
   parseSheetStats,
   mergeSeen,
+  normalizeTokenDef,
   parseSight,
   parseSpeed,
   parsePassive,
@@ -431,10 +433,10 @@ function libraryUpsert(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: Terr
   ctx.setState({
     ...state,
     library: { ...state.library, [id]: def },
-    // Issue #94 finding 4 — a def edit is meant to reach the table: every def-owned field
-    // (everything but id/name) is carried onto tokens already placed from it. A brand new
+    // Issue #94 finding 4 — a def edit is meant to reach the table: the def-owned fields it
+    // changed (never id/name) are carried onto tokens already placed from it. A brand new
     // def (`base` unset) has nothing placed from it yet, so there is nothing to walk.
-    byScene: base ? propagateDefEdit(state.byScene, id, def, base.ownerIdentityId) : state.byScene,
+    byScene: base ? propagateDefEdit(state.byScene, def, base) : state.byScene,
   })
   // Finishing pass 12.1: a character handed to a seat on a started table joins the party on the
   // live scene, as Start would have put it. With nowhere to stand it stays off the map, and the
@@ -446,43 +448,44 @@ function libraryUpsert(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: Terr
   placeBesideParty(def, sceneId, ctx, visionOf, terrainOf)
 }
 
-/** Overwrite the def-owned fields on every instance placed from `def`; instance-only fields
- *  (position, elevation, z, hidden, ownerId, sharesSightWith, sheet) are left alone. */
-function propagateDefEdit(
-  byScene: TokensState['byScene'],
-  defId: string,
-  def: TokenDef,
-  prevOwner: string | undefined,
-): TokensState['byScene'] {
-  const fields = {
-    imageAssetId: def.imageAssetId,
-    size: def.size,
-    disposition: def.disposition,
-    sight: def.sight,
-    light: def.light,
-    ...(def.packAsset ? { packAsset: def.packAsset } : {}),
-    // Table v2's def-owned fields. Conditions, effects and the current hit points are the
-    // instance's own (the fight happened to this goblin, not to the type), so they stay.
-    kind: def.kind,
-    nameplate: def.nameplate,
-    showHp: def.showHp,
-  }
-  const optionalFields = ['ac', 'speed', 'passive', 'ownerIdentityId', 'ownerName', 'ring'] as const
+/** The def's fields a placed copy takes over when an edit changes them. Conditions, effects and the
+ *  current hit points are the instance's own (the fight happened to this goblin, not to the type). */
+const DEF_FIELDS = [
+  'imageAssetId',
+  'size',
+  'disposition',
+  'sight',
+  'light',
+  'packAsset',
+  'kind',
+  'nameplate',
+  'showHp',
+  'ac',
+  'speed',
+  'passive',
+  'ring',
+] as const
+
+/** Carry an edit from `was` to `def` onto every instance placed from it: the def-owned fields whose
+ *  value changed, so what was set on one token stays set. The pool and the owner follow the def on
+ *  every edit; instance-only fields (position, elevation, z, hidden, sharesSightWith, sheet) stay. */
+function propagateDefEdit(byScene: TokensState['byScene'], def: TokenDef, was: TokenDef): TokensState['byScene'] {
+  // A row from before table v2 lacks fields the edit fills with their defaults: no change.
+  const before = normalizeTokenDef(was)
+  const carried = [...DEF_FIELDS.filter((key) => !sameValue(before[key], def[key])), 'ownerIdentityId', 'ownerName'] as const
   const out: TokensState['byScene'] = {}
   for (const [sceneId, tokens] of Object.entries(byScene)) {
     const nextTokens: Record<string, Token> = {}
     for (const [tokenId, token] of Object.entries(tokens)) {
-      if (token.defId !== defId) {
+      if (token.defId !== def.id) {
         nextTokens[tokenId] = token
         continue
       }
-      const next: Token = { ...token, ...fields }
-      // An edit that drops pack art has to drop it from the placed copy too — spreading
-      // `fields` alone would leave the instance's old value in place.
-      if (!def.packAsset) delete next.packAsset
-      for (const key of optionalFields) {
+      const next = { ...token } as Token & Record<string, unknown>
+      for (const key of carried) {
+        // An edit that drops a field (pack art, a ring) drops it from the placed copy too.
         if (def[key] === undefined) delete next[key]
-        else (next as unknown as Record<string, unknown>)[key] = def[key]
+        else (next as Record<string, unknown>)[key] = def[key]
       }
       // A new pool size reaches the placed copy; the damage it has taken does not heal.
       if (!def.hp) delete next.hp
@@ -496,7 +499,7 @@ function propagateDefEdit(
       // A PC def handed to a player hands its placed tokens over too.
       if (def.ownerIdentityId) next.ownerId = def.ownerIdentityId
       // A PC taken back takes back the tokens its old seat held.
-      else if (prevOwner && next.ownerId === prevOwner) next.ownerId = null
+      else if (was.ownerIdentityId && next.ownerId === was.ownerIdentityId) next.ownerId = null
       nextTokens[tokenId] = next
     }
     out[sceneId] = nextTokens
@@ -527,6 +530,9 @@ function grounded(token: Token, sceneId: string, terrainOf: TerrainOf): Token {
   return elevation === token.elevation ? token : { ...token, elevation }
 }
 
+/** Why a character is not put on a scene a second time. */
+const alreadyPlaced = (def: TokenDef): string => `${def.name} is already on the map`
+
 function place(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf): void {
   const { state } = ctx
   const sceneId = sceneOf(p, ctx)
@@ -538,8 +544,16 @@ function place(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf): 
     base = state.library[defId]
     if (!base) bad(`no token def '${defId}'`)
   }
+  const onScene = Object.values(state.byScene[sceneId] ?? {})
+  // A character stands on a scene once.
+  if (base?.kind === 'pc' && onScene.some((t) => t.defId === defId)) bad(alreadyPlaced(base))
 
   const fields = parseDefFields(p, base)
+  // From the library, a name the scene already has takes the next number; a character keeps its own.
+  if (base && base.kind !== 'pc') {
+    const highest = highestNumber(fields.name, onScene.map((t) => t.name))
+    if (highest > 0) fields.name = numberedName(fields.name, highest + 1)
+  }
   const token: Token = {
     id: mintId('tok'),
     ...fields,
@@ -1323,7 +1337,7 @@ function placePc(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf)
   const def = ctx.state.library[defId]
   if (!def || def.kind !== 'pc') bad('no such character')
   const sceneId = ctx.activeSceneId ?? bad('there is no live scene to put the character on')
-  if (Object.values(ctx.state.byScene[sceneId] ?? {}).some((t) => t.defId === defId)) bad(`${def.name} is already on the map`)
+  if (Object.values(ctx.state.byScene[sceneId] ?? {}).some((t) => t.defId === defId)) bad(alreadyPlaced(def))
   if (!placeBesideParty(def, sceneId, ctx, visionOf, terrainOf)) {
     bad(refusalText(NO_PC_SPOT, defId, `There is no free ground near the party or its start for ${def.name}.`))
   }

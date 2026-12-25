@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PROTOCOL_VERSION, type PlayerInfo, type SessionState } from '@dnd/core/src/shared/protocol';
 import { useStore } from '@dnd/core/src/store/store';
 import type { WebSocketClient } from '../../session/WebSocketClient';
 import { useSessionStore } from '../../session/store';
 import { WorldBody } from './WorldTab';
-import { setDarknessPreview, setDmLit } from './worldPrefs';
+import { getDarknessPreview, setDarknessPreview, setDmLit } from './worldPrefs';
 
 const dm: PlayerInfo = { identityId: 'd', name: 'Dana', role: 'dm', connected: true };
 const pia: PlayerInfo = { identityId: 'p1', name: 'Pia', role: 'player', connected: true };
@@ -100,6 +100,49 @@ describe('Sky tab', () => {
     expect(sent).toEqual([
       expect.objectContaining({ module: 'triggers', action: 'set-darkness', payload: { sceneId: 'a', value: 0.8 } }),
     ]);
+  });
+
+  const drag = (to: number) => fireEvent.change(document.querySelector('input[type="range"]')!, { target: { value: String(to) } });
+  const land = (darkness?: number) => act(() => useSessionStore.setState({ session: session({ ...BASE_SCENE, ...(darkness === undefined ? {} : { darkness }) }) }));
+
+  it('follows the table again once a drag has landed, an undo included', () => {
+    vi.useFakeTimers();
+    capture();
+    render(<WorldBody />);
+    drag(80);
+    vi.advanceTimersByTime(400);
+    expect(getDarknessPreview()).toBe(0.8);
+    land(0.8);
+    expect(getDarknessPreview()).toBeNull();
+    land(0.3);
+    expect(screen.getByText('0.30')).toBeTruthy();
+  });
+
+  it('keeps the value under the hand while a send is still waiting', () => {
+    vi.useFakeTimers();
+    capture();
+    render(<WorldBody />);
+    drag(80);
+    vi.advanceTimersByTime(400);
+    drag(60);
+    land(0.8);
+    expect(getDarknessPreview()).toBe(0.6);
+  });
+
+  it('sends a waiting value when the tab is left or the scene changes, once, for the scene it was dragged on', () => {
+    vi.useFakeTimers();
+    const sent = capture();
+    const { unmount } = render(<WorldBody />);
+    drag(80);
+    act(() => useSessionStore.setState({ session: { ...session(), activeSceneId: 'b' } }));
+    drag(40);
+    unmount();
+    vi.advanceTimersByTime(400);
+    expect(sent.map((m) => m.payload)).toEqual([
+      { sceneId: 'a', value: 0.8 },
+      { sceneId: 'b', value: 0.4 },
+    ]);
+    expect(getDarknessPreview()).toBeNull();
   });
 
   it('turns the DM lit view on and off from the switch', () => {

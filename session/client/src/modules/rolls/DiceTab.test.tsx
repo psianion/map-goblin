@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { createRollsModule, type RollRequest, type RollsState } from '@dnd/mechanics/rolls';
 import { useLogEntries } from '../../shell/logFeed';
 import { BRAM, YARA, def, seat, sent, token, tokensState } from '../tokens/playTestSeat';
 import { AskCheck, DiceBody, DiceStrip } from './DiceTab';
-import { askSeatForRoll, parseTableRows, useAskTargets, useDiceSettings } from './dice';
+import { ROLL_MODE_KEY, askSeatForRoll, parseTableRows, readRollMode, useAskTargets, useDiceSettings } from './dice';
 import { useTableShell } from '../../shell/tableShell';
 
 vi.mock('@dnd/ui/toast', () => ({ notify: { info: vi.fn(), error: vi.fn() } }));
@@ -13,7 +13,10 @@ beforeEach(() => {
   useDiceSettings.setState({ mode: 'public', adv: 'none' });
   useAskTargets.setState({ targets: null });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem(ROLL_MODE_KEY);
+});
 
 const request = (over: Partial<RollRequest> = {}): RollRequest => ({
   id: 'q1',
@@ -68,6 +71,57 @@ describe('Dice tab body', () => {
     expect(sent(spy)).toEqual([['rolls', 'request', { targets: 'all', label: 'Dexterity save', ability: 'dexterity', kind: 'save', dc: 13 }]]);
   });
 
+  it('a die with no d20 neither sends advantage nor uses it up', () => {
+    const spy = seat({});
+    useDiceSettings.setState({ adv: 'dis' });
+    render(<DiceBody />);
+    fireEvent.click(screen.getByTestId('dice-d6'));
+    fireEvent.change(screen.getByTestId('dice-formula'), { target: { value: '2d6' } });
+    fireEvent.click(screen.getByTestId('dice-roll'));
+    expect(useDiceSettings.getState().adv).toBe('dis');
+    fireEvent.click(screen.getByTestId('dice-d20'));
+    expect(sent(spy).map((c) => c[2].adv)).toEqual([undefined, undefined, 'dis']);
+    expect(useDiceSettings.getState().adv).toBe('none');
+  });
+
+  it('remembers who sees a roll across a reload, and never advantage', () => {
+    seat({});
+    render(<DiceBody />);
+    fireEvent.click(screen.getByTestId('dice-adv-adv'));
+    expect(readRollMode()).toBe('public');
+    fireEvent.click(screen.getByTestId('dice-mode-gmonly'));
+    expect(readRollMode()).toBe('gmonly');
+    localStorage.setItem(ROLL_MODE_KEY, 'toString');
+    expect(readRollMode()).toBe('public');
+  });
+
+  it('a DC it cannot send says so and Send waits', () => {
+    const spy = seat({});
+    render(<AskCheck />);
+    const send = () => screen.getByTestId('ask-send') as HTMLButtonElement;
+    for (const bad of ['0', '100', 'hard']) {
+      fireEvent.change(screen.getByTestId('ask-dc'), { target: { value: bad } });
+      expect(screen.getByTestId('ask-why').textContent).toBe('A DC is a whole number from 1 to 99');
+      expect(send().disabled).toBe(true);
+    }
+    fireEvent.change(screen.getByTestId('ask-dc'), { target: { value: '' } });
+    expect(screen.queryByTestId('ask-why')).toBeNull();
+    fireEvent.click(send());
+    expect(sent(spy)).toHaveLength(1);
+  });
+
+  it('offers a player who rejoined once, and lets go of a target who left', () => {
+    const old = { ...BRAM, identityId: 'p-old', connected: false };
+    seat({}, undefined, [old, BRAM, YARA]);
+    useAskTargets.setState({ targets: ['p-gone', YARA.identityId] });
+    render(<AskCheck />);
+    expect(screen.queryByTestId('ask-target-p-old')).toBeNull();
+    expect(useAskTargets.getState().targets).toEqual([YARA.identityId]);
+    act(() => void seat({}, undefined, [BRAM]));
+    expect(useAskTargets.getState().targets).toBeNull();
+    expect(screen.getByTestId('ask-target-all').getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('a bad formula is not sent', () => {
     const spy = seat({});
     render(<DiceBody />);
@@ -112,8 +166,11 @@ describe('Dice tab strip', () => {
     const rows = screen.getAllByTestId('request-result').map((r) => r.textContent);
     expect(rows[0]).toContain('pass');
     expect(rows[1]).toContain('fail');
-    fireEvent.click(screen.getByTestId('request-apply'));
     expect(screen.getByTestId('request-apply').textContent).toBe('Apply Restrained to Yara');
+    fireEvent.click(screen.getByTestId('request-apply'));
+    // Good for this result once, and said so.
+    expect(screen.getByTestId('request-apply').textContent).toBe('Applied');
+    expect((screen.getByTestId('request-apply') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId('request-share'));
     expect(sent(spy)).toEqual([
       ['tokens', 'set-condition', { target: 'yara', name: 'restrained', on: true }],
@@ -196,11 +253,104 @@ describe('Dice tab strip', () => {
     ]);
   });
 
-  it('parseTableRows reads ranges and single numbers and drops the rest', () => {
-    expect(parseTableRows('1-10 Nothing\n11 Ogre\nnonsense\n5-2 Backwards')).toEqual([
-      { range: [1, 10], text: 'Nothing' },
-      { range: [11, 11], text: 'Ogre' },
+  it('parseTableRows reads ranges and single numbers and names the lines it cannot read', () => {
+    const long = `3 ${'x'.repeat(201)}`;
+    expect(parseTableRows(`1-10 Nothing\n11 Ogre\n\nnonsense\n 5-2 Backwards\n${long}`)).toEqual({
+      rows: [
+        { range: [1, 10], text: 'Nothing' },
+        { range: [11, 11], text: 'Ogre' },
+      ],
+      unread: ['nonsense', '5-2 Backwards', long],
+    });
+  });
+
+  it('a table that cannot be saved says why, keeps its text, and saves once it is fixed', () => {
+    const spy = seat({ rolls: { log: [] } });
+    render(<DiceStrip />);
+    fireEvent.click(screen.getByTestId('table-new'));
+    const type = (id: string, value: string) => fireEvent.change(screen.getByTestId(id), { target: { value } });
+    const problem = () => screen.queryByTestId('table-problem')?.textContent ?? null;
+    type('table-name', 'Weather');
+    type('table-rows', '1-3 Rain\nfog\n6-4 Sun');
+    expect(problem()).toBeNull();
+    fireEvent.click(screen.getByTestId('table-save'));
+    expect(problem()).toContain('2 rows cannot be read: "fog", "6-4 Sun".');
+    expect((screen.getByTestId('table-rows') as HTMLTextAreaElement).value).toBe('1-3 Rain\nfog\n6-4 Sun');
+    type('table-rows', '1-3 Rain\n4-6 Sun');
+    type('table-die', 'banana');
+    expect(problem()).toBe('The die is not a roll. Try 1d20.');
+    type('table-die', '1d6');
+    type('table-name', 'x'.repeat(61));
+    expect(problem()).toBe('A name is at most 60 characters.');
+    type('table-name', 'Weather');
+    expect(problem()).toBeNull();
+    expect(spy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('table-save'));
+    expect(sent(spy)[0][2]).toMatchObject({ name: 'Weather', die: '1d6', rows: [{ range: [1, 3] }, { range: [4, 6] }] });
+    expect(screen.queryByTestId('table-rows')).toBeNull();
+  });
+
+  it('a saved roll with a formula the server would refuse stays in its fields, with the reason', () => {
+    const spy = seat({ rolls: { log: [] } });
+    render(<DiceStrip />);
+    fireEvent.change(screen.getByTestId('saved-name'), { target: { value: 'Club' } });
+    fireEvent.change(screen.getByTestId('saved-formula'), { target: { value: '2dd8' } });
+    fireEvent.click(screen.getByTestId('saved-add'));
+    expect(spy).not.toHaveBeenCalled();
+    expect(screen.getByTestId('saved-problem').textContent).toContain('That is not a roll.');
+    expect((screen.getByTestId('saved-name') as HTMLInputElement).value).toBe('Club');
+    fireEvent.change(screen.getByTestId('saved-formula'), { target: { value: '2d8' } });
+    fireEvent.click(screen.getByTestId('saved-add'));
+    expect(sent(spy)).toEqual([['rolls', 'saved-upsert', { name: 'Club', formula: '2d8' }]]);
+    expect(screen.queryByTestId('saved-problem')).toBeNull();
+  });
+
+  it('drops a saved roll’s reason once both of its fields are emptied again', () => {
+    seat({ rolls: { log: [] } });
+    render(<DiceStrip />);
+    fireEvent.change(screen.getByTestId('saved-formula'), { target: { value: '2dd8' } });
+    fireEvent.click(screen.getByTestId('saved-add'));
+    expect(screen.getByTestId('saved-problem').textContent).toBe('The roll needs a name.');
+    fireEvent.change(screen.getByTestId('saved-formula'), { target: { value: '' } });
+    expect(screen.queryByTestId('saved-problem')).toBeNull();
+  });
+
+  it('deletes a table after an in-place confirm', () => {
+    const spy = seat({ rolls: { log: [], tables: [{ id: 'tb', name: 'Loot', die: '1d20', rows: [{ range: [1, 20], text: 'Coins' }] }] } });
+    render(<DiceStrip />);
+    fireEvent.click(screen.getByTestId('roll-table-delete'));
+    expect(screen.getByTestId('roll-table-delete-confirm').textContent).toContain('Delete Loot?');
+    fireEvent.click(screen.getByTestId('roll-table-delete-cancel'));
+    expect(sent(spy)).toEqual([]);
+    fireEvent.click(screen.getByTestId('roll-table-delete'));
+    fireEvent.click(screen.getByTestId('roll-table-delete-yes'));
+    expect(sent(spy)).toEqual([['rolls', 'table-delete', { id: 'tb' }]]);
+  });
+
+  it('a saved roll takes advantage as the typed field does, and one with no d20 leaves it alone', () => {
+    const saved = [
+      { id: 'a', name: 'Fire', formula: '8d6' },
+      { id: 'b', name: 'Bite', formula: '1d20+4' },
+    ];
+    const spy = seat({ rolls: { log: [], saved } });
+    useDiceSettings.setState({ adv: 'adv' });
+    render(<DiceStrip />);
+    const [fire, bite] = screen.getAllByTestId('saved-roll-roll');
+    fireEvent.click(fire);
+    expect(useDiceSettings.getState().adv).toBe('adv');
+    fireEvent.click(bite);
+    expect(useDiceSettings.getState().adv).toBe('none');
+    expect(sent(spy).map((c) => c[2])).toEqual([
+      { formula: '8d6', mode: 'public', title: 'Fire' },
+      { formula: '1d20+4', mode: 'public', adv: 'adv', title: 'Bite' },
     ]);
+  });
+
+  it('counts a player who rejoined once among those asked', () => {
+    const old = { ...BRAM, identityId: 'p-old', connected: false };
+    seat({ rolls: { log: [], requests: [request({ targets: ['p-old', BRAM.identityId, YARA.identityId], results: [] })] } }, undefined, [old, BRAM, YARA]);
+    render(<DiceStrip />);
+    expect(screen.getByTestId('request-count').textContent).toBe('0 of 2 answered');
   });
 });
 

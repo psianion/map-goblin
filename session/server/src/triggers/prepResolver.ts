@@ -93,7 +93,7 @@ export function createTriggerDeps(
       const tokens = byScene.byScene[sceneId] ?? {}
       const out: Record<string, TriggerToken> = {}
       for (const [id, t] of Object.entries(tokens)) {
-        out[id] = { id: t.id, x: t.x, y: t.y, ownerId: t.ownerId, hidden: t.hidden }
+        out[id] = { id: t.id, name: t.name, x: t.x, y: t.y, ownerId: t.ownerId, hidden: t.hidden }
       }
       return out
     },

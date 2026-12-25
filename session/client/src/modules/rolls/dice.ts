@@ -3,12 +3,14 @@
 // stays blind; requests and their answers are rolls state, already cut for this seat.
 
 import { create } from 'zustand';
-import { formulaText, hasSingleD20, parseDiceTerms } from '@dnd/core/src/shared/dice-format';
+import { FORMULA_REFUSED, formulaText, hasSingleD20, parseDiceTerms } from '@dnd/core/src/shared/dice-format';
 import { isValidFormula } from '@dnd/mechanics/dice';
-import { requestKindOf, type RequestKind, type RollEvent, type RollKind, type RollMode, type RollPost, type RollRequest, type RollsState } from '@dnd/mechanics/rolls';
+import { LABEL_MAX, MAX_SAVED, MAX_TABLES, MAX_TABLE_ROWS, requestKindOf, type RequestKind, type RollEvent, type RollKind, type RollMode, type RollPost, type RollRequest, type RollsState } from '@dnd/mechanics/rolls';
 import type { AbilityKey, Token, TokenDef, TokensState } from '@dnd/mechanics/tokens';
 import { sceneTriggersOf, type TriggerPrompt, type TriggersState } from '@dnd/mechanics/triggers';
+import { countOf } from '../../shell/dock/count';
 import { useSessionStore } from '../../session/store';
+import { readRemembered, remember } from '../../session/remembered';
 import { useTableShell } from '../../shell/tableShell';
 
 export const sendRolls = (action: string, payload: unknown): void =>
@@ -55,12 +57,37 @@ export function rollFormula(formula: string, mode: RollMode, adv: Advantage = 'n
 /** "1d20+3" from a die and a modifier. */
 export const withMod = (die: number, mod: number): string => `1d${die}${mod > 0 ? `+${mod}` : mod < 0 ? `${mod}` : ''}`;
 
-/** The DM's dice settings, shared by the Dice tab body and its context text. */
+export const ROLL_MODE_KEY = 'gg-roll-mode';
+
+/** Who saw the DM's last rolls on this browser, so a reload does not turn GM only into Public. */
+export function readRollMode(): RollMode {
+  const kept = readRemembered(ROLL_MODE_KEY);
+  return kept !== null && Object.hasOwn(MODE_LABEL, kept) ? (kept as RollMode) : 'public';
+}
+
+/** The DM's dice settings, shared by the Dice tab body and its context text. The mode is remembered; advantage is not. */
 export const useDiceSettings = create<{ mode: RollMode; adv: Advantage; set: (p: Partial<{ mode: RollMode; adv: Advantage }>) => void }>()((set) => ({
-  mode: 'public',
+  mode: readRollMode(),
   adv: 'none',
-  set: (p) => set(p),
+  set: (p) => {
+    set(p);
+    if (p.mode) remember(ROLL_MODE_KEY, p.mode);
+  },
 }));
+
+const rollsD20 = (formula: string): boolean => (parseDiceTerms(formula) ?? []).some((t) => 'sides' in t && t.sides === 20);
+
+/**
+ * One roll from the Dice tab (a die, the typed field, a saved roll) with its settings. Advantage
+ * goes out only with a formula of one d20, and a roll of any d20 puts it back to Normal (B2). A
+ * roll with no d20 in it leaves it for the next one.
+ */
+export function rollWithSettings(formula: string, title?: string): boolean {
+  const { mode, adv, set } = useDiceSettings.getState();
+  if (!rollFormula(formula, mode, advantageFits(formula) ? adv : 'none', title)) return false;
+  if (adv !== 'none' && rollsD20(formula)) set({ adv: 'none' });
+  return true;
+}
 
 /** Abilities and skills a check names (board 20's Ask players). */
 export const CHECKS: readonly { id: string; label: string }[] = [
@@ -266,15 +293,50 @@ export function tokenOfSeat(tokens: TokensState | undefined, sceneId: string | n
   return owned.find((t) => t.kind === 'pc') ?? owned[0];
 }
 
-/** Rows typed as "1-10 Nothing" or "11 A wandering ogre", one a line; bad lines dropped. */
-export function parseTableRows(text: string): { range: [number, number]; text: string }[] {
-  return text.split('\n').flatMap((line) => {
+/** The longest a table row's words may be (`CAPS.text` in packages/mechanics/src/rolls/module.ts). */
+const ROW_TEXT_MAX = 200;
+
+/** Rows typed as "1-10 Nothing" or "11 A wandering ogre", one a line, and the lines that are neither blank nor a row. */
+export function parseTableRows(text: string): { rows: { range: [number, number]; text: string }[]; unread: string[] } {
+  const rows: { range: [number, number]; text: string }[] = [];
+  const unread: string[] = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
     const m = /^\s*(-?\d+)(?:\s*[-–]\s*(-?\d+))?\s+(.+?)\s*$/.exec(line);
-    if (!m) return [];
-    const lo = Number(m[1]);
-    const hi = m[2] === undefined ? lo : Number(m[2]);
-    return hi < lo ? [] : [{ range: [lo, hi] as [number, number], text: m[3].slice(0, 200) }];
-  });
+    const lo = Number(m?.[1]);
+    const hi = m?.[2] === undefined ? lo : Number(m[2]);
+    if (!m || hi < lo || m[3].length > ROW_TEXT_MAX) unread.push(line.trim());
+    else rows.push({ range: [lo, hi], text: m[3] });
+  }
+  return { rows, unread };
+}
+
+const clip = (s: string): string => (s.length > 24 ? `${s.slice(0, 24).trimEnd()}…` : s);
+
+/** Why a new table cannot be saved yet, or null. `held` is how many the campaign has. */
+export function tableProblem(name: string, die: string, rowsText: string, held: number): string | null {
+  if (held >= MAX_TABLES) return `A campaign holds at most ${MAX_TABLES} tables. Delete one first.`;
+  if (!name.trim()) return 'The table needs a name.';
+  if (name.trim().length > LABEL_MAX) return `A name is at most ${LABEL_MAX} characters.`;
+  if (!isValidFormula(die)) return `The die is not a roll. Try 1d20.`;
+  const { rows, unread } = parseTableRows(rowsText);
+  if (unread.length > 0) {
+    const named = unread.slice(0, 3).map((line) => `"${clip(line)}"`).join(', ');
+    const more = unread.length > 3 ? ` and ${unread.length - 3} more` : '';
+    return `${countOf(unread.length, 'row')} cannot be read: ${named}${more}. A row reads "1-10 Nothing", with at most ${ROW_TEXT_MAX} characters.`;
+  }
+  if (rows.length === 0) return 'The table needs at least one row like "1-10 Nothing".';
+  if (rows.length > MAX_TABLE_ROWS) return `A table holds at most ${MAX_TABLE_ROWS} rows. This one has ${rows.length}.`;
+  return null;
+}
+
+/** Why a new saved roll cannot be saved yet, or null. `held` is how many the DM has. */
+export function savedProblem(name: string, formula: string, held: number): string | null {
+  if (held >= MAX_SAVED) return `A campaign holds at most ${MAX_SAVED} saved rolls. Delete one first.`;
+  if (!name.trim()) return 'The roll needs a name.';
+  if (name.trim().length > LABEL_MAX) return `A name is at most ${LABEL_MAX} characters.`;
+  if (!isValidFormula(formula)) return FORMULA_REFUSED;
+  return null;
 }
 
 /** How long a result chip stands beside its roller's token. */
@@ -286,7 +348,7 @@ export function recentResults(log: readonly RollEvent[] | undefined, now: number
 }
 
 /** The dock row's context while the Dice tab is open. */
-export const diceContext = (): string => modeContext(useDiceSettings.getState().mode);
+export const useDiceContext = (): string => modeContext(useDiceSettings((s) => s.mode));
 
 /**
  * What the sheet says about Beyond20: linked, seen but not linked, or not heard from. A character

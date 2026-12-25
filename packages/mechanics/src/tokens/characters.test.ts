@@ -345,8 +345,9 @@ describe('the D&D Beyond sheet link (pc-link-sheet, pc-sync-sheet, pc-unlink-she
   it('a token placed from a linked character follows the same sheet; a DM edit keeps the link', () => {
     const { run } = harness()
     const state = linked()
-    const placedNow = run(state, DM, 'place', { defId: 'bram', x: 4.5, y: 4.5 }).next
-    const fresh = Object.values(placedNow.byScene[SCENE]!).find((t) => t.id !== 't1')!
+    // On another scene: a character stands on a scene once.
+    const placedNow = run(state, DM, 'place', { sceneId: 'scene-b', defId: 'bram', x: 4.5, y: 4.5 }).next
+    const fresh = Object.values(placedNow.byScene['scene-b']!)[0]!
     expect(fresh).toMatchObject({ sheet: SHEET, hp: { current: 20, max: 22, temp: 5 } })
     const edited = run(state, DM, 'library-upsert', { id: 'bram', ring: '#ff0000', sheet: { name: 'Forged', id: '1' } }).next
     expect(edited.library.bram!.sheet).toEqual(state.library.bram!.sheet)

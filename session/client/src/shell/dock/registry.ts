@@ -25,6 +25,8 @@ export interface DockTabDef {
   Strip?: ComponentType;
   /** Context text at the right end of the tab row while this tab is open ("on Web Gallery"). */
   context?: () => string | null;
+  /** The same text as a hook, for a tab whose context lives in a store of its own. */
+  useContext?: () => string | null;
   /** Overlay or sync loop the tab needs while the role is DM, open or not; returns the teardown. */
   onMap?: () => () => void;
 }

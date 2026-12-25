@@ -1,26 +1,91 @@
 // Table fix pass §4.2 (F21): arming a token placement, a fog tool or a template used to change
-// nothing on screen, so the next map click surprised the DM (a second Bram). The dock folds to
-// its tab row and one chip above it names the tool and the way out.
+// nothing on screen, so the next map click surprised the DM (a second Bram). The dock says what
+// is armed and the way out, the strip beside the rail says what a click does, and a tool is put
+// down when the DM opens a dock tab that is not the tool's own.
 
+import { useMemo } from 'react';
 import type { TokensState } from '@dnd/mechanics/tokens';
 import { useTokenInteraction } from '../../modules/tokens/drag';
 import { useSessionStore } from '../../session/store';
-import { useActiveTool } from '../../session/tools';
+import { toolLabel, useActiveTool, type ToolId } from '../../session/tools';
+import { isReopeningDock, useTableShell } from '../tableShell';
+import type { DockTabId } from './registry';
 
-/** The armed tool's chip text, or null when nothing is armed that the chip speaks for. */
-export function armedLabel(
-  placingName: string | null,
-  activeTool: string | null,
-  toolDetail: string | null,
-): string | null {
-  if (placingName !== null) return `Placing ${placingName}, click the map, Esc cancels`;
-  if (activeTool === 'fog') return toolDetail === 'Fog' ? 'Painting fog' : 'Clearing fog';
-  if (activeTool === 'template') return 'Template';
+/** The dock tab that owns token placing, which is not a `ToolId` (`useTokenInteraction`). */
+const PLACING_TAB: DockTabId = 'tokens';
+
+interface DockTool {
+  /** The tab that owns the tool: opening any other puts it down. */
+  tab: DockTabId;
+  /** What it is, the gesture, the way out. */
+  text: (detail: string | null) => string;
+  /** What a click does, for the strip beside the rail. */
+  hint: (detail: string | null) => string;
+}
+
+/** The map tools armed from the dock. The rail's own tools are not here. */
+const DOCK_TOOLS: Partial<Record<ToolId, DockTool>> = {
+  fog: {
+    tab: 'fog',
+    text: (detail) => `${detail === 'Fog' ? 'Painting' : 'Clearing'} fog, drag on the map, Esc cancels`,
+    hint: (detail) =>
+      detail === 'Fog' ? 'Drag to cover ground again. Hold Alt to clear it instead.' : 'Drag to clear ground for the players. Hold Alt to cover it instead.',
+  },
+  sound: {
+    tab: 'sound',
+    text: () => 'Placing a sound, click the map, Esc cancels',
+    hint: () => 'Click a cell to put the sound there.',
+  },
+  'party-start': {
+    tab: 'tokens',
+    text: () => 'Marking the party start, drag on the map, Esc cancels',
+    hint: () => 'Drag a box over the cells where the party appears at Start.',
+  },
+  'encounter-area': {
+    tab: 'encounter',
+    text: () => 'Marking the encounter area, drag on the map, Esc cancels',
+    hint: () => 'Drag a box on the map around who fights.',
+  },
+};
+
+/** What is armed, in words. */
+export interface ArmedTool {
+  /** The dock tab that owns it; null for a rail tool. */
+  tab: DockTabId | null;
+  /** The chip row's and the tab row's text. */
+  text: string;
+  /** The strip's title. */
+  name: string;
+  /** The strip's one line on what a click does. */
+  hint: string;
+  /** Arming it folds the dock to its tab row, so the map is there to click. */
+  folds: boolean;
+}
+
+/**
+ * What is armed, or null when nothing is that the dock speaks for. A dock tool goes before a
+ * token placement: the tool has the pointer while both are armed, and Esc puts it down first.
+ */
+export function armedTool(placingName: string | null, activeTool: ToolId | null, toolDetail: string | null): ArmedTool | null {
+  const tool = activeTool ? DOCK_TOOLS[activeTool] : undefined;
+  if (activeTool && tool) {
+    return { tab: tool.tab, text: tool.text(toolDetail), name: toolLabel(activeTool, toolDetail), hint: tool.hint(toolDetail), folds: false };
+  }
+  if (placingName !== null) {
+    return {
+      tab: PLACING_TAB,
+      text: `Placing ${placingName}: click the map, Alt hides it, Esc stops`,
+      name: `Placing ${placingName}`,
+      hint: 'Click the map to place it. Hold Alt to place it hidden.',
+      folds: true,
+    };
+  }
+  if (activeTool === 'template') return { tab: null, text: 'Template', name: 'Template', hint: '', folds: true };
   return null;
 }
 
-/** The chip text, live. */
-export function useArmedLabel(): string | null {
+/** What is armed, live. */
+export function useArmedTool(): ArmedTool | null {
   const placingDefId = useTokenInteraction((s) => s.placingDefId);
   // The one name, not the module: a token moving on the map does not redraw the chip.
   const placingName = useSessionStore((s) =>
@@ -28,5 +93,20 @@ export function useArmedLabel(): string | null {
   );
   const activeTool = useActiveTool((s) => s.activeTool);
   const toolDetail = useActiveTool((s) => s.toolDetail);
-  return armedLabel(placingName, activeTool, toolDetail);
+  return useMemo(() => armedTool(placingName, activeTool, toolDetail), [placingName, activeTool, toolDetail]);
 }
+
+/** Put down whatever the dock armed; with `keep`, all but that tab's own. */
+export function putDownDockTools(keep?: DockTabId): void {
+  const { activeTool, setActiveTool } = useActiveTool.getState();
+  const tool = activeTool ? DOCK_TOOLS[activeTool] : undefined;
+  if (tool && tool.tab !== keep) setActiveTool(null);
+  const { placingDefId, setPlacing } = useTokenInteraction.getState();
+  if (placingDefId && keep !== PLACING_TAB) setPlacing(null);
+}
+
+// The put-down rule, for every way a tab opens (a click, a digit, a card's button). Folding the
+// dock keeps the tool, and so does B or the chevron bringing the same dock back.
+useTableShell.subscribe((s, prev) => {
+  if (s.dockTab && s.dockTab !== prev.dockTab && !isReopeningDock()) putDownDockTools(s.dockTab);
+});

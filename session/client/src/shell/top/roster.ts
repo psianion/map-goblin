@@ -11,6 +11,15 @@ export function withoutSupersededSeats(players: readonly PlayerInfo[]): PlayerIn
 }
 
 /**
+ * The player seats a picker offers, replaced ones left out so a player who rejoined is there
+ * once. The seat already `held` stays: a picker cannot show a choice it does not offer.
+ */
+export function pickablePlayers(players: readonly PlayerInfo[], held?: string | null): PlayerInfo[] {
+  const seats = new Set(withoutSupersededSeats(players));
+  return players.filter((p) => p.role === 'player' && (seats.has(p) || p.identityId === held));
+}
+
+/**
  * A player seat that joined without Discord at a table where others signed in with it. The
  * roster carries no word on whether the campaign is linked, and the table asks nothing more:
  * a seat with Discord at the table is what says it is.

@@ -48,6 +48,40 @@ describe('the words a refusal gets', () => {
     expect(refusalToast('only the DM may place templates', [])).toBe('Only the DM can do that.');
   });
 
+  it('words what a DM can be refused from the dock, with no id or code name in it', () => {
+    const said: [string, string][] = [
+      ['no sceneId in the payload and no active scene', 'No scene is live. Switch to a scene first.'],
+      ['that scene is too large to fog: it is over 512 by 512 cells', 'This scene is too large for fog. The most is 512 by 512 cells.'],
+      ['that scene is too large to keep fog for', 'This scene is too large for fog. The most is 512 by 512 cells.'],
+      ["trigger 't-9' is inert: light no longer exists", 'That trigger cannot fire, because its light is gone from the map.'],
+      ["trigger 't-9' is inert: an encounter spawns at most 20 monsters", 'That trigger cannot fire, because its encounter has more than 20 monsters.'],
+      ["trigger 't-9' is inert: a cause nobody worded", 'That trigger cannot fire the way it is set up in the map.'],
+      ["no trigger 't-9' in that scene", 'That trigger is no longer on this scene.'],
+      ["no light 'l-9' in that scene", 'That light is no longer on this map.'],
+      ["no scene 's-9' in this campaign", 'That scene no longer exists.'],
+      ['a scene holds at most 40 sounds', 'This scene already has 40 sounds, the most it can hold. Delete one first.'],
+      ['no such sound', 'That sound is no longer on this scene.'],
+      ['Bram is already on the map', 'Bram is already on the map.'],
+      ['this scene is full', 'This scene has as many tokens as it can hold. Take one off the map first.'],
+      ['the token library is full', 'The token library is full. A token type has to be deleted first.'],
+      ["no token def 'd-9'", 'That token type is no longer in the library.'],
+      ['there is no live scene to put the character on', 'No scene is live. Switch to a scene first.'],
+      ['a token holds at most 20 effects', 'A token holds at most 20 effects. End one first.'],
+      ['an encounter holds at most 50 combatants', 'An encounter holds at most 50 combatants.'],
+      ['an encounter is already running — end it first', 'An encounter is already running. End it first.'],
+      ["room key 'r-9' is inert: room was deleted", 'Cannot spawn: its room is gone from the map.'],
+      ["room 'r-9' encounter is inert: malformed monster HP formula", 'Cannot spawn: the hit points of a monster in its encounter are not a valid roll.'],
+      ["room 'r-9' has no encounter", 'That room no longer has an encounter.'],
+      ["no room key for 'r-9' in that scene", "That room's notes are gone from the map."],
+      ["room 'r-9' has no read-aloud to share", 'That room no longer has read-aloud text.'],
+      ['a campaign holds at most 200 handouts', 'A campaign holds at most 200 handouts. Delete one first.'],
+      ['a campaign holds at most 50 saved rolls', 'A campaign holds at most 50 saved rolls. Delete one first.'],
+      ['no such handout', 'That handout no longer exists.'],
+      ['no such player at this table', 'That player is no longer at this table. Pick again.'],
+    ];
+    for (const [message, words] of said) expect(refusalToast(message, [])).toBe(words);
+  });
+
   it('says nothing for a refusal that is not the player’s business', () => {
     expect(refusalToast('no such token in that scene', [])).toBeNull();
     expect(refusalToast('x must be a finite number', [])).toBeNull();

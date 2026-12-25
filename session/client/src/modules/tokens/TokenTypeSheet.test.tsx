@@ -211,6 +211,55 @@ describe('Token type editor', () => {
     expect(screen.queryByTestId('token-type-delete')).toBeNull();
   });
 
+  it('says inline what is not a number it takes, and Save waits until it is fixed', () => {
+    const spy = seat({ tokens: tokensState([]) });
+    render(<TokenTypeEditor onDone={() => {}} />);
+    const type = (id: string, value: string) => fireEvent.change(screen.getByTestId(`token-type-${id}`), { target: { value } });
+    const problems = () => screen.queryAllByTestId('token-type-problem').map((p) => p.textContent);
+    const save = () => screen.getByTestId('token-type-save') as HTMLButtonElement;
+    type('name', 'Ogre');
+    expect(problems()).toEqual([]);
+    for (const [id, bad, words] of [
+      ['hp', '0', 'Whole number, 1 to 9999'],
+      ['ac', 'plate', 'Whole number, 0 to 99'],
+      ['speed', '30.5', 'Whole number, 0 to 999'],
+      ['passive', '-1', 'Whole number, 0 to 99'],
+      ['name', 'x'.repeat(61), 'At most 60 characters'],
+    ]) {
+      const was = (screen.getByTestId(`token-type-${id}`) as HTMLInputElement).value;
+      type(id, bad);
+      expect(problems()).toEqual([words]);
+      expect(save().disabled).toBe(true);
+      type(id, was);
+      expect(problems()).toEqual([]);
+    }
+    fireEvent.click(screen.getByRole('switch', { name: 'Sees' }));
+    fireEvent.change(screen.getByLabelText(/Sight range/), { target: { value: 'far' } });
+    expect(problems()).toEqual(['A number, 0 or more']);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('keeps the draft and says so when the library is full', () => {
+    const full = Array.from({ length: 500 }, (_, i) => def({ id: `d${i}` }));
+    const spy = seat({ tokens: tokensState([], full) });
+    render(<TokenTypeEditor onDone={() => {}} />);
+    expect((screen.getByTestId('token-type-save') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('token-type-editor').textContent).toContain('The library holds 500 token types, the most it can.');
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('Player offers one who rejoined once, and keeps the seat the character is held by', () => {
+    const old = { ...BRAM, identityId: 'p-old', connected: false };
+    const spy = seat({ tokens: tokensState([], [def({ id: 'd-bram', name: 'Bram', kind: 'pc', ownerIdentityId: 'p-old' }), def({ id: 'd-cora', name: 'Cora', kind: 'pc' })]) }, undefined, [old, BRAM]);
+    const { unmount } = render(<TokenTypeEditor defId="d-cora" onDone={() => {}} />);
+    fireEvent.click(screen.getByRole('combobox', { name: 'Player' }));
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Nobody yet', 'Sam']);
+    unmount();
+    render(<TokenTypeEditor defId="d-bram" onDone={() => {}} />);
+    fireEvent.click(screen.getByTestId('token-type-save'));
+    expect(sent(spy)[0][2]).toMatchObject({ id: 'd-bram', ownerIdentityId: 'p-old' });
+  });
+
   it('refuses to save without a name', () => {
     const spy = seat({ tokens: tokensState([]) });
     const done = vi.fn();
@@ -218,5 +267,6 @@ describe('Token type editor', () => {
     fireEvent.click(screen.getByTestId('token-type-save'));
     expect(spy).not.toHaveBeenCalled();
     expect(done).not.toHaveBeenCalled();
+    expect(screen.getByTestId('token-type-problem').textContent).toBe('A token type needs a name');
   });
 });

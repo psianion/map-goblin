@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { PROTOCOL_VERSION } from '@dnd/core/src/shared/protocol';
 import {
+  UNREACHABLE,
   deleteScene,
   listScenes,
   patchScene,
@@ -27,6 +28,9 @@ import { useSessionStore } from '../../session/store';
 interface SceneLibrary {
   scenes: SceneMeta[];
   busy: boolean;
+  /** The map upload under way, for the button that says so. */
+  uploading: 'import' | 'replace' | null;
+  /** What went wrong last, as a sentence; gone once an action succeeds or another scene is picked. */
   error: string | null;
   refresh: () => Promise<void>;
   upload: (file: File) => Promise<void>;
@@ -37,23 +41,47 @@ interface SceneLibrary {
   remove: (sceneId: string) => Promise<void>;
 }
 
+/** Each action's failure, as the DM reads it. */
+const FAILED = {
+  list: 'The scenes could not be loaded.',
+  import: 'That map could not be imported.',
+  replace: 'The map could not be replaced.',
+  rename: 'The scene could not be renamed.',
+  visible: 'Who sees the scene could not be changed.',
+  move: 'The scenes could not be put in that order.',
+  remove: 'The scene could not be deleted.',
+} as const;
+type Doing = keyof typeof FAILED;
+
+/** What failed and what to do about it, never the exception's own text. */
+export function sceneError(doing: Doing, e: unknown): string {
+  const said = e instanceof Error ? e.message : '';
+  if (said === UNREACHABLE) return `${FAILED[doing]} The table did not answer. Check your connection and try again.`;
+  if (doing === 'import' || doing === 'replace') {
+    if (/too large/i.test(said)) return `${FAILED[doing]} The file is over the 20 MB limit.`;
+    return `${FAILED[doing]} Check that the file is a map saved from the editor, then try again.`;
+  }
+  return `${FAILED[doing]} Try again in a moment.`;
+}
+
 export const useSceneLibrary = create<SceneLibrary>()((set, get) => ({
   scenes: [],
   busy: false,
+  uploading: null,
   error: null,
 
   refresh: async () => {
     const { session, token } = useSessionStore.getState();
     if (!session || !token) return;
     try {
-      set({ scenes: (await listScenes(session.campaignId, token)).scenes });
+      set({ scenes: (await listScenes(session.campaignId, token)).scenes, error: null });
     } catch (e) {
-      set({ error: e instanceof Error ? e.message : String(e) });
+      fail('list', e);
     }
   },
 
   upload: (file) =>
-    run(async () => {
+    run('import', async () => {
       const { session, token, client } = useSessionStore.getState();
       if (!token || !session) return;
       // The editor's own save is gzipped (`readMapFile`); a testdata fixture is plain JSON.
@@ -66,7 +94,7 @@ export const useSceneLibrary = create<SceneLibrary>()((set, get) => ({
     }),
 
   republish: (sceneId, file) =>
-    run(async () => {
+    run('replace', async () => {
       const { token, client } = useSessionStore.getState();
       if (!token) return;
       await publishScene(sceneId, token, await readMapFile(file));
@@ -74,7 +102,7 @@ export const useSceneLibrary = create<SceneLibrary>()((set, get) => ({
     }),
 
   rename: (sceneId, name) =>
-    run(async () => {
+    run('rename', async () => {
       const { token } = useSessionStore.getState();
       const trimmed = name.trim();
       if (!token || !trimmed) return;
@@ -82,14 +110,14 @@ export const useSceneLibrary = create<SceneLibrary>()((set, get) => ({
     }),
 
   toggleVisible: (scene) =>
-    run(async () => {
+    run('visible', async () => {
       const { token } = useSessionStore.getState();
       if (!token) return;
       await patchScene(scene.id, token, { visibleToPlayers: !scene.visibleToPlayers });
     }),
 
   move: (index, by) =>
-    run(async () => {
+    run('move', async () => {
       const { session, token } = useSessionStore.getState();
       if (!token || !session) return;
       const order = get().scenes.map((s) => s.id);
@@ -100,7 +128,7 @@ export const useSceneLibrary = create<SceneLibrary>()((set, get) => ({
     }),
 
   remove: (sceneId) =>
-    run(async () => {
+    run('remove', async () => {
       const { token } = useSessionStore.getState();
       if (!token) return;
       // No `window.confirm` here — the row's own `⋯` menu is the confirm gate now
@@ -111,12 +139,15 @@ export const useSceneLibrary = create<SceneLibrary>()((set, get) => ({
 }));
 
 /** Every mutating call is the same three lines around the request that differs. */
-function run(action: () => Promise<void>): Promise<void> {
-  useSceneLibrary.setState({ busy: true, error: null });
+function run(doing: Doing, action: () => Promise<void>): Promise<void> {
+  useSceneLibrary.setState({ busy: true, uploading: doing === 'import' || doing === 'replace' ? doing : null, error: null });
   return action()
     .then(() => useSceneLibrary.getState().refresh())
-    .catch((e: unknown) => {
-      useSceneLibrary.setState({ error: e instanceof Error ? e.message : String(e) });
-    })
-    .finally(() => useSceneLibrary.setState({ busy: false }));
+    .catch((e: unknown) => fail(doing, e))
+    .finally(() => useSceneLibrary.setState({ busy: false, uploading: null }));
+}
+
+function fail(doing: Doing, e: unknown): void {
+  console.warn(`[scenes] ${doing} failed`, e);
+  useSceneLibrary.setState({ error: sceneError(doing, e) });
 }

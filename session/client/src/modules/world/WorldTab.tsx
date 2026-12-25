@@ -10,6 +10,22 @@ const send = (action: string, payload: unknown): void => useSessionStore.getStat
 /** Slider values go to the table this long after the hand stops. */
 const COMMIT_MS = 300;
 
+/** A slider value the hand has settled on and the table has not been sent yet. */
+interface Waiting {
+  sceneId: string;
+  value: number;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+/** Forget the waiting value; with `sendIt`, the table gets it first. */
+function settle(waiting: { current: Waiting | null }, sendIt: boolean): void {
+  const w = waiting.current;
+  if (!w) return;
+  waiting.current = null;
+  clearTimeout(w.timer);
+  if (sendIt) send('set-darkness', { sceneId: w.sceneId, value: w.value });
+}
+
 /** The Sky tab: the campaign's time of day, this scene's darkness, and the DM's lit view. */
 export function WorldBody() {
   const triggers = useModuleState<TriggersState>('triggers');
@@ -24,10 +40,21 @@ export function WorldBody() {
   const autoDarkness = worldSkyOf(state, map, null).darkness;
   const auto = stored === undefined && preview === null;
   const darkness = preview ?? stored ?? autoDarkness;
-  const darkTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(darkTimer.current), []);
-  // The thumb's value belongs to the scene it was dragged on.
-  useEffect(() => () => setDarknessPreview(null), [sceneId]);
+  const waiting = useRef<Waiting | null>(null);
+  // The thumb's value belongs to the scene it was dragged on: leaving the scene or the tab sends
+  // what is still waiting, and the view goes back to the table's value.
+  useEffect(
+    () => () => {
+      settle(waiting, true);
+      setDarknessPreview(null);
+    },
+    [sceneId],
+  );
+  // The table's value moved (this drag landing, an undo, another DM seat) and the hand is still:
+  // the slider and the DM's view follow the table again.
+  useEffect(() => {
+    if (!waiting.current) setDarknessPreview(null);
+  }, [stored]);
 
   return (
     <div className="flex flex-col gap-2" data-testid="world-body">
@@ -43,8 +70,8 @@ export function WorldBody() {
             format={(v) => (v / 100).toFixed(2)}
             onValueChange={(v) => {
               setDarknessPreview(v / 100);
-              clearTimeout(darkTimer.current);
-              darkTimer.current = setTimeout(() => send('set-darkness', { sceneId, value: v / 100 }), COMMIT_MS);
+              settle(waiting, false);
+              waiting.current = { sceneId, value: v / 100, timer: setTimeout(() => settle(waiting, true), COMMIT_MS) };
             }}
           />
           <Button
@@ -54,7 +81,7 @@ export function WorldBody() {
             disabled={auto}
             data-testid="world-darkness-auto"
             onClick={() => {
-              clearTimeout(darkTimer.current);
+              settle(waiting, false);
               setDarknessPreview(null);
               send('set-darkness', { sceneId, value: null });
             }}

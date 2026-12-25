@@ -3,15 +3,17 @@
 // cards with each answer as it lands, pass or fail against the DC, Share results and the
 // quick condition for a fail; rollable tables; saved rolls.
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Caption, Chip, Input, PrimaryButton, SecondaryButton, Seg, SelectRow, IconKeyButton, cn } from '@dnd/ui';
 import { notify } from '@dnd/ui/toast';
-import { X } from '@dnd/ui/icons';
-import type { RequestKind, RollMode, RollRequest, RollsState } from '@dnd/mechanics/rolls';
+import { Trash2, X } from '@dnd/ui/icons';
+import { DC_MAX, LABEL_MAX, type RequestKind, type RollMode, type RollRequest, type RollTable, type RollsState } from '@dnd/mechanics/rolls';
 import { ownPcOf, type TokensState } from '@dnd/mechanics/tokens';
 import { FORMULA_REFUSED } from '@dnd/core/src/shared/dice-format';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
+import { Tip } from '../../replay/Tip';
 import { useModuleState, useSessionStore } from '../../session/store';
+import { pickablePlayers, withoutSupersededSeats } from '../../shell/top/roster';
 import { CATALOGUE, conditionLabel, parseWhole, sendTokens } from '../tokens/play';
 import {
   CHECKS,
@@ -23,8 +25,10 @@ import {
   readsAs,
   parseTableRows,
   requestTitle,
-  rollFormula,
+  rollWithSettings,
+  savedProblem,
   sendRolls,
+  tableProblem,
   tokenOfSeat,
   useAskTargets,
   useDiceSettings,
@@ -42,16 +46,10 @@ export function DiceBody() {
   const [formula, setFormula] = useState('');
   // B2: Adv and Dis only for a roll with one d20, and back to Normal after a roll.
   const fits = advantageFits(formula);
-  const shownAdv = fits ? adv : 'none';
   const note = readsAs(formula);
 
-  const roll = (f: string): boolean => {
-    if (!rollFormula(f, mode, advantageFits(f) ? shownAdv : 'none')) return false;
-    if (adv !== 'none') set({ adv: 'none' });
-    return true;
-  };
   const rollTyped = () => {
-    if (!roll(formula)) return notify.error(FORMULA_REFUSED);
+    if (!rollWithSettings(formula)) return notify.error(FORMULA_REFUSED);
     setFormula('');
   };
 
@@ -59,7 +57,7 @@ export function DiceBody() {
     <div className="flex flex-col gap-2" data-testid="dice-body">
       <div className="grid grid-cols-7 gap-1">
         {QUICK_DICE.map((d) => (
-          <SecondaryButton key={d} className="px-0 font-mono" data-testid={`dice-d${d}`} onClick={() => roll(`1d${d}`)}>
+          <SecondaryButton key={d} className="px-0 font-mono" data-testid={`dice-d${d}`} onClick={() => rollWithSettings(`1d${d}`)}>
             d{d}
           </SecondaryButton>
         ))}
@@ -89,7 +87,7 @@ export function DiceBody() {
       )}
       <Seg
         aria-label="Advantage"
-        value={shownAdv}
+        value={adv}
         onValueChange={(v) => set({ adv: v as Advantage })}
         options={[
           { value: 'none', label: 'Normal', testId: 'dice-adv-none' },
@@ -109,15 +107,25 @@ export function DiceBody() {
 
 /** F31: asking for a check is the strip's first column, so the short dock never scrolls it. */
 export function AskCheck() {
-  const players = useSessionStore((s) => s.session?.players ?? NO_PLAYERS).filter((p) => p.role === 'player');
+  const players = pickablePlayers(useSessionStore((s) => s.session?.players ?? NO_PLAYERS));
   const { targets, set: setTargets } = useAskTargets();
+  // Someone who left has no chip to untick, so the roster changing lets go of them.
+  const here = players.map((p) => p.identityId).join(' ');
+  useEffect(() => {
+    const ids = new Set(here.split(' '));
+    const now = useAskTargets.getState().targets;
+    if (!now?.some((id) => !ids.has(id))) return;
+    const left = now.filter((id) => ids.has(id));
+    setTargets(left.length > 0 ? left : null);
+  }, [here, setTargets]);
   const [kind, setKind] = useState<RequestKind>('check');
   const [check, setCheck] = useState('perception');
   const [save, setSave] = useState('dexterity');
   const [dc, setDc] = useState('');
+  const dcValue = parseWhole(dc, 1, DC_MAX);
+  const badDc = dc.trim() !== '' && dcValue === undefined;
 
   const ask = () => {
-    const dcValue = parseWhole(dc, 1, 99);
     const what = kind === 'save' ? save : check;
     sendRolls('request', {
       targets: targets ?? 'all',
@@ -161,11 +169,16 @@ export function AskCheck() {
             { value: 'save', label: 'Save', testId: 'ask-kind-save' },
           ]}
         />
-        <Input className="w-16 font-mono" inputMode="numeric" placeholder="DC" aria-label="DC" data-testid="ask-dc" value={dc} onChange={(e) => setDc(e.target.value)} onKeyDown={stop} />
-        <PrimaryButton data-testid="ask-send" disabled={players.length === 0} onClick={ask}>
+        <Input className="w-16 font-mono" inputMode="numeric" placeholder="DC" aria-label="DC" data-testid="ask-dc" value={dc} aria-invalid={badDc} onChange={(e) => setDc(e.target.value)} onKeyDown={stop} />
+        <PrimaryButton data-testid="ask-send" disabled={players.length === 0 || badDc} onClick={ask}>
           Send
         </PrimaryButton>
       </div>
+      {(badDc || players.length === 0) && (
+        <span className={cn('shrink-0 text-xs', badDc ? 'text-danger' : 'text-text-3')} data-testid="ask-why">
+          {badDc ? `A DC is a whole number from 1 to ${DC_MAX}` : 'No players at the table yet'}
+        </span>
+      )}
     </div>
   );
 }
@@ -175,9 +188,16 @@ function RequestCard({ req }: { req: RollRequest }) {
   const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
   const players = useSessionStore((s) => s.session?.players ?? NO_PLAYERS);
   const [onFail, setOnFail] = useState<string>('restrained');
+  /** The seats whose failed answer has had its condition put on. */
+  const [applied, setApplied] = useState<readonly string[]>([]);
   // Each row names the seat's character; a seat with none shows the player's name.
   const nameOf = (identityId: string, playerName: string): string => (tokens?.library ? ownPcOf(tokens, identityId)?.name : undefined) ?? playerName;
-  const asked = req.targets ?? players.filter((p) => p.role === 'player').map((p) => p.identityId);
+  // A seat its player has since rejoined away from can answer nothing any more: it counts only if it had.
+  const kept = new Set(withoutSupersededSeats(players).map((p) => p.identityId));
+  const replaced = (id: string) => players.some((p) => p.identityId === id) && !kept.has(id);
+  const asked = (req.targets ?? players.filter((p) => p.role === 'player').map((p) => p.identityId)).filter(
+    (id) => !replaced(id) || req.results.some((r) => r.identityId === id),
+  );
   const waiting = asked.filter((id) => !req.results.some((r) => r.identityId === id));
   // Passes first, then fails, then answers with nothing to judge; each group in the order it came.
   const rank = (total: number) => (verdict(req, total) === 'pass' ? 0 : verdict(req, total) === 'fail' ? 1 : 2);
@@ -203,9 +223,13 @@ function RequestCard({ req }: { req: RollRequest }) {
               {v === 'fail' && token && (
                 <SecondaryButton
                   data-testid="request-apply"
-                  onClick={() => sendTokens('set-condition', { target: token.id, name: onFail, on: true })}
+                  disabled={applied.includes(r.identityId)}
+                  onClick={() => {
+                    sendTokens('set-condition', { target: token.id, name: onFail, on: true });
+                    setApplied([...applied, r.identityId]);
+                  }}
                 >
-                  Apply {conditionLabel(onFail)} to {token.name}
+                  {applied.includes(r.identityId) ? 'Applied' : `Apply ${conditionLabel(onFail)} to ${token.name}`}
                 </SecondaryButton>
               )}
             </li>
@@ -227,16 +251,58 @@ function RequestCard({ req }: { req: RollRequest }) {
   );
 }
 
-function Tables({ state }: { state: RollsState | undefined }) {
+function TableRow({ table }: { table: RollTable }) {
   const mode = useDiceSettings((s) => s.mode);
+  const [asking, setAsking] = useState(false);
+  if (asking) {
+    return (
+      <div className="flex items-center gap-1.5 text-xs" data-testid="roll-table-delete-confirm">
+        <span className="min-w-0 flex-1 truncate text-text-2">Delete {table.name}?</span>
+        <SecondaryButton className="text-danger" data-testid="roll-table-delete-yes" onClick={() => sendRolls('table-delete', { id: table.id })}>
+          Delete
+        </SecondaryButton>
+        <SecondaryButton data-testid="roll-table-delete-cancel" onClick={() => setAsking(false)}>
+          Cancel
+        </SecondaryButton>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center gap-1.5 text-xs" data-testid="roll-table">
+      <span className="min-w-0 flex-1 truncate text-text">{table.name}</span>
+      <span className="font-mono text-text-3">{table.die}</span>
+      <SecondaryButton data-testid="roll-table-roll" onClick={() => sendRolls('roll-table', { id: table.id, mode })}>
+        Roll
+      </SecondaryButton>
+      <Tip words="Delete table">
+        <IconKeyButton size={26} icon={Trash2} label={`Delete ${table.name}`} data-testid="roll-table-delete" onClick={() => setAsking(true)} />
+      </Tip>
+    </div>
+  );
+}
+
+/** What stops a save, under the form's fields. */
+function Problem({ words, testId }: { words: string | null; testId: string }) {
+  if (!words) return null;
+  return (
+    <p role="alert" className="text-xs break-words text-danger" data-testid={testId}>
+      {words}
+    </p>
+  );
+}
+
+function Tables({ state }: { state: RollsState | undefined }) {
   const [adding, setAdding] = useState(false);
+  /** Save was pressed on a table it would not take: the reason stays up, live, until it is fixed. */
+  const [tried, setTried] = useState(false);
   const [name, setName] = useState('');
   const [die, setDie] = useState('1d20');
   const [rows, setRows] = useState('');
+  const problem = tableProblem(name, die, rows, state?.tables?.length ?? 0);
   const save = () => {
-    const parsed = parseTableRows(rows);
-    if (!name.trim() || parsed.length === 0) return notify.error('A table needs a name and at least one row like "1-10 Nothing".');
-    sendRolls('table-upsert', { name: name.trim(), die: die.replace(/\s+/g, ''), rows: parsed });
+    setTried(problem !== null);
+    if (problem) return;
+    sendRolls('table-upsert', { name: name.trim(), die: die.replace(/\s+/g, ''), rows: parseTableRows(rows).rows });
     setAdding(false);
     setName('');
     setRows('');
@@ -245,19 +311,13 @@ function Tables({ state }: { state: RollsState | undefined }) {
     <div className="flex w-56 shrink-0 flex-col gap-1">
       <Caption>Rollable tables</Caption>
       {(state?.tables ?? []).map((t) => (
-        <div key={t.id} className="flex items-center gap-1.5 text-xs" data-testid="roll-table">
-          <span className="min-w-0 flex-1 truncate text-text">{t.name}</span>
-          <span className="font-mono text-text-3">{t.die}</span>
-          <SecondaryButton data-testid="roll-table-roll" onClick={() => sendRolls('roll-table', { id: t.id, mode })}>
-            Roll
-          </SecondaryButton>
-        </div>
+        <TableRow key={t.id} table={t} />
       ))}
       {adding ? (
         <div className="flex flex-col gap-1">
           <div className="flex gap-1">
-            <Input className="min-w-0 flex-1" placeholder="Name" aria-label="Table name" data-testid="table-name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={stop} />
-            <Input className="w-16 font-mono" aria-label="Die" value={die} onChange={(e) => setDie(e.target.value)} onKeyDown={stop} />
+            <Input className="min-w-0 flex-1" placeholder="Name" aria-label="Table name" data-testid="table-name" value={name} maxLength={LABEL_MAX} onChange={(e) => setName(e.target.value)} onKeyDown={stop} />
+            <Input className="w-16 font-mono" aria-label="Die" data-testid="table-die" value={die} onChange={(e) => setDie(e.target.value)} onKeyDown={stop} />
           </div>
           <textarea
             className="h-16 rounded-control border border-line bg-panel px-2 py-1 font-mono text-xs text-text"
@@ -268,6 +328,7 @@ function Tables({ state }: { state: RollsState | undefined }) {
             onChange={(e) => setRows(e.target.value)}
             onKeyDown={stop}
           />
+          <Problem words={tried ? problem : null} testId="table-problem" />
           <div className="flex gap-1">
             <PrimaryButton data-testid="table-save" onClick={save}>
               Save
@@ -285,11 +346,21 @@ function Tables({ state }: { state: RollsState | undefined }) {
 }
 
 function Saved({ state }: { state: RollsState | undefined }) {
-  const { mode, adv } = useDiceSettings();
   const [name, setName] = useState('');
   const [formula, setFormula] = useState('');
+  const [tried, setTried] = useState(false);
+  // A player's own saved rolls ride the DM's frame; they are neither listed nor counted here.
+  const mine = (state?.saved ?? []).filter((s) => !s.ownerId);
+  const problem = savedProblem(name, formula, mine.length);
+  const edit = (nextName: string, nextFormula: string) => {
+    setName(nextName);
+    setFormula(nextFormula);
+    // Both emptied again, there is no roll left to find fault with.
+    if (!nextName.trim() && !nextFormula.trim()) setTried(false);
+  };
   const save = () => {
-    if (!name.trim() || !formula.trim()) return;
+    setTried(problem !== null);
+    if (problem) return;
     sendRolls('saved-upsert', { name: name.trim(), formula: formula.replace(/\s+/g, '') });
     setName('');
     setFormula('');
@@ -297,25 +368,24 @@ function Saved({ state }: { state: RollsState | undefined }) {
   return (
     <div className="flex w-56 shrink-0 flex-col gap-1">
       <Caption>Saved rolls</Caption>
-      {(state?.saved ?? [])
-        .filter((s) => !s.ownerId)
-        .map((s) => (
+      {mine.map((s) => (
         <div key={s.id} className="flex items-center gap-1.5 text-xs" data-testid="saved-roll">
           <span className="min-w-0 flex-1 truncate text-text">{s.name}</span>
           <span className="font-mono text-text-3">{s.formula}</span>
-          <SecondaryButton data-testid="saved-roll-roll" onClick={() => rollFormula(s.formula, mode, adv, s.name)}>
+          <SecondaryButton data-testid="saved-roll-roll" onClick={() => rollWithSettings(s.formula, s.name)}>
             Roll
           </SecondaryButton>
           <IconKeyButton size={26} icon={X} label={`Delete ${s.name}`} onClick={() => sendRolls('saved-delete', { id: s.id })} />
         </div>
       ))}
       <div className="flex gap-1">
-        <Input className="min-w-0 flex-1" placeholder="Goblin attack" aria-label="Saved roll name" data-testid="saved-name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={stop} />
-        <Input className="w-20 font-mono" placeholder="1d20+4" aria-label="Saved roll formula" data-testid="saved-formula" value={formula} onChange={(e) => setFormula(e.target.value)} onKeyDown={stop} />
+        <Input className="min-w-0 flex-1" placeholder="Goblin attack" aria-label="Saved roll name" data-testid="saved-name" value={name} maxLength={LABEL_MAX} onChange={(e) => edit(e.target.value, formula)} onKeyDown={stop} />
+        <Input className="w-20 font-mono" placeholder="1d20+4" aria-label="Saved roll formula" data-testid="saved-formula" value={formula} onChange={(e) => edit(name, e.target.value)} onKeyDown={stop} />
         <SecondaryButton data-testid="saved-add" onClick={save}>
           Add
         </SecondaryButton>
       </div>
+      <Problem words={tried ? problem : null} testId="saved-problem" />
     </div>
   );
 }

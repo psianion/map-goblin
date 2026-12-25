@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
+import { useTokenInteraction } from '../../modules/tokens/drag';
 import { useSessionStore } from '../../session/store';
 import { useActiveTool } from '../../session/tools';
 import { CLEAR_DRAWINGS, CLEAR_TEMPLATES, useMarks, useTemplateShape } from '../marks/marks';
@@ -51,7 +52,40 @@ describe('TableRail', () => {
     useActiveTool.getState().setActiveTool('fog');
     render(<TableRail />);
     expect(screen.getByTestId('rail-select').getAttribute('aria-pressed')).toBe('false');
+  });
+});
+
+describe('the strip for a tool armed from the dock', () => {
+  it('names the tool, says what a click does and puts it down', () => {
+    useSessionStore.setState({ you: dm });
+    useActiveTool.getState().setActiveTool('sound');
+    render(<TableRail />);
+    expect(screen.getByTestId('tool-strip').textContent).toContain('Sound');
+    expect(screen.getByTestId('tool-strip-hint').textContent).toBe('Click a cell to put the sound there.');
+    fireEvent.click(screen.getByTestId('tool-strip-put-down'));
+    expect(useActiveTool.getState().activeTool).toBeNull();
     expect(screen.queryByTestId('tool-strip')).toBeNull();
+  });
+
+  it('reads "Placing <name>" for a token', () => {
+    useSessionStore.setState({ you: dm, session: { activeSceneId: 'a', scenes: [], players: [], modules: { tokens: { library: { bram: { id: 'bram', name: 'Bram' } }, byScene: {} } } } as never });
+    render(<TableRail />);
+    act(() => useTokenInteraction.getState().setPlacing('bram'));
+    expect(screen.getByTestId('tool-strip').textContent).toContain('Placing Bram');
+    fireEvent.click(screen.getByTestId('tool-strip-put-down'));
+    expect(useTokenInteraction.getState().placingDefId).toBeNull();
+    act(() => useSessionStore.setState({ session: null }));
+  });
+
+  it('sits under the lobby strip until the table starts, clear of its Start button', () => {
+    const at = (started: boolean) => ({ activeSceneId: 'a', scenes: [], players: [], modules: { table: { started } } }) as never;
+    useSessionStore.setState({ you: dm, session: at(false) });
+    useActiveTool.getState().setActiveTool('party-start');
+    render(<TableRail />);
+    expect(screen.getByTestId('tool-strip').className).toContain('top-[120px]');
+    act(() => useSessionStore.setState({ session: at(true) }));
+    expect(screen.getByTestId('tool-strip').className).toContain('top-16');
+    act(() => useSessionStore.setState({ session: null }));
   });
 });
 

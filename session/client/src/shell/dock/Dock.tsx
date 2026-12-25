@@ -1,12 +1,29 @@
 import { useEffect } from 'react';
 import { Button, FloatBox, IconKeyButton, cn } from '@dnd/ui';
 import { ChevronDown, ChevronUp } from '@dnd/ui/icons';
+import { Tip } from '../../replay/Tip';
 import { useSessionStore } from '../../session/store';
-import { useActiveTool } from '../../session/tools';
 import { ZoomControls } from '../ZoomControls';
 import { useTableShell } from '../tableShell';
-import { useArmedLabel } from './armedTool';
+import { useArmedTool } from './armedTool';
+import type { DockTabDef } from './registry';
 import { useDockTabs } from './useDockTabs';
+
+const noContext = (): null => null;
+
+/**
+ * The text at the right of the tab row: what is armed, then the open tab's context. Keyed by tab
+ * in the dock, so each tab's `useContext` hook stays one hook for the life of a component, and a
+ * change of context redraws this text alone.
+ */
+function ContextText({ tab, armed }: { tab: DockTabDef | undefined; armed: string | null }) {
+  // F23: read through the session store so a module change (the order locking) re-renders the
+  // text; the selector returns a string, so nothing else re-renders it.
+  const read = useSessionStore(() => tab?.context?.() ?? null);
+  const useOwn = tab?.useContext ?? noContext;
+  const own = useOwn();
+  return <>{[armed, own ?? read].filter(Boolean).join(' · ')}</>;
+}
 
 /**
  * The DM dock (board 1, 2): the tab row, the open tab's context text, zoom and the collapse
@@ -17,22 +34,21 @@ export function Dock() {
   const tabs = useDockTabs();
   const open = useTableShell((s) => s.dockTab);
   const tab = tabs.find((t) => t.id === open);
-  // F23: read through the session store so a module change (the order locking) re-renders the
-  // text; the selector returns a string, so nothing else re-renders the dock.
-  const context = useSessionStore(() => tab?.context?.() ?? null);
   const { pickDockTab, toggleDock } = useTableShell.getState();
-  const armed = useArmedLabel();
-  // The fog brush keeps the dock open, so its size and the other brush stay in reach.
-  const brush = useActiveTool((s) => s.activeTool === 'fog');
-  // F21: arming folds the dock to its tab row, so the map is there to click.
+  const armed = useArmedTool();
+  const text = armed?.text ?? null;
+  const folds = armed?.folds ?? false;
+  // F21: arming a placement folds the dock to its tab row, so the map is there to click. The
+  // other dock tools keep it open: the fog brush's size and other brush stay in reach.
   useEffect(() => {
-    if (armed && !brush) useTableShell.getState().foldDock();
-  }, [armed, brush]);
+    if (text && folds) useTableShell.getState().foldDock();
+  }, [text, folds]);
   const Body = tab?.Body;
   const Strip = tab?.Strip;
-  // With the dock open on an armed brush, the tab row names it beside the scene instead of a
+  // With the dock open on an armed dock tool, the tab row names it beside the scene instead of a
   // chip row eating into the body's height.
-  const inline = armed !== null && brush && tab !== undefined;
+  const inline = !!armed?.tab && tab !== undefined;
+  const foldLabel = tab ? 'Fold the dock' : 'Open the dock';
   return (
     <FloatBox
       className="absolute right-3 bottom-3 left-16 z-20 flex flex-col p-0"
@@ -64,9 +80,9 @@ export function Dock() {
           )}
         </div>
       )}
-      {armed && !inline && (
+      {text && !inline && (
         <div className="flex h-8 items-center border-b border-line px-3 text-xs text-text" role="status" data-testid="armed-chip">
-          {armed}
+          {text}
         </div>
       )}
       <div className="flex h-11 items-center gap-0.5 px-1.5" role="tablist" aria-label="Dock tabs">
@@ -89,17 +105,19 @@ export function Dock() {
           </Button>
         ))}
         <span className="ml-auto truncate px-2 text-xs text-text-3" data-testid="dock-context">
-          {inline ? [armed, context].filter(Boolean).join(' ') : context}
+          <ContextText key={tab?.id ?? 'folded'} tab={tab} armed={inline ? text : null} />
         </span>
         <ZoomControls />
-        <IconKeyButton
-          size={28}
-          icon={tab ? ChevronDown : ChevronUp}
-          label={tab ? 'Fold the dock' : 'Open the dock'}
-          shortcut="B"
-          data-testid="dock-collapse"
-          onClick={toggleDock}
-        />
+        <Tip words={`${foldLabel} (B)`}>
+          <IconKeyButton
+            size={28}
+            icon={tab ? ChevronDown : ChevronUp}
+            label={foldLabel}
+            shortcut="B"
+            data-testid="dock-collapse"
+            onClick={toggleDock}
+          />
+        </Tip>
       </div>
     </FloatBox>
   );

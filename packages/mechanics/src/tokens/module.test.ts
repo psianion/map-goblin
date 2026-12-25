@@ -202,6 +202,35 @@ describe('place', () => {
     })
   })
 
+  it('numbers a second and third token placed from the library, on from the highest on that scene', () => {
+    const lib: TokensState = {
+      library: { g: { id: 'g', name: 'Goblin', imageAssetId: null, size: 'medium', disposition: 'hostile', sight: null, light: null, kind: 'monster' } },
+      byScene: {},
+    }
+    let state = lib
+    for (const x of [1, 3, 5]) state = run(state, DM, 'place', { defId: 'g', x, y: 1 }).next
+    const names = () => Object.values(state.byScene[SCENE]!).map((t) => t.name)
+    expect(names()).toEqual(['Goblin', 'Goblin 2', 'Goblin 3'])
+    state = { ...lib, byScene: { [SCENE]: { t1: token({ id: 't1', name: 'Goblin 6' }) } } }
+    state = run(state, DM, 'place', { defId: 'g', x: 3, y: 1 }).next
+    expect(names()).toEqual(['Goblin 6', 'Goblin 7'])
+    // Another scene counts for itself.
+    expect(Object.values(run(state, DM, 'place', { defId: 'g', sceneId: 'scene-b', x: 1, y: 1 }).next.byScene['scene-b']!)[0]!.name).toBe('Goblin')
+  })
+
+  it('puts a character on a scene once, saying why not again, and never numbers it', () => {
+    const lib: TokensState = {
+      library: { b: { id: 'b', name: 'Bram', imageAssetId: null, size: 'medium', disposition: 'friendly', sight: null, light: null, kind: 'pc' } },
+      byScene: { [SCENE]: { t1: token({ id: 't1', name: 'Bram' }) } },
+    }
+    const once = run(lib, DM, 'place', { defId: 'b', x: 3, y: 1 }).next
+    expect(Object.values(once.byScene[SCENE]!).map((t) => t.name)).toEqual(['Bram', 'Bram'])
+    const again = run(once, DM, 'place', { defId: 'b', x: 5, y: 1 })
+    expect(again.error).toEqual({ code: 'invalid-command', message: 'Bram is already on the map' })
+    expect(again.next).toBe(once)
+    expect(run(once, DM, 'place', { defId: 'b', sceneId: 'scene-b', x: 5, y: 1 }).error).toBeNull()
+  })
+
   it('accepts inline fields with no def', () => {
     const { next } = run({ library: {}, byScene: {} }, DM, 'place', {
       name: 'Wolf',
@@ -751,6 +780,34 @@ describe('library edits propagate to placed tokens (issue #94 finding 4)', () =>
     // Instance-only fields — position, owner, its own name, its sight links — are untouched.
     expect(next.byScene[SCENE].t1).toMatchObject({ x: 3.5, y: 3.5, ownerId: 'p-1', name: 'Orc grunt' })
     expect(next.byScene['scene-b'].t3.sharesSightWith).toEqual(['t4'])
+  })
+
+  it('carries only what the edit changed: what was set on one token stays set', () => {
+    const own: Partial<Token> = {
+      size: 'large',
+      nameplate: 'always',
+      showHp: 'all',
+      ring: '#00ff00',
+      imageAssetId: 'mine',
+      light: { dim: 4, bright: 2, color: '#ffffff', angle: 360 },
+    }
+    const state: TokensState = { ...baseState, byScene: { [SCENE]: { t1: token({ id: 't1', defId: 'd1', ...own }) } } }
+    // The form sends every field; only the armour class is new. The stored row predates `nameplate` and `showHp`.
+    const { next } = run(state, DM, 'library-upsert', {
+      id: 'd1',
+      name: 'Orc',
+      kind: 'npc',
+      size: 'medium',
+      imageAssetId: null,
+      sight: null,
+      light: null,
+      nameplate: 'hover',
+      showHp: 'dm',
+      ac: 13,
+    })
+    expect(next.byScene[SCENE].t1).toMatchObject({ ...own, ac: 13 })
+    const resized = run(next, DM, 'library-upsert', { id: 'd1', size: 'huge' }).next
+    expect(resized.byScene[SCENE].t1).toMatchObject({ ...own, size: 'huge' })
   })
 
   it('leaves a token placed from a different def untouched', () => {

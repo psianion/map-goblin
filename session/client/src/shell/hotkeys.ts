@@ -2,9 +2,10 @@ import { useEffect } from 'react';
 import type { HistoryStep, Role } from '@dnd/core/src/shared/protocol';
 import type { InitiativeState } from '@dnd/mechanics/initiative';
 import { fogOn, type FogBrushOp, type FogState } from '@dnd/mechanics/fog';
-import { toggleBrush } from '../modules/fog/brush';
+import { brushArmed, toggleBrush } from '../modules/fog/brush';
 import { sceneFog } from '../modules/fog/fog';
 import { useDoorSelection } from '../modules/doors/selection';
+import { hasEarlierTurn } from '../modules/initiative/useCombatBar';
 import { useLightSelection } from '../modules/lights/selection';
 import { useTokenInteraction } from '../modules/tokens/drag';
 import { closeOpenCard } from '../modules/tokens/opener';
@@ -50,6 +51,7 @@ function stepTurn(action: 'next' | 'previous'): void {
   if (store.you?.role !== 'dm') return;
   const state = store.session?.modules.initiative as InitiativeState | undefined;
   if (state?.status !== 'running') return;
+  if (action === 'previous' && !hasEarlierTurn(state)) return;
   store.sendCommand('initiative', action, {});
 }
 
@@ -66,11 +68,11 @@ function focusRollField(): void {
   focus();
 }
 
-/** W and Shift+W: the fog brush, on a scene whose fog is on (off, there is nothing to paint). */
+/** W and Shift+W: the fog brush, on a scene whose fog is on. Off, there is nothing to paint, so either key only puts an armed brush down. */
 function fogBrushKey(op: FogBrushOp): void {
   const { session } = useSessionStore.getState();
-  if (!fogOn(sceneFog(session?.modules.fog as FogState | undefined, session?.activeSceneId))) return;
-  toggleBrush(op);
+  if (fogOn(sceneFog(session?.modules.fog as FogState | undefined, session?.activeSceneId))) toggleBrush(op);
+  else if (brushArmed()) useActiveTool.getState().setActiveTool(null);
 }
 
 /** Shift+P: pause or resume the table through the `table` module, once the server has one. */

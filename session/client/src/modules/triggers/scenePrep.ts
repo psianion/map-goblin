@@ -14,6 +14,13 @@ export interface PrepAnswer {
   error: string | null;
 }
 
+/** A scene's prep as a reader sees it: `prep` is null while `loading` and on `error` too, so check those before saying "none". */
+export interface ScenePrepRead extends PrepAnswer {
+  loading: boolean;
+  /** Ask again after an error. */
+  retry: () => void;
+}
+
 const EMPTY: PrepAnswer = { prep: null, inertById: {}, roomVerdicts: {}, error: null };
 
 /** Keyed by `scene:revision`, so a slow answer for a scene left behind never shows as this one's. */
@@ -37,9 +44,17 @@ function fetchPrep(sceneId: string, key: string): void {
     .finally(() => inFlight.delete(key));
 }
 
+/** Forget the scene's failed answers and fetch it again. */
+function retryPrep(sceneId: string, key: string): void {
+  usePrepCache.setState((s) => ({
+    byKey: Object.fromEntries(Object.entries(s.byKey).filter(([k, v]) => !(v.error !== null && k.startsWith(`${sceneId}:`)))),
+  }));
+  fetchPrep(sceneId, key);
+}
+
 /** The live scene's prep (DM): fetched on a scene switch and on `prep-changed`. While a new
  *  revision of the same scene loads, the last answer for that scene stands in for it. */
-export function useScenePrep(): PrepAnswer {
+export function useScenePrep(): ScenePrepRead {
   const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
   const revision = useSessionStore((s) => s.prepRevision);
   const key = sceneId ? `${sceneId}:${revision}` : null;
@@ -47,7 +62,16 @@ export function useScenePrep(): PrepAnswer {
   useEffect(() => {
     if (sceneId && key) fetchPrep(sceneId, key);
   }, [sceneId, key]);
-  return answer ?? EMPTY;
+  return useMemo(
+    () => ({
+      ...(answer ?? EMPTY),
+      loading: key !== null && !answer,
+      retry: () => {
+        if (sceneId && key) retryPrep(sceneId, key);
+      },
+    }),
+    [answer, sceneId, key],
+  );
 }
 
 /** The answer that landed last for `sceneId`, whatever its revision. */
