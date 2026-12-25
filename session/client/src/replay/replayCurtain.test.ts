@@ -64,7 +64,7 @@ vi.mock('@dnd/core/src/engine/lighting', () => ({ LightManager: class {} }));
 vi.mock('../renderer/cameraInput', () => ({
   attachCameraInput: () => () => {},
   fitMap: () => true,
-  visibleViewport: () => ({ width: 800, height: 600 }),
+  followClearArea: () => () => {},
 }));
 vi.mock('../modules/fog/FogRenderer', () => ({ mountPlayerFogWhenReady: () => () => {} }));
 vi.mock('../modules/doors/doorLighting', () => ({ syncDoorsToLighting: () => () => {} }));

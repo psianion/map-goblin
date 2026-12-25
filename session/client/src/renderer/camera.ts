@@ -8,6 +8,7 @@
 import { getEngineSingleton } from '@dnd/core/src/engine/engineSingleton';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import { prefersReducedMotion } from '../session/motion';
+import { clearCentre } from './clearArea';
 
 /** Long enough to read as travel, short enough that nobody waits for it (PRODUCT §motion). */
 export const FRAME_MS = 200;
@@ -22,7 +23,7 @@ export const easeOutExpo = (t: number): number => (t >= 1 ? 1 : 1 - 2 ** (-10 * 
 let pending = 0;
 
 /**
- * Centre the viewport on a world point, zooming in only if the current zoom is too far out
+ * Bring a world point to the middle of the clear area (above the dock), zooming in only if the current zoom is too far out
  * to see what is there. Zooming *out* is never done for you — whoever chose this zoom chose
  * it. Reduced motion cuts straight to the destination, per PRODUCT §A11y.
  */
@@ -31,21 +32,20 @@ export function frameWorldPoint(x: number, y: number): void {
   if (!engine) return;
 
   const stage = engine.stage();
-  const { width, height } = engine.viewport();
+  const start = clearCentre(engine);
   const fromZoom = stage.scale.x;
   const toZoom = Math.min(MAX_ZOOM, Math.max(fromZoom, CLOSE_ZOOM));
   // Interpolate the *centre* rather than the stage offset: zoom and pan then stay in step
   // and the target never drifts across the screen mid-flight.
-  const fromX = (width / 2 - stage.position.x) / fromZoom;
-  const fromY = (height / 2 - stage.position.y) / fromZoom;
+  const fromX = (start.x - stage.position.x) / fromZoom;
+  const fromY = (start.y - stage.position.y) / fromZoom;
 
   const at = (e: number): void => {
     const zoom = fromZoom + (toZoom - fromZoom) * e;
+    // Read as it flies: a dock that opens or folds on the way moves the middle.
+    const middle = clearCentre(engine);
     stage.scale.set(zoom);
-    stage.position.set(
-      width / 2 - (fromX + (x - fromX) * e) * zoom,
-      height / 2 - (fromY + (y - fromY) * e) * zoom,
-    );
+    stage.position.set(middle.x - (fromX + (x - fromX) * e) * zoom, middle.y - (fromY + (y - fromY) * e) * zoom);
   };
 
   cancelAnimationFrame(pending);

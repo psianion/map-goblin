@@ -1,3 +1,4 @@
+import { Activity } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { TokenArtEditor } from './TokenArtEditor';
@@ -28,6 +29,46 @@ describe('Token art editor', () => {
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({ imageAssetId: 'old-art', ring: 'none' }));
     const { uploadArt } = await import('./portrait');
     expect(uploadArt).not.toHaveBeenCalled();
+  });
+
+  it('a picture chosen in the dock is still shown after its tab was out of sight', async () => {
+    class FakeImage {
+      naturalWidth = 100;
+      naturalHeight = 100;
+      onload: (() => void) | null = null;
+      set src(_: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal('Image', FakeImage);
+    const live = new Set<string>();
+    let n = 0;
+    URL.createObjectURL = () => {
+      const url = `blob:${(n += 1)}`;
+      live.add(url);
+      return url;
+    };
+    URL.revokeObjectURL = (url) => void live.delete(url);
+    const dock = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <TokenArtEditor layout="row" bare name="Bram" imageAssetId={null} defaultRing="#15803d" onSave={() => {}} />
+      </Activity>
+    );
+    const errors = vi.spyOn(console, 'error');
+    const { rerender, unmount } = render(dock('visible'));
+    fireEvent.change(screen.getByTestId('token-art-file'), { target: { files: [new File(['x'], 'bram.png', { type: 'image/png' })] } });
+    await screen.findByText('Choose another');
+    const src = () => screen.getByTestId('token-art-view').querySelector('img')!.getAttribute('src')!;
+    expect(live.has(src())).toBe(true);
+    rerender(dock('hidden'));
+    rerender(dock('visible'));
+    expect(live.has(src())).toBe(true);
+    unmount();
+    expect([...live]).toEqual([]);
+    // Never a picture with no address, not even for one pass.
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+    vi.unstubAllGlobals();
   });
 
   it('shows the token at map size beside the editor', () => {

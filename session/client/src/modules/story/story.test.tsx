@@ -1,13 +1,14 @@
+import { Activity } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PROTOCOL_VERSION, type PlayerInfo, type SessionState } from '@dnd/core/src/shared/protocol';
 import type { WebSocketClient } from '../../session/WebSocketClient';
 import { useSessionStore } from '../../session/store';
-import { audienceKey, useStoryAudience } from './audience';
+import { audienceKey, storyContext, useStoryAudience } from './audience';
 import { uploadArt } from '../tokens/portrait';
 import { JournalSheet } from './JournalSheet';
 import { StoryOverlay } from './StoryOverlay';
-import { StoryBody, StoryStrip } from './StoryTab';
+import { StoryBody } from './StoryTab';
 import { setReplaying } from '../../replay/replaying';
 
 const { prepNow } = vi.hoisted(() => ({ prepNow: { extra: {} as Record<string, unknown> } }));
@@ -78,13 +79,67 @@ describe('Story tab', () => {
     render(<StoryBody />);
     fireEvent.click(screen.getByTestId('story-share'));
     expect(sent[0]).toMatchObject({ action: 'share-readaloud', payload: { roomId: 'r1', sceneId: 'a' } });
-    expect(screen.getByTestId('story-journal').textContent).toContain('Letter');
+    expect(screen.getByTestId('story-room-r1').textContent).toBe('Gallery');
+  });
+
+  it('lays out its zones, the form for a new handout in the handouts’ place', () => {
+    render(<StoryBody />);
+    const zones = () => screen.getAllByRole('region').map((z) => z.getAttribute('aria-label'));
+    expect(zones()).toEqual(['Handouts go to', 'Handouts', 'Title card', 'Read-aloud', 'Journal']);
+    fireEvent.click(screen.getByTestId('handout-add'));
+    expect(zones()).toEqual(['Handouts go to', 'Handouts', 'Title card', 'Read-aloud', 'Journal']);
+    expect(screen.queryByTestId('handouts')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Handout caption'), { target: { value: 'Map' } });
+    expect(screen.getByTestId('handout-form').textContent).toContain('3 / 80');
+    expect(screen.getByTestId('handout-form').textContent).toContain('0 / 2000');
+    // Cancel keeps what was typed for the next time.
+    fireEvent.click(screen.getByText('Cancel'));
+    fireEvent.click(screen.getByTestId('handout-add'));
+    expect((screen.getByLabelText('Handout caption') as HTMLInputElement).value).toBe('Map');
+  });
+
+  it('keeps the journal behind one button with its count', async () => {
+    const { unmount } = render(<StoryBody />);
+    expect(screen.getByTestId('story-journal-count').textContent).toBe('1 shared');
+    expect(screen.queryByTestId('story-journal')).toBeNull();
+    fireEvent.click(screen.getByTestId('story-journal-open'));
+    expect((await screen.findByTestId('story-journal')).textContent).toContain('Journal1 shared, newest first');
+    const entries = () => screen.getAllByTestId('story-journal-entry').map((e) => [...e.firstElementChild!.children].map((c) => c.textContent));
+    expect(entries()).toEqual([['Letter', 'Handout']]);
+    const more = [
+      { id: 'j2', sharedAt: 1, kind: 'readaloud', ref: 'r1', sceneId: 'a' },
+      { id: 'j3', sharedAt: 2, kind: 'title', ref: 'Night falls' },
+    ];
+    act(() => useSessionStore.setState({ session: { ...session({ ...story, journal: [...story.journal, ...more] }), scenes: [{ id: 'a', name: 'The Warren', mapId: 'm' }] } }));
+    expect(entries()).toEqual([['Night falls', 'Title card'], ['Gallery', 'Read-aloud on The Warren'], ['Letter', 'Handout']]);
+    unmount();
+    useSessionStore.setState({ session: session({ ...story, journal: [] }) });
+    render(<StoryBody />);
+    expect(screen.getByTestId('story-journal-count').textContent).toBe('Nothing shared yet.');
+    fireEvent.click(screen.getByTestId('story-journal-open'));
+    expect((await screen.findByTestId('story-journal')).textContent).toContain('Nothing shared yet.');
+  });
+
+  it('closes the reader and takes the delete question back when the tab is put out of sight', () => {
+    const tab = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <StoryBody />
+      </Activity>
+    );
+    const { rerender } = render(tab('visible'));
+    fireEvent.click(screen.getByRole('button', { name: 'Read Letter' }));
+    fireEvent.click(screen.getByTestId('handout-delete'));
+    expect(screen.getByTestId('handout-reader')).toBeTruthy();
+    rerender(tab('hidden'));
+    rerender(tab('visible'));
+    expect(screen.queryByTestId('handout-reader')).toBeNull();
+    expect(screen.queryByTestId('handout-delete-confirm')).toBeNull();
   });
 
   it('shows a handout to chosen players and adds a new one', () => {
     const sent = capture();
     useStoryAudience.setState({ mode: 'chosen', chosen: ['p1'] });
-    render(<StoryStrip />);
+    render(<StoryBody />);
     fireEvent.click(screen.getByTestId('handout-show'));
     expect(sent[0]).toMatchObject({ action: 'show', payload: { handoutId: 'h1', audience: ['p1'], mode: 'card' } });
     fireEvent.click(screen.getByTestId('handout-add'));
@@ -97,7 +152,7 @@ describe('Story tab', () => {
   it('Chosen with nobody ticked shows to nobody, and says what is missing', () => {
     const sent = capture();
     useStoryAudience.setState({ mode: 'chosen', chosen: [] });
-    render(<StoryStrip />);
+    render(<StoryBody />);
     for (const id of ['handout-show', 'handout-full']) {
       expect((screen.getByTestId(id) as HTMLButtonElement).disabled).toBe(true);
       fireEvent.click(screen.getByTestId(id));
@@ -134,7 +189,7 @@ describe('Story tab', () => {
 
   it('a handout that is too long says so and keeps its text', () => {
     const sent = capture();
-    render(<StoryStrip />);
+    render(<StoryBody />);
     fireEvent.click(screen.getByTestId('handout-add'));
     fireEvent.change(screen.getByLabelText('Handout caption'), { target: { value: 'c'.repeat(81) } });
     fireEvent.change(screen.getByLabelText('Handout text'), { target: { value: 't'.repeat(2001) } });
@@ -150,7 +205,7 @@ describe('Story tab', () => {
     const sent = capture();
     const handouts = Array.from({ length: 200 }, (_, i) => ({ id: `h${i}`, caption: 'Letter', text: 'x', gmOnly: true }));
     useSessionStore.setState({ session: session({ ...story, handouts }) });
-    const { unmount } = render(<StoryStrip />);
+    const { unmount } = render(<StoryBody />);
     expect((screen.getByTestId('handout-add') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('handouts-full').textContent).toBe('A campaign holds at most 200 handouts. Delete one first.');
     unmount();
@@ -163,7 +218,7 @@ describe('Story tab', () => {
 
   it('takes the same picture again after a failed upload', async () => {
     vi.mocked(uploadArt).mockClear().mockRejectedValueOnce(new Error('Upload failed.'));
-    render(<StoryStrip />);
+    render(<StoryBody />);
     fireEvent.click(screen.getByTestId('handout-add'));
     const input = screen.getByTestId('handout-image-input') as HTMLInputElement;
     const cleared = vi.spyOn(input, 'value', 'set');
@@ -192,7 +247,7 @@ describe('Story tab', () => {
 
   it('adds a handout that is only an image', async () => {
     const sent = capture();
-    render(<StoryStrip />);
+    render(<StoryBody />);
     fireEvent.click(screen.getByTestId('handout-add'));
     fireEvent.change(screen.getByLabelText('Handout caption'), { target: { value: 'Map' } });
     expect((screen.getByText('Add') as HTMLButtonElement).disabled).toBe(true);
@@ -210,16 +265,21 @@ describe('Story tab', () => {
       titleCard: { text: 'x', mode: 'over', shownAt: 2, dismissed: [] },
     });
     useSessionStore.setState({ session: { ...s, players: [dm, pia, bo] } });
-    render(<StoryStrip />);
-    expect(screen.getByTestId('story-showing-count').textContent).toBe('Still up for 1 of 2');
     render(<StoryBody />);
+    expect(screen.getByTestId('story-showing-count').textContent).toBe('Showing · still up for 1 of 2');
+    // The shown card carries its own Hide, in Show's place.
+    expect(screen.queryByTestId('handout-show')).toBeNull();
+    const sent = capture();
+    fireEvent.click(screen.getByTestId('handout-hide'));
+    expect(sent[0]).toMatchObject({ module: 'story', action: 'hide' });
+    expect(storyContext()).toBe('Showing 1 handout');
     expect(screen.getByTestId('story-title-count').textContent).toBe('Still up for 2 of 2');
   });
 
   it('shows an image handout as a thumbnail and deletes a handout after a confirm', () => {
     const sent = capture();
     useSessionStore.setState({ session: session({ ...story, handouts: [{ id: 'h1', caption: 'Map', assetId: 'a1' }] as never }) });
-    render(<StoryStrip />);
+    render(<StoryBody />);
     expect(screen.getByTestId('handout-thumb').getAttribute('src')).toBe('blob:a1');
     fireEvent.click(screen.getByTestId('handout-delete'));
     expect(sent).toEqual([]);
@@ -384,7 +444,7 @@ describe('a handout from Handouts, or any other, on screen', () => {
   it('turns a tile over in place, says who sees each side, and still shows the handout itself', () => {
     const sent = capture();
     put({ ...card, back: { assetId: 'back', gmOnly: true } }, {}, dm);
-    render(<StoryStrip />);
+    render(<StoryBody />);
     expect(screen.getByTestId('handout-side').textContent).toBe('Front, for players');
     fireEvent.click(screen.getByTestId('handout-turn'));
     expect(screen.getByTestId('handout-thumb').getAttribute('src')).toBe('blob:back');
@@ -397,7 +457,7 @@ describe('a handout from Handouts, or any other, on screen', () => {
 
   it('gives a GM-only tile Open and Delete, and no way to show it', () => {
     put({ ...card, back: undefined, gmOnly: true }, {}, dm);
-    render(<StoryStrip />);
+    render(<StoryBody />);
     expect(screen.queryByTestId('handout-show')).toBeNull();
     expect(screen.queryByTestId('handout-full')).toBeNull();
     expect(screen.getByTestId('handout-delete')).toBeTruthy();
@@ -412,7 +472,7 @@ describe('a handout from Handouts, or any other, on screen', () => {
     const tab = { opener: 'x', location: { href: '' }, close: vi.fn() };
     const open = vi.spyOn(window, 'open').mockReturnValue(tab as never);
     const ask = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ code: 'c', handoutsUrl: 'https://handouts.example/#link=c&card=1' }));
-    render(<StoryStrip />);
+    render(<StoryBody />);
     fireEvent.click(screen.getByTestId('handout-edit'));
     expect(open).toHaveBeenCalledWith('', '_blank');
     await vi.waitFor(() => expect(tab.location.href).toBe('https://handouts.example/#link=c&card=1'));

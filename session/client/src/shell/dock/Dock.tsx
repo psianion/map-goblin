@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { Activity, memo, useEffect, useRef, useState } from 'react';
 import { Button, FloatBox, IconKeyButton, cn } from '@dnd/ui';
 import { ChevronDown, ChevronUp } from '@dnd/ui/icons';
 import { Tip } from '../../replay/Tip';
@@ -6,8 +6,11 @@ import { useSessionStore } from '../../session/store';
 import { ZoomControls } from '../ZoomControls';
 import { useTableShell } from '../tableShell';
 import { useArmedTool } from './armedTool';
-import type { DockTabDef } from './registry';
+import { useDockSize } from './dockSize';
+import type { DockTabDef, DockTabId } from './registry';
 import { useDockTabs } from './useDockTabs';
+import { useSideScroll } from './useSideScroll';
+import './dock.css';
 
 const noContext = (): null => null;
 
@@ -25,10 +28,37 @@ function ContextText({ tab, armed }: { tab: DockTabDef | undefined; armed: strin
   return <>{[armed, own ?? read].filter(Boolean).join(' · ')}</>;
 }
 
+/** A tab's content. Memoised: what is armed or which tab is open redraws no body. */
+const Content = memo(function Content({ tab }: { tab: DockTabDef }) {
+  return <tab.Body />;
+});
+
+/**
+ * One tab's body: the same height for every tab. Once opened it stays mounted and hidden, so what
+ * was typed, picked and scrolled to is there on the way back; hidden, its effects stop and store
+ * changes do not redraw it. Its test id is on it only while it shows.
+ */
+function TabBody({ tab, shown }: { tab: DockTabDef; shown: boolean }) {
+  // Only a dock too narrow for the zones at their smallest scrolls the body itself.
+  const body = useSideScroll<HTMLDivElement>();
+  return (
+    <div
+      ref={body}
+      hidden={!shown}
+      className={cn('dock-scroll', shown && 'dock-body')}
+      data-testid={shown ? `dock-body-${tab.id}` : undefined}
+      data-dock-hidden={shown ? undefined : ''}
+    >
+      <Activity mode={shown ? 'visible' : 'hidden'}>
+        <Content tab={tab} />
+      </Activity>
+    </div>
+  );
+}
+
 /**
  * The DM dock (board 1, 2): the tab row, the open tab's context text, zoom and the collapse
- * chevron; picking a tab opens its body above the row (tools left, strip right), picking it
- * again folds it.
+ * chevron; picking a tab opens its body above the row, picking it again folds it.
  */
 export function Dock() {
   const tabs = useDockTabs();
@@ -43,14 +73,17 @@ export function Dock() {
   useEffect(() => {
     if (text && folds) useTableShell.getState().foldDock();
   }, [text, folds]);
-  const Body = tab?.Body;
-  const Strip = tab?.Strip;
+  const root = useRef<HTMLDivElement>(null);
+  useDockSize(root);
+  const [opened, setOpened] = useState<readonly DockTabId[]>([]);
+  if (open && !opened.includes(open)) setOpened([...opened, open]);
   // With the dock open on an armed dock tool, the tab row names it beside the scene instead of a
   // chip row eating into the body's height.
   const inline = !!armed?.tab && tab !== undefined;
   const foldLabel = tab ? 'Fold the dock' : 'Open the dock';
   return (
     <FloatBox
+      ref={root}
       className="absolute right-3 bottom-3 left-16 z-20 flex flex-col p-0"
       data-testid="dock"
       data-open={tab ? '' : undefined}
@@ -58,28 +91,7 @@ export function Dock() {
       role="region"
       aria-label="Dock"
     >
-      {tab && Body && (
-        <div
-          className={cn('flex min-h-0 border-b border-line', tab.height === 'sm' ? 'h-36' : 'h-56')}
-          data-testid={`dock-body-${tab.id}`}
-          data-height={tab.height ?? 'lg'}
-        >
-          {tab.layout === 'full' ? (
-            <div className="flex min-w-0 flex-1 overflow-x-auto p-3" data-testid="dock-full">
-              <Body />
-            </div>
-          ) : (
-            <>
-              <div className="flex min-h-0 w-80 shrink-0 flex-col gap-1 overflow-y-auto border-r border-line px-3 py-2">
-                <Body />
-              </div>
-              <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto px-3 py-2" data-testid="dock-strip">
-                {Strip && <Strip />}
-              </div>
-            </>
-          )}
-        </div>
-      )}
+      {tabs.map((t) => opened.includes(t.id) && <TabBody key={t.id} tab={t} shown={t.id === open} />)}
       {text && !inline && (
         <div className="flex h-8 items-center border-b border-line px-3 text-xs text-text" role="status" data-testid="armed-chip">
           {text}
@@ -104,7 +116,7 @@ export function Dock() {
             </span>
           </Button>
         ))}
-        <span className="ml-auto truncate px-2 text-xs text-text-3" data-testid="dock-context">
+        <span className="min-w-0 flex-1 truncate px-2 text-right text-xs text-text-3" data-testid="dock-context">
           <ContextText key={tab?.id ?? 'folded'} tab={tab} armed={inline ? (armed?.short ?? null) : null} />
         </span>
         <ZoomControls />

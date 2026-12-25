@@ -5,6 +5,7 @@ import type { WebSocketClient } from '../../session/WebSocketClient';
 import { useSceneLibrary } from '../../modules/scene/store';
 import { usePreparedScenes } from '../../modules/scene/prepared';
 import { useSessionStore } from '../../session/store';
+import { useHotkeys } from '../hotkeys';
 import { useTableShell } from '../tableShell';
 import { InviteButton, InviteCard } from './InviteCard';
 import { Presence } from './Presence';
@@ -79,12 +80,34 @@ describe('As players see it', () => {
 });
 
 describe('TitleCard', () => {
-  it('names the live scene and opens the Sky tab from the time chip', () => {
+  it('names the live scene and opens Sky from the time chip, which leaves the dock be', async () => {
     render(<TitleCard />);
     expect(screen.getByTestId('title-scene').textContent).toBe('Web Gallery');
     expect(screen.getByTestId('title-world').textContent).toBe('Day');
     fireEvent.click(screen.getByTestId('title-world'));
-    expect(useTableShell.getState().dockTab).toBe('world');
+    expect(await screen.findByTestId('world-body')).toBeTruthy();
+    expect(screen.getByTestId('sky-popover').hasAttribute('data-keeps-digits')).toBe(true);
+    expect(useTableShell.getState().dockTab).toBeNull();
+  });
+
+  it('Escape shuts the Sky popover and leaves an open dock open', async () => {
+    const Keys = () => {
+      useHotkeys();
+      return null;
+    };
+    render(
+      <>
+        <Keys />
+        <TitleCard />
+      </>,
+    );
+    act(() => useTableShell.setState({ dockTab: 'map' }));
+    fireEvent.click(screen.getByTestId('title-world'));
+    const sky = await screen.findByTestId('sky-popover');
+    fireEvent.keyDown(sky, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('sky-popover')).toBeNull());
+    expect(useTableShell.getState().dockTab).toBe('map');
+    act(() => useTableShell.setState({ dockTab: null }));
   });
 
   it('gives a player no scene switcher', () => {

@@ -6,7 +6,7 @@ import { useSessionStore } from '../../session/store';
 import { UNREACHABLE } from '../../session/auth';
 import { useToasts } from '../../session/toasts';
 import { prepareScene, usePreparedScenes } from './prepared';
-import { ScenesBody, ScenesStrip } from './ScenesTab';
+import { ScenesBody } from './ScenesTab';
 import { sceneError, useSceneLibrary } from './store';
 
 const { prefetch } = vi.hoisted(() => ({ prefetch: vi.fn(async () => {}) }));
@@ -67,7 +67,7 @@ beforeEach(() => {
 describe('Scenes tab', () => {
   it('shows Live and Ready and switches now', () => {
     const sent = capture();
-    render(<ScenesStrip />);
+    render(<ScenesBody />);
     const cards = screen.getAllByTestId('scene-card');
     expect(within(cards[0]!).getByTestId('scene-live')).toBeTruthy();
     expect(within(cards[1]!).getByTestId('scene-ready')).toBeTruthy();
@@ -76,12 +76,7 @@ describe('Scenes tab', () => {
   });
 
   it('renames a picked scene and deletes it behind the confirm', () => {
-    render(
-      <>
-        <ScenesBody />
-        <ScenesStrip />
-      </>,
-    );
+    render(<ScenesBody />);
     fireEvent.click(screen.getByText('Crypt'));
     fireEvent.change(screen.getByTestId('scene-rename'), { target: { value: 'Old crypt' } });
     fireEvent.click(screen.getByText('Rename'));
@@ -92,13 +87,7 @@ describe('Scenes tab', () => {
     expect(remove).toHaveBeenCalledWith('b');
   });
 
-  const both = () =>
-    render(
-      <>
-        <ScenesBody />
-        <ScenesStrip />
-      </>,
-    );
+  const both = () => render(<ScenesBody />);
   const pick = (name: string) => fireEvent.click(within(screen.getByTestId('scenes-strip')).getByText(name));
   const off = (id: string) => (screen.getByTestId(id) as HTMLButtonElement).disabled;
 
@@ -119,7 +108,7 @@ describe('Scenes tab', () => {
     both();
     pick('Web Gallery');
     expect(off('scene-delete')).toBe(true);
-    expect(screen.getByText('This scene is live. Switch to another scene first.')).toBeTruthy();
+    expect(screen.getByText('This scene is live. Switch to another first.')).toBeTruthy();
     const sees = screen.getByRole('switch', { name: 'Players can see it' });
     expect(sees.getAttribute('aria-checked')).toBe('true');
     expect(sees.getAttribute('aria-disabled')).toBe('true');

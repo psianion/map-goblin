@@ -11,6 +11,7 @@ import { addScreenOverlay, mountWhenEngineReady, worldPointOf } from '../../rend
 import { useSessionStore } from '../../session/store';
 import { useActiveTool } from '../../session/tools';
 import { BRUSH_FLUSH_CELLS, brushLevelId, useFogBrush } from './brush';
+import { dashes } from './dashes';
 import { cellAt, cellOutline, cellRuns, fogFrame } from './fog';
 
 /**
@@ -47,22 +48,8 @@ export function stampCells(center: Cell, size: number, frame: Frame): Cell[] {
 
 /** A polyline as dashes, `on` drawn and `off` skipped along its length, into `g`'s path. */
 function dashed(g: Graphics, points: readonly [number, number][], closed: boolean, on: number, off: number): void {
-  const path = closed ? [...points, points[0]!] : points;
-  let phase = 0;
-  for (let i = 1; i < path.length; i++) {
-    const [ax, ay] = path[i - 1]!;
-    const [bx, by] = path[i]!;
-    const len = Math.hypot(bx - ax, by - ay);
-    for (let t = 0; t < len; ) {
-      const at = phase % (on + off);
-      const step = Math.min(at < on ? on - at : on + off - at, len - t);
-      if (at < on) {
-        const [s, e] = [t / len, (t + step) / len];
-        g.moveTo(ax + (bx - ax) * s, ay + (by - ay) * s).lineTo(ax + (bx - ax) * e, ay + (by - ay) * e);
-      }
-      t += step;
-      phase += step;
-    }
+  for (const { drawn, from, to } of dashes(points, closed, on, off)) {
+    if (drawn) g.moveTo(from[0], from[1]).lineTo(to[0], to[1]);
   }
 }
 

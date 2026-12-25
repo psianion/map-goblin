@@ -2,20 +2,23 @@
 // zoomed by wheel, pinch or slider, a ring colour, and the token as it reads on the map. Save
 // draws the crop at 512 px, uploads it, and hands the asset id and ring to the caller, which
 // sends `pc-update` or `library-upsert`. Used in the lobby, a player's own token card and the
-// DM's Tokens tab, where it lies in a row to fit the dock.
+// DM's Tokens tab, where it is the dock's Picture zone.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PrimaryButton, SecondaryButton, SliderRow, Swatch, cn } from '@dnd/ui';
 import { ImagePlus } from '@dnd/ui/icons';
 import { notify } from '@dnd/ui/toast';
+import { Reason, SMALL_PRIMARY, Zone } from '../../shell/dock/parts';
+import { TYPE_ZONES } from '../../shell/dock/rules';
+import { useUiScale } from '../../shell/uiScale';
 import { CENTRED, MAX_ZOOM, NO_RING, RING_COLOURS, clampCrop, coverRect, encodeArt, type Crop } from './artCrop';
 import { PICTURE_TYPES as TYPES, openPicture, useCropDrag, type Picture } from './cropDrag';
 import { usePortrait, uploadArt } from './portrait';
 import { initials } from './TokenRenderer';
 
 const VIEW_PX = 208;
-/** The picture in the dock's row layout. */
-const ROW_VIEW_PX = 92;
+/** The picture in the dock, at 100% UI scale. */
+const DOCK_VIEW_PX = 76;
 /** A medium token at the table's opening zoom. */
 const MAP_PX = 48;
 const NO_RING_SLASH =
@@ -24,6 +27,12 @@ const NO_RING_SLASH =
 export interface TokenArt {
   imageAssetId: string | null;
   ring: string;
+}
+
+/** The page's own text size against 16 px: the crop is worked out in pixels, the dock around it is in rem. */
+function useRootScale(): number {
+  useUiScale();
+  return parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 || 1;
 }
 
 /** The picture at `size`, cropped and ringed the way the map draws the token. */
@@ -85,15 +94,17 @@ export function TokenArtEditor({
   onCancel?: () => void;
   /** For a caller with a Save of its own: holds a function that uploads whatever is unsaved here and answers it, or null while nothing is. */
   commitRef?: { current: (() => Promise<TokenArt>) | null };
-  /** `row`: the dock's short shape, picture, ring and the caller's `children` side by side, Save at the end. */
+  /** `row`: for the dock, inside its `Zones`: a Picture zone, the caller's `children` zones, then one with Save and Cancel. */
   layout?: 'row';
   /** No Save or Cancel of its own: the caller's Save takes what is open here through `commitRef`. */
   bare?: boolean;
   children?: React.ReactNode;
 }) {
-  const viewPx = layout === 'row' ? ROW_VIEW_PX : VIEW_PX;
+  const rootScale = useRootScale();
+  const viewPx = layout === 'row' ? DOCK_VIEW_PX * rootScale : VIEW_PX;
   const current = usePortrait(imageAssetId);
-  const [picked, setPicked] = useState<Picture | null>(null);
+  const [picked, setPicked] = useState<{ file: File; img: HTMLImageElement } | null>(null);
+  const [pickedUrl, setPickedUrl] = useState('');
   const [loaded, setLoaded] = useState<Picture | null>(null);
   const [crop, setCrop] = useState<Crop>(CENTRED);
   // Untouched, the ring follows `defaultRing` (a kind or player changed beside the editor).
@@ -118,14 +129,17 @@ export function TokenArtEditor({
     };
   }, [current]);
 
-  useEffect(
-    () => () => {
-      if (picked) URL.revokeObjectURL(picked.url);
-    },
-    [picked],
-  );
+  // The chosen file's URL, let go with the choice. A dock tab out of sight stops its effects but
+  // keeps the choice, so coming back opens a new URL on the same file before it is painted.
+  useLayoutEffect(() => {
+    if (!picked) return;
+    const url = URL.createObjectURL(picked.file);
+    setPickedUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [picked]);
 
-  const picture = picked ?? loaded;
+  // Nothing to draw in the pass before a first choice has its URL.
+  const picture: Picture | null = !picked ? loaded : pickedUrl ? { url: pickedUrl, img: picked.img } : null;
   const move = (next: (c: Crop) => Crop) => {
     if (!picture) return;
     setCrop((c) => clampCrop(picture.img.naturalWidth, picture.img.naturalHeight, next(c)));
@@ -138,7 +152,9 @@ export function TokenArtEditor({
     if (!TYPES.includes(file.type)) return void notify.error('Choose a PNG, JPEG or WebP picture.');
     openPicture(file).then(
       (opened) => {
-        setPicked(opened);
+        // Loaded: the picture itself no longer needs the URL it was opened through.
+        URL.revokeObjectURL(opened.url);
+        setPicked({ file, img: opened.img });
         setCrop(CENTRED);
         setChanged(true);
       },
@@ -201,7 +217,7 @@ export function TokenArtEditor({
   const zoom = (
     <SliderRow
       label="Zoom"
-      className={layout === 'row' ? 'w-[104px]' : 'w-full'}
+      className={cn('w-full', layout === 'row' && 'gap-x-1', layout === 'row' && !picture && '[&>label]:opacity-[0.38] [&>span]:opacity-[0.38]')}
       value={crop.zoom}
       min={1}
       max={MAX_ZOOM}
@@ -213,7 +229,7 @@ export function TokenArtEditor({
   );
   const pickButton = (
     <SecondaryButton icon={ImagePlus} disabled={saving} className={layout === 'row' ? 'self-start' : undefined} data-testid="token-art-pick" onClick={() => fileRef.current?.click()}>
-      {picture ? 'Choose another picture' : 'Choose a picture'}
+      {!picture ? 'Choose a picture' : layout === 'row' ? 'Choose another' : 'Choose another picture'}
     </SecondaryButton>
   );
   const fileInput = (
@@ -229,23 +245,26 @@ export function TokenArtEditor({
       }}
     />
   );
-  const actions = bare ? null : (
-    <>
-      {onCancel && (
-        <SecondaryButton disabled={saving} onClick={onCancel}>
-          Cancel
-        </SecondaryButton>
-      )}
-      <PrimaryButton disabled={saving} data-testid="token-art-save" onClick={() => void save()}>
-        {saving ? 'Saving…' : 'Save'}
-      </PrimaryButton>
-    </>
+  const cancelButton = onCancel && (
+    <SecondaryButton disabled={saving} data-testid="token-art-cancel" onClick={onCancel}>
+      Cancel
+    </SecondaryButton>
+  );
+  const saveButton = (
+    <PrimaryButton disabled={saving} className={layout === 'row' ? SMALL_PRIMARY : undefined} data-testid="token-art-save" onClick={() => void save()}>
+      {saving ? 'Saving…' : 'Save'}
+    </PrimaryButton>
   );
 
+  const swatch = cn('rounded-pill', layout === 'row' && 'dock-swatch');
   const rings = (
-    <div className={cn('flex flex-col gap-1.5', layout === 'row' && 'w-[176px]')}>
-      <span className="text-[12px] text-text-2">Ring</span>
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Ring colour">
+    <div className="flex flex-col gap-1.5">
+      <span className={cn('text-[12px] text-text-2', layout === 'row' && 'leading-[0.9375rem]')}>Ring</span>
+      <div
+        className={layout === 'row' ? 'grid grid-cols-[repeat(6,max-content)] gap-1.5' : 'flex flex-wrap gap-1.5'}
+        role="group"
+        aria-label="Ring colour"
+      >
         {RING_COLOURS.map((c) => (
           <Swatch
             key={c}
@@ -253,7 +272,7 @@ export function TokenArtEditor({
             label={`Ring ${c}`}
             aria-pressed={ring === c}
             data-testid={`token-art-ring-${c.slice(1)}`}
-            className={cn('rounded-pill', ring === c && 'ring-[1.5px] ring-ink ring-offset-2 ring-offset-panel')}
+            className={cn(swatch, ring === c && 'ring-[1.5px] ring-ink ring-offset-2 ring-offset-panel')}
             onClick={() => setRing(c)}
           />
         ))}
@@ -261,27 +280,41 @@ export function TokenArtEditor({
           label="No ring"
           aria-pressed={ring === NO_RING}
           data-testid="token-art-ring-none"
-          className={cn('rounded-pill', ring === NO_RING && 'ring-[1.5px] ring-ink ring-offset-2 ring-offset-panel')}
+          className={cn(swatch, ring === NO_RING && 'ring-[1.5px] ring-ink ring-offset-2 ring-offset-panel')}
           style={{ backgroundImage: NO_RING_SLASH }}
           onClick={() => setRing(NO_RING)}
         />
       </div>
-      {layout === 'row' && pickButton}
     </div>
   );
 
   if (layout === 'row') {
     return (
-      <div className="flex min-w-0 flex-1 items-start gap-5" data-testid="token-art-editor" data-layout="row">
-        <div className="flex shrink-0 flex-col items-center gap-1.5">
-          {view}
-          {zoom}
-        </div>
-        {rings}
+      <>
+        <Zone label="Picture" size={TYPE_ZONES.picture}>
+          <div className="flex min-h-0 flex-1 gap-2.5" data-testid="token-art-editor" data-layout="row">
+            <div className="flex w-[4.75rem] shrink-0 flex-col items-center justify-between">
+              {view}
+              {zoom}
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col justify-between">
+              {rings}
+              <div className="flex flex-col gap-1">
+                {pickButton}
+                {!picture && <Reason>Zoom needs a picture.</Reason>}
+              </div>
+            </div>
+            {fileInput}
+          </div>
+        </Zone>
         {children}
-        {fileInput}
-        {actions && <div className="ml-auto flex shrink-0 flex-col justify-end gap-1.5 self-stretch">{actions}</div>}
-      </div>
+        {!bare && (
+          <Zone label={name} size={TYPE_ZONES.save}>
+            {saveButton}
+            {cancelButton}
+          </Zone>
+        )}
+      </>
     );
   }
 
@@ -315,7 +348,12 @@ export function TokenArtEditor({
       </div>
 
       {children}
-      {actions && <div className="flex justify-end gap-1.5">{actions}</div>}
+      {!bare && (
+        <div className="flex justify-end gap-1.5">
+          {cancelButton}
+          {saveButton}
+        </div>
+      )}
     </div>
   );
 }

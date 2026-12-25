@@ -7,8 +7,8 @@
 
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { FloatBox, IconKeyButton, PrimaryButton, Tooltip, TooltipContent, TooltipTrigger, cn } from '@dnd/ui';
-import { Check, ChevronLeft, Crown, Dice5, ExternalLink, EyeOff, LocateFixed, MapPinPlus, SlidersHorizontal, UserRoundPlus } from '@dnd/ui/icons';
+import { Tooltip, TooltipContent, TooltipTrigger, cn } from '@dnd/ui';
+import { Check, Crown, Dice5, ExternalLink, EyeOff, LocateFixed, MapPinPlus, SlidersHorizontal, UserRoundPlus } from '@dnd/ui/icons';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { RollsState } from '@dnd/mechanics/rolls';
 import type { Token, TokensState } from '@dnd/mechanics/tokens';
@@ -18,7 +18,7 @@ import { liveSceneKey, useRoster, useTable } from '../../shell/lobby/lobbyState'
 import { openSheet, useSheet } from '../../shell/sheets/registry';
 import { seatColour } from '../../shell/seatColour';
 import { isGuest } from '../../shell/top/roster';
-import { useCombatBar, type CombatBar } from '../initiative/useCombatBar';
+import { useCombatBar } from '../initiative/useCombatBar';
 import { askSeatForRoll } from '../rolls/dice';
 import { RollBadge, RollPill } from '../rolls/RollPill';
 import { useSeatPill, type Pill, type PillSeat } from '../rolls/rollPills';
@@ -58,9 +58,15 @@ const PAD = 8;
 /** The sheet in the right column: `right-16`, `w-80`; the pill and card open clear of it. */
 const SHEET_EDGE = 64 + 320 + 8;
 const GAP = 10;
-/** The fight's foot under the list (turn-rail plan 4): its float, and the room above it. */
-const FOOT = 40;
-const FOOT_ROOM = FOOT + 2 + PAD;
+/** Between the pill and the card, and between the card and the dock under it. */
+const CARD_GAP = 6;
+const ABOVE_DOCK_REM = 0.75;
+/** From the top edge to the chrome's second row: a card that opens upward stops there. */
+const UNDER_TOP_BAR_REM = 4.25;
+/** Less room than this under a portrait, and its card opens upward when there is more above. */
+const SHORT = 160;
+/** How deep the card's bottom fades while there is more under it. */
+const CARD_FADE = 36;
 /** The hairline between the fight and the rest. */
 const RULE_KEY = 'rail:rule';
 
@@ -362,6 +368,8 @@ function Fly({
   aside,
   flyRef,
   bodyRef,
+  scrollRef,
+  onScroll,
   onEnter,
   onLeave,
 }: {
@@ -376,6 +384,9 @@ function Fly({
   aside: number | null;
   flyRef: RefObject<HTMLDivElement | null>;
   bodyRef: RefObject<HTMLDivElement | null>;
+  /** What scrolls inside the card, once it has more than its room. */
+  scrollRef: RefObject<HTMLDivElement | null>;
+  onScroll: () => void;
   onEnter: () => void;
   onLeave: () => void;
 }) {
@@ -383,7 +394,8 @@ function Fly({
   const open = !!card;
   useEnter(pill, flyKey, aside === null ? '12px 0' : '0 4px', 70);
   useEnter(bodyRef, open ? flyKey : null);
-  const width = open ? 390 : dm ? 292 : 226;
+  // The card is 328 wide and clear of the portrait; beside an open sheet nothing is to its right.
+  const width = open ? (aside === null ? 400 : 328) : dm ? 292 : 226;
   const party = size === d;
   return (
     <div
@@ -409,11 +421,13 @@ function Fly({
       {open && (
         <div
           ref={bodyRef}
-          className="overflow-y-auto overscroll-contain rounded-float border border-line bg-panel shadow-[var(--shadow-lg)]"
-          style={{ marginRight: aside === null ? d + 8 : 0 }}
+          className="flex min-h-0 flex-col overflow-hidden rounded-float border border-line bg-panel shadow-[var(--shadow-lg)]"
+          style={{ marginRight: aside === null ? d + 12 : 0 }}
           data-testid="rail-card"
         >
-          {card}
+          <div ref={scrollRef} className="min-h-0 overflow-y-auto overscroll-contain [mask-image:linear-gradient(to_bottom,black_calc(100%-var(--fade-bottom,0px)),transparent)] [scrollbar-width:none]" onScroll={onScroll} data-testid="rail-card-scroll">
+            <div>{card}</div>
+          </div>
         </div>
       )}
     </div>
@@ -664,49 +678,6 @@ function FighterSeat({ seat, size, dm, token, hooks }: { seat: FightSeat; size: 
   );
 }
 
-/**
- * Under the list during a fight, never scrolled away (turn-rail plan 4): the round, or that
- * initiative is being rolled; Next and Previous for the DM; End turn for the player whose turn it
- * is. Lined up with the tab column's right edge, it grows to the left. The round's number rolls in.
- */
-function FightFoot({ bar, dm, right }: { bar: CombatBar; dm: boolean; right: number }) {
-  const label = bar.gathering ? 'Rolling initiative' : `Round ${bar.round}`;
-  const words = useRef<HTMLSpanElement>(null);
-  useEnter(words, label, '0 6px');
-  return (
-    <div className="relative z-[1]" style={{ height: FOOT, marginTop: 2 }}>
-      <FloatBox
-        className="absolute top-0 flex h-10 items-center gap-1.5 px-1.5 py-0 whitespace-nowrap"
-        style={{ right }}
-        data-testid="rail-fight"
-        role="region"
-        aria-label="Combat"
-      >
-        <span ref={words} className="px-1.5 font-mono text-xs text-text-2 tabular-nums" data-testid="rail-round" aria-live="polite">
-          {label}
-        </span>
-        {dm && bar.canAdvance && !bar.gathering && (
-          <>
-            <Tooltip>
-              <TooltipTrigger render={<IconKeyButton size={28} icon={ChevronLeft} label="Previous turn" data-testid="rail-previous" disabled={!bar.canGoBack} onClick={bar.previous} />} />
-              <TooltipContent>Previous turn</TooltipContent>
-            </Tooltip>
-            {!bar.canGoBack && <span className="text-xs text-text-3">First turn</span>}
-            <PrimaryButton className="h-7 px-3 text-xs" data-testid="rail-next" onClick={bar.next}>
-              Next
-            </PrimaryButton>
-          </>
-        )}
-        {!dm && bar.isMyTurn && (
-          <PrimaryButton className="h-7 px-3 text-xs" data-testid="rail-end-turn" onClick={bar.endTurn}>
-            End turn
-          </PrimaryButton>
-        )}
-      </FloatBox>
-    </div>
-  );
-}
-
 /** R11: the DM's portrait at the rail's foot, where the DM's own rolls and an unclaimed token's trap land. */
 function DmSeat({ dmIds, d, dm, layer, hooks }: { dmIds: string; d: number; dm: boolean; layer: HTMLElement | null; hooks: SeatHooks }) {
   const seat = useMemo<PillSeat>(() => ({ ids: dmIds ? dmIds.split(',') : [], dm: true }), [dmIds]);
@@ -783,6 +754,7 @@ function Rail({ dm }: { dm: boolean }) {
   const scroller = useRef<HTMLDivElement>(null);
   const fly = useRef<HTMLDivElement | null>(null);
   const body = useRef<HTMLDivElement>(null);
+  const cardScroll = useRef<HTMLDivElement>(null);
   const discs = useRef(new Map<string, HTMLElement>());
   const leaving = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -835,9 +807,7 @@ function Rail({ dm }: { dm: boolean }) {
       const floor = (document.querySelector('[data-testid="dock"]') ?? document.querySelector('[data-testid="zoom-pill"]'))?.getBoundingClientRect().top ?? frame.bottom;
       const top = (tabs ? tabs.bottom : frame.top + 64) - frame.top + 12 - PAD;
       el.style.top = `${top}px`;
-      // In a fight the foot sits under the list, above the dock or zoom pill, never scrolled away.
-      const foot = fighting ? FOOT_ROOM : 0;
-      list.style.maxHeight = `${Math.max(0, floor - frame.top - top - 12 + PAD - foot)}px`;
+      list.style.maxHeight = `${Math.max(0, floor - frame.top - top - 12 + PAD)}px`;
       // A true ramp at whichever edge the list is cut.
       const cutTop = list.scrollTop > 0;
       const cutBottom = list.scrollTop + list.clientHeight < list.scrollHeight - 1;
@@ -860,11 +830,27 @@ function Rail({ dm }: { dm: boolean }) {
       // A fighter's pill may be taller than its smaller portrait: centred on it.
       const pillEl = f.firstElementChild as HTMLElement | null;
       const lift = activeSize !== d && pillEl ? (activeSize - pillEl.offsetHeight) / 2 : 0;
-      f.style.top = `${disc.offsetTop - list.scrollTop + lift}px`;
+      const y = disc.offsetTop - list.scrollTop;
       f.style.visibility = 'visible';
-      // The card always opens downward and scrolls inside itself once it runs out of room.
       const card = body.current;
-      if (card && openKey) card.style.maxHeight = `${Math.max(160, floor - frame.top - top - (disc.offsetTop - list.scrollTop) - d - 6 - 8 - foot)}px`;
+      const inner = cardScroll.current;
+      if (!card || !inner || !openKey) {
+        f.style.flexDirection = '';
+        f.style.top = `${y + lift}px`;
+        return;
+      }
+      // The card opens downward, ends just above the dock and scrolls inside itself past that. From
+      // a portrait with next to no room under it, it opens upward instead.
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const below = floor - ABOVE_DOCK_REM * rem - frame.top - top - y - d - CARD_GAP;
+      const above = top + y - CARD_GAP - UNDER_TOP_BAR_REM * rem;
+      const up = below < SHORT && above > below;
+      card.style.maxHeight = `${Math.max(0, up ? above : below)}px`;
+      f.style.flexDirection = up ? 'column-reverse' : '';
+      f.style.top = `${up ? y - CARD_GAP - card.offsetHeight : y}px`;
+      // A true ramp at the bottom while there is more under it, as deep as what is hidden.
+      const more = Math.min(CARD_FADE, inner.scrollHeight - inner.clientHeight - inner.scrollTop);
+      inner.style.setProperty('--fade-bottom', `${more >= 1 ? more : 0}px`);
     };
     placeNow.current = place;
     place();
@@ -875,11 +861,13 @@ function Rail({ dm }: { dm: boolean }) {
       if (el) watch?.observe(el);
     }
     if (scroller.current) watch?.observe(scroller.current);
+    // What the card holds grows and shrinks while it is open (a condition added, a form unfolded).
+    if (cardScroll.current?.firstElementChild) watch?.observe(cardScroll.current.firstElementChild);
     return () => {
       window.removeEventListener('resize', place);
       watch?.disconnect();
     };
-  }, [activeKey, activeSize, openKey, d, sig, fighting, sheet]);
+  }, [activeKey, activeSize, openKey, d, sig, sheet]);
 
   // After the commit that changed the order, the sizes or the set: everyone glides to their new
   // place, and a portrait's pills and open card go with it.
@@ -985,6 +973,8 @@ function Rail({ dm }: { dm: boolean }) {
           aside={aside}
           flyRef={fly}
           bodyRef={body}
+          scrollRef={cardScroll}
+          onScroll={() => placeNow.current()}
           onEnter={() => enter(active.key)}
           onLeave={leave}
         />
@@ -1001,6 +991,8 @@ function Rail({ dm }: { dm: boolean }) {
             aside={aside}
             flyRef={fly}
             bodyRef={body}
+            scrollRef={cardScroll}
+            onScroll={() => placeNow.current()}
             onEnter={() => enter(activeFighter.key)}
             onLeave={leave}
           />
@@ -1041,7 +1033,6 @@ function Rail({ dm }: { dm: boolean }) {
         )}
         <DmSeat dmIds={dmIds.join(',')} d={d} dm={dm} layer={layer} hooks={hooks} />
       </div>
-      {fight && <FightFoot bar={bar} dm={dm} right={d / 2 - 14} />}
     </div>
   );
 }

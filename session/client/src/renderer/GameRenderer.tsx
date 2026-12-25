@@ -19,7 +19,8 @@ import type { SerializedMapData } from '@dnd/core/src/store/types';
 import { LoadingScreen } from '@dnd/ui';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { TokensState } from '@dnd/mechanics/tokens';
-import { attachCameraInput, fitMap, visibleViewport } from './cameraInput';
+import { attachCameraInput, fitMap, followClearArea } from './cameraInput';
+import { clearCentre } from './clearArea';
 import { watchSceneThumbnails } from './thumbnail';
 import { watchLobbyBackdrop } from '../shell/lobby/backdropUpload';
 import { seatRole, useSessionStore } from '../session/store';
@@ -63,7 +64,7 @@ async function initClipper(): Promise<void> {
  * D9: sizes to its parent element via ResizeObserver. No `100vw/100vh` anywhere.
  */
 /**
- * The opening view of a scene (table fix pass F16, F18): the map fitted above the dock, and on
+ * The opening view of a scene (table fix pass F16, F18): the map fitted in the clear area, and on
  * a player's seat their own token in the middle of it, at the same zoom. False with nothing to
  * frame yet.
  */
@@ -74,10 +75,10 @@ function frame(engine: RenderEngine): boolean {
   const tokens = (session.modules.tokens as TokensState | undefined)?.byScene?.[session.activeSceneId];
   const mine = tokens ? Object.values(tokens).find((t) => t.ownerId === you.identityId) : undefined;
   if (!mine) return true;
-  const { width, height } = visibleViewport(engine);
+  const middle = clearCentre(engine);
   const stage = engine.stage();
   const zoom = stage.scale.x;
-  stage.position.set(width / 2 - mine.x * zoom, height / 2 - mine.y * zoom);
+  stage.position.set(middle.x - mine.x * zoom, middle.y - mine.y * zoom);
   return true;
 }
 
@@ -254,6 +255,8 @@ export function GameRenderer({ manualFrames = false }: { manualFrames?: boolean 
     if (!container || !engine) return;
     return attachCameraInput(engine, container);
   }, [engine]);
+  // The dock opening or folding, and the window resized. A replay's camera is its director's.
+  useEffect(() => (engine && !replaying ? followClearArea(engine) : undefined), [engine, replaying]);
 
   // ── Map data flow ─────────────────────────────────────────────────────────
   // Runs whenever the scene the table should show differs from the one in hand — first

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { createRollsModule, type RollRequest, type RollsState } from '@dnd/mechanics/rolls';
 import { useLogEntries } from '../../shell/logFeed';
 import { BRAM, YARA, def, seat, sent, token, tokensState } from '../tokens/playTestSeat';
-import { AskCheck, DiceBody, DiceStrip } from './DiceTab';
+import { DiceBody } from './DiceTab';
 import { ROLL_MODE_KEY, askSeatForRoll, parseTableRows, readRollMode, useAskTargets, useDiceSettings } from './dice';
 import { useTableShell } from '../../shell/tableShell';
 
@@ -64,7 +64,7 @@ describe('Dice tab body', () => {
 
   it('asks for a save with the Check or Save switch (C1)', () => {
     const spy = seat({});
-    render(<AskCheck />);
+    render(<DiceBody />);
     fireEvent.click(screen.getByTestId('ask-kind-save'));
     fireEvent.change(screen.getByTestId('ask-dc'), { target: { value: '13' } });
     fireEvent.click(screen.getByTestId('ask-send'));
@@ -97,11 +97,11 @@ describe('Dice tab body', () => {
 
   it('a DC it cannot send says so and Send waits', () => {
     const spy = seat({});
-    render(<AskCheck />);
+    render(<DiceBody />);
     const send = () => screen.getByTestId('ask-send') as HTMLButtonElement;
     for (const bad of ['0', '100', 'hard']) {
       fireEvent.change(screen.getByTestId('ask-dc'), { target: { value: bad } });
-      expect(screen.getByTestId('ask-why').textContent).toBe('A DC is a whole number from 1 to 99');
+      expect(screen.getByTestId('ask-why').textContent).toBe('A DC is from 1 to 99.');
       expect(send().disabled).toBe(true);
     }
     fireEvent.change(screen.getByTestId('ask-dc'), { target: { value: '' } });
@@ -114,7 +114,7 @@ describe('Dice tab body', () => {
     const old = { ...BRAM, identityId: 'p-old', connected: false };
     seat({}, undefined, [old, BRAM, YARA]);
     useAskTargets.setState({ targets: ['p-gone', YARA.identityId] });
-    render(<AskCheck />);
+    render(<DiceBody />);
     expect(screen.queryByTestId('ask-target-p-old')).toBeNull();
     expect(useAskTargets.getState().targets).toEqual([YARA.identityId]);
     act(() => void seat({}, undefined, [BRAM]));
@@ -132,7 +132,7 @@ describe('Dice tab body', () => {
 
   it('asks chosen players for a check with a DC', () => {
     const spy = seat({});
-    render(<AskCheck />); // F31: the ask block moved to the strip's first column
+    render(<DiceBody />);
     fireEvent.click(screen.getByTestId(`ask-target-${BRAM.identityId}`));
     fireEvent.change(screen.getByTestId('ask-dc'), { target: { value: '14' } });
     fireEvent.click(screen.getByTestId('ask-send'));
@@ -149,7 +149,7 @@ describe('Dice tab body', () => {
     useTableShell.setState({ dockTab: 'tokens', lastDockTab: 'tokens' });
     askSeatForRoll(YARA.identityId);
     expect(useTableShell.getState()).toMatchObject({ dockTab: 'dice', lastDockTab: 'dice' });
-    render(<AskCheck />);
+    render(<DiceBody />);
     expect(screen.getByTestId('ask-target-all').getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByTestId(`ask-target-${YARA.identityId}`).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId(`ask-target-${BRAM.identityId}`).getAttribute('aria-pressed')).toBe('false');
@@ -158,22 +158,61 @@ describe('Dice tab body', () => {
   });
 });
 
-describe('Dice tab strip', () => {
+describe('Dice tab requests, tables and saved rolls', () => {
+  it('lays out its five zones, and says so while there is nothing in one', () => {
+    seat({});
+    render(<DiceBody />);
+    expect(screen.getAllByRole('region').map((z) => z.getAttribute('aria-label'))).toEqual(['Roll', 'Ask players', 'Requests', 'Tables', 'Saved rolls']);
+    expect(screen.getByText(/^No requests\./)).toBeTruthy();
+  });
+
+  it('applies the condition from a menu when several failed: everyone, or one, each once, and a later fail again', async () => {
+    const [yara, bram, cora] = [YARA, BRAM, { ...BRAM, identityId: 'p-cora', name: 'Cy' }];
+    const tokens = tokensState([
+      token({ id: 'yara', name: 'Yara', kind: 'pc', ownerId: yara.identityId }),
+      token({ id: 'bram', name: 'Bram', kind: 'pc', ownerId: bram.identityId }),
+      token({ id: 'cora', name: 'Cora', kind: 'pc', ownerId: cora.identityId }),
+    ]);
+    const fail = (p: typeof yara, at: number) => ({ identityId: p.identityId, playerName: p.name, total: 3, at });
+    const rolls = (...of: (typeof yara)[]) => ({ rolls: { log: [], requests: [request({ results: of.map((p, i) => fail(p, i)) })] }, tokens });
+    const spy = seat(rolls(yara, bram), undefined, [yara, bram, cora]);
+    render(<DiceBody />);
+    const button = () => screen.getByTestId('request-apply') as HTMLButtonElement;
+    expect(button().textContent).toBe('Apply to 2 who failed');
+    fireEvent.click(button());
+    fireEvent.click(await screen.findByTestId(`request-apply-${yara.identityId}`));
+    expect(sent(spy)).toEqual([['tokens', 'set-condition', { targets: ['yara'], name: 'restrained', on: true }]]);
+    expect(button().textContent).toBe('Apply to 1 who failed');
+    await waitFor(() => expect(screen.queryByTestId('request-apply-all')).toBeNull());
+    fireEvent.click(button());
+    const done = await screen.findByTestId(`request-apply-${yara.identityId}`);
+    expect(done.textContent).toBe('YaraApplied');
+    expect(done.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(screen.getByTestId('request-apply-all'));
+    expect(sent(spy).at(-1)).toEqual(['tokens', 'set-condition', { targets: ['bram'], name: 'restrained', on: true }]);
+    expect(button().textContent).toBe('Applied');
+    expect(button().disabled).toBe(true);
+    act(() => void seat(rolls(yara, bram, cora), undefined, [yara, bram, cora]));
+    expect(button().textContent).toBe('Apply to 1 who failed');
+    expect(button().disabled).toBe(false);
+  });
+
   it('shows each result with pass or fail, shares them, and applies a condition to a failing PC', () => {
     const yara = token({ id: 'yara', name: 'Yara', kind: 'pc', ownerId: YARA.identityId });
     const spy = seat({ rolls: { log: [], requests: [request()] }, tokens: tokensState([yara]) });
-    render(<DiceStrip />);
+    render(<DiceBody />);
     const rows = screen.getAllByTestId('request-result').map((r) => r.textContent);
     expect(rows[0]).toContain('pass');
     expect(rows[1]).toContain('fail');
-    expect(screen.getByTestId('request-apply').textContent).toBe('Apply Restrained to Yara');
+    expect(screen.getByRole('combobox', { name: 'On a fail' }).textContent).toContain('Restrained');
+    expect(screen.getByTestId('request-apply').textContent).toBe('Apply to Yara');
     fireEvent.click(screen.getByTestId('request-apply'));
     // Good for this result once, and said so.
     expect(screen.getByTestId('request-apply').textContent).toBe('Applied');
     expect((screen.getByTestId('request-apply') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId('request-share'));
     expect(sent(spy)).toEqual([
-      ['tokens', 'set-condition', { target: 'yara', name: 'restrained', on: true }],
+      ['tokens', 'set-condition', { targets: ['yara'], name: 'restrained', on: true }],
       ['rolls', 'share-request', { requestId: 'q1' }],
     ]);
   });
@@ -185,7 +224,7 @@ describe('Dice tab strip', () => {
         requests: [request({ id: 'q2', results: [{ identityId: YARA.identityId, playerName: 'Ola', total: 9, at: 1 }] })],
       },
     });
-    const { unmount } = render(<DiceStrip />);
+    const { unmount } = render(<DiceBody />);
     expect(screen.getByTestId('request-count').textContent).toBe('1 of 2 answered');
     expect(screen.getByTestId('request-card').textContent).toContain('Sam: waiting');
     unmount();
@@ -202,7 +241,7 @@ describe('Dice tab strip', () => {
         ],
       },
     });
-    render(<DiceStrip />);
+    render(<DiceBody />);
     expect(screen.getByTestId('request-count').textContent).toBe('2 of 2 answered');
     expect(screen.getAllByTestId('request-result').map((r) => r.textContent?.slice(0, 7))).toEqual(['Sam17pa', 'Ola9fai']);
   });
@@ -213,13 +252,13 @@ describe('Dice tab strip', () => {
       rolls: { log: [], requests: [request({ results: [{ identityId: YARA.identityId, playerName: 'Ola', total: 9, at: 1 }] })] },
       tokens: tokensState([], [nettle]),
     });
-    render(<DiceStrip />);
+    render(<DiceBody />);
     // Ola's seat has no character: her own name. Sam's seat has Nettle, and has not answered.
     expect(screen.getAllByTestId('request-result').map((r) => r.textContent?.slice(0, 3))).toEqual(['Ola']);
     expect(screen.getByTestId('request-card').textContent).toContain('Nettle: waiting');
     cleanup();
     seat({ rolls: { log: [], requests: [request()] }, tokens: tokensState([], [nettle]) });
-    render(<DiceStrip />);
+    render(<DiceBody />);
     expect(screen.getAllByTestId('request-result').map((r) => r.textContent?.slice(0, 7))).toEqual(['Nettle1', 'Ola9fai']);
   });
 
@@ -234,7 +273,7 @@ describe('Dice tab strip', () => {
       ],
     };
     const spy = seat({ rolls: state });
-    render(<DiceStrip />);
+    render(<DiceBody />);
     expect(screen.getAllByTestId('saved-roll')).toHaveLength(1);
     fireEvent.click(screen.getByTestId('roll-table-roll'));
     fireEvent.click(screen.getByTestId('saved-roll-roll'));
@@ -266,7 +305,7 @@ describe('Dice tab strip', () => {
 
   it('a table that cannot be saved says why, keeps its text, and saves once it is fixed', () => {
     const spy = seat({ rolls: { log: [] } });
-    render(<DiceStrip />);
+    render(<DiceBody />);
     fireEvent.click(screen.getByTestId('table-new'));
     const type = (id: string, value: string) => fireEvent.change(screen.getByTestId(id), { target: { value } });
     const problem = () => screen.queryByTestId('table-problem')?.textContent ?? null;
@@ -292,7 +331,7 @@ describe('Dice tab strip', () => {
 
   it('a saved roll with a formula the server would refuse stays in its fields, with the reason', () => {
     const spy = seat({ rolls: { log: [] } });
-    render(<DiceStrip />);
+    render(<DiceBody />);
     fireEvent.change(screen.getByTestId('saved-name'), { target: { value: 'Club' } });
     fireEvent.change(screen.getByTestId('saved-formula'), { target: { value: '2dd8' } });
     fireEvent.click(screen.getByTestId('saved-add'));
@@ -307,7 +346,7 @@ describe('Dice tab strip', () => {
 
   it('drops a saved roll’s reason once both of its fields are emptied again', () => {
     seat({ rolls: { log: [] } });
-    render(<DiceStrip />);
+    render(<DiceBody />);
     fireEvent.change(screen.getByTestId('saved-formula'), { target: { value: '2dd8' } });
     fireEvent.click(screen.getByTestId('saved-add'));
     expect(screen.getByTestId('saved-problem').textContent).toBe('The roll needs a name.');
@@ -317,7 +356,7 @@ describe('Dice tab strip', () => {
 
   it('deletes a table after an in-place confirm', () => {
     const spy = seat({ rolls: { log: [], tables: [{ id: 'tb', name: 'Loot', die: '1d20', rows: [{ range: [1, 20], text: 'Coins' }] }] } });
-    render(<DiceStrip />);
+    render(<DiceBody />);
     fireEvent.click(screen.getByTestId('roll-table-delete'));
     expect(screen.getByTestId('roll-table-delete-confirm').textContent).toContain('Delete Loot?');
     fireEvent.click(screen.getByTestId('roll-table-delete-cancel'));
@@ -334,7 +373,7 @@ describe('Dice tab strip', () => {
     ];
     const spy = seat({ rolls: { log: [], saved } });
     useDiceSettings.setState({ adv: 'adv' });
-    render(<DiceStrip />);
+    render(<DiceBody />);
     const [fire, bite] = screen.getAllByTestId('saved-roll-roll');
     fireEvent.click(fire);
     expect(useDiceSettings.getState().adv).toBe('adv');
@@ -349,7 +388,7 @@ describe('Dice tab strip', () => {
   it('counts a player who rejoined once among those asked', () => {
     const old = { ...BRAM, identityId: 'p-old', connected: false };
     seat({ rolls: { log: [], requests: [request({ targets: ['p-old', BRAM.identityId, YARA.identityId], results: [] })] } }, undefined, [old, BRAM, YARA]);
-    render(<DiceStrip />);
+    render(<DiceBody />);
     expect(screen.getByTestId('request-count').textContent).toBe('0 of 2 answered');
   });
 });

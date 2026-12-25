@@ -6,7 +6,6 @@ import { pickCombatant } from '../../modules/tokens/opener';
 import { useRole } from '../../session/store';
 import { useReplaying } from '../../replay/replaying';
 import { TokenPortrait } from '../../modules/tokens/TokenPortrait';
-import { useTable } from '../lobby/lobbyState';
 import { seatColour } from '../seatColour';
 
 /**
@@ -15,9 +14,8 @@ import { seatColour } from '../seatColour';
  * DM, End turn for the player whose turn it is. The data is the initiative side's
  * (`useCombatBar`); this only draws it.
  *
- * `railed`: on the table, where the party rail is the turn order once the table has started
- * (turn-rail plan 5). There the bar shows only on a phone, where the rail is hidden; before
- * Start it shows at every width, so Next is never lost. The replay page leaves it out.
+ * `railed`: on the table, where a desktop has the turn bar (`TurnBar`) and the party rail for the
+ * order. There this one shows only on a phone. The replay page leaves it out.
  */
 export function CombatBar({ railed = false }: { railed?: boolean }) {
   const bar = useCombatBar();
@@ -25,7 +23,6 @@ export function CombatBar({ railed = false }: { railed?: boolean }) {
   const replaying = useReplaying();
   const dm = useRole() === 'dm' && !replaying;
   const canAdvance = bar.canAdvance && !replaying;
-  const { started } = useTable();
   const row = useRef<HTMLOListElement>(null);
   const turn = bar.order.find((c) => c.current)?.key;
   // Nobody scrolls the order of a replay, so it keeps whoever's turn it is in view itself; before the first turn it stands at its start.
@@ -38,7 +35,7 @@ export function CombatBar({ railed = false }: { railed?: boolean }) {
   if (!bar.active) return null;
   return (
     <FloatBox
-      className={cn('absolute top-3 left-1/2 z-20 flex h-14 max-w-xl -translate-x-1/2 items-center gap-2 px-2 py-0', railed && started && 'sm:hidden', replaying && 'w-max max-w-[calc(100%-1.5rem)] sm:max-w-xl max-sm:top-[116px]')}
+      className={cn('absolute top-3 left-1/2 z-20 flex h-14 max-w-xl -translate-x-1/2 items-center gap-2 px-2 py-0', railed && 'sm:hidden', replaying && 'w-max max-w-[calc(100%-1.5rem)] sm:max-w-xl max-sm:top-[116px]')}
       data-testid="combat-bar"
       data-chrome
       role="region"

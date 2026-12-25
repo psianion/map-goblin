@@ -52,7 +52,10 @@ export const CATALOGUE = [
 /** "Paralysed" for the board's spelling; every other id reads as the SRD names it. */
 export const conditionLabel = (id: string): string => (id === 'paralyzed' ? 'Paralysed' : srdLabel(id));
 
-export const kindOf = (t: Pick<TokenDef, 'kind'>): TokenKind => t.kind ?? 'npc';
+/** The catalogue's conditions at least one of the tokens has. */
+export const conditionsOn = (tokens: readonly Token[]) => CATALOGUE.filter((c) => tokens.some((t) => t.conditions?.includes(c)));
+
+export const kindOf =(t: Pick<TokenDef, 'kind'>): TokenKind => t.kind ?? 'npc';
 
 /** The active scene's tokens, defaults filled. */
 export function sceneTokens(state: TokensState | undefined, sceneId: string | null | undefined): Token[] {

@@ -50,7 +50,7 @@ beforeEach(() => {
   });
 });
 
-describe('Sky tab', () => {
+describe('Sky popover', () => {
   it('sets the campaign time from the tiles', () => {
     const sent = capture();
     render(<WorldBody />);
@@ -72,17 +72,19 @@ describe('Sky tab', () => {
     }
   });
 
-  it('reads Darkness · Auto, with Auto disabled, while the scene has no slider value', () => {
+  it('marks Auto while the scene has no slider value, and sends nothing for pressing it then', () => {
+    const sent = capture();
     render(<WorldBody />);
-    expect(screen.getByText('Darkness · Auto')).toBeTruthy();
-    expect((screen.getByTestId('world-darkness-auto') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('world-darkness-auto').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByTestId('world-darkness-auto'));
+    expect(sent).toEqual([]);
   });
 
   it('hands the scene back to Auto from the Auto button', () => {
     useSessionStore.setState({ session: session({ ...BASE_SCENE, darkness: 0.7 }) });
     const sent = capture();
     render(<WorldBody />);
-    expect(screen.getByText('Darkness')).toBeTruthy();
+    expect(screen.getByTestId('world-darkness-auto').getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByText('0.70')).toBeTruthy();
     fireEvent.click(screen.getByTestId('world-darkness-auto'));
     expect(sent).toEqual([
@@ -129,7 +131,7 @@ describe('Sky tab', () => {
     expect(getDarknessPreview()).toBe(0.6);
   });
 
-  it('sends a waiting value when the tab is left or the scene changes, once, for the scene it was dragged on', () => {
+  it('sends a waiting value when the popover closes or the scene changes, once, for the scene it was dragged on', () => {
     vi.useFakeTimers();
     const sent = capture();
     const { unmount } = render(<WorldBody />);

@@ -66,6 +66,44 @@ describe('the party rail, for the DM', () => {
   const dmTable = (extra: Record<string, unknown> = {}) =>
     seat({ tokens: tokensState([nettle], [nettleDef, yaraDef]), table: TABLE, rolls, ...extra }, DM, PLAYERS);
 
+  it('ends the card above the dock with a fade for what is under it, and opens it upward from a low portrait', () => {
+    seat({ tokens: tokensState([nettle], [nettleDef, yaraDef]), table: TABLE, rolls }, DM, PLAYERS);
+    const dockTop = 498;
+    let low = 0;
+    const px = (el: Element, name: string) => (el as HTMLElement).dataset.testid === name;
+    const rects = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return (px(this, 'dock') ? { top: dockTop } : { top: 0, bottom: px(this, 'sheet-tabs') ? 112 : 720, right: 0, left: 0 }) as DOMRect;
+    });
+    const spies = [
+      vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockReturnValue(document.body),
+      vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(() => low),
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(120),
+      vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(400),
+      vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(300),
+    ];
+    render(
+      <>
+        <div data-testid="sheet-tabs" />
+        <div data-testid="dock" />
+        <PartyRail />
+      </>,
+    );
+    fireEvent.click(seatOf(BRAM.identityId));
+    const fly = () => screen.getByTestId('rail-fly').style;
+    // The rail's top is 116: the card starts at 116 + 60 + 6 and ends at 498 - 12.
+    expect(screen.getByTestId('rail-card').style.maxHeight).toBe('304px');
+    expect(fly().flexDirection).toBe('');
+    expect(screen.getByTestId('rail-card-scroll').style.getPropertyValue('--fade-bottom')).toBe('36px');
+    // A portrait near the dock leaves its card next to nothing below: it opens above, up to 68.
+    low = 300;
+    fireEvent(window, new Event('resize'));
+    expect(fly().flexDirection).toBe('column-reverse');
+    expect(screen.getByTestId('rail-card').style.maxHeight).toBe('342px');
+    expect(fly().top).toBe('174px');
+    rects.mockRestore();
+    for (const s of spies) s.mockRestore();
+  });
+
   it('is not there before the table starts', () => {
     seat({ tokens: tokensState([nettle], [nettleDef]), table: { ...TABLE, started: false } }, DM, PLAYERS);
     render(<PartyRail />);
@@ -340,15 +378,9 @@ describe('the rail in a fight', () => {
     expect(fighter('fight:e-wolf').textContent).toContain('W');
   });
 
-  it('DM: the foot holds the round, Previous and Next; a monster picked opens what a click on its token would', () => {
-    const spy = atTable(DM, 1);
+  it('DM: a monster picked opens what a click on its token would', () => {
+    atTable(DM, 1);
     render(<PartyRail />);
-    expect(screen.getByTestId('rail-round').textContent).toBe('Round 2');
-    expect(screen.getByTestId('rail-previous').getAttribute('aria-label')).toBe('Previous turn');
-    fireEvent.click(screen.getByTestId('rail-previous'));
-    fireEvent.click(screen.getByTestId('rail-next'));
-    expect(sent(spy).map((c) => c[1])).toEqual(['previous', 'next']);
-    expect(screen.queryByTestId('rail-end-turn')).toBeNull();
     fireEvent.click(fighter('fight:e-gob'));
     expect(useTokenInteraction.getState()).toMatchObject({ selectedId: 'gob', cardOpen: true });
     // A party portrait does what it does today: its rail card.
@@ -360,23 +392,10 @@ describe('the rail in a fight', () => {
     expect(screen.getByTestId('rail-pill').textContent).toContain('3/7');
   });
 
-  it('has Previous off on the encounter’s first turn, and says so', () => {
-    atTable(DM, 0);
-    setFight({ ...fightState(0, 'running'), round: 1 });
-    render(<PartyRail />);
-    expect((screen.getByTestId('rail-previous') as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId('rail-fight').textContent).toContain('First turn');
-    setFight({ ...fightState(1, 'running'), round: 1 });
-    expect((screen.getByTestId('rail-previous') as HTMLButtonElement).disabled).toBe(false);
-    expect(screen.getByTestId('rail-fight').textContent).not.toContain('First turn');
-  });
-
-  it('says initiative is being rolled while gathering, in the stored order, with no current and no Next', () => {
+  it('stands in the stored order while initiative is rolled, with no current', () => {
     atTable(DM, -1, 'gathering');
     render(<PartyRail />);
     expect(column().slice(0, 3)).toEqual([BRAM.identityId, 'fight:e-gob', 'fight:e-wolf']);
-    expect(screen.getByTestId('rail-round').textContent).toBe('Rolling initiative');
-    expect(screen.queryByTestId('rail-next')).toBeNull();
     expect(screen.queryByTestId('rail-turn')).toBeNull();
   });
 
@@ -385,19 +404,14 @@ describe('the rail in a fight', () => {
     render(<PartyRail />);
     setFight({ status: 'idle', sceneId: null, round: 0, turn: -1, entries: [], log: [] });
     expect(column()).toEqual([BRAM.identityId, YARA.identityId, CASS.identityId]);
-    expect(screen.queryByTestId('rail-fight')).toBeNull();
     expect(screen.queryByTestId('rail-rule')).toBeNull();
   });
 
-  it('player: End turn on their own turn only; a monster shows its portrait, never its hit points, conditions or the unseen mark, and a click does nothing', () => {
-    const spy = atTable(BRAM, 0);
+  it('player: a monster shows its portrait, never its hit points, conditions or the unseen mark, and a click does nothing', () => {
+    atTable(BRAM, 0);
     render(<PartyRail />);
     expect(column().slice(0, 3)).toEqual([BRAM.identityId, 'fight:e-gob', 'fight:e-wolf']);
     expect(within(seatOf(BRAM.identityId)).getByTestId('rail-you')).toBeTruthy();
-    expect(screen.queryByTestId('rail-next')).toBeNull();
-    expect(screen.queryByTestId('rail-previous')).toBeNull();
-    fireEvent.click(screen.getByTestId('rail-end-turn'));
-    expect(sent(spy).map((c) => c[1])).toEqual(['end-turn']);
     const gob = fighter('fight:e-gob');
     expect(gob.tagName).toBe('SPAN');
     expect(within(gob).queryByTestId('rail-arc')).toBeNull();
@@ -407,8 +421,6 @@ describe('the rail in a fight', () => {
     expect(useTokenInteraction.getState().selectedId).toBeNull();
     fireEvent.pointerEnter(gob);
     expect(screen.getByTestId('rail-pill').textContent).toBe('Goblin');
-    setFight(fightState(1));
-    expect(screen.queryByTestId('rail-end-turn')).toBeNull();
   });
 
   it('player: while a combatant they are not sent acts, the rotation they last saw stays, with no ring', () => {

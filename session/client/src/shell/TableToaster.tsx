@@ -1,13 +1,17 @@
 import { useEffect } from 'react';
 import { Toaster, toast } from 'sonner';
+import { useRole } from '../session/store';
 import { useToasts } from '../session/toasts';
+import { aboveDock } from './dock/dockSize';
 
 /**
- * The table's toasts: Sonner from the shared skin, bottom-left, clear of the dock. The
+ * The table's toasts: Sonner from the shared skin, bottom-left; the DM's sit just above the
+ * dock, open or folded, on its left edge. The
  * modules still raise theirs through `session/toasts.ts` (one slot, repeats renew it); this
  * hands each one to Sonner and clears the slot when its time is up.
  */
 export function TableToaster() {
+  const dm = useRole() === 'dm';
   useEffect(() => {
     let shown: { id: number; timer: ReturnType<typeof setTimeout> } | null = null;
     const show = (t: ReturnType<typeof useToasts.getState>['toast']): void => {
@@ -52,7 +56,7 @@ export function TableToaster() {
     <Toaster
       position="bottom-left"
       visibleToasts={3}
-      offset={{ left: 64, bottom: 72 }}
+      offset={dm ? { left: '4rem', bottom: aboveDock('0.5rem') } : { left: 64, bottom: 72 }}
       gap={4}
       toastOptions={{
         unstyled: true,

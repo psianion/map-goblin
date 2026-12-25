@@ -67,8 +67,29 @@ describe('table hotkeys', () => {
     expect(useTableShell.getState().dockTab).toBe('map');
     fireEvent.keyDown(window, { key: '2' });
     expect(useTableShell.getState().dockTab).toBeNull();
-    fireEvent.keyDown(window, { key: '9' });
+    fireEvent.keyDown(window, { key: '8' });
     expect(useTableShell.getState().dockTab).toBe('sound');
+  });
+
+  it('leaves the digits to an open popover that keeps them, wherever the focus is', () => {
+    renderHook(() => useHotkeys());
+    const sky = document.body.appendChild(document.createElement('div'));
+    sky.setAttribute('data-keeps-digits', '');
+    fireEvent.keyDown(document.body, { key: '2' });
+    expect(useTableShell.getState().dockTab).toBeNull();
+    sky.remove();
+    fireEvent.keyDown(document.body, { key: '2' });
+    expect(useTableShell.getState().dockTab).toBe('map');
+  });
+
+  it('/ goes to the roll field on screen, never one in a tab out of sight', () => {
+    renderHook(() => useHotkeys());
+    const host = document.body.appendChild(document.createElement('div'));
+    host.innerHTML = '<div data-dock-hidden><input data-roll-input id="away"></div><input data-roll-input id="here">';
+    useTableShell.setState({ dockTab: 'dice' });
+    fireEvent.keyDown(window, { key: '/' });
+    expect(document.activeElement?.id).toBe('here');
+    host.remove();
   });
 
   it('B folds an open dock and reopens it on the last tab', () => {
@@ -77,7 +98,7 @@ describe('table hotkeys', () => {
     fireEvent.keyDown(window, { key: 'b' });
     expect(useTableShell.getState().dockTab).toBeNull();
     fireEvent.keyDown(window, { key: 'b' });
-    expect(useTableShell.getState().dockTab).toBe('world');
+    expect(useTableShell.getState().dockTab).toBe('scenes');
   });
 
   it('gives a player no dock keys and no DM rail tools', () => {
@@ -197,7 +218,7 @@ describe('table hotkeys', () => {
     expect(useActiveTool.getState()).toMatchObject({ activeTool: 'fog', toolDetail: 'Clear' });
     expect(useFogBrush.getState().op).toBe('clear');
     fireEvent.keyDown(window, { key: 'W', shiftKey: true });
-    expect(useActiveTool.getState()).toMatchObject({ activeTool: 'fog', toolDetail: 'Fog' });
+    expect(useActiveTool.getState()).toMatchObject({ activeTool: 'fog', toolDetail: 'Cover' });
     expect(useFogBrush.getState().op).toBe('fog');
     fireEvent.keyDown(window, { key: 'W', shiftKey: true });
     expect(useActiveTool.getState().activeTool).toBeNull();

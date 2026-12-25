@@ -21,20 +21,27 @@ export function switchLightOn(light: LightChild, commit: LightCommit, visible: b
   else sendSwitch(switchIdsOf(useStore.getState().layers, [light.id]), visible);
 }
 
-/** Commits a light patch once the dial settles; the light is patched locally as it moves. */
+/**
+ * Commits a light patch once the dial settles; the light is patched locally as it moves. One still
+ * waiting when the card or the tab goes out of sight is sent then, for the light it was made on.
+ */
 export function useLightCommit(lightId: string | null): LightCommit {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pending = useRef<LightEdit>({});
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const waiting = useRef<(() => void) | null>(null);
+  useEffect(() => () => waiting.current?.(), [lightId]);
   return (patch, now = false) => {
     if (!lightId) return;
     patchLightLocal(lightId, patch);
     pending.current = { ...pending.current, ...patch };
     clearTimeout(timer.current);
     const flush = (): void => {
+      clearTimeout(timer.current);
+      waiting.current = null;
       send('set-light', { lightId, patch: pending.current });
       pending.current = {};
     };
+    waiting.current = flush;
     if (now) flush();
     else timer.current = setTimeout(flush, COMMIT_MS);
   };

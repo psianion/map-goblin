@@ -41,6 +41,18 @@ describe('frameWorldPoint', () => {
     expect(stage.position.y).toBe(300 - 5 * 40);
   });
 
+  it('lands in the middle of the clear area on the table, above the dock', () => {
+    withReducedMotion();
+    document.body.innerHTML = '<div data-page="table"><div data-testid="dock"></div></div>';
+    const dock = document.querySelector('[data-testid="dock"]')!;
+    dock.getBoundingClientRect = () => ({ height: 210 }) as DOMRect;
+    const stage = mountStage(40);
+    frameWorldPoint(10, 5);
+    // From 68 to 600 - 210 - 24.
+    expect(stage.position.y).toBe((68 + 366) / 2 - 5 * 40);
+    document.body.innerHTML = '';
+  });
+
   it('zooms in when the map is framed too far out to see a door', () => {
     withReducedMotion();
     const stage = mountStage(12);

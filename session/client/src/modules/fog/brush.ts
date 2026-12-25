@@ -50,7 +50,7 @@ export const useFogBrush = create<BrushStore>()((set) => ({
 export const BRUSH_FLUSH_CELLS = 12;
 
 /** The armed tool's detail for each way the brush paints; the armed label reads it. */
-export const BRUSH_DETAIL: Record<FogBrushOp, string> = { clear: 'Clear', fog: 'Fog' };
+export const BRUSH_DETAIL: Record<FogBrushOp, string> = { clear: 'Clear', fog: 'Cover' };
 
 /** Whether the brush is armed to paint `op`. */
 export const brushArmed = (op?: FogBrushOp): boolean => {

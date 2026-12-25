@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
-import type { Audience, Dismissal } from '@dnd/mechanics/story';
+import type { Audience, Dismissal, StoryState } from '@dnd/mechanics/story';
 import { readRemembered, remember } from '../../session/remembered';
 import { useSessionStore } from '../../session/store';
 
@@ -62,6 +62,12 @@ export function currentAudience(): Audience | null {
 }
 
 export const useNobodyChosen = (): boolean => useStoryAudience((s) => s.mode === 'chosen' && s.chosen.length === 0);
+
+/** The dock row's context text while the Story tab is open: "Showing 1 handout". */
+export function storyContext(): string | null {
+  const story = useSessionStore.getState().session?.modules.story as StoryState | undefined;
+  return story?.shown ? 'Showing 1 handout' : null;
+}
 
 /** What the title card and the read-aloud say for themselves: the picker does not govern them. */
 export const EVERYONE_SEES = 'Everyone sees this';

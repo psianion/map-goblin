@@ -16,6 +16,8 @@ import { classLevel, linkTip } from '../../modules/tokens/tokenMarks';
 import { TokenArtEditor } from '../../modules/tokens/TokenArtEditor';
 import { TokenPortrait } from '../../modules/tokens/TokenPortrait';
 import { seatColour } from '../seatColour';
+import { CardRow } from '../dock/parts';
+import type { CardSize } from '../dock/rules';
 import { DiscordAvatar } from '../top/DiscordAvatar';
 import { isGuest, withoutSupersededSeats } from '../top/roster';
 import { handCharacter, pcDefs, pcStatus, sendCommand, useLiveSceneKey, useRoster, useTable, type PcStatus } from './lobbyState';
@@ -48,25 +50,26 @@ function tileState(s: PcStatus): string {
 const TILE =
   'flex w-full flex-col items-center gap-1 rounded-control border px-1 pt-2 pb-1.5 text-center outline-none transition-[background-color,border-color,transform] duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus';
 
-/** Every character as a picture, and "No character": picking one hands it to the seat. `className` lays the list out another way. */
+/** Every character as a picture, and "No character": picking one hands it to the seat. `row`: one dock row of cards this wide. */
 export function Picker({
   seat,
   pcs,
   held,
   onPick,
   id,
-  className,
+  row,
 }: {
   seat: PlayerInfo;
   pcs: TokenDef[];
   held: TokenDef | undefined;
   onPick: (defId: string | null) => void;
   id?: string;
-  className?: string;
+  row?: CardSize;
 }) {
   const players = useRoster();
-  return (
-    <ul id={id} className={cn('grid grid-cols-4 gap-1.5', className)} aria-label={`Characters for ${seat.name}`} data-testid={`roster-picker-${seat.identityId}`}>
+  const list = { 'aria-label': `Characters for ${seat.name}`, 'data-testid': `roster-picker-${seat.identityId}` };
+  const items = (
+    <>
       <li>
         <button
           type="button"
@@ -111,6 +114,18 @@ export function Picker({
           </li>
         );
       })}
+    </>
+  );
+  if (row) {
+    return (
+      <CardRow size={row} className="[&>li>button]:h-full [&>li>button]:justify-center" {...list}>
+        {items}
+      </CardRow>
+    );
+  }
+  return (
+    <ul id={id} className="grid grid-cols-4 gap-1.5" {...list}>
+      {items}
     </ul>
   );
 }

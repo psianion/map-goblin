@@ -14,7 +14,7 @@ import { Tip } from '../../replay/Tip';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { addToCombat, notInCombat } from '../initiative/combat';
 import { lastMapPoint, useTokenInteraction } from './drag';
-import { CATALOGUE, conditionLabel, parseWhole, sceneTokens, sendTokens, wholeProblem } from './play';
+import { CATALOGUE, conditionLabel, conditionsOn, parseWhole, sceneTokens, sendTokens, wholeProblem } from './play';
 import { countOf } from '../../shell/dock/count';
 import { seatColour } from '../../shell/seatColour';
 import { BADGE_ICON } from './badgeIcons';
@@ -52,8 +52,11 @@ function useBeside(x: number, y: number, r: number) {
   return ref;
 }
 
-/** Damage and heal for one token or many: an amount, the two buttons, and Half on save. */
-export function HpControls({ targets, testId }: { targets: Token[]; testId: string }) {
+/**
+ * Damage and heal for one token or many: an amount, the two buttons, and Half on save. `zone`: in a
+ * dock zone, where the rows are as wide as it and the zone spaces them.
+ */
+export function HpControls({ targets, testId, zone }: { targets: Token[]; testId: string; zone?: boolean }) {
   const [amount, setAmount] = useState('');
   const [half, setHalf] = useState(false);
   const n = parseWhole(amount, 1, HP_MAX);
@@ -70,10 +73,10 @@ export function HpControls({ targets, testId }: { targets: Token[]; testId: stri
     if (skipped > 0) notify.info(`Skipped ${countOf(skipped, 'token')} with no hit points.`);
   };
   return (
-    <div className="flex flex-col gap-1">
+    <div className={zone ? 'contents' : 'flex flex-col gap-1'}>
       <div className="flex items-center gap-1.5">
         <Input
-          className="w-16 font-mono"
+          className={cn('font-mono', zone ? 'w-[3.25rem] min-w-0' : 'w-16')}
           inputMode="numeric"
           placeholder="0"
           aria-label="Amount"
@@ -94,37 +97,45 @@ export function HpControls({ targets, testId }: { targets: Token[]; testId: stri
         </SecondaryButton>
       </div>
       {why && (
-        <p className={cn('text-xs', none ? 'text-text-3' : 'text-danger')} data-testid={`${testId}-hp-why`}>
+        <p className={cn(zone ? 'text-[0.6875rem] leading-[0.875rem]' : 'text-xs', none ? 'text-text-3' : 'text-danger')} data-testid={`${testId}-hp-why`}>
           {why}
         </p>
       )}
-      <SwitchRow label="Half on save" checked={half} onCheckedChange={setHalf} />
+      <SwitchRow label="Half on save" className={zone ? 'min-h-6 w-full' : undefined} checked={half} onCheckedChange={setHalf} />
     </div>
   );
 }
 
-/** The catalogue as chips: on is on for every target, a click sets it on all or off all. */
-export function ConditionChips({ targets, testId }: { targets: Token[]; testId: string }) {
-  const [adding, setAdding] = useState(false);
-  const on = (c: string) => targets.length > 0 && targets.every((t) => t.conditions?.includes(c));
-  const anyOn = CATALOGUE.filter((c) => targets.some((t) => t.conditions?.includes(c)));
-  const shown = adding ? CATALOGUE : anyOn;
-  const toggle = (c: string) =>
-    sendTokens('set-condition', { targets: targets.map((t) => t.id), name: c, on: !on(c) });
+/** One condition as a chip: on is on for every target, a click sets it on all or off all. */
+export function ConditionChip({ condition: c, targets, testId, className }: { condition: string; targets: Token[]; testId: string; className?: string }) {
+  const on = targets.length > 0 && targets.every((t) => t.conditions?.includes(c));
   // One token's exhaustion carries the level its sheet gave.
   const level = targets.length === 1 ? targets[0].sheet?.exhaustion : undefined;
+  const Icon = BADGE_ICON[c as BadgeKey];
+  return (
+    <Chip
+      className={className}
+      pressed={on}
+      data-testid={`${testId}-condition-${c}`}
+      onPressedChange={() => sendTokens('set-condition', { targets: targets.map((t) => t.id), name: c, on: !on })}
+    >
+      <Icon aria-hidden strokeWidth={1.75} className="size-3" />
+      {conditionLabel(c)}
+      {c === 'exhaustion' && level ? ` ${level}` : ''}
+    </Chip>
+  );
+}
+
+/** The targets' conditions as chips; Add shows the whole catalogue. */
+export function ConditionChips({ targets, testId }: { targets: Token[]; testId: string }) {
+  const [adding, setAdding] = useState(false);
+  const anyOn = conditionsOn(targets);
+  const shown = adding ? CATALOGUE : anyOn;
   return (
     <div className="flex flex-wrap items-center gap-1" data-testid={`${testId}-conditions`}>
-      {shown.map((c) => {
-        const Icon = BADGE_ICON[c as BadgeKey];
-        return (
-          <Chip key={c} pressed={on(c)} data-testid={`${testId}-condition-${c}`} onPressedChange={() => toggle(c)}>
-            <Icon aria-hidden strokeWidth={1.75} className="size-3" />
-            {conditionLabel(c)}
-            {c === 'exhaustion' && level ? ` ${level}` : ''}
-          </Chip>
-        );
-      })}
+      {shown.map((c) => (
+        <ConditionChip key={c} condition={c} targets={targets} testId={testId} />
+      ))}
       <Chip pressed={adding} data-testid={`${testId}-condition-add`} onPressedChange={() => setAdding((v) => !v)}>
         {adding ? 'Done' : anyOn.length ? 'Add' : 'Add condition'}
       </Chip>

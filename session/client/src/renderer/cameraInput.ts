@@ -11,13 +11,16 @@
 // so a left press that arrives here is one nothing else claimed — the map itself.
 
 import type { Container } from 'pixi.js';
+import type { PixiRenderEngine } from '@dnd/core/src/engine/PixiRenderEngine';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import { computeContentBounds } from '@dnd/core/src/shared/mapBounds';
 import { lockedFrame } from '@dnd/core/src/shared/pieces';
 import { useStore } from '@dnd/core/src/store/store';
 import { useSessionStore } from '../session/store';
+import { onDockResize } from '../shell/dock/dockSize';
 import { frozenNow } from '../shell/pause';
 import { MAX_ZOOM } from './camera';
+import { clearArea, clearCentre, type ClearArea } from './clearArea';
 
 /** The editor's zoom floor, and the floor here too when the map is small enough to clear it. */
 const MIN_ZOOM = 10;
@@ -25,7 +28,7 @@ const MIN_ZOOM = 10;
 const WHEEL_STEP = 1.1;
 /** One `+`/`-` press. Coarser than a notch — a key press should be worth making. */
 const KEY_STEP = 1.25;
-/** Fit leaves a little air around the map instead of butting it against the edges. */
+/** Fit leaves a little air around the map instead of butting it against the window's edges. */
 const FIT_MARGIN = 0.9;
 
 interface Extent {
@@ -89,35 +92,33 @@ export const cameraMoved = (): void => inputListeners.forEach((tell) => tell());
 /** A press that moves less than this is a click, not a drag, px. */
 const DRAG_PX = 3;
 
-const zoomThatFits = (e: Extent, width: number, height: number): number =>
-  Math.min(MAX_ZOOM, Math.min(width / e.w, height / e.h) * FIT_MARGIN);
-
-/**
- * F16 — the part of the viewport the map is fitted into: everything above the dock, which
- * covers the bottom of the canvas while it is open. Read off the page at fit time, so a tab
- * of either height, or a folded dock, is measured as it is.
- */
-export function visibleViewport(engine: RenderEngine): { width: number; height: number } {
-  const { width, height } = engine.viewport();
-  const dock = typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('[data-testid="dock"]');
-  const covered = dock ? Math.min(dock.getBoundingClientRect().height, height * 0.6) : 0;
-  return { width, height: Math.max(1, height - covered) };
-}
+/** The clear area has its own air above and below, so there a map fills the whole height. */
+const zoomThatFits = (e: Extent, { width, height, framed }: Pick<ClearArea, 'width' | 'height' | 'framed'>): number =>
+  Math.min(MAX_ZOOM, (width / e.w) * FIT_MARGIN, (height / e.h) * (framed ? 1 : FIT_MARGIN));
 
 /**
  * The zoom floor: far enough out to hold the whole map, and no further — past that you only
  * get a smaller map in more emptiness. A map small enough that fitting it means zooming *in*
- * keeps the editor's floor instead, so a single revealed room is never a locked camera.
+ * keeps the editor's floor instead, so a single revealed room is never a locked camera. Never
+ * above the zoom the camera is at: a step out must not zoom in after the dock folded.
  */
 export function minZoom(engine: RenderEngine): number {
   const extent = mapExtent();
   if (!extent) return MIN_ZOOM;
-  const { width, height } = engine.viewport();
-  return Math.min(zoomThatFits(extent, width, height), MIN_ZOOM);
+  return Math.min(zoomThatFits(extent, clearArea(engine)), MIN_ZOOM, engine.stage().scale.x);
 }
 
+/** Where the last fit left the camera: still there, nobody has moved it since. */
+let fitted: { x: number; y: number; zoom: number } | null = null;
+
+const atLastFit = (stage: Container): boolean =>
+  fitted !== null &&
+  Math.abs(stage.position.x - fitted.x) < 0.5 &&
+  Math.abs(stage.position.y - fitted.y) < 0.5 &&
+  Math.abs(stage.scale.x / fitted.zoom - 1) < 1e-4;
+
 /**
- * Centre the map in the viewport at the zoom that fits it. False when there is no geometry
+ * Centre the map in the clear area at the zoom that fits it. False when there is no geometry
  * yet: a player seat is handed a document stripped to what it has revealed, and the floor
  * union the bounds are measured from can arrive a beat after the document does. Framing on
  * nothing is what leaves a joining player parked at the default zoom over empty space.
@@ -125,26 +126,57 @@ export function minZoom(engine: RenderEngine): number {
 export function fitMap(engine: RenderEngine): boolean {
   const extent = mapExtent();
   if (!extent) return false;
-  const { width, height } = visibleViewport(engine);
-  const zoom = zoomThatFits(extent, width, height);
+  const zoom = zoomThatFits(extent, clearArea(engine));
+  const centre = clearCentre(engine);
   const stage = engine.stage();
   stage.scale.set(zoom);
-  stage.position.set(width / 2 - extent.cx * zoom, height / 2 - extent.cy * zoom);
+  stage.position.set(centre.x - extent.cx * zoom, centre.y - extent.cy * zoom);
+  fitted = { x: stage.position.x, y: stage.position.y, zoom };
   return true;
 }
 
 /** The zoom `fitMap` would pick right now; null with nothing to frame. The zoom pill's 100%. */
 export function fitZoom(engine: RenderEngine): number | null {
   const extent = mapExtent();
-  if (!extent) return null;
-  const { width, height } = visibleViewport(engine);
-  return zoomThatFits(extent, width, height);
+  return extent && zoomThatFits(extent, clearArea(engine));
 }
 
-/** One `+` (1) or `-` (-1) step about the viewport centre: the keys' step, for the zoom buttons. */
+/** A window dragged by its edge resizes every frame: the camera moves once it has rested this long. */
+const RESIZE_REST_MS = 150;
+
+/**
+ * Keeps the camera with the clear area whenever that changes size: the dock opening or folding, and
+ * the window. A camera still where the last fit put it is fitted again; one zoomed or panned since
+ * keeps its zoom, and slides so what was in the middle of the clear area stays in its middle. One
+ * move per change: at once for the dock, at the end of a burst for the window.
+ */
+export function followClearArea(engine: RenderEngine & Pick<PixiRenderEngine, 'onResize'>): () => void {
+  let area = clearArea(engine);
+  let rest: ReturnType<typeof setTimeout> | undefined;
+  const follow = (): void => {
+    clearTimeout(rest);
+    const was = area;
+    area = clearArea(engine);
+    if (area.top === was.top && area.width === was.width && area.height === was.height) return;
+    const { position } = engine.stage();
+    if (atLastFit(engine.stage())) fitMap(engine);
+    else position.set(position.x + (area.width - was.width) / 2, position.y + area.top - was.top + (area.height - was.height) / 2);
+  };
+  const stops = [
+    onDockResize(follow),
+    engine.onResize(() => {
+      clearTimeout(rest);
+      rest = setTimeout(follow, RESIZE_REST_MS);
+    }),
+    () => clearTimeout(rest),
+  ];
+  return () => stops.forEach((stop) => stop());
+}
+
+/** One `+` (1) or `-` (-1) step about the middle of the clear area: the keys and the zoom buttons. */
 export function zoomStep(engine: RenderEngine, dir: 1 | -1): void {
-  const { width, height } = engine.viewport();
-  zoomAbout(engine.stage(), width / 2, height / 2, dir > 0 ? KEY_STEP : 1 / KEY_STEP, minZoom(engine), MAX_ZOOM);
+  const { x, y } = clearCentre(engine);
+  zoomAbout(engine.stage(), x, y, dir > 0 ? KEY_STEP : 1 / KEY_STEP, minZoom(engine), MAX_ZOOM);
 }
 
 /**
@@ -234,20 +266,14 @@ export function attachCameraInput(engine: RenderEngine, container: HTMLElement):
     );
   };
 
-  // Zoom about the viewport centre, for a seat that is not driving a mouse (PRODUCT §A11y).
+  // Zoom about the middle of the clear area, for a seat that is not driving a mouse (PRODUCT §A11y).
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target) || frozenNow()) return;
-    const { width, height } = engine.viewport();
-    const factor =
-      e.key === '+' || e.key === '='
-        ? KEY_STEP
-        : e.key === '-' || e.key === '_'
-          ? 1 / KEY_STEP
-          : 0;
-    if (factor) {
+    const dir = e.key === '+' || e.key === '=' ? 1 : e.key === '-' || e.key === '_' ? -1 : 0;
+    if (dir) {
       e.preventDefault();
       cameraMoved();
-      zoomAbout(stage, width / 2, height / 2, factor, minZoom(engine), MAX_ZOOM);
+      zoomStep(engine, dir);
       return;
     }
     // The way back from anywhere — the same view the table opened on.

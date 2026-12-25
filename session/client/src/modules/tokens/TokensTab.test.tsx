@@ -1,3 +1,4 @@
+import { Activity } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useStore } from '@dnd/core/src/store/store';
@@ -97,7 +98,7 @@ describe('Tokens tab views', () => {
     expect(useTokenInteraction.getState().selectedId).toBe('g1');
     expect(useTokensTab.getState()).toMatchObject({ view: 'map', seatId: null, seatPanel: null });
     render(<TokensTab />);
-    expect(screen.getByTestId('token-panel').textContent).toContain('Goblin 1 on the map');
+    expect(screen.getByTestId('token-panel').textContent).toContain('Goblin 1');
   });
 
   it('openTokensTab closes an open type editor', () => {
@@ -136,7 +137,7 @@ describe('Party view', () => {
     act(() => void seat({ tokens: tokensState([yara], library), table }));
     expect(where()).toBe('Appears on the map at Start');
     act(() => void seat({ tokens: tokensState([], library), table }));
-    expect(where()).toBe('No start area on this scene. Put them on the map by hand.');
+    expect(where()).toBe('No start area here. Place them by hand.');
   });
 
   it('Gather party is off until there is somewhere to gather, and says where', () => {
@@ -145,15 +146,15 @@ describe('Party view', () => {
     const where = () => screen.getByTestId('tokens-gather-where').textContent;
     const button = () => screen.getByTestId('tokens-gather') as HTMLButtonElement;
     expect(button().disabled).toBe(true);
-    expect(where()).toBe('Select a token, or point at the map, to gather there');
+    expect(where()).toBe('Select a token, or point at the map, to gather there.');
     act(() => useTokenInteraction.setState({ pointed: true }));
     expect(button().disabled).toBe(false);
-    expect(where()).toBe('Gathers where the pointer last was on the map');
+    expect(where()).toBe('Gathers where the pointer last was on the map.');
     act(() => useTokenInteraction.getState().select('g1'));
-    expect(where()).toBe('Gathers around Goblin 1');
+    expect(where()).toBe('Gathers around Goblin 1.');
     act(() => void seat({ tokens: tokensState([onMap[0]!], library) }));
     expect(button().disabled).toBe(true);
-    expect(where()).toBe('No character on this map to gather');
+    expect(where()).toBe('No character on this map to gather.');
   });
 
   it('says so when nobody has joined', () => {
@@ -168,6 +169,7 @@ describe('Party view', () => {
     fireEvent.click(screen.getByTestId(`party-change-${YARA.identityId}`));
     // The picked card stays, the picker opens beside it in place of the other cards.
     expect(screen.getAllByTestId('party-seat')).toHaveLength(1);
+    expect(screen.getByTestId('party-back').parentElement?.textContent).toBe('SeatsCharacter for Ola');
     const picker = screen.getByTestId(`roster-picker-${YARA.identityId}`);
     const tiles = Array.from(picker.querySelectorAll<HTMLButtonElement>('[data-testid="roster-pick"]'));
     expect(tiles.find((t) => t.dataset.defId === 'bram')?.disabled).toBe(true);
@@ -177,19 +179,28 @@ describe('Party view', () => {
     expect(screen.getAllByTestId('party-seat')).toHaveLength(2);
   });
 
-  it('Seats goes back, and the pressed button again closes the panel', () => {
-    seat({ tokens: tokensState(onMap, library) });
+  it('Seats, or the pressed button again, goes back from the characters, and Cancel from the token settings', () => {
+    const spy = seat({ tokens: tokensState(onMap, library) });
     render(<TokensTab />);
     fireEvent.click(screen.getByTestId(`party-change-${BRAM.identityId}`));
+    expect(screen.getAllByTestId('roster-pick').find((t) => t.dataset.defId === 'bram')?.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByTestId('party-back'));
     expect(screen.getAllByTestId('party-seat')).toHaveLength(2);
+    fireEvent.click(screen.getByTestId(`party-change-${BRAM.identityId}`));
+    fireEvent.click(screen.getByTestId(`party-change-${BRAM.identityId}`));
+    expect(screen.getAllByTestId('party-seat')).toHaveLength(2);
+    // The settings take the whole body: no view switch, no seat cards.
+    expect(screen.getByTestId(`party-edit-${BRAM.identityId}`).textContent).toBe('Token settings');
     fireEvent.click(screen.getByTestId(`party-edit-${BRAM.identityId}`));
-    expect(screen.getByTestId('party-edit-panel')).toBeTruthy();
-    fireEvent.click(screen.getByTestId(`party-edit-${BRAM.identityId}`));
+    expect(screen.getAllByRole('region').map((z) => z.getAttribute('aria-label'))).toEqual(['Picture', 'Shown to players', 'Bram']);
+    expect(screen.queryByTestId('tokens-view-party')).toBeNull();
+    fireEvent.click(screen.getByTestId('token-art-cancel'));
     expect(screen.queryByTestId('party-edit-panel')).toBeNull();
+    expect(screen.getAllByTestId('party-seat')).toHaveLength(2);
+    expect(spy).not.toHaveBeenCalled();
   });
 
-  it('Edit token saves the art, the nameplate and the HP bar in one library-upsert', async () => {
+  it('Token settings saves the art, the nameplate and the HP bar in one library-upsert', async () => {
     const spy = seat({ tokens: tokensState(onMap, library) });
     render(<TokensTab />);
     fireEvent.click(screen.getByTestId(`party-edit-${BRAM.identityId}`));
@@ -216,6 +227,7 @@ describe('Party view', () => {
     useTokenInteraction.getState().select('g1');
     render(<TokensTab />);
     fireEvent.click(screen.getByTestId('tokens-gather'));
+    expect(screen.getByTestId('tokens-party-start').textContent).toBe('Mark the party start');
     fireEvent.click(screen.getByTestId('tokens-party-start'));
     expect(useActiveTool.getState().activeTool).toBe('party-start');
     expect(screen.getByTestId('tokens-lock-movement').textContent).toContain('Movement locked');
@@ -236,7 +248,7 @@ describe('Library view', () => {
     const names = () => screen.getAllByTestId('token-tile').map((t) => t.getAttribute('data-def'));
     expect(names()).toEqual(['bram', 'gob', 'mayor', 'yara']);
     expect(screen.getAllByTestId('token-tile')[1].querySelector('[data-testid="token-tile-count"]')?.textContent).toBe('2');
-    expect(screen.getAllByTestId('token-tile')[1].textContent).toContain('Monster');
+    expect(screen.getAllByTestId('token-tile')[1].textContent).toContain('Monster · 2 on map');
     fireEvent.click(screen.getByTestId('tokens-filter-pc'));
     expect(names()).toEqual(['bram', 'yara']);
     fireEvent.change(screen.getByTestId('tokens-search'), { target: { value: 'ya' } });
@@ -261,8 +273,8 @@ describe('Library view', () => {
     seat({ tokens: tokensState(onMap, library) });
     render(<TokensTab />);
     const [bram, , , yara] = screen.getAllByTestId('token-tile');
-    expect(bram.textContent).toContain('On the map');
-    expect(yara.textContent).not.toContain('On the map');
+    expect(bram.textContent).toContain('PC · on the map');
+    expect(yara.textContent).not.toContain('on the map');
     fireEvent.click(bram);
     expect(useTokenInteraction.getState()).toMatchObject({ placingDefId: null, selectedId: 'b' });
     expect(frameWorldPoint).toHaveBeenLastCalledWith(4.5, 4.5);
@@ -390,6 +402,22 @@ describe('Prepped encounters in the Library', () => {
     fireEvent.click(screen.getByTestId('prepped-spawn-another'));
     expect(sent(spy)).toHaveLength(3);
   });
+
+  it('takes the second-wave question back when the tab is put out of sight', async () => {
+    prep.answer = () => Promise.resolve(prepared);
+    seat({ tokens: tokensState([], library), triggers: { byScene: { 'scene-1': { fired: { 'spawn:r1': 1 } } } } });
+    const tab = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <TokensTab />
+      </Activity>
+    );
+    const { rerender } = render(tab('visible'));
+    fireEvent.click((await screen.findAllByTestId('prepped-spawn'))[0]!);
+    expect(screen.getByTestId('prepped-spawn-ask')).toBeTruthy();
+    rerender(tab('hidden'));
+    rerender(tab('visible'));
+    expect(screen.queryByTestId('prepped-spawn-ask')).toBeNull();
+  });
 });
 
 describe('On the map view', () => {
@@ -408,14 +436,30 @@ describe('On the map view', () => {
     seat({ tokens: tokensState(onMap, library) });
     render(<TokensTab />);
     act(() => useTokenInteraction.getState().select('g1'));
-    expect(screen.getByTestId('token-panel').textContent).toContain('Goblin 1 on the map');
-    expect(screen.getByTestId('map-tile').getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByTestId('token-panel-back'));
-    expect(useTokenInteraction.getState().selectedId).toBeNull();
-    fireEvent.click(screen.getAllByTestId('map-tile').find((t) => t.getAttribute('data-token') === 'm')!);
+    const tile = (id: string) => screen.getAllByTestId('map-tile').find((t) => t.getAttribute('data-token') === id)!;
+    expect(screen.getByTestId('token-panel').textContent).toContain('Goblin 1');
+    expect(tile('g1').getAttribute('aria-pressed')).toBe('true');
+    // Every tile stays: another one is a click away, with no way back needed.
+    expect(screen.getAllByTestId('map-tile')).toHaveLength(4);
+    fireEvent.click(tile('m'));
     expect(useTokenInteraction.getState().selectedId).toBe('m');
-    fireEvent.click(screen.getByTestId('map-tile'));
+    expect(screen.getByTestId('token-panel').textContent).toContain('Mayor Tolm');
+    fireEvent.click(tile('m'));
     expect(useTokenInteraction.getState().selectedId).toBeNull();
+    expect(screen.queryByTestId('token-panel')).toBeNull();
+  });
+
+  it('has a zone only for the kinds that are there, the picked one’s after them, and says what is hidden', () => {
+    seat({ tokens: tokensState([onMap[0]!, onMap[1]!, onMap[3]!], library) });
+    render(<TokensTab />);
+    const zones = () => screen.getAllByRole('region').map((z) => z.getAttribute('aria-label'));
+    expect(zones()).toEqual(['Party', 'Monsters']);
+    expect(screen.getByText('1 of 2 hidden')).toBeTruthy();
+    act(() => useTokenInteraction.getState().select('g1'));
+    expect(zones()).toEqual(['Party', 'Monsters', 'Picked', 'Who', 'Shown to players']);
+    act(() => void seat({ tokens: tokensState([onMap[0]!], library) }));
+    expect(screen.getByText('Nothing is hidden')).toBeTruthy();
+    expect((screen.getByTestId('tokens-show-all') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('each setting sends what the token card sends', () => {

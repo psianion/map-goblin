@@ -3,7 +3,7 @@ import { useStore } from '@dnd/core/src/store/store';
 import { worldOf, type TriggersState } from '@dnd/mechanics/triggers';
 import { useModuleState } from '../../session/store';
 
-/** "Dusk": the time of day, as the Sky tab sets it. */
+/** "Dusk": the time of day, as the Sky popover sets it. */
 export function useWorldChip(): string {
   const triggers = useModuleState<TriggersState>('triggers');
   return vocabLabel(worldOf(triggers ?? { byScene: {} }).time);

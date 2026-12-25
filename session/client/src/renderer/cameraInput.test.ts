@@ -1,13 +1,17 @@
 // The camera input layer, pinned without a GPU. Everything here is arithmetic over a bare
 // pixi Container plus DOM listeners, so a jsdom container and a fake engine cover the lot.
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import { Container } from 'pixi.js';
+import type { PixiRenderEngine } from '@dnd/core/src/engine/PixiRenderEngine';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import { useStore } from '@dnd/core/src/store/store';
 import type { DungeonLayer } from '@dnd/core/src/store/types';
 import { MAX_ZOOM } from './camera';
-import { attachCameraInput, fitMap, minZoom, onCameraInput, zoomAbout } from './cameraInput';
+import { useDockSize } from '../shell/dock/dockSize';
+import { attachCameraInput, fitMap, fitZoom, followClearArea, minZoom, onCameraInput, zoomAbout, zoomStep } from './cameraInput';
+import { clearArea } from './clearArea';
 
 const VIEWPORT = { x: 0, y: 0, width: 800, height: 600 };
 
@@ -380,5 +384,156 @@ describe('fitMap on a sized map', () => {
       expect(stage.position.x + x * stage.scale.x).toBeGreaterThanOrEqual(0);
       expect(stage.position.y + y * stage.scale.y).toBeLessThanOrEqual(400);
     }
+  });
+});
+
+// The table on a desktop: the map keeps clear of the top bars and of the dock, and follows the
+// dock as it opens and folds.
+describe('the clear area', () => {
+  let WINDOW = { x: 0, y: 0, width: 1366, height: 768 };
+  let resized: (() => void)[] = [];
+  const OPEN = 210;
+  const FOLDED = 46;
+  let height = OPEN;
+  let measured: (() => void) | null = null;
+  const realObserver = globalThis.ResizeObserver;
+
+  /** The table's page with a dock on it, as the DM has it. */
+  type TableEngine = RenderEngine & Pick<PixiRenderEngine, 'onResize'>;
+  function table(): { stage: Container; engine: TableEngine } {
+    const { stage } = mount(20);
+    document.body.innerHTML = '<div data-page="table"><div data-testid="dock"></div></div>';
+    const ref = { current: document.querySelector<HTMLElement>('[data-testid="dock"]') };
+    renderHook(() => useDockSize(ref));
+    const onResize = (told: () => void) => {
+      resized.push(told);
+      return () => (resized = resized.filter((r) => r !== told));
+    };
+    return { stage, engine: { stage: () => stage, viewport: () => WINDOW, onResize } as unknown as TableEngine };
+  }
+  const windowTo = (width: number, tall: number) => {
+    WINDOW = { ...WINDOW, width, height: tall };
+    for (const told of resized) told();
+  };
+  const dockTo = (to: number) => {
+    height = to;
+    act(() => measured?.());
+  };
+  const realRect = Element.prototype.getBoundingClientRect;
+
+  beforeEach(() => {
+    height = OPEN;
+    WINDOW = { x: 0, y: 0, width: 1366, height: 768 };
+    globalThis.ResizeObserver = class {
+      constructor(run: () => void) {
+        measured = run;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      return (this.getAttribute('data-testid') === 'dock' ? { height } : { height: 0 }) as DOMRect;
+    };
+    useStore.setState({ mapSettings: { ...useStore.getState().mapSettings, fixedSize: { width: 30, height: 30, locked: true } } });
+  });
+  afterEach(() => {
+    cleanup();
+    document.body.innerHTML = '';
+    globalThis.ResizeObserver = realObserver;
+    Element.prototype.getBoundingClientRect = realRect;
+  });
+
+  it('starts 68 from the top and ends 12 above the dock, open, folded and with the chip row', () => {
+    const { engine } = table();
+    for (const [dock, mapHeight] of [[OPEN, 768 - 302], [FOLDED, 768 - 138], [FOLDED + 32, 768 - 170]] as const) {
+      height = dock;
+      expect(clearArea(engine)).toMatchObject({ top: 68, width: 1366, height: mapHeight });
+    }
+  });
+
+  it('is the whole window but the dock on a phone, and off the table', () => {
+    const { engine } = table();
+    const phone = { ...engine, viewport: () => ({ ...WINDOW, width: 390 }) } as unknown as RenderEngine;
+    expect(clearArea(phone)).toMatchObject({ top: 0, height: 768 - OPEN });
+    document.body.innerHTML = '';
+    expect(clearArea(engine)).toMatchObject({ top: 0, height: 768 });
+  });
+
+  it('fits the map to the full height of it, centred in the window', () => {
+    const { stage, engine } = table();
+    fitMap(engine);
+    expect(stage.scale.x * 30).toBeCloseTo(466, 5);
+    expect(stage.position.y).toBeCloseTo(68, 5);
+    expect(stage.position.x + 15 * stage.scale.x).toBeCloseTo(683, 5);
+  });
+
+  it('fits again when the dock opens or folds under a fitted map, once each, and 100% stays 100%', () => {
+    const { stage, engine } = table();
+    const stop = followClearArea(engine);
+    fitMap(engine);
+    dockTo(FOLDED);
+    expect(stage.scale.x * 30).toBeCloseTo(630, 5);
+    expect(stage.scale.x).toBeCloseTo(fitZoom(engine)!, 8);
+    dockTo(OPEN);
+    expect(stage.scale.x * 30).toBeCloseTo(466, 5);
+    expect(stage.position.y).toBeCloseTo(68, 5);
+    // The same height again is no change.
+    stage.position.set(1, 1);
+    dockTo(OPEN);
+    expect(stage.position.y).toBe(1);
+    stop();
+  });
+
+  it('keeps the zoom the DM chose, and what was in the middle in the middle', () => {
+    const { stage, engine } = table();
+    const stop = followClearArea(engine);
+    fitMap(engine);
+    zoomStep(engine, 1);
+    stage.position.x += 40;
+    const zoom = stage.scale.x;
+    const middle = worldUnder(stage, 683, 68 + 233);
+    dockTo(FOLDED);
+    expect(stage.scale.x).toBe(zoom);
+    const after = worldUnder(stage, 683, 68 + 315);
+    expect(after.x).toBeCloseTo(middle.x, 8);
+    expect(after.y).toBeCloseTo(middle.y, 8);
+    dockTo(OPEN);
+    expect(worldUnder(stage, 683, 68 + 233).y).toBeCloseTo(middle.y, 8);
+    stop();
+  });
+
+  it('follows the window too, once per burst: a fitted map is fitted again, a zoomed one keeps its zoom and its middle', () => {
+    vi.useFakeTimers();
+    const { stage, engine } = table();
+    const stop = followClearArea(engine);
+    fitMap(engine);
+    const moves = vi.spyOn(stage.position, 'set');
+    for (let w = 1400; w <= 1920; w += 40) {
+      windowTo(w, 1080);
+      vi.advanceTimersByTime(16);
+    }
+    expect(moves).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(200);
+    expect(moves).toHaveBeenCalledTimes(1);
+    expect(stage.scale.x * 30).toBeCloseTo(1080 - 302, 5);
+    expect(stage.position.x + 15 * stage.scale.x).toBeCloseTo(WINDOW.width / 2, 5);
+    // Zoomed since: the zoom stays, and so does what was in the middle.
+    zoomStep(engine, 1);
+    const zoom = stage.scale.x;
+    const middle = worldUnder(stage, WINDOW.width / 2, 68 + (1080 - 302) / 2);
+    windowTo(1280, 720);
+    vi.advanceTimersByTime(200);
+    expect(stage.scale.x).toBe(zoom);
+    const after = worldUnder(stage, 640, 68 + (720 - 302) / 2);
+    expect(after.x).toBeCloseTo(middle.x, 8);
+    expect(after.y).toBeCloseTo(middle.y, 8);
+    // Nothing moves once it is let go.
+    stop();
+    moves.mockClear();
+    windowTo(1920, 1080);
+    vi.advanceTimersByTime(200);
+    expect(moves).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 });

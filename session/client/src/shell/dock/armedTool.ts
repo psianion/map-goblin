@@ -5,6 +5,7 @@
 
 import { useMemo } from 'react';
 import type { TokensState } from '@dnd/mechanics/tokens';
+import { BRUSH_DETAIL } from '../../modules/fog/brush';
 import { useTokenInteraction } from '../../modules/tokens/drag';
 import { useSessionStore } from '../../session/store';
 import { toolLabel, useActiveTool, type ToolId } from '../../session/tools';
@@ -29,10 +30,10 @@ interface DockTool {
 const DOCK_TOOLS: Partial<Record<ToolId, DockTool>> = {
   fog: {
     tab: 'fog',
-    what: (detail) => `${detail === 'Fog' ? 'Painting' : 'Clearing'} fog`,
+    what: (detail) => `${detail === BRUSH_DETAIL.fog ? 'Painting' : 'Clearing'} fog`,
     how: 'drag on the map, Esc cancels',
     hint: (detail) =>
-      detail === 'Fog' ? 'Drag to cover ground again. Hold Alt to clear it instead.' : 'Drag to clear ground for the players. Hold Alt to cover it instead.',
+      detail === BRUSH_DETAIL.fog ? 'Drag to cover ground again. Hold Alt to clear it instead.' : 'Drag to clear ground for the players. Hold Alt to cover it instead.',
   },
   sound: {
     tab: 'sound',
