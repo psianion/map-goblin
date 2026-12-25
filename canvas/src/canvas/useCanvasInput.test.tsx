@@ -136,7 +136,7 @@ function seedWallInEditMode(): { committedCount: number } {
     name: 'Rock',
     childType: 'asset',
     objectType: 'asset',
-    assetId: 'gg-demo:rock_1_2x1_object_A',
+    assetId: 'test-props:bar_2x1_object_A',
     position: { x: 4, y: 4 },
     rotation: 0,
     scale: 1,

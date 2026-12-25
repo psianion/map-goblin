@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
 import { waitForBoot, waitFrame } from './helpers'
+import { servePlaceholderProps } from './placeholderProps'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Any = any
@@ -44,6 +45,7 @@ export async function inPage<T>(page: Page, fn: string, arg?: unknown): Promise<
 /** The editor under a frozen animation clock, previewing at `time` (or unlit), on a fresh copy of the warren. */
 export async function openWarren(page: Page, time: Time = NOON, lit = true): Promise<void> {
   await page.addInitScript(({ key, pick }) => localStorage.setItem(key, pick), { key: PREVIEW_KEY, pick: lit ? time : 'unlit' })
+  await servePlaceholderProps(page)
   await page.goto('/?e2e=1&freeze=720')
   await waitForBoot(page)
   await page.getByTestId('v2-new-map-card').click()

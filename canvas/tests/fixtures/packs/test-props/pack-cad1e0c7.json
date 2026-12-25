@@ -1,0 +1,930 @@
+{
+  "name": "test-props",
+  "version": "1.0.0",
+  "description": "Test props for the Packs sheet",
+  "theme": [
+    "fantasy"
+  ],
+  "entries": {
+    "box_1_1x1_object_A": {
+      "type": "object",
+      "material": "box_1",
+      "gridSize": "1x1",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 177,
+        "h": 169
+      },
+      "set": "test-boxes",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            -0.447,
+            -0.427
+          ],
+          [
+            0.448,
+            -0.427
+          ],
+          [
+            0.448,
+            0.428
+          ],
+          [
+            -0.447,
+            0.428
+          ]
+        ]
+      },
+      "family": "box"
+    },
+    "box_2_1x1_object_A": {
+      "type": "object",
+      "material": "box_2",
+      "gridSize": "1x1",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 171,
+        "h": 120
+      },
+      "set": "test-boxes",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            -0.432,
+            -0.305
+          ],
+          [
+            0.432,
+            -0.305
+          ],
+          [
+            0.432,
+            0.305
+          ],
+          [
+            -0.432,
+            0.305
+          ]
+        ]
+      },
+      "family": "box"
+    },
+    "case_1x1_object_A": {
+      "type": "object",
+      "material": "case",
+      "gridSize": "1x1",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 137,
+        "h": 103
+      },
+      "set": "test-boxes",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            -0.348,
+            -0.262
+          ],
+          [
+            0.348,
+            -0.262
+          ],
+          [
+            0.348,
+            0.263
+          ],
+          [
+            -0.348,
+            0.263
+          ]
+        ]
+      },
+      "family": "case"
+    },
+    "slab_1x2_object_A": {
+      "type": "object",
+      "material": "slab",
+      "gridSize": "1x2",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 147,
+        "h": 303
+      },
+      "set": "test-boxes",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            -0.377,
+            -0.767
+          ],
+          [
+            0.383,
+            -0.767
+          ],
+          [
+            0.383,
+            0.773
+          ],
+          [
+            -0.377,
+            0.773
+          ]
+        ]
+      },
+      "family": "slab"
+    },
+    "bar_2x1_object_A": {
+      "type": "object",
+      "material": "bar",
+      "gridSize": "2x1",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 346,
+        "h": 197
+      },
+      "set": "test-boxes",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            -0.875,
+            -0.503
+          ],
+          [
+            0.875,
+            -0.503
+          ],
+          [
+            0.875,
+            0.507
+          ],
+          [
+            -0.875,
+            0.507
+          ]
+        ]
+      },
+      "family": "bar"
+    },
+    "disc_1_1x1_object_A": {
+      "type": "object",
+      "material": "disc_1",
+      "gridSize": "1x1",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 94,
+        "h": 91
+      },
+      "set": "test-rounds",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            0.155,
+            -0.232
+          ],
+          [
+            0.254,
+            -0.034
+          ],
+          [
+            0.224,
+            0.117
+          ],
+          [
+            0.119,
+            0.217
+          ],
+          [
+            -0.081,
+            0.257
+          ],
+          [
+            -0.24,
+            0.098
+          ],
+          [
+            -0.24,
+            -0.098
+          ],
+          [
+            -0.105,
+            -0.232
+          ]
+        ]
+      },
+      "family": "disc"
+    },
+    "disc_2_1x1_object_A": {
+      "type": "object",
+      "material": "disc_2",
+      "gridSize": "1x1",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 120,
+        "h": 146
+      },
+      "set": "test-rounds",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            0.141,
+            -0.37
+          ],
+          [
+            0.287,
+            -0.176
+          ],
+          [
+            0.324,
+            0.083
+          ],
+          [
+            0.219,
+            0.278
+          ],
+          [
+            0.065,
+            0.391
+          ],
+          [
+            -0.134,
+            0.351
+          ],
+          [
+            -0.305,
+            0.18
+          ],
+          [
+            -0.305,
+            -0.206
+          ],
+          [
+            -0.1,
+            -0.37
+          ]
+        ]
+      },
+      "family": "disc"
+    },
+    "pile_small_3x3_object_A": {
+      "type": "object",
+      "material": "pile_small",
+      "gridSize": "3x3",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 430,
+        "h": 413
+      },
+      "set": "test-rounds",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            0.605,
+            -0.912
+          ],
+          [
+            0.965,
+            -0.553
+          ],
+          [
+            1.085,
+            -0.192
+          ],
+          [
+            1.085,
+            0.366
+          ],
+          [
+            0.692,
+            0.874
+          ],
+          [
+            0.151,
+            1.074
+          ],
+          [
+            -0.45,
+            1.007
+          ],
+          [
+            -0.879,
+            0.675
+          ],
+          [
+            -1.085,
+            0.272
+          ],
+          [
+            -1.085,
+            -0.433
+          ],
+          [
+            -0.605,
+            -0.913
+          ],
+          [
+            0,
+            -1.114
+          ]
+        ]
+      },
+      "family": "pile_small"
+    },
+    "pile_medium_4x2_object_A": {
+      "type": "object",
+      "material": "pile_medium",
+      "gridSize": "4x2",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 750,
+        "h": 394
+      },
+      "set": "test-rounds",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            0.795,
+            -1
+          ],
+          [
+            1.669,
+            -0.563
+          ],
+          [
+            1.962,
+            -0.075
+          ],
+          [
+            1.809,
+            0.383
+          ],
+          [
+            1.291,
+            0.827
+          ],
+          [
+            0.244,
+            1.036
+          ],
+          [
+            -0.776,
+            0.968
+          ],
+          [
+            -1.486,
+            0.679
+          ],
+          [
+            -1.89,
+            0.275
+          ],
+          [
+            -1.89,
+            -0.28
+          ],
+          [
+            -1.536,
+            -0.634
+          ],
+          [
+            -0.784,
+            -1
+          ]
+        ]
+      },
+      "family": "pile_medium"
+    },
+    "disc_large_2x2_object_A": {
+      "type": "object",
+      "material": "disc_large",
+      "gridSize": "2x2",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 384,
+        "h": 391
+      },
+      "set": "test-large",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            0.326,
+            -0.987
+          ],
+          [
+            0.754,
+            -0.69
+          ],
+          [
+            0.97,
+            -0.258
+          ],
+          [
+            0.97,
+            0.305
+          ],
+          [
+            0.742,
+            0.681
+          ],
+          [
+            0.384,
+            0.962
+          ],
+          [
+            -0.116,
+            1.012
+          ],
+          [
+            -0.654,
+            0.83
+          ],
+          [
+            -0.97,
+            0.303
+          ],
+          [
+            -0.97,
+            -0.257
+          ],
+          [
+            -0.8,
+            -0.597
+          ],
+          [
+            -0.41,
+            -0.987
+          ]
+        ]
+      },
+      "family": "disc_large"
+    },
+    "disc_huge_6x6_object_A": {
+      "type": "object",
+      "material": "disc_huge",
+      "gridSize": "6x6",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 1054,
+        "h": 1151
+      },
+      "set": "test-large",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            0.605,
+            -2.902
+          ],
+          [
+            1.646,
+            -2.452
+          ],
+          [
+            2.539,
+            -1.263
+          ],
+          [
+            2.732,
+            0.089
+          ],
+          [
+            2.457,
+            1.463
+          ],
+          [
+            1.602,
+            2.43
+          ],
+          [
+            0.498,
+            2.98
+          ],
+          [
+            -1.285,
+            2.818
+          ],
+          [
+            -2.66,
+            1.214
+          ],
+          [
+            -2.66,
+            -0.923
+          ],
+          [
+            -1.977,
+            -2.084
+          ],
+          [
+            -0.924,
+            -2.902
+          ]
+        ]
+      },
+      "family": "disc_huge"
+    },
+    "sheet_3x2_object_A": {
+      "type": "object",
+      "material": "sheet",
+      "gridSize": "3x2",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 509,
+        "h": 249
+      },
+      "set": "test-large",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            -1.282,
+            -0.633
+          ],
+          [
+            1.287,
+            -0.633
+          ],
+          [
+            1.287,
+            0.638
+          ],
+          [
+            -1.282,
+            0.638
+          ]
+        ]
+      },
+      "family": "sheet"
+    },
+    "lamp_a_1x1_object_A": {
+      "type": "object",
+      "material": "lamp_a",
+      "gridSize": "1x1",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 151,
+        "h": 160
+      },
+      "set": "test-lamps",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            -0.382,
+            -0.405
+          ],
+          [
+            0.383,
+            -0.405
+          ],
+          [
+            0.383,
+            0.405
+          ],
+          [
+            -0.382,
+            0.405
+          ]
+        ]
+      },
+      "family": "lamp",
+      "light": {
+        "preset": "brazier",
+        "states": {
+          "off": "lamp_a_1x1_object_A",
+          "embers": "lamp_b_1x1_object_A",
+          "on": "lamp_c_1x1_object_A"
+        }
+      }
+    },
+    "lamp_b_1x1_object_A": {
+      "type": "object",
+      "material": "lamp_b",
+      "gridSize": "1x1",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 151,
+        "h": 160
+      },
+      "set": "test-lamps",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            -0.382,
+            -0.405
+          ],
+          [
+            0.383,
+            -0.405
+          ],
+          [
+            0.383,
+            0.405
+          ],
+          [
+            -0.382,
+            0.405
+          ]
+        ]
+      },
+      "family": "lamp",
+      "light": {
+        "preset": "brazier",
+        "states": {
+          "off": "lamp_a_1x1_object_A",
+          "embers": "lamp_b_1x1_object_A",
+          "on": "lamp_c_1x1_object_A"
+        }
+      }
+    },
+    "lamp_c_1x1_object_A": {
+      "type": "object",
+      "material": "lamp_c",
+      "gridSize": "1x1",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 151,
+        "h": 160
+      },
+      "set": "test-lamps",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            -0.382,
+            -0.405
+          ],
+          [
+            0.383,
+            -0.405
+          ],
+          [
+            0.383,
+            0.405
+          ],
+          [
+            -0.382,
+            0.405
+          ]
+        ]
+      },
+      "family": "lamp",
+      "light": {
+        "preset": "brazier",
+        "states": {
+          "off": "lamp_a_1x1_object_A",
+          "embers": "lamp_b_1x1_object_A",
+          "on": "lamp_c_1x1_object_A"
+        }
+      }
+    },
+    "candle_lit_1x1_object_A": {
+      "type": "object",
+      "material": "candle_lit",
+      "gridSize": "1x1",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 200
+      },
+      "set": "test-lamps",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            -0.505,
+            -0.505
+          ],
+          [
+            0.505,
+            -0.505
+          ],
+          [
+            0.505,
+            0.505
+          ],
+          [
+            -0.505,
+            0.505
+          ]
+        ]
+      },
+      "family": "candle_lit",
+      "light": {
+        "preset": "candle",
+        "states": {
+          "off": "candle_unlit_1x1_object_A",
+          "on": "candle_lit_1x1_object_A"
+        }
+      }
+    },
+    "candle_unlit_1x1_object_A": {
+      "type": "object",
+      "material": "candle_unlit",
+      "gridSize": "1x1",
+      "pieceType": "object",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 200,
+        "h": 200
+      },
+      "set": "test-lamps",
+      "tags": [
+        "placeholder"
+      ],
+      "footprint": {
+        "poly": [
+          [
+            -0.505,
+            -0.505
+          ],
+          [
+            0.505,
+            -0.505
+          ],
+          [
+            0.505,
+            0.505
+          ],
+          [
+            -0.505,
+            0.505
+          ]
+        ]
+      },
+      "family": "candle_unlit",
+      "light": {
+        "preset": "candle",
+        "states": {
+          "off": "candle_unlit_1x1_object_A",
+          "on": "candle_lit_1x1_object_A"
+        }
+      }
+    }
+  },
+  "atlases": {},
+  "files": {
+    "box_1_1x1_A-8e15c8c7.png": {
+      "checksum": "sha256:8e15c8c7582fec3a2afa3a786725143cbdfe5bac592d27e4172544b0ca6ce7b0",
+      "size": 1259
+    },
+    "box_2_1x1_A-a3b2ff4d.png": {
+      "checksum": "sha256:a3b2ff4d315846b5f7595471bacbb21425919bba03c87ed952b089368711a842",
+      "size": 952
+    },
+    "case_1x1_A-ae4eabe3.png": {
+      "checksum": "sha256:ae4eabe30786cbdef0d06f0a60d89fe1db7c93252e1d4325fa4da355b02e0b60",
+      "size": 812
+    },
+    "slab_1x2_A-742b9292.png": {
+      "checksum": "sha256:742b929270661ac0c7b7211e8a407ad970eabf0926c47e69c735b82a4add3812",
+      "size": 1726
+    },
+    "bar_2x1_A-65a78d29.png": {
+      "checksum": "sha256:65a78d2943d50abde87b373e3014851e5cc26f9721aff082247813bbab8e82c8",
+      "size": 1740
+    },
+    "disc_1_1x1_A-212a4693.png": {
+      "checksum": "sha256:212a46930f6bc77ba81aea0c15e18b6ff5c481286c0306c4936b8a2bcb1887c1",
+      "size": 675
+    },
+    "disc_2_1x1_A-137b6aff.png": {
+      "checksum": "sha256:137b6aff0989b0709990e1a38ef6612bb187a5895e8108454b0c4b9f7cc7c270",
+      "size": 1105
+    },
+    "pile_small_3x3_A-d6454750.png": {
+      "checksum": "sha256:d6454750aa990b521ec3913881a386dcf15ddb9e98478477076d0813bd919ae4",
+      "size": 4629
+    },
+    "pile_medium_4x2_A-926a7ac6.png": {
+      "checksum": "sha256:926a7ac69b81f3cf62daacaa66fea531cc8c9b911a547e63589677da21520e6b",
+      "size": 5287
+    },
+    "disc_large_2x2_A-3f995ec0.png": {
+      "checksum": "sha256:3f995ec0e3ae58a57c6478d9d1360126d9f33f03aea2a466449d36bf36774dd0",
+      "size": 4190
+    },
+    "disc_huge_6x6_A-4eb86f8b.png": {
+      "checksum": "sha256:4eb86f8ba79b80a088558c44ef9d1f799cf1f6c2ff4f34f57183ac151caebda7",
+      "size": 16942
+    },
+    "sheet_3x2_A-cce577b7.png": {
+      "checksum": "sha256:cce577b7bba037f7fad75eaf4b2e65ea7168c146206b74fe601950c675a48733",
+      "size": 2398
+    },
+    "lamp_a_1x1_A-259cd224.png": {
+      "checksum": "sha256:259cd22436e4d20c904d8579d3afeec6e37879864d070e6ce0d48dccefff68f7",
+      "size": 1157
+    },
+    "lamp_b_1x1_A-8f7fbabd.png": {
+      "checksum": "sha256:8f7fbabdfc9d20c6e40d0def1084ade5a6c9404f87f232e0c17ad2b4daf20122",
+      "size": 1160
+    },
+    "lamp_c_1x1_A-ad327188.png": {
+      "checksum": "sha256:ad3271886a49170f20012149cfa772451f05ec77fd51bc564913397ed10cbc6d",
+      "size": 1160
+    },
+    "candle_lit_1x1_A-88ffcf86.png": {
+      "checksum": "sha256:88ffcf860ee06eebadafed252a93c9a8a0cdae1a4e9d1f18ccd0462c1e7f94c5",
+      "size": 1542
+    },
+    "candle_unlit_1x1_A-81da6354.png": {
+      "checksum": "sha256:81da63544fec89069428b3f004cc642df647c05b0d82aaf60ddf0dba89ff3926",
+      "size": 1541
+    }
+  },
+  "bundleSize": 48275
+}

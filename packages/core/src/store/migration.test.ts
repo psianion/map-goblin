@@ -383,7 +383,7 @@ describe('placed cave band pieces', () => {
   const caveKit = { isBandSet, isCaveBandAsset }
   const rubble = {
     id: 'rubble', name: 'Rubble', childType: 'asset', objectType: 'asset',
-    assetId: 'gg-demo:rubble_small_3x3_object_A', position: { x: 2, y: 2 }, rotation: 0, scale: 1,
+    assetId: 'test-props:pile_small_3x3_object_A', position: { x: 2, y: 2 }, rotation: 0, scale: 1,
     width: 1, height: 1, tint: '#ffffff', flipX: false, flipY: false, visible: true,
   }
   const torch = { id: 'torch', name: 'Torch', childType: 'light', position: { x: 1, y: 1 } }

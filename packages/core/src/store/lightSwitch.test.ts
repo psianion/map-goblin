@@ -33,7 +33,7 @@ const prop = (id: string): AssetChild => ({
   childType: 'asset',
   visible: true,
   objectType: 'asset',
-  assetId: 'gg-demo:light_brazier_1_c_1x1_object_A',
+  assetId: 'test-props:lamp_c_1x1_object_A',
   position: { x: 5, y: 5 },
   rotation: 0,
   scale: 1,

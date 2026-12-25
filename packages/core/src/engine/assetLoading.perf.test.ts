@@ -1,16 +1,19 @@
 // Throughput of tier 2 and tier 3 with the network out of the way: fetch answers at once
-// from the shipped packs (read into memory up front), IndexedDB is fake-indexeddb, a decode
+// from the shipped packs, the placeholder props the Warren places and a made-up pack of 500
+// files (all in memory up front), IndexedDB is fake-indexeddb, a decode
 // takes a few milliseconds. What is left is the manager's own work per file.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
+import { createHash } from 'node:crypto'
 import { appendFileSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { getAssetPackManager, resetAssetPackManager } from './assetPackInstance'
 import { bootAssets, resetBootAssets } from './boot'
 import { ensureMapAssets, installLibrary } from './firstBootInstall'
 import { collectMapTextureIds, type MapTextureSource } from './mapTextureRefs'
+import type { PackManifest } from './packManifest'
 
 vi.mock('pixi.js', () => {
   class MockSpritesheet {
@@ -34,11 +37,28 @@ vi.mock('pixi.js', () => {
 })
 
 const PACKS_DIR = resolve(process.cwd(), '../../canvas/public/packs') + '/'
+const TEST_PACKS_DIR = resolve(process.cwd(), '../../canvas/tests/fixtures/packs') + '/'
 const bodies = new Map<string, Buffer>()
-for (const rel of ['index.json']) bodies.set(rel, readFileSync(PACKS_DIR + rel))
-for (const pack of ['gg-forge', 'gg-demo']) {
-  for (const f of readdirSync(PACKS_DIR + pack)) bodies.set(`${pack}/${f}`, readFileSync(`${PACKS_DIR}${pack}/${f}`))
+const index = JSON.parse(readFileSync(PACKS_DIR + 'index.json', 'utf8')) as { packs: Record<string, { manifest: string }> }
+for (const [dir, pack] of [[PACKS_DIR, 'gg-forge'], [PACKS_DIR, 'gg-demo'], [TEST_PACKS_DIR, 'test-props']]) {
+  for (const f of readdirSync(dir + pack)) bodies.set(`${pack}/${f}`, readFileSync(`${dir}${pack}/${f}`))
 }
+index.packs['test-props'] = { manifest: [...bodies.keys()].find((f) => /^test-props\/pack-[0-9a-f]+\.json$/.test(f))! }
+
+/** A library the size of a full prop pack: 500 loose files of 20 KB over ten sets. */
+const library: PackManifest = { name: 'test-library', description: '', version: '1.0.0', bundleSize: 0, entries: {}, atlases: {}, files: {} }
+for (let i = 0; i < 500; i++) {
+  const body = Buffer.alloc(20_000, `file ${i} `)
+  const checksum = createHash('sha256').update(body).digest('hex')
+  const file = `thing_${i}_1x1_A-${checksum.slice(0, 8)}.webp`
+  library.entries[`thing_${i}_1x1_object_A`] = { type: 'object', material: `thing_${i}`, gridSize: '1x1', pieceType: 'object', variant: 'A', set: `set-${i % 10}`, tags: [] }
+  library.files[file] = { checksum: `sha256:${checksum}`, size: body.length }
+  library.bundleSize += body.length
+  bodies.set(`test-library/${file}`, body)
+}
+bodies.set('test-library/pack-00000000.json', Buffer.from(JSON.stringify(library)))
+index.packs['test-library'] = { manifest: 'test-library/pack-00000000.json' }
+bodies.set('index.json', Buffer.from(JSON.stringify(index)))
 
 function serveFromMemory(): string[] {
   const fetched: string[] = []
@@ -48,7 +68,7 @@ function serveFromMemory(): string[] {
       const rel = url.replace(/^\/packs\//, '')
       const body = bodies.get(rel)
       if (!body) return { ok: false, status: 404 } as Response
-      if (rel.endsWith('.webp') || /atlas-.*\.json$/.test(rel)) fetched.push(rel)
+      if (/\.(webp|png)$/.test(rel) || /atlas-.*\.json$/.test(rel)) fetched.push(rel)
       return {
         ok: true,
         status: 200,
@@ -108,7 +128,7 @@ describe('download throughput', () => {
     const ms = performance.now() - t
     clearInterval(frames)
     report(`warren: ${fetched.length} files, ${events} progress events, ${ms.toFixed(0)} ms`)
-    expect(fetched).toHaveLength(86)
+    expect(fetched).toHaveLength(60)
     expect(ms).toBeLessThan(300)
   })
 
@@ -119,8 +139,8 @@ describe('download throughput', () => {
     const t = performance.now()
     const ctrl = new AbortController()
     // The Packs sheet re-reads set status as progress arrives.
-    await installLibrary(pm, ['gg-forge', 'gg-demo'], () => {
-      pm.getAssetSetStatus('gg-demo')
+    await installLibrary(pm, ['gg-forge', 'gg-demo', 'test-library'], () => {
+      pm.getAssetSetStatus('test-library')
       if (fetched.length >= 400) ctrl.abort()
     }, ctrl.signal)
     const ms = performance.now() - t

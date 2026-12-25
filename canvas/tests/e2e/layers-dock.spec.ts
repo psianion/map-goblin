@@ -123,7 +123,7 @@ test('the Layers column adds, renames, reorders and solos; the sheets open; Spac
 // ─── The old filmstrip, level and sheet tests, on the dock and the new sheets ───────────
 
 const WARREN_LAYER = 'Warren'
-const CRATE = 'gg-demo:storage_crates_1_dark_1x1_object_A'
+const CRATE = 'test-props:box_1_1x1_object_A'
 
 /**
  * Run `fn` (source text) in the page with the store getter and a world to screen mapping.

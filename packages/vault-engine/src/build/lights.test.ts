@@ -1,17 +1,7 @@
 // packages/engine/src/build/lights.test.ts
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { addLights, LIGHT_PROPS } from './lights.js';
 import { PackManifestSchema, type PackManifest } from '../schemas/pack-manifest.js';
-
-const GG_DEMO = fileURLToPath(new URL('../../../../canvas/public/packs/index.json', import.meta.url));
-
-function ggDemo(): PackManifest {
-  const index = JSON.parse(readFileSync(GG_DEMO, 'utf-8')) as { packs: Record<string, { manifest: string }> };
-  const path = fileURLToPath(new URL(`../../../../canvas/public/packs/${index.packs['gg-demo']!.manifest}`, import.meta.url));
-  return PackManifestSchema.parse(JSON.parse(readFileSync(path, 'utf-8')));
-}
 
 function entry(material: string, gridSize = '1x1') {
   return { type: 'object', material, gridSize, pieceType: 'object', variant: 'A', tags: ['light'] };
@@ -35,6 +25,13 @@ const SMALL = {
   files: {},
   bundleSize: 0,
 } as unknown as PackManifest;
+
+/** A pack holding every material the table names, and two light-tagged props it does not. */
+function wholeTable(): PackManifest {
+  const listed = LIGHT_PROPS.flatMap((r) => [r.fixed, r.off, r.embers, r.on]).filter((m) => m !== undefined);
+  const entries = Object.fromEntries([...listed, 'campfire_ring', 'campfire_wood'].map((m) => [`${m}_1x1_object_A`, entry(m)]));
+  return PackManifestSchema.parse({ ...SMALL, entries });
+}
 
 describe('addLights', () => {
   const rows = LIGHT_PROPS.filter((r) =>
@@ -73,8 +70,8 @@ describe('addLights', () => {
     expect(() => addLights(SMALL, [{ preset: 'candle', fixed: 'no_such_thing' }])).toThrow(/no_such_thing/);
   });
 
-  it('resolves every row of the table against the shipped gg-demo pack', () => {
-    const out = PackManifestSchema.parse(addLights(ggDemo())).entries;
+  it('resolves every row of the table against a pack that holds its props', () => {
+    const out = PackManifestSchema.parse(addLights(wholeTable())).entries;
     const lit = Object.entries(out).filter(([, e]) => e.light);
     // 12 pairs (24 entries), 3 braziers (9), 9 fixed pictures.
     expect(lit.length).toBe(24 + 9 + 9);
@@ -83,10 +80,7 @@ describe('addLights', () => {
     }
     const tagged = Object.entries(out).filter(([, e]) => e.tags.includes('light') && !e.light).map(([k]) => k);
     expect(tagged.sort()).toEqual([
-      'campfire_cooking_spit_2x1_object_A',
-      'campfire_hog_1x1_object_A',
-      'campfire_pot_cooking_1x1_object_A',
-      'campfire_ring_2x2_object_A',
+      'campfire_ring_1x1_object_A',
       'campfire_wood_1x1_object_A',
     ]);
   });

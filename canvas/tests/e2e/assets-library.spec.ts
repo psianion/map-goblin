@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { test, expect, type Page } from '@playwright/test'
 import { gotoApp, waitForBoot, waitFrame } from './helpers'
+import { servePlaceholderProps } from './placeholderProps'
 import { box, openEditor, pickFromFlyout, shot } from './shell'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -99,7 +100,7 @@ for (const size of [
       expect(await page.evaluate(() => (window as Any).__store.getState().tools.settings.scatterBrush.assetIds[0])).toBe(assetId)
       // Search narrows the tiles; Used shows only what the map holds.
       const before = Number(await page.getByTestId('shell-assets-count').textContent())
-      await panel(page).getByRole('textbox', { name: 'Search assets' }).fill('barrel')
+      await panel(page).getByRole('textbox', { name: 'Search assets' }).fill('box')
       expect(Number(await page.getByTestId('shell-assets-count').textContent())).toBeLessThan(before)
       await panel(page).getByRole('textbox', { name: 'Search assets' }).fill('')
       await panel(page).getByRole('button', { name: 'Used' }).click()
@@ -147,6 +148,7 @@ const BUNDLED: Record<string, { version: string; entryCount: number }> = JSON.pa
 
 /** A blank map with its dungeon layer active. */
 async function openBlank(page: Page): Promise<void> {
+  await servePlaceholderProps(page)
   await gotoApp(page)
   await page.evaluate(() => {
     const st = (window as Any).__store.getState()
@@ -370,7 +372,7 @@ test('asset search narrows the tiles and clearing it brings them back', { tag: '
   const all = await count(page)
   expect(all).toBeGreaterThan(0)
 
-  await search(page).fill('barrel')
+  await search(page).fill('box')
   await expect.poll(() => count(page)).toBeGreaterThan(0)
   expect(await count(page)).toBeLessThan(all)
   await expect(page.locator('canvas').first()).toBeVisible()

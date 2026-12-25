@@ -276,7 +276,7 @@ test('a prop that blocks light, switched on in its card, shades the floor behind
     const st = (window as Any).__store.getState()
     st.addChild(st.ui.activeLayerId, {
       id: 'qa-crate', name: 'crate', childType: 'asset', visible: true, objectType: 'asset',
-      assetId: 'gg-demo:storage_crates_1_dark_1x1_object_A', position: at, rotation: 0, scale: 1,
+      assetId: 'test-props:box_1_1x1_object_A', position: at, rotation: 0, scale: 1,
       width: 1, height: 1, tint: '#ffffff', flipX: false, flipY: false, blocksLight: false,
     })
   }, crate)

@@ -132,7 +132,8 @@ describe('the join to the shipped pack', () => {
       readFileSync(`${dir}/${manifestFile}`, 'utf8'),
     ).entries;
 
-    for (const p of RAW) {
+    // The rubble pieces are measured too, but are props: no shipped pack has them.
+    for (const p of RAW.filter((r) => !r.key.startsWith('rubble_'))) {
       const matches = Object.entries(entries).filter(
         ([, e]) => e.type === 'object' && e.set === 'GG_Cave_Ink' && `${e.material}_${e.gridSize}` === p.key,
       );

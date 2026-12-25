@@ -1,0 +1,98 @@
+{
+  "name": "gg-demo",
+  "version": "0.2.0",
+  "description": "Good Goblin core map assets",
+  "theme": [
+    "fantasy"
+  ],
+  "entries": {
+    "door-double-closed": {
+      "type": "door",
+      "material": "door-double-closed",
+      "gridSize": "2x1",
+      "pieceType": "door",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 303,
+        "h": 120
+      },
+      "set": "demo-doors",
+      "tags": [
+        "door"
+      ]
+    },
+    "door-single-closed": {
+      "type": "door",
+      "material": "door-single-closed",
+      "gridSize": "1x1",
+      "pieceType": "door",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 157,
+        "h": 51
+      },
+      "set": "demo-doors",
+      "tags": [
+        "door"
+      ]
+    },
+    "floor_large_24x24_floor_A": {
+      "type": "floor",
+      "material": "floor_large",
+      "gridSize": "24x24",
+      "pieceType": "floor",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 4800,
+        "h": 4800
+      },
+      "set": "demo-floors",
+      "tags": [
+        "stone"
+      ]
+    },
+    "floor_small_8x8_floor_A": {
+      "type": "floor",
+      "material": "floor_small",
+      "gridSize": "8x8",
+      "pieceType": "floor",
+      "variant": "A",
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 1600,
+        "h": 1600
+      },
+      "set": "demo-floors",
+      "tags": [
+        "stone"
+      ]
+    }
+  },
+  "atlases": {},
+  "files": {
+    "door-double-closed_2x1_A-16073c60.webp": {
+      "checksum": "sha256:16073c60e28dc87885bc398effb89bf96cd4e5ed8ccf5c5ea06916653992ae65",
+      "size": 9882
+    },
+    "door-single-closed_1x1_A-20e46e55.webp": {
+      "checksum": "sha256:20e46e558df795bd70ec590ce9aad5b0625afe66af433e0a218aa87b328ce8c8",
+      "size": 2434
+    },
+    "floor_large_24x24_A-aded2c9e.webp": {
+      "checksum": "sha256:aded2c9e2d18923c145697819fba71c71a6bb719382a1b43e0ad9653e3512ea0",
+      "size": 204680
+    },
+    "floor_small_8x8_A-e88d378e.webp": {
+      "checksum": "sha256:e88d378e09c12c8a4b568a334e325c5b6800f117fc819d530503f06524ef72e4",
+      "size": 22978
+    }
+  },
+  "bundleSize": 239974
+}
