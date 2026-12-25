@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { prefetchSceneMap } from '../../session/loadSceneMap';
 import { useSessionStore } from '../../session/store';
+import { showToast } from '../../session/toasts';
 
 /**
  * Prepare (board 19): fetch a scene's map ahead of switching to it, so Switch now is
@@ -21,6 +22,10 @@ export async function prepareScene(sceneId: string, mapId: string): Promise<void
   try {
     await prefetchSceneMap(sceneId, mapId, token);
     usePreparedScenes.setState((s) => ({ ready: { ...s.ready, [sceneId]: mapId } }));
+  } catch (err) {
+    console.warn('[scenes] prepare failed', err);
+    const name = useSessionStore.getState().session?.scenes.find((s) => s.id === sceneId)?.name;
+    showToast({ message: `Could not get ${name ?? 'that scene'} ready. Try again in a moment.` });
   } finally {
     usePreparedScenes.setState((s) => {
       const pending = { ...s.pending };

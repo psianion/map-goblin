@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { roomLabel } from '@dnd/core/src/shared/prep';
-import type { Handout, StoryState } from '@dnd/mechanics/story';
+import { CAPTION_MAX, HANDOUTS_MAX, HANDOUT_TEXT_MAX, TITLE_MAX, type Handout, type StoryState } from '@dnd/mechanics/story';
 import { Button, Caption, Chip, IconKeyButton, Input, PrimaryButton, Seg, cn } from '@dnd/ui';
 import { EyeOff, FlipHorizontal2, Lock, Pencil, Trash2 } from '@dnd/ui/icons';
 import { notify } from '@dnd/ui/toast';
@@ -11,7 +11,7 @@ import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import { uploadArt } from '../tokens/portrait';
 import { Tip } from '../sound/SoundTiles';
 import { useMapRooms, useScenePrep } from '../triggers/scenePrep';
-import { currentAudience, stillUp, stillUpText, useStoryAudience } from './audience';
+import { EVERYONE_SEES, currentAudience, setAudience, stillUp, stillUpText, useKeptAudience, useNobodyChosen, useStoryAudience } from './audience';
 import { HandoutReader } from './HandoutReader';
 import { openHandouts } from './openHandouts';
 import { useSides } from './sides';
@@ -35,10 +35,11 @@ export function StoryBody() {
   const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
   const players = withoutSupersededSeats(roster).filter((p) => p.role === 'player');
   const audience = useStoryAudience();
-  const setAudience = (next: Partial<ReturnType<typeof useStoryAudience.getState>>): void => useStoryAudience.setState(next);
+  useKeptAudience(players);
   const [title, setTitle] = useState('');
+  const longTitle = title.trim().length > TITLE_MAX;
   const [titleMode, setTitleMode] = useState<'over' | 'full'>('over');
-  const { prep } = useScenePrep();
+  const { prep, loading, error, retry } = useScenePrep();
   const rooms = useMapRooms();
   const keyed = useMemo(() => (prep?.rooms ?? []).filter((k) => k.readAloud.trim()), [prep]);
   const [roomId, setRoomId] = useState('');
@@ -52,7 +53,7 @@ export function StoryBody() {
   return (
     <div className="flex flex-col gap-2.5" data-testid="story-body">
       <section className="flex flex-col gap-1">
-        <Caption>Show to players</Caption>
+        <Caption>Handouts go to</Caption>
         <Seg
           aria-label="Audience"
           options={[
@@ -82,7 +83,16 @@ export function StoryBody() {
 
       <section className="flex flex-col gap-1">
         <Caption>Title card</Caption>
-        <Input value={title} placeholder="Chapter two: The Web Gallery" aria-label="Title card" data-testid="story-title" onChange={(e) => setTitle(e.target.value)} />
+        <Input
+          value={title}
+          maxLength={TITLE_MAX}
+          aria-invalid={longTitle}
+          placeholder="Chapter two: The Web Gallery"
+          aria-label="Title card"
+          data-testid="story-title"
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        {longTitle && <p className="text-xs text-danger">A title is at most {TITLE_MAX} characters. This one has {title.trim().length}.</p>}
         <Seg
           aria-label="Title card mode"
           options={[
@@ -93,12 +103,13 @@ export function StoryBody() {
           onValueChange={(v) => setTitleMode(v as 'over' | 'full')}
         />
         <div className="flex gap-1">
-          <PrimaryButton className="h-6 px-2.5 text-xs" disabled={!title.trim()} data-testid="story-title-show" onClick={() => send('title-show', { text: title.trim(), mode: titleMode })}>
+          <PrimaryButton className="h-6 px-2.5 text-xs" disabled={!title.trim() || longTitle} data-testid="story-title-show" onClick={() => send('title-show', { text: title.trim(), mode: titleMode })}>
             Show
           </PrimaryButton>
           <Button variant="outline" size="sm" disabled={!story.titleCard} data-testid="story-title-hide" onClick={() => send('title-hide', {})}>
             Hide
           </Button>
+          <span className="self-center text-xs text-text-3">{EVERYONE_SEES}</span>
         </div>
         {story.titleCard && (
           <span className="text-xs text-text-3" data-testid="story-title-count">
@@ -109,7 +120,16 @@ export function StoryBody() {
 
       <section className="flex flex-col gap-1">
         <Caption>Read-aloud</Caption>
-        {keyed.length === 0 ? (
+        {loading ? (
+          <p className="text-xs text-text-3">Loading…</p>
+        ) : error ? (
+          <div className="flex flex-col items-start gap-1.5" role="alert">
+            <p className="text-xs text-danger">Could not load this scene's read-aloud text.</p>
+            <Button variant="outline" size="sm" data-testid="story-prep-retry" onClick={retry}>
+              Try again
+            </Button>
+          </div>
+        ) : keyed.length === 0 ? (
           <p className="text-xs text-text-3">No room on this scene has read-aloud text.</p>
         ) : (
           <>
@@ -127,16 +147,18 @@ export function StoryBody() {
               ))}
             </select>
             {room && <p className="line-clamp-3 border-l-2 border-line-strong pl-2 text-xs whitespace-pre-wrap text-text-2">{room.readAloud}</p>}
-            <Button
-              variant="outline"
-              size="sm"
-              className="self-start"
-              data-testid="story-share"
-              disabled={!room}
-              onClick={() => room && send('share-readaloud', { roomId: room.roomId, ...(sceneId ? { sceneId } : {}) })}
-            >
-              Share
-            </Button>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                data-testid="story-share"
+                disabled={!room}
+                onClick={() => room && send('share-readaloud', { roomId: room.roomId, ...(sceneId ? { sceneId } : {}) })}
+              >
+                Share
+              </Button>
+              <span className="text-xs text-text-3">{EVERYONE_SEES}</span>
+            </div>
           </>
         )}
       </section>
@@ -172,6 +194,11 @@ function HandoutCard({ h, shown }: { h: Handout; shown: StoryState['shown'] }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [reading, setReading] = useState(false);
   const side = useSides(h);
+  const nobody = useNobodyChosen();
+  const show = (mode: 'card' | 'full') => {
+    const audience = currentAudience();
+    if (audience) send('show', { handoutId: h.id, audience, mode });
+  };
   return (
     <li className="flex w-52 shrink-0 flex-col gap-1 rounded-control border border-line p-1.5" data-testid="handout-card" data-shown={isShown || undefined}>
       <button
@@ -215,10 +242,10 @@ function HandoutCard({ h, shown }: { h: Handout; shown: StoryState['shown'] }) {
             </Button>
           ) : (
             <>
-              <Button variant="outline" size="xs" data-testid="handout-show" onClick={() => send('show', { handoutId: h.id, audience: currentAudience(), mode: 'card' })}>
+              <Button variant="outline" size="xs" disabled={nobody} data-testid="handout-show" onClick={() => show('card')}>
                 Show
               </Button>
-              <Button variant="outline" size="xs" data-testid="handout-full" onClick={() => send('show', { handoutId: h.id, audience: currentAudience(), mode: 'full' })}>
+              <Button variant="outline" size="xs" disabled={nobody} data-testid="handout-full" onClick={() => show('full')}>
                 Full screen
               </Button>
             </>
@@ -234,6 +261,11 @@ function HandoutCard({ h, shown }: { h: Handout; shown: StoryState['shown'] }) {
             </Tip>
           </span>
         </div>
+      )}
+      {nobody && !h.gmOnly && (
+        <span className="h-4 shrink-0 text-xs text-text-3" data-testid="handout-nobody">
+          Pick who sees it
+        </span>
       )}
       {(h.back || h.gmOnly) && (
         <span className="flex h-4 shrink-0 items-center gap-1 text-xs text-text-3" data-testid="handout-side">
@@ -257,13 +289,24 @@ function HandoutCard({ h, shown }: { h: Handout; shown: StoryState['shown'] }) {
 export function StoryStrip() {
   const story = useStory();
   const seats = withoutSupersededSeats(useSessionStore((s) => s.session?.players ?? NO_PLAYERS));
+  useKeptAudience(seats.filter((p) => p.role === 'player'));
   const [adding, setAdding] = useState(false);
   const [caption, setCaption] = useState('');
   const [text, setText] = useState('');
   const [assetId, setAssetId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const ready = !!caption.trim() && (!!text.trim() || !!assetId) && !uploading;
+  const full = story.handouts.length >= HANDOUTS_MAX;
+  const fullWords = `A campaign holds at most ${HANDOUTS_MAX} handouts. Delete one first.`;
+  const problem = full
+    ? fullWords
+    : caption.trim().length > CAPTION_MAX
+      ? `A caption is at most ${CAPTION_MAX} characters. This one has ${caption.trim().length}.`
+      : text.trim().length > HANDOUT_TEXT_MAX
+        ? `The text is at most ${HANDOUT_TEXT_MAX} characters. This one has ${text.trim().length}.`
+        : null;
+  const missing = !caption.trim() || (!text.trim() && !assetId);
+  const ready = !problem && !missing && !uploading;
   const pickImage = async (file: File | undefined) => {
     if (!file) return;
     setUploading(true);
@@ -296,7 +339,7 @@ export function StoryStrip() {
             setAdding(false);
           }}
         >
-          <Input value={caption} placeholder="Caption" aria-label="Handout caption" onChange={(e) => setCaption(e.target.value)} />
+          <Input value={caption} maxLength={CAPTION_MAX} placeholder="Caption" aria-label="Handout caption" onChange={(e) => setCaption(e.target.value)} />
           <HandoutThumb assetId={assetId ?? undefined} alt="Handout image" className="h-16 shrink-0" />
           <Button type="button" variant="outline" size="sm" className="self-start" disabled={uploading} data-testid="handout-image" onClick={() => fileRef.current?.click()}>
             {uploading ? 'Uploading…' : assetId ? 'Replace image' : 'Add image'}
@@ -307,7 +350,12 @@ export function StoryStrip() {
             accept="image/png,image/jpeg,image/webp"
             className="hidden"
             data-testid="handout-image-input"
-            onChange={(e) => void pickImage(e.target.files?.[0])}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              // Emptied, so picking the same file again after a failure is a change too.
+              e.target.value = '';
+              void pickImage(file);
+            }}
           />
           <textarea
             value={text}
@@ -317,6 +365,13 @@ export function StoryStrip() {
             className="rounded-control border border-line bg-panel px-2 py-1 text-xs text-text"
             onChange={(e) => setText(e.target.value)}
           />
+          {problem ? (
+            <p role="alert" className="text-xs text-danger" data-testid="handout-problem">
+              {problem}
+            </p>
+          ) : (
+            missing && <p className="text-xs text-text-3">Needs a caption, and a picture or some text.</p>
+          )}
           <div className="flex gap-1">
             <PrimaryButton type="submit" className="h-6 px-2.5 text-xs" disabled={!ready}>
               Add
@@ -327,13 +382,20 @@ export function StoryStrip() {
           </div>
         </form>
       ) : (
-        <div className="flex shrink-0 items-start gap-1.5">
-          <Button variant="outline" size="sm" data-testid="handout-add" onClick={() => setAdding(true)}>
-            Add handout
-          </Button>
-          <Button variant="outline" size="sm" data-testid="handout-make" onClick={() => void openHandouts()}>
-            Make in Handouts
-          </Button>
+        <div className="flex shrink-0 flex-col items-start gap-1">
+          <div className="flex gap-1.5">
+            <Button variant="outline" size="sm" data-testid="handout-add" disabled={full} onClick={() => setAdding(true)}>
+              Add handout
+            </Button>
+            <Button variant="outline" size="sm" data-testid="handout-make" onClick={() => void openHandouts()}>
+              Make in Handouts
+            </Button>
+          </div>
+          {full && (
+            <p className="w-0 min-w-full text-xs text-text-3" data-testid="handouts-full">
+              {fullWords}
+            </p>
+          )}
         </div>
       )}
       {story.shown && (

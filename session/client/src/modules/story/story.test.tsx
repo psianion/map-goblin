@@ -3,14 +3,16 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { PROTOCOL_VERSION, type PlayerInfo, type SessionState } from '@dnd/core/src/shared/protocol';
 import type { WebSocketClient } from '../../session/WebSocketClient';
 import { useSessionStore } from '../../session/store';
-import { useStoryAudience } from './audience';
+import { audienceKey, useStoryAudience } from './audience';
+import { uploadArt } from '../tokens/portrait';
 import { JournalSheet } from './JournalSheet';
 import { StoryOverlay } from './StoryOverlay';
 import { StoryBody, StoryStrip } from './StoryTab';
 import { setReplaying } from '../../replay/replaying';
 
+const { prepNow } = vi.hoisted(() => ({ prepNow: { extra: {} as Record<string, unknown> } }));
 vi.mock('../triggers/scenePrep', () => ({
-  useScenePrep: () => ({ prep: { rooms: [{ roomId: 'r1', readAloud: 'Webs hang thick.', notes: '', treasure: '', traps: [], checks: [] }] }, inertById: {}, roomVerdicts: {}, error: null }),
+  useScenePrep: () => ({ ...prepNow.extra, prep: { rooms: [{ roomId: 'r1', readAloud: 'Webs hang thick.', notes: '', treasure: '', traps: [], checks: [] }] }, inertById: {}, roomVerdicts: {}, error: prepNow.extra.failed ?? null }),
   useMapRooms: () => new Map([['r1', { id: 'r1', name: 'Gallery' }]]),
 }));
 vi.mock('../tokens/portrait', () => ({ uploadArt: vi.fn(async () => 'a1') }));
@@ -51,7 +53,9 @@ function capture(): Sent[] {
 
 beforeEach(() => {
   cleanup();
-  useStoryAudience.setState({ mode: 'all', chosen: [] });
+  localStorage.removeItem(audienceKey('c1'));
+  prepNow.extra = {};
+  useStoryAudience.setState({ mode: 'all', chosen: [], table: null });
   useSessionStore.setState({ you: dm, session: session() });
 });
 
@@ -88,6 +92,102 @@ describe('Story tab', () => {
     fireEvent.change(screen.getByLabelText('Handout text'), { target: { value: 'X marks it' } });
     fireEvent.click(screen.getByText('Add'));
     expect(sent[1]).toMatchObject({ action: 'handout-upsert', payload: { caption: 'Map', text: 'X marks it' } });
+  });
+
+  it('Chosen with nobody ticked shows to nobody, and says what is missing', () => {
+    const sent = capture();
+    useStoryAudience.setState({ mode: 'chosen', chosen: [] });
+    render(<StoryStrip />);
+    for (const id of ['handout-show', 'handout-full']) {
+      expect((screen.getByTestId(id) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(screen.getByTestId(id));
+    }
+    expect(screen.getByTestId('handout-nobody').textContent).toBe('Pick who sees it');
+    expect(sent).toEqual([]);
+    act(() => useStoryAudience.setState({ chosen: ['p1'] }));
+    expect(screen.queryByTestId('handout-nobody')).toBeNull();
+    fireEvent.click(screen.getByTestId('handout-show'));
+    expect(sent).toHaveLength(1);
+  });
+
+  it('says the picker is for handouts, and that the title card and the read-aloud go to everyone', () => {
+    render(<StoryBody />);
+    expect(screen.getByTestId('story-body').textContent).toContain('Handouts go to');
+    expect(screen.getAllByText('Everyone sees this')).toHaveLength(2);
+  });
+
+  it('remembers the audience of this table across a reload, and lets go of a player who left', () => {
+    const { unmount } = render(<StoryBody />);
+    fireEvent.click(screen.getByTestId('story-audience-chosen'));
+    fireEvent.click(screen.getByRole('button', { name: 'Pia' }));
+    unmount();
+    // A reload: the store is new, the browser still has the choice.
+    useStoryAudience.setState({ mode: 'all', chosen: [], table: null });
+    render(<StoryBody />);
+    expect(useStoryAudience.getState()).toMatchObject({ mode: 'chosen', chosen: ['p1'] });
+    act(() => useSessionStore.setState({ session: { ...session(), players: [dm] } }));
+    expect(useStoryAudience.getState()).toMatchObject({ mode: 'chosen', chosen: [] });
+    // Another table starts from everyone.
+    act(() => useSessionStore.setState({ session: { ...session(), campaignId: 'c2' } }));
+    expect(useStoryAudience.getState()).toMatchObject({ mode: 'all', chosen: [] });
+  });
+
+  it('a handout that is too long says so and keeps its text', () => {
+    const sent = capture();
+    render(<StoryStrip />);
+    fireEvent.click(screen.getByTestId('handout-add'));
+    fireEvent.change(screen.getByLabelText('Handout caption'), { target: { value: 'c'.repeat(81) } });
+    fireEvent.change(screen.getByLabelText('Handout text'), { target: { value: 't'.repeat(2001) } });
+    expect(screen.getByTestId('handout-problem').textContent).toBe('A caption is at most 80 characters. This one has 81.');
+    fireEvent.change(screen.getByLabelText('Handout caption'), { target: { value: 'Letter' } });
+    expect(screen.getByTestId('handout-problem').textContent).toBe('The text is at most 2000 characters. This one has 2001.');
+    fireEvent.submit(screen.getByTestId('handout-form'));
+    expect(sent).toEqual([]);
+    expect((screen.getByLabelText('Handout text') as HTMLTextAreaElement).value).toHaveLength(2001);
+  });
+
+  it('says a campaign is full of handouts, and that a title is too long', () => {
+    const sent = capture();
+    const handouts = Array.from({ length: 200 }, (_, i) => ({ id: `h${i}`, caption: 'Letter', text: 'x', gmOnly: true }));
+    useSessionStore.setState({ session: session({ ...story, handouts }) });
+    const { unmount } = render(<StoryStrip />);
+    expect((screen.getByTestId('handout-add') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('handouts-full').textContent).toBe('A campaign holds at most 200 handouts. Delete one first.');
+    unmount();
+    render(<StoryBody />);
+    fireEvent.change(screen.getByTestId('story-title'), { target: { value: 'x'.repeat(121) } });
+    expect((screen.getByTestId('story-title-show') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('story-body').textContent).toContain('A title is at most 120 characters. This one has 121.');
+    expect(sent).toEqual([]);
+  });
+
+  it('takes the same picture again after a failed upload', async () => {
+    vi.mocked(uploadArt).mockClear().mockRejectedValueOnce(new Error('Upload failed.'));
+    render(<StoryStrip />);
+    fireEvent.click(screen.getByTestId('handout-add'));
+    const input = screen.getByTestId('handout-image-input') as HTMLInputElement;
+    const cleared = vi.spyOn(input, 'value', 'set');
+    const files = [new File(['x'], 'map.png', { type: 'image/png' })];
+    fireEvent.change(input, { target: { files } });
+    expect(cleared).toHaveBeenLastCalledWith('');
+    await screen.findByText('Add image');
+    fireEvent.change(input, { target: { files } });
+    await screen.findByText('Replace image');
+    expect(uploadArt).toHaveBeenCalledTimes(2);
+  });
+
+  it('read-aloud says it is loading, and that it failed with a way to try again', () => {
+    prepNow.extra = { loading: true };
+    const { unmount } = render(<StoryBody />);
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    expect(screen.queryByTestId('story-share')).toBeNull();
+    unmount();
+    const retry = vi.fn();
+    prepNow.extra = { retry, failed: '500' };
+    render(<StoryBody />);
+    expect(screen.getByText("Could not load this scene's read-aloud text.")).toBeTruthy();
+    fireEvent.click(screen.getByTestId('story-prep-retry'));
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
   it('adds a handout that is only an image', async () => {

@@ -140,6 +140,15 @@ export const useNewTokenDefaults = create<NewTokenDefaults & { set: (patch: Part
   },
 }));
 
+// The server's limits (packages/mechanics/src/tokens/validate.ts), which `@dnd/mechanics/tokens` does not export.
+export const NAME_MAX = 60;
+export const AC_MAX = 99;
+export const SPEED_MAX = 999;
+export const EFFECT_NAME_MAX = 40;
+export const EFFECTS_MAX = 20;
+export const ROUNDS_MAX = 999;
+export const LIBRARY_MAX = 500;
+
 /** The value string a whole-number field holds, '' when the field is unset. */
 export const numText = (n: number | undefined): string => (n === undefined ? '' : String(n));
 
@@ -149,6 +158,11 @@ export function parseWhole(text: string, min: number, max: number): number | und
   const n = Number(text);
   if (!Number.isInteger(n) || n < min || n > max) return undefined;
   return n;
+}
+
+/** What is wrong with a whole-number field's text, or undefined. Blank is unset, not wrong. */
+export function wholeProblem(text: string, min: number, max: number): string | undefined {
+  return text.trim() === '' || parseWhole(text, min, max) !== undefined ? undefined : `Whole number, ${min} to ${max}`;
 }
 
 /** The dock row's context text while the Tokens tab is open: "4 on the map, 1 hidden". */

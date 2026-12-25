@@ -81,6 +81,18 @@ describe('CombatBar', () => {
     expect(screen.queryByTestId('combat-end-turn')).toBeNull();
   });
 
+  it('has Previous off on the first turn, and says so', () => {
+    const first = session('running', 0);
+    (first.modules.initiative as { round: number }).round = 1;
+    useSessionStore.setState({ you: dm, session: first });
+    render(<CombatBar />);
+    expect((screen.getByTestId('combat-previous') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('combat-bar').textContent).toContain('First turn');
+    act(() => useSessionStore.setState({ session: session('running', 0) }));
+    expect((screen.getByTestId('combat-previous') as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId('combat-bar').textContent).not.toContain('First turn');
+  });
+
   it('selects a combatant token when the DM picks its chip, and not for a player', () => {
     useSessionStore.setState({ you: dm, session: session('running', 0) });
     const { unmount } = render(<CombatBar />);

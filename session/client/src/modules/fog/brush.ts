@@ -6,13 +6,27 @@
 import { create } from 'zustand';
 import { useStore } from '@dnd/core/src/store/store';
 import { shownLevelId } from '@dnd/core/src/store/selectors';
-import type { FogBrushOp } from '@dnd/mechanics/fog';
+import { fogOn, type FogBrushOp, type FogState } from '@dnd/mechanics/fog';
+import { readRemembered, remember } from '../../session/remembered';
+import { useSessionStore } from '../../session/store';
 import { useActiveTool } from '../../session/tools';
+import { sceneFog } from './fog';
+
+export const BRUSH_SIZE_KEY = 'gg-fog-brush-size';
+const SIZE_DEFAULT = 3;
+
+const clampSize = (size: number): number => Math.max(1, Math.min(5, Math.round(size)));
+
+/** The size this browser last picked, else the default. */
+function rememberedSize(): number {
+  const n = Number(readRemembered(BRUSH_SIZE_KEY) ?? SIZE_DEFAULT);
+  return Number.isFinite(n) ? clampSize(n) : SIZE_DEFAULT;
+}
 
 interface BrushStore {
   /** Which way a stroke paints. Alt held at the start of a stroke paints the other way. */
   op: FogBrushOp;
-  /** The disc's diameter, in cells, 1 to 5. */
+  /** The disc's diameter, in cells, 1 to 5; remembered in this browser. */
   size: number;
   setOp: (op: FogBrushOp) => void;
   setSize: (size: number) => void;
@@ -20,9 +34,12 @@ interface BrushStore {
 
 export const useFogBrush = create<BrushStore>()((set) => ({
   op: 'clear',
-  size: 3,
+  size: rememberedSize(),
   setOp: (op) => set({ op }),
-  setSize: (size) => set({ size: Math.max(1, Math.min(5, Math.round(size))) }),
+  setSize: (size) => {
+    set({ size: clampSize(size) });
+    remember(BRUSH_SIZE_KEY, String(clampSize(size)));
+  },
 }));
 
 /**
@@ -55,6 +72,20 @@ export function toggleBrush(op: FogBrushOp): void {
     return;
   }
   armBrush(op);
+}
+
+/**
+ * Puts the brush down once the fog it was armed on is gone: the live scene changed, or its fog
+ * went off (the switch, an undo), where a stroke would paint nothing anyone sees.
+ */
+export function watchFogBrush(): () => void {
+  return useSessionStore.subscribe((s, prev) => {
+    if (!brushArmed() || s.session === prev.session) return;
+    const sceneId = s.session?.activeSceneId;
+    const moved = sceneId !== prev.session?.activeSceneId;
+    if (!moved && s.session?.modules.fog === prev.session?.modules.fog) return;
+    if (moved || !fogOn(sceneFog(s.session?.modules.fog as FogState | undefined, sceneId))) useActiveTool.getState().setActiveTool(null);
+  });
 }
 
 /**

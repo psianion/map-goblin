@@ -46,12 +46,18 @@ export interface CombatBar {
   round: number;
   /** The DM: Next and Previous are theirs. */
   canAdvance: boolean;
+  /** There is a turn to go back to: false on the encounter's first. */
+  canGoBack: boolean;
   /** The current combatant is this seat's: End turn is theirs. */
   isMyTurn: boolean;
   next: () => void;
   previous: () => void;
   endTurn: () => void;
 }
+
+/** Whether Previous has a turn to go back to, by the server's own rule (`previous` in the initiative module). */
+export const hasEarlierTurn = (state: Pick<InitiativeState, 'status' | 'round' | 'turn'>): boolean =>
+  state.status === 'running' && !(state.round <= 1 && state.turn === 0);
 
 const next = () => sendInitiative('next');
 const previous = () => sendInitiative('previous');
@@ -108,6 +114,7 @@ export function combatBarOf(
     current: order.length > 0 ? turn : -1,
     round: running ? state.round : 0,
     canAdvance: dm && order.length > 0,
+    canGoBack: dm && running && hasEarlierTurn(state),
     isMyTurn: !dm && !!now && !!you && now.identityId === you.identityId,
     next,
     previous,

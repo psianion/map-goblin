@@ -25,18 +25,20 @@ export function SoundTiles({
   value,
   onPick,
   none,
+  disabled,
   testId,
 }: {
   sounds: readonly SoundEntry[];
   value: string | null;
   onPick: (soundId: string | null) => void;
   none?: boolean;
+  disabled?: boolean;
   testId?: string;
 }) {
   return (
     <div className="flex flex-wrap gap-2" data-testid={testId}>
       {none ? (
-        <Tile name="None" active={value === null} data-testid={testId && `${testId}-none`} onClick={() => onPick(null)}>
+        <Tile name="None" active={value === null} disabled={disabled} data-testid={testId && `${testId}-none`} onClick={() => onPick(null)}>
           <Ban aria-hidden strokeWidth={1.75} className="absolute inset-0 m-auto size-4 text-text-3" />
         </Tile>
       ) : null}
@@ -44,7 +46,7 @@ export function SoundTiles({
         const Icon = KIND_ICON[s.kind];
         return (
           <div key={s.id} className="relative">
-            <Tile name={s.title} title={s.title} active={value === s.id} data-testid={testId && `${testId}-${s.id}`} onClick={() => onPick(s.id)}>
+            <Tile name={s.title} title={s.title} active={value === s.id} disabled={disabled} data-testid={testId && `${testId}-${s.id}`} onClick={() => onPick(s.id)}>
               <Icon aria-hidden strokeWidth={1.75} className="absolute inset-0 m-auto size-4 text-text-2" />
             </Tile>
             <Tip label={`Play ${s.title}`}>
@@ -52,6 +54,7 @@ export function SoundTiles({
                 size={26}
                 icon={Play}
                 label={`Play ${s.title}`}
+                disabled={disabled}
                 data-testid={testId && `${testId}-${s.id}-play`}
                 className="absolute top-0.5 right-0.5 size-5 rounded-pill bg-panel/90 [&_svg]:size-3"
                 onClick={() => mixer.previewSound(s)}

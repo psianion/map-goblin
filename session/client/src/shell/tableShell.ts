@@ -23,6 +23,13 @@ export interface TableShell {
   toggleDiagnostics: () => void;
 }
 
+/** True while `toggleDock` brings the last tab back, which is not the DM picking a tab. */
+let reopening = false;
+export const isReopeningDock = (): boolean => reopening;
+
+/** Cards drawn only while their tab is open, by the start of the card's id. */
+const TAB_CARDS: Partial<Record<DockTabId, string>> = { sound: 'sound:' };
+
 export const useTableShell = create<TableShell>()((set, get) => ({
   dockTab: null,
   lastDockTab: DOCK_TAB_ORDER[0],
@@ -30,8 +37,19 @@ export const useTableShell = create<TableShell>()((set, get) => ({
   diagnostics: false,
   pickDockTab: (id) => set(get().dockTab === id ? { dockTab: null } : { dockTab: id, lastDockTab: id }),
   foldDock: () => set({ dockTab: null }),
-  toggleDock: () => set({ dockTab: get().dockTab ? null : get().lastDockTab }),
+  toggleDock: () => {
+    reopening = true;
+    set({ dockTab: get().dockTab ? null : get().lastDockTab });
+    reopening = false;
+  },
   openCard: (card) => set({ card }),
   closeCard: () => set({ card: null }),
   toggleDiagnostics: () => set({ diagnostics: !get().diagnostics }),
 }));
+
+// A tab's own card goes with its tab: left behind it would draw nothing and still take an Esc.
+useTableShell.subscribe((s, prev) => {
+  if (!prev.dockTab || s.dockTab === prev.dockTab) return;
+  const own = TAB_CARDS[prev.dockTab];
+  if (own && s.card?.startsWith(own)) s.closeCard();
+});

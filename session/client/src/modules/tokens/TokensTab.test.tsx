@@ -6,16 +6,25 @@ import { useTableShell } from '../../shell/tableShell';
 import { useActiveTool } from '../../session/tools';
 import { TOKEN_DEF_DRAG, useTokenInteraction } from './drag';
 import { TokensTab } from './TokensTab';
-import { openTokensTab, useTokensTab } from './tokensTabState';
-import { BRAM, YARA, def, seat, sent, token, tokensState } from './playTestSeat';
+import { openTokensTab, showInLibrary, useTokensTab } from './tokensTabState';
+import { BRAM, DM, YARA, def, seat, sent, token, tokensState } from './playTestSeat';
 import { filterLibrary, placedCounts, tokensContext } from './play';
+import { resetScenePrep } from '../triggers/scenePrep';
+import { useSessionStore } from '../../session/store';
 import { seatColour } from '../../shell/seatColour';
 
+const { prep, frameWorldPoint } = vi.hoisted(() => ({ prep: { answer: (): Promise<unknown> => Promise.reject(new Error('unset')) }, frameWorldPoint: vi.fn() }));
 vi.mock('./portrait', () => ({ usePortrait: () => null, uploadArt: vi.fn(async () => 'new-art') }));
+vi.mock('../../session/auth', async (real) => ({ ...(await real<object>()), getScenePrep: () => prep.answer() }));
+vi.mock('../../renderer/camera', async (real) => ({ ...(await real<object>()), frameWorldPoint }));
 
 beforeEach(() => {
   useTokenInteraction.setState({ selectedId: null, selectedIds: [], placingDefId: null, placeHidden: false });
-  useTokensTab.setState({ view: 'party', seatId: null, seatPanel: null, typeEditor: null });
+  useTokensTab.setState({ view: 'party', seatId: null, seatPanel: null, typeEditor: null, libraryFilter: 'all', librarySearch: '' });
+  useTokenInteraction.setState({ pointed: false });
+  resetScenePrep();
+  prep.answer = () => Promise.resolve({ prep: null, resolved: [], resolvedNotes: [] });
+  frameWorldPoint.mockClear();
   useTableShell.setState({ dockTab: null, lastDockTab: 'fog', card: null });
   useActiveTool.getState().setActiveTool(null);
   useStore.setState({ levels: [] } as never);
@@ -115,10 +124,36 @@ describe('Party view', () => {
     expect(within(ola).getByTestId(`party-change-${YARA.identityId}`).textContent).toBe('Choose a character');
   });
 
-  it('says the character appears at Start before the table starts', () => {
-    seat({ tokens: tokensState([], library), table: { started: false } });
+  it('says the character appears at Start only where Start has somewhere to put it', () => {
+    const where = () => screen.getByTestId(`party-where-${BRAM.identityId}`).textContent;
+    const table = { started: false };
+    const partyStart = { 'scene-1': { x0: 0, y0: 0, x1: 2, y1: 2 } };
+    seat({ tokens: { ...tokensState([], library), partyStart }, table });
     render(<TokensTab />);
-    expect(screen.getByTestId(`party-where-${BRAM.identityId}`).textContent).toBe('Appears on the map at Start');
+    expect(where()).toBe('Appears on the map at Start');
+    // Beside a character already standing there will do.
+    const yara = token({ id: 'y', defId: 'yara', name: 'Yara', kind: 'pc' });
+    act(() => void seat({ tokens: tokensState([yara], library), table }));
+    expect(where()).toBe('Appears on the map at Start');
+    act(() => void seat({ tokens: tokensState([], library), table }));
+    expect(where()).toBe('No start area on this scene. Put them on the map by hand.');
+  });
+
+  it('Gather party is off until there is somewhere to gather, and says where', () => {
+    seat({ tokens: tokensState(onMap, library) });
+    render(<TokensTab />);
+    const where = () => screen.getByTestId('tokens-gather-where').textContent;
+    const button = () => screen.getByTestId('tokens-gather') as HTMLButtonElement;
+    expect(button().disabled).toBe(true);
+    expect(where()).toBe('Select a token, or point at the map, to gather there');
+    act(() => useTokenInteraction.setState({ pointed: true }));
+    expect(button().disabled).toBe(false);
+    expect(where()).toBe('Gathers where the pointer last was on the map');
+    act(() => useTokenInteraction.getState().select('g1'));
+    expect(where()).toBe('Gathers around Goblin 1');
+    act(() => void seat({ tokens: tokensState([onMap[0]!], library) }));
+    expect(button().disabled).toBe(true);
+    expect(where()).toBe('No character on this map to gather');
   });
 
   it('says so when nobody has joined', () => {
@@ -215,11 +250,47 @@ describe('Library view', () => {
     const data = new Map<string, string>();
     fireEvent.dragStart(tile, { dataTransfer: { setData: (k: string, v: string) => data.set(k, v), effectAllowed: '' } });
     expect(data.get(TOKEN_DEF_DRAG)).toBe('bram');
-    fireEvent.click(tile, { altKey: true });
-    expect(useTokenInteraction.getState()).toMatchObject({ placingDefId: 'bram', placeHidden: true });
-    expect(screen.getByTestId('tokens-arm-hint').textContent).toBe('Click the map to place Bram. Hold Alt to place it hidden.');
-    fireEvent.click(screen.getAllByTestId('token-tile')[0]);
+    fireEvent.click(screen.getAllByTestId('token-tile')[1], { altKey: true });
+    expect(useTokenInteraction.getState()).toMatchObject({ placingDefId: 'gob', placeHidden: true });
+    expect(screen.getByTestId('tokens-arm-hint').textContent).toBe('Click the map to place Goblin. Hold Alt to place it hidden.');
+    fireEvent.click(screen.getAllByTestId('token-tile')[1]);
     expect(useTokenInteraction.getState().placingDefId).toBeNull();
+  });
+
+  it('marks a character already on the map, and a click finds its token instead of arming', () => {
+    seat({ tokens: tokensState(onMap, library) });
+    render(<TokensTab />);
+    const [bram, , , yara] = screen.getAllByTestId('token-tile');
+    expect(bram.textContent).toContain('On the map');
+    expect(yara.textContent).not.toContain('On the map');
+    fireEvent.click(bram);
+    expect(useTokenInteraction.getState()).toMatchObject({ placingDefId: null, selectedId: 'b' });
+    expect(frameWorldPoint).toHaveBeenLastCalledWith(4.5, 4.5);
+    fireEvent.click(yara);
+    expect(useTokenInteraction.getState().placingDefId).toBe('yara');
+  });
+
+  it('keeps the chip and the search while the tab is away', () => {
+    seat({ tokens: tokensState(onMap, library) });
+    const { unmount } = render(<TokensTab />);
+    fireEvent.click(screen.getByTestId('tokens-filter-monster'));
+    fireEvent.change(screen.getByTestId('tokens-search'), { target: { value: 'gob' } });
+    unmount();
+    render(<TokensTab />);
+    expect(screen.getByTestId('tokens-filter-monster').getAttribute('aria-pressed')).toBe('true');
+    expect((screen.getByTestId('tokens-search') as HTMLInputElement).value).toBe('gob');
+  });
+
+  it('a new type clears the chip and the search that would hide it, and only those', () => {
+    useTokensTab.setState({ libraryFilter: 'pc', librarySearch: 'og' });
+    showInLibrary(def({ id: 'new', name: 'Ogre', kind: 'monster' }));
+    expect(useTokensTab.getState()).toMatchObject({ libraryFilter: 'all', librarySearch: 'og' });
+    useTokensTab.setState({ libraryFilter: 'monster', librarySearch: 'gob' });
+    showInLibrary(def({ id: 'new', name: 'Ogre', kind: 'monster' }));
+    expect(useTokensTab.getState()).toMatchObject({ libraryFilter: 'monster', librarySearch: '' });
+    useTokensTab.setState({ libraryFilter: 'prepped' });
+    showInLibrary(def({ id: 'new', name: 'Ogre', kind: 'monster' }));
+    expect(useTokensTab.getState().libraryFilter).toBe('all');
   });
 
   it('the pencil opens the type editor across the tab without arming, and a double-click does nothing', () => {
@@ -247,6 +318,77 @@ describe('Library view', () => {
     expect(useTokensTab.getState().typeEditor).toEqual({});
     expect((screen.getByTestId('token-type-name') as HTMLInputElement).value).toBe('');
     expect(screen.queryByTestId('token-type-delete')).toBeNull();
+  });
+});
+
+const roomKey = (roomId: string, name: string, monster: string) => ({ roomId, readAloud: '', notes: '', treasure: '', traps: [], checks: [], encounter: { name, monsters: [{ id: 'm', name: monster, count: 2 }] } });
+const prepared = {
+  prep: { triggers: [], notes: [], rooms: [roomKey('r1', 'Hall guards', 'Goblin'), roomKey('r2', 'The den', 'Warg')] },
+  resolved: [],
+  resolvedNotes: [],
+  resolvedRooms: [{ roomId: 'r1' }, { roomId: 'r2', inert: 'room was deleted' }],
+};
+
+describe('Prepped encounters in the Library', () => {
+  beforeEach(() => useTokensTab.setState({ view: 'library', libraryFilter: 'prepped' }));
+
+  it('says it is loading, that it failed with a way to try again, and none only when there are none', async () => {
+    prep.answer = () => Promise.reject(new Error('500'));
+    seat({ tokens: tokensState([], library) });
+    render(<TokensTab />);
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    prep.answer = () => Promise.resolve({ prep: null, resolved: [], resolvedNotes: [] });
+    fireEvent.click(await screen.findByTestId('prepped-retry'));
+    expect(await screen.findByText('No room on this scene has an encounter prepared.')).toBeTruthy();
+  });
+
+  it('the search keeps an encounter by its name or its monsters, and a disabled Spawn says why', async () => {
+    prep.answer = () => Promise.resolve(prepared);
+    seat({ tokens: tokensState([], library) });
+    render(<TokensTab />);
+    expect(await screen.findAllByTestId('prepped-encounter')).toHaveLength(2);
+    fireEvent.change(screen.getByTestId('tokens-search'), { target: { value: 'warg' } });
+    const [den] = screen.getAllByTestId('prepped-encounter');
+    expect(screen.getAllByTestId('prepped-encounter')).toHaveLength(1);
+    expect((within(den).getByTestId('prepped-spawn') as HTMLButtonElement).disabled).toBe(true);
+    expect(within(den).getByTestId('prepped-spawn-why').textContent).toBe('Cannot spawn: its room is gone from the map.');
+    fireEvent.change(screen.getByTestId('tokens-search'), { target: { value: 'dragon' } });
+    expect(screen.getByText('No prepared encounter matches the search.')).toBeTruthy();
+  });
+
+  it('spawns once per press, and asks before a second wave', async () => {
+    prep.answer = () => Promise.resolve(prepared);
+    const spy = seat({ tokens: tokensState([], library) });
+    render(<TokensTab />);
+    const button = () => screen.getAllByTestId('prepped-spawn')[0];
+    await screen.findAllByTestId('prepped-encounter');
+    fireEvent.click(button());
+    fireEvent.click(button());
+    const spawn = ['triggers', 'spawn-encounter', { sceneId: 'scene-1', roomId: 'r1' }];
+    expect(sent(spy)).toEqual([spawn]);
+    // The server's stamp arrives.
+    const stamp = (at: number) =>
+      act(() =>
+        useSessionStore.setState((s) => ({
+          session: { ...s.session!, modules: { ...s.session!.modules, triggers: { byScene: { 'scene-1': { fired: { 'spawn:r1': at } } } } } },
+        })),
+      );
+    stamp(1);
+    expect(button().textContent).toBe('Spawn again');
+    fireEvent.click(button());
+    expect(screen.getByTestId('prepped-spawn-ask').textContent).toContain('Already spawned. Spawn another wave?');
+    fireEvent.click(screen.getByTestId('prepped-spawn-cancel'));
+    expect(sent(spy)).toHaveLength(1);
+    fireEvent.click(button());
+    fireEvent.click(screen.getByTestId('prepped-spawn-another'));
+    expect(sent(spy)).toEqual([spawn, spawn]);
+    // Held until its own stamp, or a second: the question answered again sends nothing.
+    fireEvent.click(button());
+    fireEvent.click(screen.getByTestId('prepped-spawn-another'));
+    expect(sent(spy)).toHaveLength(2);
+    stamp(2);
+    fireEvent.click(screen.getByTestId('prepped-spawn-another'));
+    expect(sent(spy)).toHaveLength(3);
   });
 });
 
@@ -303,11 +445,24 @@ describe('On the map view', () => {
     expect(screen.queryByRole('combobox', { name: 'Level' })).toBeNull();
   });
 
-  it('Edit type opens the type editor, and is off for a token with no type', () => {
-    seat({ tokens: tokensState([...onMap, token({ id: 'loose', name: 'Rat', defId: null })], library) });
+  it('Owner offers a player who rejoined once', () => {
+    const gone = { ...BRAM, identityId: 'p-old', connected: false };
+    seat({ tokens: tokensState(onMap, library) }, undefined, [DM, gone, BRAM, YARA]);
+    useTokenInteraction.getState().select('g1');
+    render(<TokensTab />);
+    fireEvent.click(screen.getByRole('combobox', { name: 'Owner' }));
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['The DM', 'Sam', 'Ola']);
+  });
+
+  it('Edit type opens the type editor, and is off, saying why, for a token whose type is gone or never was', () => {
+    seat({ tokens: tokensState([...onMap, token({ id: 'loose', name: 'Rat', defId: null }), token({ id: 'orphan', name: 'Bat', defId: 'deleted' })], library) });
     useTokenInteraction.getState().select('loose');
     render(<TokensTab />);
     expect((screen.getByTestId('token-panel-edit-type') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('token-panel-no-type').textContent).toBe('It has no type.');
+    act(() => useTokenInteraction.getState().select('orphan'));
+    expect((screen.getByTestId('token-panel-edit-type') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('token-panel-no-type').textContent).toBe('Its type was deleted.');
     act(() => useTokenInteraction.getState().select('g1'));
     fireEvent.click(screen.getByTestId('token-panel-edit-type'));
     expect(useTokensTab.getState().typeEditor).toEqual({ defId: 'gob' });
@@ -323,9 +478,11 @@ describe('On the map view', () => {
     expect(useTokenInteraction.getState().selectedId).toBeNull();
   });
 
-  it('Hide all NPCs hides every visible non-PC token, Show all shows the hidden ones', () => {
-    const spy = seat({ tokens: tokensState(onMap, library) });
+  it('hides every visible monster and NPC, and shows the hidden ones, a character left as it is', () => {
+    const spy = seat({ tokens: tokensState([...onMap, token({ id: 'y', defId: 'yara', name: 'Yara', kind: 'pc', hidden: true })], library) });
     render(<TokensTab />);
+    expect(screen.getByTestId('tokens-hide-npcs').textContent).toBe('Hide all monsters and NPCs');
+    expect(screen.getByTestId('tokens-show-all').textContent).toBe('Show all monsters and NPCs');
     fireEvent.click(screen.getByTestId('tokens-hide-npcs'));
     expect(sent(spy)).toEqual([
       ['tokens', 'hide', { id: 'g1', hidden: true }],

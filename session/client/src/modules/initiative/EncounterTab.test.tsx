@@ -9,11 +9,14 @@ import { rollForNpcs } from './combat';
 import { useEncounterPick } from './selection';
 import { effectEndedText, encounterContext, encounterOnMap } from './encounterDock';
 import { combatBarOf } from './useCombatBar';
+import { resetScenePrep } from '../triggers/scenePrep';
 
 vi.mock('@dnd/ui/toast', () => ({ notify: { info: vi.fn(), error: vi.fn() } }));
-vi.mock('../../session/auth', () => ({ getScenePrep: vi.fn(() => Promise.resolve({ prep: null, resolved: [], resolvedNotes: [] })) }));
+const { prep } = vi.hoisted(() => ({ prep: { answer: () => Promise.resolve({ prep: null, resolved: [], resolvedNotes: [] }) as Promise<unknown> } }));
+vi.mock('../../session/auth', () => ({ getScenePrep: () => prep.answer() }));
 
 beforeEach(() => {
+  resetScenePrep();
   useTokenInteraction.setState({ selectedId: null, selectedIds: [] });
   useEncounterPick.getState().clear();
 });
@@ -105,6 +108,108 @@ describe('Encounter tab', () => {
       ['tokens', 'set-effect', { targets: ['ogre'], name: 'Bless', rounds: 10 }],
     ]);
     expect(screen.getAllByTestId('effect-row')[0].textContent).toContain('Hold · Ogre');
+  });
+
+  it('keeps the half-made tick list through a tab switch, and says who is left out as hidden', () => {
+    const lurker = token({ id: 'lurker', name: 'Lurker', hidden: true });
+    seat({ tokens: tokensState([bram, ogre, lurker]) });
+    const { unmount } = render(<EncounterBody />);
+    fireEvent.click(screen.getByTestId('encounter-start'));
+    fireEvent.click(within(screen.getAllByTestId('encounter-pick-row')[0]).getByRole('checkbox'));
+    unmount();
+    render(<EncounterBody />);
+    expect(screen.getByTestId('encounter-pick-start').textContent).toBe('Start with 1');
+    expect(screen.getByTestId('encounter-pick-hidden').textContent).toBe('1 hidden token left out. Add one from its own card.');
+    fireEvent.click(within(screen.getAllByTestId('encounter-pick-row')[1]).getByRole('checkbox'));
+    expect((screen.getByTestId('encounter-pick-start') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('encounter-pick').textContent).toContain('Tick at least one to start.');
+    fireEvent.click(screen.getByTestId('encounter-pick-cancel'));
+    expect(screen.queryByTestId('encounter-pick')).toBeNull();
+  });
+
+  it('says why Start is off', () => {
+    seat({ tokens: tokensState([]) });
+    render(<EncounterBody />);
+    expect((screen.getByTestId('encounter-start') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('encounter-start-with').textContent).toBe('No token stands on this floor. Place one to start.');
+    act(() => void seat({ tokens: tokensState([{ ...ogre, hidden: true }]) }));
+    expect(screen.getByTestId('encounter-start-with').textContent).toBe('Every token on this floor is hidden. Show one to start.');
+  });
+
+  it('has Previous off on the first turn, and says why', () => {
+    seat({ tokens: tokensState([bram, ogre]), initiative: { ...running(0), round: 1 } });
+    render(<EncounterBody />);
+    expect((screen.getByTestId('encounter-previous') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('encounter-round').textContent).toBe('Round 1 · first turn');
+    act(() => void seat({ tokens: tokensState([bram, ogre]), initiative: { ...running(1), round: 1 } }));
+    expect((screen.getByTestId('encounter-previous') as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByTestId('encounter-first-turn')).toBeNull();
+  });
+
+  it('a fight left running on another scene names it, and offers only its end', () => {
+    const spy = seat({ tokens: tokensState([bram, ogre]), initiative: { ...running(), sceneId: 'scene-2' } });
+    useSessionStore.setState((s) => ({ session: { ...s.session!, scenes: [...s.session!.scenes, { id: 'scene-2', name: 'The Warren', mapId: 'm2' }] } }));
+    render(<EncounterBody />);
+    render(<EncounterStrip />);
+    expect(screen.getByTestId('order-empty').textContent).toBe('The encounter is still running on The Warren.');
+    expect(screen.queryByTestId('encounter-next')).toBeNull();
+    expect(screen.queryByTestId('encounter-previous')).toBeNull();
+    expect(screen.getByTestId('encounter-end').textContent).toBe('End the encounter on The Warren');
+    fireEvent.click(screen.getByTestId('encounter-end'));
+    fireEvent.click(screen.getByTestId('encounter-end-confirm'));
+    expect(sent(spy)).toEqual([['initiative', 'end', {}]]);
+  });
+
+  it('says why an effect cannot be added, and keeps what was typed', () => {
+    const spy = seat({ tokens: tokensState([bram, ogre]) });
+    render(<EncounterBody />);
+    const why = () => screen.queryByTestId('effect-why')?.textContent ?? null;
+    const type = (id: string, value: string) => fireEvent.change(screen.getByTestId(id), { target: { value } });
+    expect(why()).toBe('Select a token first');
+    act(() => useTokenInteraction.getState().selectMany(['bram']));
+    type('effect-name', 'Bless');
+    for (const bad of ['0', '1000', 'ten']) {
+      type('effect-rounds', bad);
+      expect(why()).toBe('Rounds from 1 to 999');
+      expect((screen.getByTestId('effect-add') as HTMLButtonElement).disabled).toBe(true);
+    }
+    type('effect-rounds', '10');
+    type('effect-name', 'x'.repeat(41));
+    expect(why()).toBe('A name is at most 40 characters');
+    expect(sent(spy)).toEqual([]);
+    type('effect-name', 'Bless');
+    expect(why()).toBeNull();
+    fireEvent.click(screen.getByTestId('effect-add'));
+    expect(sent(spy)).toHaveLength(1);
+    expect((screen.getByTestId('effect-name') as HTMLInputElement).value).toBe('');
+  });
+
+  it('an initiative out of range says the range and stays to be fixed', () => {
+    const spy = seat({ tokens: tokensState([bram, ogre]), initiative: running() });
+    render(<EncounterStrip />);
+    const field = screen.getByLabelText("Ogre's initiative") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: '1000' } });
+    fireEvent.blur(field);
+    expect(field.value).toBe('1000');
+    expect(screen.getByTestId('order-row-range').textContent).toBe('From -99 to 999');
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.blur(field);
+    expect(field.value).toBe('8');
+    fireEvent.change(field, { target: { value: '-3' } });
+    fireEvent.blur(field);
+    expect(sent(spy)).toEqual([['initiative', 'set', { key: 'e2', value: -3 }]]);
+  });
+
+  it('the prepped row loads, fails with a way to try again, and spawns', async () => {
+    prep.answer = () => Promise.reject(new Error('500'));
+    const spy = seat({ tokens: tokensState([]) });
+    render(<EncounterStrip />);
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    const encounter = { name: 'Hall guards', monsters: [{ id: 'm', name: 'Goblin', count: 2 }] };
+    prep.answer = () => Promise.resolve({ prep: { triggers: [], notes: [], rooms: [{ roomId: 'r1', encounter }] }, resolved: [], resolvedRooms: [{ roomId: 'r1' }] });
+    fireEvent.click(await screen.findByTestId('prepped-retry'));
+    fireEvent.click(await screen.findByTestId('encounter-prepped-spawn'));
+    expect(sent(spy)).toEqual([['triggers', 'spawn-encounter', { sceneId: 'scene-1', roomId: 'r1' }]]);
   });
 
   it('Roll for NPCs gives every unrolled NPC a d20 and leaves PCs to their players', () => {

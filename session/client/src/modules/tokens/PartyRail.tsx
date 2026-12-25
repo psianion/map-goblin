@@ -688,9 +688,10 @@ function FightFoot({ bar, dm, right }: { bar: CombatBar; dm: boolean; right: num
         {dm && bar.canAdvance && !bar.gathering && (
           <>
             <Tooltip>
-              <TooltipTrigger render={<IconKeyButton size={28} icon={ChevronLeft} label="Previous turn" data-testid="rail-previous" onClick={bar.previous} />} />
+              <TooltipTrigger render={<IconKeyButton size={28} icon={ChevronLeft} label="Previous turn" data-testid="rail-previous" disabled={!bar.canGoBack} onClick={bar.previous} />} />
               <TooltipContent>Previous turn</TooltipContent>
             </Tooltip>
+            {!bar.canGoBack && <span className="text-xs text-text-3">First turn</span>}
             <PrimaryButton className="h-7 px-3 text-xs" data-testid="rail-next" onClick={bar.next}>
               Next
             </PrimaryButton>

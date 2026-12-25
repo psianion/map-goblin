@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PROTOCOL_VERSION, type PlayerInfo, type SessionState } from '@dnd/core/src/shared/protocol';
 import { useStore } from '@dnd/core/src/store/store';
 import { fillRegion, regionOf, setCells } from '@dnd/mechanics/fog';
@@ -8,7 +8,7 @@ import { useSessionStore } from '../../session/store';
 import { useActiveTool } from '../../session/tools';
 import { useToasts } from '../../session/toasts';
 import { DEFAULT_FOG_LOOK } from '@dnd/core/src/shared/fogLook';
-import { useFogBrush } from './brush';
+import { BRUSH_SIZE_KEY, armBrush, useFogBrush, watchFogBrush } from './brush';
 import { FogBody } from './FogTab';
 import { previewStrata } from './look';
 
@@ -61,14 +61,60 @@ describe('Fog tab', () => {
     expect(screen.queryByTestId('fog-auto-explore')).toBeNull();
   });
 
-  it('turns fog on from the card and arms the Clear brush', () => {
+  it('turns fog on from the card, and arms the Clear brush once it is on', () => {
     const sent = capture();
     render(<FogBody />);
     fireEvent.click(screen.getByTestId('fog-switch'));
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ module: 'fog', action: 'set-on', payload: { on: true } });
+    expect(useActiveTool.getState().activeTool).toBeNull();
+    act(() => useSessionStore.setState({ session: fogged() }));
     expect(useActiveTool.getState()).toMatchObject({ activeTool: 'fog', toolDetail: 'Clear' });
     expect(useFogBrush.getState().op).toBe('clear');
+  });
+
+  it('arms nothing when the table refuses, nor when fog comes on by another hand', () => {
+    capture();
+    render(<FogBody />);
+    fireEvent.click(screen.getByTestId('fog-switch'));
+    act(() => useSessionStore.setState({ lastError: { code: 'invalid-command', message: 'that scene is too large to fog: it is over 512 by 512 cells', at: 1 } }));
+    act(() => useSessionStore.setState({ session: fogged() }));
+    expect(useActiveTool.getState().activeTool).toBeNull();
+  });
+
+  it('puts the brush down when the scene’s fog goes off or the live scene changes, not on a stroke', () => {
+    const down = watchFogBrush();
+    const tool = () => useActiveTool.getState().activeTool;
+    useSessionStore.setState({ session: fogged() });
+    armBrush('clear');
+    useSessionStore.setState({ session: fogged({ cleared: { 'level-1': fillRegion(regionOf(FRAME)!) } }) });
+    expect(tool()).toBe('fog');
+    useSessionStore.setState({ session: session({}) });
+    expect(tool()).toBeNull();
+    useSessionStore.setState({ session: fogged() });
+    armBrush('fog');
+    useSessionStore.setState({ session: { ...session({}), activeSceneId: 'b', modules: { fog: { byScene: { b: { on: true } } } } } });
+    expect(tool()).toBeNull();
+    down();
+  });
+
+  it('remembers the brush size in this browser, within its range', () => {
+    useFogBrush.getState().setSize(5);
+    expect(localStorage.getItem(BRUSH_SIZE_KEY)).toBe('5');
+    useFogBrush.getState().setSize(9);
+    expect(useFogBrush.getState().size).toBe(5);
+    localStorage.removeItem(BRUSH_SIZE_KEY);
+  });
+
+  it('starts from the remembered size, and from 3 when what was kept is no size', async () => {
+    for (const [kept, size] of [['4', 4], ['lots', 3], [null, 3]] as const) {
+      if (kept === null) localStorage.removeItem(BRUSH_SIZE_KEY);
+      else localStorage.setItem(BRUSH_SIZE_KEY, kept);
+      vi.resetModules();
+      const fresh = await import('./brush');
+      expect(fresh.useFogBrush.getState().size).toBe(size);
+    }
+    localStorage.removeItem(BRUSH_SIZE_KEY);
   });
 
   it('shows each card on with the ink ring, a filled chip and a different icon', () => {

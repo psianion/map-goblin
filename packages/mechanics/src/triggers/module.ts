@@ -13,6 +13,7 @@ import { ANY_ROLE, dropScene, type GameModule, type ModuleContext } from '../con
 import { roll, type RollResult } from '../dice/roll'
 import { isOutdoorsId } from '../fog/types'
 import { ringOffsets } from '../tokens/fan'
+import { highestNumber, numberedName } from '../tokens/names'
 import { COLOR_MAX, ID_MAX, Reject, bad, bool, denied, num, obj, oneOf, str } from '../tokens/validate'
 import {
   darknessLevel,
@@ -52,10 +53,11 @@ export * from './types'
 const PROMPTS_MAX = 20
 const LOG_MAX = 200
 
-/** The token shape this module needs — enough to test "is it inside this shape" and who
- *  would answer a prompt it triggers. */
+/** The token shape this module needs — enough to test "is it inside this shape", who would
+ *  answer a prompt it triggers, and which number a spawn's names go on from. */
 export interface TriggerToken {
   id: string
+  name?: string
   x: number
   y: number
   ownerId: string | null
@@ -1266,11 +1268,17 @@ function runEncounter(
   const spawn: NonNullable<EncounterEffects['spawn']> = []
   const seed: NonNullable<EncounterEffects['seed']> = []
   let placed = 0
+  const willSpawn = action.spawn && cells.length > 0
+  // The turn order takes these names too, so they are settled before the tokens are made: each row
+  // goes on from the highest number its name has on the scene or in the rows above it.
+  const names = willSpawn ? Object.values(deps.tokensOf(ctx.campaignId, sceneId)).map((t) => t.name) : []
   for (const monster of action.monsters) {
     // A row the DM left unnamed still spawns something a table can call by name.
     const base = monster.name.trim() || 'Monster'
+    const highest = highestNumber(base, names)
     for (let n = 1; n <= monster.count; n++) {
-      const name = monster.count > 1 ? `${base} ${n}` : base
+      const name = monster.count > 1 || highest > 0 ? numberedName(base, highest + n) : base
+      if (willSpawn) names.push(name)
       let hp: number | undefined
       if (monster.hp) {
         // Resolver validates the formula (a bad one marks the trigger inert), so this
@@ -1282,7 +1290,6 @@ function runEncounter(
         }
       }
       const id = mintId('etok')
-      const willSpawn = action.spawn && cells.length > 0
       if (willSpawn) {
         const [x, y] = cells[Math.min(placed, cells.length - 1)]
         spawn.push({

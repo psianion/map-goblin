@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { notify } from '@dnd/ui/toast';
 import { useTableShell } from '../../shell/tableShell';
 import { useTokenInteraction } from './drag';
 import { TokenCards } from './TokenCard';
@@ -142,6 +143,28 @@ describe('group card', () => {
       ['tokens', 'hide', { id: 'ogre', hidden: true }],
       ['tokens', 'hide', { id: 'bram', hidden: true }],
     ]);
+  });
+
+  it('takes Half on save for one hit, says who was skipped, and why nothing can be hit', () => {
+    const info = vi.spyOn(notify, 'info').mockImplementation(() => '');
+    const rat = token({ id: 'rat', name: 'Rat' });
+    const spy = seat({ tokens: tokensState([ogre, rat]) }, DM);
+    useTokenInteraction.getState().selectMany(['ogre', 'rat']);
+    useTokenInteraction.getState().setCardOpen(true);
+    render(<TokenCards />);
+    const hit = (amount: string) => {
+      fireEvent.change(screen.getByTestId('group-card-amount'), { target: { value: amount } });
+      fireEvent.click(screen.getByTestId('group-card-damage'));
+    };
+    fireEvent.click(screen.getByRole('switch', { hidden: true }));
+    hit('9');
+    hit('4');
+    expect(sent(spy).map((c) => c[2])).toEqual([{ targets: ['ogre'], amount: 9, half: true }, { targets: ['ogre'], amount: 4 }]);
+    expect(info).toHaveBeenLastCalledWith('Skipped 1 token with no hit points.');
+    act(() => useTokenInteraction.setState({ selectedIds: ['rat', 'moss'], selectedId: 'moss' }));
+    act(() => void seat({ tokens: tokensState([rat, token({ id: 'moss', name: 'Moss' })]) }, DM));
+    expect(screen.getByTestId('group-card-hp-why').textContent).toBe('None of them has hit points set.');
+    info.mockRestore();
   });
 
   it('Shift+click selection toggles members in and out', () => {

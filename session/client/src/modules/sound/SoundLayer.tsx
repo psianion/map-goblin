@@ -8,11 +8,12 @@ import { cn } from '@dnd/ui';
 import { Volume2, VolumeX } from '@dnd/ui/icons';
 import { getEngineSingleton } from '@dnd/core/src/engine/engineSingleton';
 import { worldToScreen } from '../../renderer/camera';
+import { useActiveTool } from '../../session/tools';
 import { useTableShell } from '../../shell/tableShell';
 import { useAsPlayers } from '../fog/asPlayers';
 import { useCatalogue } from './catalogue';
 import { cellCentre, openPendingCard, sendSound } from './place';
-import { useSceneSounds } from './sceneSounds';
+import { usePlaceBlocked, useSceneSounds, useSoundLevel } from './sceneSounds';
 import { SoundCard } from './SoundCard';
 import { Tip } from './SoundTiles';
 
@@ -113,14 +114,21 @@ export function SoundLayer() {
   const card = useTableShell((s) => s.card);
   const { sceneId, sounds } = useSceneSounds();
   const titles = new Map(useCatalogue().map((s) => [s.id, s.title]));
+  const levelOfSound = useSoundLevel();
   useEffect(() => openPendingCard(sounds), [sounds]);
+  // Where Place a sound is off (`usePlaceBlocked`), a tool armed before goes down too.
+  const blocked = usePlaceBlocked() !== null;
+  useEffect(() => {
+    const { activeTool, setActiveTool } = useActiveTool.getState();
+    if (blocked && activeTool === 'sound') setActiveTool(null);
+  }, [blocked]);
   if (!open || asPlayers || !sceneId) return null;
   const carded = card?.startsWith('sound:') ? sounds.find((s) => `sound:${s.id}` === card) : undefined;
   return (
     <>
       <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden" data-testid="sound-layer">
         {sounds.map((s) => (
-          <Marker key={s.id} sound={s} sceneId={sceneId} title={titles.get(s.soundId) ?? 'Sound'} />
+          <Marker key={s.id} sound={s} sceneId={sceneId} title={[titles.get(s.soundId) ?? 'Sound', levelOfSound(s)?.name].filter(Boolean).join(', ')} />
         ))}
       </div>
       {carded ? <SoundCard key={carded.id} sceneId={sceneId} sound={carded} at={() => ({ x: carded.x, y: carded.y })} /> : null}

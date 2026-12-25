@@ -5,6 +5,8 @@
 import { create } from 'zustand';
 import { useTableShell } from '../../shell/tableShell';
 import { useTokenInteraction } from './drag';
+import { filterLibrary, type LibraryFilter } from './play';
+import type { TokenDef } from '@dnd/mechanics/tokens';
 
 export type TokensView = 'party' | 'library' | 'map';
 export type SeatPanel = 'pick' | 'edit';
@@ -16,6 +18,9 @@ export interface TokensTabState {
   seatPanel: SeatPanel | null;
   /** The token type editor across the whole tab: an existing def, or a new one (`defId` absent). */
   typeEditor: { defId?: string } | null;
+  /** The Library's chip and search, kept while the tab is away (placing, the type editor, another tab). */
+  libraryFilter: LibraryFilter;
+  librarySearch: string;
 }
 
 export const useTokensTab = create<TokensTabState>()(() => ({
@@ -23,7 +28,19 @@ export const useTokensTab = create<TokensTabState>()(() => ({
   seatId: null,
   seatPanel: null,
   typeEditor: null,
+  libraryFilter: 'all',
+  librarySearch: '',
 }));
+
+/** Clears whichever of the Library's chip and search would hide a type just made. */
+export function showInLibrary(def: TokenDef): void {
+  const { libraryFilter, librarySearch } = useTokensTab.getState();
+  const shows = (filter: LibraryFilter, search: string) => filter !== 'prepped' && filterLibrary({ [def.id]: def }, filter, search).length > 0;
+  useTokensTab.setState({
+    libraryFilter: shows(libraryFilter, '') ? libraryFilter : 'all',
+    librarySearch: shows('all', librarySearch) ? librarySearch : '',
+  });
+}
 
 /** Opens the dock on Tokens (never folds it) at a view, with a seat panel or a token picked. */
 export function openTokensTab(view: TokensView, opts?: { seatId?: string; seatPanel?: 'pick' | 'edit'; tokenId?: string }): void {

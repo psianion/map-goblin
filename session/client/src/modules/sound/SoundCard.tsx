@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PlacedSound } from '@dnd/mechanics/sound';
 import { Button, SliderRow, SwitchRow } from '@dnd/ui';
 import { MapCard } from '../../shell/MapCard';
+import { countOf } from '../../shell/dock/count';
 import { useTableShell } from '../../shell/tableShell';
 import { useCatalogue } from './catalogue';
 import { sendSound } from './place';
@@ -13,7 +14,7 @@ type Patch = Partial<Pick<PlacedSound, 'soundId' | 'volume' | 'range' | 'through
 const COMMIT_MS = 250;
 
 /** Range in cells, with feet beside it. */
-const cellsAndFeet = (n: number): string => `${n} sq · ${n * 5} ft`;
+const cellsAndFeet = (n: number): string => `${countOf(n, 'cell')} · ${n * 5} ft`;
 
 /** Send whatever the dials still hold for this sound, and hold nothing after. */
 function sendPending(to: { sceneId: string; id: string }, pending: { current: Patch }): void {

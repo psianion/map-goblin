@@ -1,14 +1,70 @@
+import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { Audience, Dismissal } from '@dnd/mechanics/story';
+import { readRemembered, remember } from '../../session/remembered';
+import { useSessionStore } from '../../session/store';
 
-/** Who the DM's next Show goes to: everyone, or the players picked. Local to the DM's seat. */
-export const useStoryAudience = create<{ mode: 'all' | 'chosen'; chosen: string[] }>()(() => ({ mode: 'all', chosen: [] }));
-
-export function currentAudience(): Audience {
-  const { mode, chosen } = useStoryAudience.getState();
-  return mode === 'chosen' && chosen.length > 0 ? [...chosen] : 'all';
+interface AudienceChoice {
+  mode: 'all' | 'chosen';
+  chosen: string[];
 }
+
+const EVERYONE: AudienceChoice = { mode: 'all', chosen: [] };
+
+/** Who the DM's next Show goes to: everyone, or the players picked. Kept on this browser, by table. */
+export const useStoryAudience = create<AudienceChoice & { table: string | null }>()(() => ({ ...EVERYONE, table: null }));
+
+export const audienceKey = (campaignId: string): string => `gg-story-audience:${campaignId}`;
+
+function readAudience(campaignId: string): AudienceChoice | null {
+  try {
+    const kept = JSON.parse(readRemembered(audienceKey(campaignId)) ?? 'null') as Partial<AudienceChoice> | null;
+    if (!kept || (kept.mode !== 'all' && kept.mode !== 'chosen')) return null;
+    return { mode: kept.mode, chosen: Array.isArray(kept.chosen) ? kept.chosen.filter((id) => typeof id === 'string') : [] };
+  } catch {
+    return null;
+  }
+}
+
+/** The picker's own change, remembered for this table. */
+export function setAudience(next: Partial<AudienceChoice>): void {
+  useStoryAudience.setState(next);
+  const { mode, chosen } = useStoryAudience.getState();
+  const campaignId = useSessionStore.getState().session?.campaignId;
+  if (campaignId) remember(audienceKey(campaignId), JSON.stringify({ mode, chosen }));
+}
+
+/** Brings this table's choice back, and lets go of chosen players who are no longer at it. */
+export function useKeptAudience(players: readonly PlayerInfo[]): void {
+  const campaignId = useSessionStore((s) => s.session?.campaignId ?? null);
+  useEffect(() => {
+    const { table } = useStoryAudience.getState();
+    if (!campaignId || table === campaignId) return;
+    // The first table keeps what is picked when nothing was kept; another table starts from everyone.
+    const kept = readAudience(campaignId) ?? (table === null ? {} : EVERYONE);
+    useStoryAudience.setState({ ...kept, table: campaignId });
+  }, [campaignId]);
+  const here = players.map((p) => p.identityId).join(' ');
+  useEffect(() => {
+    if (!campaignId) return;
+    const ids = new Set(here.split(' '));
+    const { chosen } = useStoryAudience.getState();
+    if (chosen.some((id) => !ids.has(id))) useStoryAudience.setState({ chosen: chosen.filter((id) => ids.has(id)) });
+  }, [campaignId, here]);
+}
+
+/** The players the next Show reaches, or null while Chosen has nobody ticked: then it reaches nobody. */
+export function currentAudience(): Audience | null {
+  const { mode, chosen } = useStoryAudience.getState();
+  if (mode === 'all') return 'all';
+  return chosen.length > 0 ? [...chosen] : null;
+}
+
+export const useNobodyChosen = (): boolean => useStoryAudience((s) => s.mode === 'chosen' && s.chosen.length === 0);
+
+/** What the title card and the read-aloud say for themselves: the picker does not govern them. */
+export const EVERYONE_SEES = 'Everyone sees this';
 
 /**
  * The DM's "showing" line: of the player seats a showing went to, how many still have it up,

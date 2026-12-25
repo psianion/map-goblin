@@ -29,6 +29,25 @@ describe('useScenePrep', () => {
     await waitFor(() => expect(result.current.prep?.triggers[0]?.name).toBe('Gong'));
   });
 
+  it('says it is loading, then that it failed, and asks again on retry', async () => {
+    const { result } = renderHook(() => useScenePrep());
+    expect(result.current).toMatchObject({ loading: true, error: null, prep: null });
+    await act(async () => answers[0]!({ prep: null, resolved: null }));
+    await waitFor(() => expect(result.current.error).not.toBeNull());
+    expect(result.current.loading).toBe(false);
+
+    act(() => result.current.retry());
+    expect(result.current).toMatchObject({ loading: true, error: null });
+    await act(async () => answers[1]!(prepOf('Bell')));
+    await waitFor(() => expect(result.current.prep?.triggers[0]?.name).toBe('Bell'));
+    expect(result.current).toMatchObject({ loading: false, error: null });
+  });
+
+  it('is not loading with no scene live', () => {
+    useSessionStore.setState({ session: { activeSceneId: null } as never });
+    expect(renderHook(() => useScenePrep()).result.current.loading).toBe(false);
+  });
+
   it('shows nothing from another scene', async () => {
     const { result } = renderHook(() => useScenePrep());
     await act(async () => answers[0]!(prepOf('Bell')));

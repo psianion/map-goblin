@@ -323,7 +323,11 @@ class Mixer {
       p = loadCatalogue()
         .then((list) => {
           const entry = list.find((s) => s.id === soundId);
-          if (!entry) return null;
+          if (!entry) {
+            // Not in the pack, or the pack did not load: looked for again next time.
+            this.buffers.delete(soundId);
+            return null;
+          }
           return fetch(`${SOUNDS_BASE}${entry.file}`)
             .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`sound ${entry.file}: ${r.status}`))))
             .then((bytes) => this.context()!.decodeAudioData(bytes));

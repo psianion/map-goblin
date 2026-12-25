@@ -21,6 +21,7 @@ import {
   snap,
   type Token,
   type TokenSize,
+  type TokensState,
 } from '@dnd/mechanics/tokens';
 import { CROSSING_BLOCKED } from '@dnd/mechanics/crossings';
 import type { TableState } from '@dnd/mechanics/table';
@@ -71,6 +72,8 @@ interface TokenInteraction {
   hoveredId: string | null;
   /** The hover came from a party rail portrait, not the map: its pill names the marks, so the map's mark tips stay away. */
   hoverFromRail: boolean;
+  /** The pointer has crossed the map, so `lastMapPoint` has an answer. */
+  pointed: boolean;
   /** The next placement lands hidden (Alt held on the drop, or the Tokens tab's arm). */
   placeHidden: boolean;
   /**
@@ -106,6 +109,7 @@ export const useTokenInteraction = create<TokenInteraction>()((set, get) => ({
   selectedIds: [],
   hoveredId: null,
   hoverFromRail: false,
+  pointed: false,
   placeHidden: false,
   cardOpen: false,
   railOpen: null,
@@ -367,7 +371,11 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
       // On a map of several levels the token stands on the level the DM is looking at.
       const levelId = activeLevel();
       send('place', { defId: placingDefId, x, y, ...(levelId ? { levelId } : {}), ...(placeHidden || e.altKey ? { hidden: true } : {}) });
-      setPlacing(null);
+      // A monster or an NPC stays in hand for the next click. A character stands on a scene once,
+      // so it is put down, as is a type the library no longer has.
+      const tokens = useSessionStore.getState().session?.modules.tokens as TokensState | undefined;
+      const def = tokens?.library?.[placingDefId];
+      if (!def || def.kind === 'pc') setPlacing(null);
       claim(e);
       return;
     }
@@ -421,6 +429,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
       // Hover only feeds `nameplate: 'hover'`; a plain read, never a claim on the gesture.
       if (e.buttons === 0) {
         const { x, y } = worldOf(e);
+        if (!lastPoint) useTokenInteraction.setState({ pointed: true });
         lastPoint = { x, y };
         useTokenInteraction.getState().setHovered(hitTest(layer.tokens(), x, y)?.id ?? null);
       }

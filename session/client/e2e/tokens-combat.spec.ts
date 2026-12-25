@@ -123,7 +123,7 @@ test.describe('@play arming and the round', () => {
     await page.keyboard.press('3');
     await page.getByTestId('tokens-view-library').click();
     await page.getByTestId('token-tile').first().click();
-    await expect(page.getByTestId('armed-chip')).toContainText('click the map, Esc cancels');
+    await expect(page.getByTestId('armed-chip')).toContainText('click the map, Alt hides it, Esc stops');
     await expect(page.locator('[data-testid^="dock-body-"]')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('armed-chip')).toHaveCount(0);

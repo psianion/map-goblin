@@ -6,7 +6,7 @@ import { Button, Seg, SliderRow, SwitchRow } from '@dnd/ui';
 import { MapCard } from '../../shell/MapCard';
 import { useSessionStore } from '../../session/store';
 import { mapScale } from '../tokens/sight';
-import { useLightCommit } from './lightCommit';
+import { switchLightOn, useLightCommit } from './lightCommit';
 import { lightById, sendSwitch, switchIdsOf } from './lights';
 import { LightStatePictures } from './LightStatePictures';
 import { lightPropOf } from '@dnd/core/src/assets/packCatalog';
@@ -61,8 +61,6 @@ export function LightCard() {
   const states = brazierStates(layers, light);
   const group = groupName(light.group);
   const mates = group ? (lightGroups(layers).find((g) => g.name === group)?.lights.length ?? 1) : 0;
-  // A darkness source is not one of the table's lights to switch (`set-lights` refuses it): its own edit.
-  const setOn = (visible: boolean) => (light.darkness ? commit({ visible }, true) : sendSwitch(switchIdsOf(layers, [light.id]), visible));
   return (
     <MapCard
       testId="light-card"
@@ -81,7 +79,7 @@ export function LightCard() {
       {states ? (
         <LightStatePictures states={states} value={lightStateOf(light)} onPick={(s) => switchLight(layers, light, s)} />
       ) : (
-        <SwitchRow label="Light on" className="w-full" checked={light.visible} onCheckedChange={setOn} />
+        <SwitchRow label="Light on" className="w-full" checked={light.visible} onCheckedChange={(on) => switchLightOn(light, commit, on)} />
       )}
       <SliderRow
         label="Bright"

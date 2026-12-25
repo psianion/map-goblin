@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { FloatBox, IconKeyButton, cn } from '@dnd/ui';
 import { X } from '@dnd/ui/icons';
 import { worldToScreen } from '../renderer/camera';
+import { Tip } from '../replay/Tip';
 
 /** Space between the thing a card is about and the card. */
 const GAP = 16;
@@ -89,7 +90,9 @@ export function MapCard({
     >
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-text">{title}</span>
-        <IconKeyButton size={26} icon={X} label={`Close ${title}`} onClick={onClose} />
+        <Tip words="Close">
+          <IconKeyButton size={26} icon={X} label={`Close ${title}`} onClick={onClose} />
+        </Tip>
       </div>
       {children}
     </FloatBox>

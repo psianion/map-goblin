@@ -5,14 +5,17 @@
 
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Chip, IconKeyButton, Input, SecondaryButton, SwitchRow, cn } from '@dnd/ui';
+import { notify } from '@dnd/ui/toast';
 import { Eye, EyeOff, Pencil, SlidersHorizontal, Swords, Trash2, Users, X } from '@dnd/ui/icons';
-import type { InitiativeState } from '@dnd/mechanics/initiative';
+import { HP_MAX, type InitiativeState } from '@dnd/mechanics/initiative';
 import { SIZE_CELLS, type Token, type TokensState } from '@dnd/mechanics/tokens';
 import { worldToScreen } from '../../renderer/camera';
+import { Tip } from '../../replay/Tip';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { addToCombat, notInCombat } from '../initiative/combat';
 import { lastMapPoint, useTokenInteraction } from './drag';
-import { CATALOGUE, conditionLabel, parseWhole, sceneTokens, sendTokens } from './play';
+import { CATALOGUE, conditionLabel, parseWhole, sceneTokens, sendTokens, wholeProblem } from './play';
+import { countOf } from '../../shell/dock/count';
 import { seatColour } from '../../shell/seatColour';
 import { BADGE_ICON } from './badgeIcons';
 import { CardAction, ConditionsSection, HeadText, HpSection, Sec } from './cardParts';
@@ -53,12 +56,18 @@ function useBeside(x: number, y: number, r: number) {
 export function HpControls({ targets, testId }: { targets: Token[]; testId: string }) {
   const [amount, setAmount] = useState('');
   const [half, setHalf] = useState(false);
-  const n = parseWhole(amount, 1, 9999);
+  const n = parseWhole(amount, 1, HP_MAX);
   const withPool = targets.filter((t) => t.hp);
+  const none = targets.length > 0 && withPool.length === 0;
+  const why = none ? (targets.length === 1 ? `${targets[0].name} has no hit points set.` : 'None of them has hit points set.') : wholeProblem(amount, 1, HP_MAX);
   const apply = (action: 'damage' | 'heal') => {
     if (n === undefined || withPool.length === 0) return;
     sendTokens(action, { targets: withPool.map((t) => t.id), amount: n, ...(action === 'damage' && half ? { half: true } : {}) });
     setAmount('');
+    // Half is for the save just made: the next hit is a whole one.
+    if (action === 'damage') setHalf(false);
+    const skipped = targets.length - withPool.length;
+    if (skipped > 0) notify.info(`Skipped ${countOf(skipped, 'token')} with no hit points.`);
   };
   return (
     <div className="flex flex-col gap-1">
@@ -70,6 +79,7 @@ export function HpControls({ targets, testId }: { targets: Token[]; testId: stri
           aria-label="Amount"
           data-testid={`${testId}-amount`}
           value={amount}
+          aria-invalid={!none && !!why}
           onChange={(e) => setAmount(e.target.value)}
           onKeyDown={(e) => {
             e.stopPropagation();
@@ -83,6 +93,11 @@ export function HpControls({ targets, testId }: { targets: Token[]; testId: stri
           Heal
         </SecondaryButton>
       </div>
+      {why && (
+        <p className={cn('text-xs', none ? 'text-text-3' : 'text-danger')} data-testid={`${testId}-hp-why`}>
+          {why}
+        </p>
+      )}
       <SwitchRow label="Half on save" checked={half} onCheckedChange={setHalf} />
     </div>
   );
@@ -155,7 +170,11 @@ function Pill({ portrait, children, onClose }: { portrait: ReactNode; children: 
     <div className="flex h-14 items-center gap-2.5 rounded-pill border border-line bg-panel pr-1.5 pl-2 shadow">
       {portrait}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">{children}</div>
-      {onClose && <IconKeyButton size={26} icon={X} label="Close" data-testid="token-card-close" onClick={onClose} />}
+      {onClose && (
+        <Tip words="Close (Esc)">
+          <IconKeyButton size={26} icon={X} label="Close" data-testid="token-card-close" onClick={onClose} />
+        </Tip>
+      )}
     </div>
   );
 }

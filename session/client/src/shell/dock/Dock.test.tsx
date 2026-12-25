@@ -3,8 +3,9 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Clock } from '@dnd/ui/icons';
 import { useSessionStore } from '../../session/store';
 import { useTokenInteraction } from '../../modules/tokens/drag';
-import { useActiveTool } from '../../session/tools';
-import { armedLabel } from './armedTool';
+import { useActiveTool, type ToolId } from '../../session/tools';
+import { useDiceSettings } from '../../modules/rolls/dice';
+import { armedTool } from './armedTool';
 import { useTableShell } from '../tableShell';
 import { Dock } from './Dock';
 import { dockTabs, registerDockTab } from './registry';
@@ -75,17 +76,97 @@ describe('Dock', () => {
     render(<Dock />);
     act(() => useTokenInteraction.getState().setPlacing('bram'));
     expect(useTableShell.getState().dockTab).toBeNull();
-    expect(screen.getByTestId('armed-chip').textContent).toBe('Placing Bram, click the map, Esc cancels');
+    expect(screen.getByTestId('armed-chip').textContent).toBe('Placing Bram: click the map, Alt hides it, Esc stops');
     act(() => useTokenInteraction.getState().setPlacing(null));
     expect(screen.queryByTestId('armed-chip')).toBeNull();
     act(() => useSessionStore.setState({ session: null }));
   });
 
-  it('names an armed fog brush and the template tool', () => {
-    expect(armedLabel(null, 'fog', 'Clear')).toBe('Clearing fog');
-    expect(armedLabel(null, 'fog', 'Fog')).toBe('Painting fog');
-    expect(armedLabel(null, 'template', null)).toBe('Template');
-    expect(armedLabel(null, 'ping', null)).toBeNull();
+  it('names every dock tool with its gesture and the way out, and the template tool', () => {
+    const text = (tool: ToolId, detail: string | null = null) => armedTool(null, tool, detail)?.text;
+    expect(text('fog', 'Clear')).toBe('Clearing fog, drag on the map, Esc cancels');
+    expect(text('fog', 'Fog')).toBe('Painting fog, drag on the map, Esc cancels');
+    expect(text('sound')).toBe('Placing a sound, click the map, Esc cancels');
+    expect(text('party-start')).toBe('Marking the party start, drag on the map, Esc cancels');
+    expect(text('encounter-area')).toBe('Marking the encounter area, drag on the map, Esc cancels');
+    expect(text('template')).toBe('Template');
+    expect(armedTool(null, 'ping', null)).toBeNull();
+    // With both armed the tool has the pointer, so the words are the tool's.
+    expect(armedTool('Bram', 'fog', 'Clear')?.tab).toBe('fog');
+    expect(armedTool('Bram', null, null)?.text).toBe('Placing Bram: click the map, Alt hides it, Esc stops');
+  });
+
+  it('puts a dock tool down when another tab opens, and keeps it on its own tab and through a fold', () => {
+    const tool = () => useActiveTool.getState().activeTool;
+    const { pickDockTab, toggleDock } = useTableShell.getState();
+    render(<Dock />);
+    for (const [id, own] of [['fog', 'fog'], ['sound', 'sound'], ['party-start', 'tokens'], ['encounter-area', 'encounter']] as const) {
+      act(() => {
+        useTableShell.setState({ dockTab: null, lastDockTab: 'map' });
+        useActiveTool.getState().setActiveTool(id);
+      });
+      act(() => pickDockTab(own));
+      act(() => pickDockTab(own));
+      expect(tool()).toBe(id);
+      act(() => toggleDock());
+      act(() => toggleDock());
+      expect(tool()).toBe(id);
+      act(() => pickDockTab('scenes'));
+      expect(tool()).toBeNull();
+    }
+    // Armed by key on another tab: B brings that tab back without counting as a pick; a digit counts.
+    act(() => {
+      useTableShell.setState({ dockTab: 'map', lastDockTab: 'map' });
+      useActiveTool.getState().setActiveTool('fog');
+    });
+    act(() => toggleDock());
+    act(() => toggleDock());
+    expect(tool()).toBe('fog');
+    act(() => toggleDock());
+    act(() => pickDockTab('map'));
+    expect(tool()).toBeNull();
+    // A rail tool is no dock tool.
+    act(() => useActiveTool.getState().setActiveTool('ping'));
+    act(() => pickDockTab('fog'));
+    expect(tool()).toBe('ping');
+    act(() => useActiveTool.getState().setActiveTool(null));
+  });
+
+  it('puts a token placement down when a tab other than Tokens opens', () => {
+    render(<Dock />);
+    act(() => useTokenInteraction.getState().setPlacing('bram'));
+    act(() => useTableShell.getState().pickDockTab('tokens'));
+    expect(useTokenInteraction.getState().placingDefId).toBe('bram');
+    act(() => useTableShell.getState().pickDockTab('story'));
+    expect(useTokenInteraction.getState().placingDefId).toBeNull();
+  });
+
+  it('closes a sound card with the Sound tab, and leaves other cards alone', () => {
+    const shell = useTableShell.getState;
+    act(() => useTableShell.setState({ dockTab: 'sound', lastDockTab: 'sound', card: 'sound:s1' }));
+    act(() => shell().pickDockTab('map'));
+    expect(shell().card).toBeNull();
+    act(() => useTableShell.setState({ dockTab: 'sound', card: 'sound:s1' }));
+    act(() => shell().foldDock());
+    expect(shell().card).toBeNull();
+    act(() => useTableShell.setState({ dockTab: 'sound', card: 'pin:p1' }));
+    act(() => shell().foldDock());
+    expect(shell().card).toBe('pin:p1');
+  });
+
+  it("follows the Dice tab's own mode the moment it changes", () => {
+    useTableShell.setState({ dockTab: 'dice', lastDockTab: 'dice' });
+    render(<Dock />);
+    expect(screen.getByTestId('dock-context').textContent).toBe('Rolling Public');
+    act(() => useDiceSettings.getState().set({ mode: 'gmonly' }));
+    expect(screen.getByTestId('dock-context').textContent).toBe('Rolling GM only');
+    act(() => useDiceSettings.getState().set({ mode: 'public' }));
+  });
+
+  it('names the fold button on focus, with its key', async () => {
+    render(<Dock />);
+    act(() => screen.getByTestId('dock-collapse').focus());
+    expect(await screen.findByText('Open the dock (B)')).toBeTruthy();
   });
 
   // Fog rework default d: the size slider and the other brush stay in reach.
@@ -98,11 +179,11 @@ describe('Dock', () => {
       useActiveTool.getState().setToolDetail('Clear');
     });
     expect(useTableShell.getState().dockTab).toBe('fog');
-    expect(screen.getByTestId('dock-context').textContent).toBe('Clearing fog on Testing');
+    expect(screen.getByTestId('dock-context').textContent).toBe('Clearing fog · on Testing');
     expect(screen.queryByTestId('armed-chip')).toBeNull();
     // Folded by hand, the chip names it instead.
     act(() => useTableShell.getState().foldDock());
-    expect(screen.getByTestId('armed-chip').textContent).toBe('Clearing fog');
+    expect(screen.getByTestId('armed-chip').textContent).toBe('Clearing fog, drag on the map, Esc cancels');
     act(() => useActiveTool.getState().setActiveTool(null));
   });
 

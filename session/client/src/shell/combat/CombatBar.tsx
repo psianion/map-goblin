@@ -45,8 +45,9 @@ export function CombatBar({ railed = false }: { railed?: boolean }) {
       aria-label="Combat"
     >
       {canAdvance && !bar.gathering && (
-        <IconKeyButton size={28} icon={ChevronLeft} label="Previous turn" data-testid="combat-previous" onClick={bar.previous} />
+        <IconKeyButton size={28} icon={ChevronLeft} label="Previous turn" disabled={!bar.canGoBack} data-testid="combat-previous" onClick={bar.previous} />
       )}
+      {canAdvance && !bar.gathering && !bar.canGoBack && <span className="shrink-0 text-xs text-text-3">First turn</span>}
       <ol ref={row} className={cn('flex min-w-0 items-center gap-1.5 overflow-x-auto px-1 py-1.5', replaying && 'max-sm:gap-1')} aria-label="Turn order">
         {bar.order.map((c) => (
           <li

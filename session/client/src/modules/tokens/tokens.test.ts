@@ -430,6 +430,23 @@ describe('a refused drag rubber-bands to where the pointer picked the token up',
     h.detach();
   });
 
+  it('a clicked placement stays in hand for a monster, and a character is put down after one', () => {
+    const h = harness([]);
+    const library = { gob: { id: 'gob', name: 'Goblin', kind: 'monster' }, bram: { id: 'bram', name: 'Bram', kind: 'pc' } };
+    useSessionStore.setState((s) => ({ session: { ...s.session!, modules: { ...s.session!.modules, tokens: { library, byScene: {} } } } as never }));
+    const armed = () => useTokenInteraction.getState().placingDefId;
+    useTokenInteraction.getState().setPlacing('gob');
+    h.canvas.fire('pointerdown', 2.5, 0.5);
+    h.canvas.fire('pointerdown', 4.5, 0.5);
+    expect(armed()).toBe('gob');
+    expect(h.sent.map((c) => c.payload)).toMatchObject([{ defId: 'gob', x: 2.5 }, { defId: 'gob', x: 4.5 }]);
+    useTokenInteraction.getState().setPlacing('bram');
+    h.canvas.fire('pointerdown', 6.5, 0.5);
+    expect(armed()).toBeNull();
+    expect(h.sent.filter((c) => c.action === 'place')).toHaveLength(3);
+    h.detach();
+  });
+
   it('ignores a refusal that arrives long after the gesture settled', async () => {
     const h = harness([mine({ x: 0.5, y: 0.5 })]);
 

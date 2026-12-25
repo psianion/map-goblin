@@ -360,6 +360,17 @@ describe('the rail in a fight', () => {
     expect(screen.getByTestId('rail-pill').textContent).toContain('3/7');
   });
 
+  it('has Previous off on the encounter’s first turn, and says so', () => {
+    atTable(DM, 0);
+    setFight({ ...fightState(0, 'running'), round: 1 });
+    render(<PartyRail />);
+    expect((screen.getByTestId('rail-previous') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('rail-fight').textContent).toContain('First turn');
+    setFight({ ...fightState(1, 'running'), round: 1 });
+    expect((screen.getByTestId('rail-previous') as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId('rail-fight').textContent).not.toContain('First turn');
+  });
+
   it('says initiative is being rolled while gathering, in the stored order, with no current and no Next', () => {
     atTable(DM, -1, 'gathering');
     render(<PartyRail />);

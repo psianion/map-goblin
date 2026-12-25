@@ -173,6 +173,10 @@ describe('table hotkeys', () => {
     fireEvent.keyDown(window, { key: 'n' });
     fireEvent.keyDown(window, { key: 'N', shiftKey: true });
     expect(sent.map((m) => m.action)).toEqual(['next', 'previous']);
+    // On the first turn there is none to go back to.
+    useSessionStore.setState({ session: session({ initiative: { status: 'running', round: 1, turn: 0 } }) });
+    fireEvent.keyDown(window, { key: 'N', shiftKey: true });
+    expect(sent).toHaveLength(2);
   });
 
   it('Shift+P pauses through the table module once the server has one', () => {
@@ -208,6 +212,16 @@ describe('table hotkeys', () => {
     expect(useActiveTool.getState().activeTool).toBeNull();
     expect(keyClaims('dm').has('r')).toBe(false);
     expect(keyClaims('dm').has('shift+r')).toBe(false);
+  });
+
+  it('W and Shift+W put an armed brush down where fog is off', () => {
+    useSessionStore.setState({ session: { ...session({ fog: { byScene: { s: {} } } }), activeSceneId: 's' } });
+    renderHook(() => useHotkeys());
+    for (const press of [{ key: 'w' }, { key: 'W', shiftKey: true }]) {
+      useActiveTool.getState().setActiveTool('fog');
+      fireEvent.keyDown(window, press);
+      expect(useActiveTool.getState().activeTool).toBeNull();
+    }
   });
 
   it('leaves keys alone while typing', () => {

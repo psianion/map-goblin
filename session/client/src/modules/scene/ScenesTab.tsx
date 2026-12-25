@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { MAP_FILE_ACCEPT } from '@dnd/core/src/shared/mapFile';
 import { Button, Caption, Input, PrimaryButton, SwitchRow, cn } from '@dnd/ui';
+import type { SceneMeta } from '../../session/auth';
 import { useSessionStore } from '../../session/store';
 import { prepareScene, switchScene, usePreparedScenes } from './prepared';
 import { SceneThumb } from './SceneThumb';
@@ -10,11 +11,17 @@ import { useSceneLibrary } from './store';
 /** The scene the Scenes tab has picked, for its Rename / Replace / Delete. */
 const usePickedScene = create<{ id: string | null }>()(() => ({ id: null }));
 
-function FilePick({ label, testId, onFile }: { label: string; testId: string; onFile: (f: File) => void }) {
+/** Pick a scene to manage; the last scene's error is not this one's. */
+function pickScene(id: string): void {
+  if (usePickedScene.getState().id !== id) useSceneLibrary.setState({ error: null });
+  usePickedScene.setState({ id });
+}
+
+function FilePick({ label, testId, disabled, onFile }: { label: string; testId: string; disabled: boolean; onFile: (f: File) => void }) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
-      <Button variant="outline" size="sm" data-testid={testId} onClick={() => input.current?.click()}>
+      <Button variant="outline" size="sm" data-testid={testId} disabled={disabled} onClick={() => input.current?.click()}>
         {label}
       </Button>
       <input
@@ -33,25 +40,126 @@ function FilePick({ label, testId, onFile }: { label: string; testId: string; on
   );
 }
 
+/**
+ * The picked scene's Rename, Replace map, visibility and Delete. Keyed by scene, so a half-typed
+ * name or an open question never carries over to another scene.
+ */
+function PickedScene({ scene }: { scene: SceneMeta }) {
+  const busy = useSceneLibrary((s) => s.busy);
+  const uploading = useSceneLibrary((s) => s.uploading);
+  const live = useSessionStore((s) => s.session?.activeSceneId === scene.id);
+  const [name, setName] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  /** The file chosen to replace the map with, until the question is answered. */
+  const [file, setFile] = useState<File | null>(null);
+  const lib = useSceneLibrary.getState;
+
+  if (file) {
+    return (
+      <div className="flex flex-col gap-2" data-testid="scene-replace-confirm">
+        <p className="text-xs break-words text-text">
+          Replace {scene.name}'s map with {file.name}?
+        </p>
+        {live && <p className="text-xs text-text-2">Players see the new map at once.</p>}
+        <div className="flex gap-1">
+          <PrimaryButton
+            className="h-6 px-2.5 text-xs"
+            data-testid="scene-replace-yes"
+            disabled={busy}
+            onClick={() => {
+              setFile(null);
+              void lib().republish(scene.id, file);
+            }}
+          >
+            Replace
+          </PrimaryButton>
+          <Button variant="ghost" size="sm" onClick={() => setFile(null)}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-2" data-testid="scene-picked">
+      <Caption>{scene.name}</Caption>
+      <form
+        className="flex gap-1"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim()) void lib().rename(scene.id, name);
+          setName('');
+        }}
+      >
+        <Input value={name} placeholder="New name" aria-label="Rename the scene" data-testid="scene-rename" onChange={(e) => setName(e.target.value)} />
+        <Button type="submit" variant="outline" size="sm" disabled={busy || !name.trim()}>
+          Rename
+        </Button>
+      </form>
+      <div className="flex gap-1">
+        <FilePick label={uploading === 'replace' ? 'Replacing…' : 'Replace map'} testId="scene-replace" disabled={busy} onFile={setFile} />
+      </div>
+      <SwitchRow
+        label="Players can see it"
+        className="w-full"
+        checked={live || scene.visibleToPlayers}
+        disabled={live}
+        onCheckedChange={() => void lib().toggleVisible(scene)}
+      />
+      {live && <p className="text-xs text-text-3">The live scene is always shown to players.</p>}
+      {confirmDelete && !live ? (
+        <div className="flex flex-col gap-1" data-testid="scene-delete-confirm">
+          <p className="text-xs text-text-2">Fog, tokens and notes go too.</p>
+          <div className="flex gap-1">
+            <Button
+              variant="destructive"
+              size="sm"
+              data-testid="scene-delete-yes"
+              onClick={() => {
+                void lib().remove(scene.id);
+                usePickedScene.setState({ id: null });
+              }}
+            >
+              Delete {scene.name}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button variant="destructive" size="sm" className="self-start" data-testid="scene-delete" disabled={live} onClick={() => setConfirmDelete(true)}>
+          Delete
+        </Button>
+      )}
+      {live && <p className="text-xs text-text-3">This scene is live. Switch to another scene first.</p>}
+    </div>
+  );
+}
+
 /** Board 19, left: import a map, and the picked scene's Rename, Replace, visibility and Delete. */
 export function ScenesBody() {
   const scenes = useSceneLibrary((s) => s.scenes);
   const busy = useSceneLibrary((s) => s.busy);
+  const uploading = useSceneLibrary((s) => s.uploading);
   const error = useSceneLibrary((s) => s.error);
   const pickedId = usePickedScene((s) => s.id);
   const picked = scenes.find((s) => s.id === pickedId) ?? null;
-  const [name, setName] = useState('');
-  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     void useSceneLibrary.getState().refresh();
   }, []);
 
-  const lib = useSceneLibrary.getState;
   return (
     <div className="flex flex-col gap-2" data-testid="scenes-body">
       <div className="flex gap-1">
-        <FilePick label="Import file" testId="scene-import" onFile={(f) => void lib().upload(f)} />
+        <FilePick
+          label={uploading === 'import' ? 'Importing…' : 'Import file'}
+          testId="scene-import"
+          disabled={busy}
+          onFile={(f) => void useSceneLibrary.getState().upload(f)}
+        />
       </div>
       {error && (
         <p role="alert" className="text-xs text-danger">
@@ -59,52 +167,7 @@ export function ScenesBody() {
         </p>
       )}
       {picked ? (
-        <div className="flex flex-col gap-2" data-testid="scene-picked">
-          <Caption>{picked.name}</Caption>
-          <form
-            className="flex gap-1"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (name.trim()) void lib().rename(picked.id, name);
-              setName('');
-            }}
-          >
-            <Input value={name} placeholder="New name" aria-label="Rename the scene" data-testid="scene-rename" onChange={(e) => setName(e.target.value)} />
-            <Button type="submit" variant="outline" size="sm" disabled={busy || !name.trim()}>
-              Rename
-            </Button>
-          </form>
-          <div className="flex gap-1">
-            <FilePick label="Replace map" testId="scene-replace" onFile={(f) => void lib().republish(picked.id, f)} />
-          </div>
-          <SwitchRow label="Players can see it" className="w-full" checked={picked.visibleToPlayers} onCheckedChange={() => void lib().toggleVisible(picked)} />
-          {confirmDelete ? (
-            <div className="flex flex-col gap-1" data-testid="scene-delete-confirm">
-              <p className="text-xs text-text-2">Fog, tokens and notes go too.</p>
-              <div className="flex gap-1">
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  data-testid="scene-delete-yes"
-                  onClick={() => {
-                    void lib().remove(picked.id);
-                    usePickedScene.setState({ id: null });
-                    setConfirmDelete(false);
-                  }}
-                >
-                  Delete {picked.name}
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <Button variant="destructive" size="sm" className="self-start" data-testid="scene-delete" onClick={() => setConfirmDelete(true)}>
-              Delete
-            </Button>
-          )}
-        </div>
+        <PickedScene key={picked.id} scene={picked} />
       ) : (
         <p className="text-xs text-text-3">Pick a scene to rename, replace or delete it.</p>
       )}
@@ -132,7 +195,7 @@ export function ScenesStrip() {
             data-scene-id={s.id}
             className={cn('flex w-40 shrink-0 flex-col gap-1 rounded-control border border-line p-1.5', pickedId === s.id && 'ring-1 ring-inset ring-ink')}
           >
-            <button type="button" className="flex flex-col gap-1 text-left" onClick={() => usePickedScene.setState({ id: s.id })}>
+            <button type="button" className="flex flex-col gap-1 text-left" onClick={() => pickScene(s.id)}>
               <SceneThumb scene={s} className="flex h-14 items-center justify-center rounded-key border border-line bg-panel-2 text-sm text-text-3" />
               <span className="truncate text-xs text-text">{s.name}</span>
             </button>
@@ -147,7 +210,7 @@ export function ScenesStrip() {
                   Ready
                 </span>
               )}
-              {!s.visibleToPlayers && <span className="text-xs text-text-3">Hidden</span>}
+              {!live && !s.visibleToPlayers && <span className="text-xs text-text-3">Hidden</span>}
             </div>
             {!live && (
               <div className="flex gap-1">

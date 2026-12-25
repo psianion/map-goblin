@@ -4,6 +4,7 @@ import { shownLevelId } from '@dnd/core/src/store/selectors';
 import { layersOnLevel } from '@dnd/core/src/shared/visionGate';
 import { sceneTriggersOf, type TriggersState } from '@dnd/mechanics/triggers';
 import type { TriggerCondition } from '@dnd/core/src/shared/prep';
+import type { Level } from '@dnd/core/src/shared/types';
 import { Button, Caption, Chip, Seg, SliderRow, Switch, SwitchRow } from '@dnd/ui';
 import { frameWorldPoint } from '../../renderer/camera';
 import { openSheet } from '../../shell/sheets/registry';
@@ -16,11 +17,14 @@ import { doorLabel, doorStatusLabel } from '../doors/doors';
 import { useDoorSelection } from '../doors/selection';
 import { useLiveDoors } from '../doors/useLiveDoors';
 import { serverRooms } from '../fog/fog';
-import { useLightCommit } from '../lights/lightCommit';
+import { switchLightOn, useLightCommit } from '../lights/lightCommit';
 import { lightSwitchRows, mapLights, sendSwitch, type LightHit, type SwitchRowModel } from '../lights/lights';
 import { useLightSelection } from '../lights/selection';
 import { useScenePrep } from '../triggers/scenePrep';
-import { useMapFamily, type MapFamily } from './family';
+import { countOf } from '../../shell/dock/count';
+import { setMapFamily, useMapFamily, type MapFamily } from './family';
+import { setLabelsShown } from './labelsPref';
+import { showOnLevel, useLevelsById } from './levels';
 
 const FAMILIES: { value: MapFamily; label: string }[] = [
   { value: 'rooms', label: 'Rooms' },
@@ -50,20 +54,25 @@ const card = 'flex w-36 shrink-0 flex-col gap-1 rounded-control border border-li
 export function MapBody() {
   const family = useMapFamily((s) => s.family);
   const labelsHidden = useStore((s) => s.ui.labelsHidden);
-  const lightsCount = useStore((s) => mapLights(layersOnLevel(s, s.layers, shownLevelId(s))).length);
+  // Every level's lights: what All on and All off reach.
+  const lightsCount = useStore((s) => mapLights(s.layers).length);
+  const manyLevels = useStore((s) => s.levels.length > 1);
   const doors = useLiveDoors();
   return (
     <div className="flex flex-col gap-2" data-testid="map-body">
-      <Seg aria-label="Map family" options={FAMILIES.map((f) => ({ ...f, testId: `map-family-${f.value}` }))} value={family} onValueChange={(v) => useMapFamily.setState({ family: v as MapFamily })} />
+      <Seg aria-label="Map family" options={FAMILIES.map((f) => ({ ...f, testId: `map-family-${f.value}` }))} value={family} onValueChange={(v) => setMapFamily(v as MapFamily)} />
       {family === 'rooms' && <p className="text-xs text-text-3">Pick a room's Key for its read-aloud, encounter and notes.</p>}
       {family === 'doors' && (
         <p className="text-xs text-text-3">
-          {doors.length} doors · {doors.filter((d) => d.live.locked).length} locked. Click a door on the map for its card.
+          {countOf(doors.length, 'door')} · {doors.filter((d) => d.live.locked).length} locked. Click a door on the map for its card.
         </p>
       )}
       {family === 'lights' && (
         <>
-          <p className="text-xs text-text-3">{lightsCount} lights. Click a light's icon on the map for its card.</p>
+          <p className="text-xs text-text-3">
+            {countOf(lightsCount, 'light')}
+            {manyLevels && ' on every level'}. Click a light's icon on the map for its card.
+          </p>
           <div className="flex gap-1">
             <Button variant="outline" size="sm" onClick={() => triggers('set-lights-all', { on: true })}>
               All on
@@ -79,7 +88,10 @@ export function MapBody() {
       {family === 'levels' && <p className="text-xs text-text-3">Go shows you a level. Seats follow their tokens unless pinned on a level here.</p>}
       {family === 'rooms' && <CrossingsFold />}
       {family === 'labels' && (
-        <SwitchRow label="Show map labels" className="w-full" checked={!labelsHidden} onCheckedChange={(on) => useStore.getState().setLabelsHidden(!on)} />
+        <>
+          <SwitchRow label="Show map labels" className="w-full" checked={!labelsHidden} onCheckedChange={setLabelsShown} />
+          <p className="text-xs text-text-3">Your own view only. It changes nothing for the players.</p>
+        </>
       )}
     </div>
   );
@@ -139,9 +151,20 @@ function LightSwitchLists() {
   );
 }
 
+/** The level a tile's thing is on; nothing on a one-level scene. */
+function LevelLine({ level }: { level: Level | undefined }) {
+  if (!level) return null;
+  return (
+    <span className="truncate text-xs text-text-3" title={level.name} data-testid="tile-level">
+      {level.name}
+    </span>
+  );
+}
+
 function RoomsStrip() {
   const mapData = useSessionStore((s) => s.mapData);
   const rooms = useMemo(() => serverRooms(mapData), [mapData]);
+  const levelsById = useLevelsById();
   if (rooms.length === 0) return <p className="text-xs text-text-3">No rooms on this map.</p>;
   return (
     <ul className="flex gap-2" data-testid="map-rooms">
@@ -150,6 +173,7 @@ function RoomsStrip() {
           <span className="truncate text-xs text-text" title={r.name}>
             {r.name}
           </span>
+          <LevelLine level={levelsById.get(r.id)} />
           <div className="flex flex-wrap gap-1">
             <Button variant="outline" size="xs" data-testid="room-key" onClick={() => openSheet('room-key', { roomId: r.id })}>
               Key
@@ -165,6 +189,7 @@ function DoorsStrip() {
   const doors = useLiveDoors();
   const mapData = useSessionStore((s) => s.mapData);
   const rooms = useMemo(() => serverRooms(mapData), [mapData]);
+  const levelsById = useLevelsById();
   if (doors.length === 0) return <p className="text-xs text-text-3">No doors on this scene.</p>;
   return (
     <ul className="flex gap-2" data-testid="map-doors">
@@ -175,11 +200,12 @@ function DoorsStrip() {
             className="truncate text-left text-xs text-text hover:underline"
             onClick={() => {
               useDoorSelection.getState().select(d.door.id);
-              frameWorldPoint(d.door.position[0], d.door.position[1]);
+              showOnLevel(levelsById.get(d.door.id)?.id, d.door.position[0], d.door.position[1]);
             }}
           >
             {doorLabel(d.door, i, rooms)}
           </button>
+          <LevelLine level={levelsById.get(d.door.id)} />
           <Caption>{doorStatusLabel(d.door, d.live)}</Caption>
           <DoorActions entry={d} frame={false} />
         </li>
@@ -188,9 +214,11 @@ function DoorsStrip() {
   );
 }
 
-function LightTile({ hit }: { hit: LightHit }) {
+/** `nth`: its place in the list, which names a light the map left unnamed. */
+function LightTile({ hit, nth, level }: { hit: LightHit; nth: number; level: Level | undefined }) {
   const commit = useLightCommit(hit.light.id);
   const { light } = hit;
+  const name = light.name || `Light ${nth}`;
   return (
     <li className={`${card} w-44`} data-light-id={light.id}>
       <div className="flex items-center gap-1.5">
@@ -202,10 +230,11 @@ function LightTile({ hit }: { hit: LightHit }) {
             frameWorldPoint(light.position.x, light.position.y);
           }}
         >
-          {light.name || 'Light'}
+          {name}
         </button>
-        <Switch aria-label={`${light.name || 'Light'} on`} checked={light.visible !== false} onCheckedChange={(visible: boolean) => commit({ visible }, true)} />
+        <Switch aria-label={`${name} on`} checked={light.visible !== false} onCheckedChange={(on: boolean) => switchLightOn(light, commit, on)} />
       </div>
+      <LevelLine level={level} />
       <SliderRow label="Brightness" className="w-full" value={Math.round(light.intensity * 100)} min={0} max={100} format={(v) => `${v}%`} onValueChange={(v) => commit({ intensity: v / 100 })} />
     </li>
   );
@@ -220,19 +249,30 @@ function LightsStrip() {
   if (lights.length === 0) return <p className="text-xs text-text-3">No lights on this map.</p>;
   return (
     <ul className="flex gap-2" data-testid="map-lights">
-      {lights.map((hit) => (
-        <LightTile key={hit.light.id} hit={hit} />
+      {lights.map((hit, i) => (
+        <LightTile key={hit.light.id} hit={hit} nth={i + 1} level={levels.length > 1 ? levels.find((l) => l.id === levelId) : undefined} />
       ))}
     </ul>
   );
 }
 
 function TriggersStrip() {
-  const { prep } = useScenePrep();
+  const { prep, loading, error, retry } = useScenePrep();
   const state = useModuleState<TriggersState>('triggers');
   const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
   const scene = state && sceneId ? sceneTriggersOf(state, sceneId) : undefined;
   const list = prep?.triggers ?? [];
+  if (loading) return <p className="text-xs text-text-3">Loading…</p>;
+  if (error) {
+    return (
+      <div className="flex flex-col items-start gap-1.5" role="alert">
+        <p className="text-xs text-danger">Could not load this scene's notes.</p>
+        <Button variant="outline" size="sm" data-testid="prep-retry" onClick={retry}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
   if (list.length === 0) return <p className="text-xs text-text-3">No triggers on this scene.</p>;
   return (
     <ul className="flex gap-2" data-testid="map-triggers">
@@ -250,6 +290,7 @@ function TriggersStrip() {
                 onCheckedChange={(on: boolean) => triggers('set-enabled', { triggerId: t.id, enabled: on })}
               />
             </div>
+            {!t.enabled && <p className="text-xs text-text-3">Switched off in the map file. Turn it on in the editor.</p>}
             <Caption>{firedAt !== undefined ? `Fired ${clock(firedAt)}` : CONDITION[t.when.kind]}</Caption>
             <div className="flex gap-1">
               <Button variant="outline" size="xs" data-testid="trigger-fire" disabled={firedAt !== undefined} onClick={() => triggers('fire', { triggerId: t.id })}>

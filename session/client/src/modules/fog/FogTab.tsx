@@ -1,4 +1,4 @@
-import { useId, useMemo } from 'react';
+import { useEffect, useId, useMemo, useRef } from 'react';
 import { autoExploreOn, fogLookOf, fogOn, type FogBrushOp, type FogState } from '@dnd/mechanics/fog';
 import { useStore } from '@dnd/core/src/store/store';
 import { DEFAULT_FOG_LOOK, type FogLook } from '@dnd/core/src/shared/fogLook';
@@ -47,11 +47,24 @@ export function FogBody() {
   const size = useFogBrush((s) => s.size);
   const armed = (which: FogBrushOp): boolean => tool === 'fog' && op === which;
 
+  // Turning fog on hands the DM the brush, so the next act is clearing where the party starts:
+  // once the table has turned it on, never on a refusal. Holds the scene the DM asked for.
+  const asked = useRef<string | null>(null);
+  const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
+  const lastError = useSessionStore((s) => s.lastError);
+  useEffect(() => {
+    asked.current = null;
+  }, [lastError]);
+  useEffect(() => {
+    if (!asked.current || (!on && asked.current === sceneId)) return;
+    if (on && asked.current === sceneId) armBrush('clear');
+    asked.current = null;
+  }, [on, sceneId]);
+
   const switchFog = (): void => {
     send('set-on', { on: !on });
-    // Turning it on hands the DM the brush, so the next act is clearing where the party starts.
-    if (!on) armBrush('clear');
-    else if (tool === 'fog') useActiveTool.getState().setActiveTool(null);
+    asked.current = on ? null : sceneId;
+    if (on && tool === 'fog') useActiveTool.getState().setActiveTool(null);
   };
 
   // The toast's Undo is the table's undo, and acts only while the top step is still this one:

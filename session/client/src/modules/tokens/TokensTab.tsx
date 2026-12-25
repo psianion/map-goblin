@@ -28,7 +28,7 @@ import { useStore } from '@dnd/core/src/store/store';
 import { tokenLevelId } from '@dnd/core/src/shared/visionGate';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { TableState } from '@dnd/mechanics/table';
-import type { HpVisibility, Nameplate, Token, TokenDef, TokensState } from '@dnd/mechanics/tokens';
+import { besideParty, type HpVisibility, type Nameplate, type Token, type TokenDef, type TokensState } from '@dnd/mechanics/tokens';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { useActiveTool } from '../../session/tools';
 import { armPartyStart, handCharacter, pcDefs, useLiveSceneKey, useRoster, useTable } from '../../shell/lobby/lobbyState';
@@ -36,10 +36,13 @@ import { prefersReducedMotion } from '../../shell/lobby/motion';
 import { Picker, SeatStatus } from '../../shell/lobby/SeatRoster';
 import { seatColour } from '../../shell/seatColour';
 import { DiscordAvatar } from '../../shell/top/DiscordAvatar';
-import { isGuest, withoutSupersededSeats } from '../../shell/top/roster';
+import { isGuest, pickablePlayers, withoutSupersededSeats } from '../../shell/top/roster';
+import { showOnLevel } from '../map/levels';
 import { TOKEN_DEF_DRAG, lastMapPoint, useTokenInteraction } from './drag';
+import { NumberedName } from './NumberedName';
 import { HP_LABEL, KIND_LABEL, NAMEPLATE_LABEL, filterLibrary, hpDanger, kindOf, placedCounts, sceneTokens, sendTokens, tableFlags, type LibraryFilter } from './play';
 import { usePreppedEncounters } from './prepped';
+import { PreppedNotice, SpawnButton } from './SpawnButton';
 import { LinkMark } from './SheetMarks';
 import { classLevel } from './tokenMarks';
 import { TokenArtEditor } from './TokenArtEditor';
@@ -152,6 +155,7 @@ function SeatCard({
   guest,
   ready,
   onMap,
+  hasStart,
   active,
   panel,
   onPanel,
@@ -161,6 +165,8 @@ function SeatCard({
   guest: boolean;
   ready: boolean;
   onMap: boolean;
+  /** Start has somewhere to put the party on this scene. */
+  hasStart: boolean;
   active: boolean;
   panel: SeatPanel | null;
   onPanel: (panel: SeatPanel) => void;
@@ -220,7 +226,9 @@ function SeatCard({
       {pc && (
         <div className="mt-auto flex min-h-7 items-center gap-1 text-[11.5px] text-text-2" data-testid={`party-where-${id}`}>
           {!started ? (
-            <span className="text-text-3">Appears on the map at Start</span>
+            <span className="leading-tight text-text-3">
+              {hasStart ? 'Appears on the map at Start' : 'No start area on this scene. Put them on the map by hand.'}
+            </span>
           ) : onMap ? (
             <>
               <MapPin aria-hidden strokeWidth={1.75} className="size-3.5" />
@@ -274,6 +282,7 @@ function PartyView({ morph }: { morph: Morph }) {
   const flags = tableFlags(useModuleState<TableState>('table'));
   const { seatId, seatPanel } = useTokensTab();
   const selectedId = useTokenInteraction((s) => s.selectedId);
+  const pointed = useTokenInteraction((s) => s.pointed);
   const partyStartArmed = useActiveTool((s) => s.activeTool === 'party-start');
   const onScene = useSceneTokens();
 
@@ -281,11 +290,23 @@ function PartyView({ morph }: { morph: Morph }) {
   const pcs = pcDefs(tokens).sort((a, b) => a.name.localeCompare(b.name));
   const picked = seatPanel ? seats.find((s) => s.identityId === seatId) : undefined;
   const party = onScene.filter((t) => kindOf(t) === 'pc');
+  // Where Start puts the party: the scene's area, else beside a character already there (the server's `partyPlacement`).
+  const hasStart = !!(sceneId && tokens?.partyStart?.[sceneId]) || besideParty(onScene) !== null;
+  const around = onScene.find((t) => t.id === selectedId);
+  const canGather = party.length > 0 && (!!around || pointed);
   const gather = () => {
-    const anchor = onScene.find((t) => t.id === selectedId) ?? lastMapPoint();
+    const anchor = around ?? lastMapPoint();
     if (!anchor || party.length === 0) return;
     sendTokens('gather', { targets: party.map((t) => t.id), x: anchor.x, y: anchor.y });
   };
+  const gatherWords =
+    party.length === 0
+      ? 'No character on this map to gather'
+      : around
+        ? `Gathers around ${around.name}`
+        : pointed
+          ? 'Gathers where the pointer last was on the map'
+          : 'Select a token, or point at the map, to gather there';
   const back = (id: string) => morph(id, () => useTokensTab.setState({ seatPanel: null }));
   const card = (seat: PlayerInfo, active: boolean) => {
     const pc = pcs.find((d) => d.ownerIdentityId === seat.identityId);
@@ -297,6 +318,7 @@ function PartyView({ morph }: { morph: Morph }) {
         guest={isGuest(seat, roster)}
         ready={!!readyKey && table.ready[seat.identityId] === readyKey}
         onMap={!!pc && onScene.some((t) => t.defId === pc.id)}
+        hasStart={hasStart}
         active={active}
         panel={active ? seatPanel : null}
         onPanel={(panel) =>
@@ -312,8 +334,10 @@ function PartyView({ morph }: { morph: Morph }) {
   return (
     <>
       <Head morph={morph}>
-        <span className="ml-auto" />
-        <SecondaryButton icon={Users} data-testid="tokens-gather" disabled={party.length === 0} onClick={gather}>
+        <span className="ml-auto min-w-0 truncate text-xs text-text-3" data-testid="tokens-gather-where">
+          {gatherWords}
+        </span>
+        <SecondaryButton icon={Users} data-testid="tokens-gather" disabled={!canGather} onClick={gather}>
           Gather party
         </SecondaryButton>
         <SecondaryButton
@@ -379,14 +403,20 @@ const FILTERS: { id: LibraryFilter; label: string }[] = [
   { id: 'prepped', label: 'Prepped' },
 ];
 
-function LibTile({ def, count, armed, onEdit }: { def: TokenDef; count: number; armed: boolean; onEdit: () => void }) {
+/** `standing` is the character's token when it is on the map already: the tile then finds it instead of placing another. */
+function LibTile({ def, count, armed, standing, onEdit }: { def: TokenDef; count: number; armed: boolean; standing: Token | undefined; onEdit: () => void }) {
+  const levels = useStore((s) => s.levels);
+  const find = (t: Token) => {
+    useTokenInteraction.getState().select(t.id);
+    showOnLevel(levels.length > 1 ? tokenLevelId({ levels }, t.levelId) : undefined, t.x, t.y);
+  };
   return (
     <div className="relative shrink-0 self-start" data-card={def.id}>
       <button
         type="button"
         draggable
         aria-pressed={armed}
-        aria-label={`${def.name}: click to place, or drag onto the map`}
+        aria-label={standing ? `${def.name} is on the map: click to find it` : `${def.name}: click to place, or drag onto the map`}
         data-testid="token-tile"
         data-def={def.id}
         className={cn(TILE, 'w-[84px] cursor-grab', armed ? TILE_ON : TILE_IDLE)}
@@ -394,7 +424,7 @@ function LibTile({ def, count, armed, onEdit }: { def: TokenDef; count: number; 
           e.dataTransfer.setData(TOKEN_DEF_DRAG, def.id);
           e.dataTransfer.effectAllowed = 'copy';
         }}
-        onClick={(e) => useTokenInteraction.getState().setPlacing(armed ? null : def.id, e.altKey)}
+        onClick={(e) => (standing ? find(standing) : useTokenInteraction.getState().setPlacing(armed ? null : def.id, e.altKey))}
       >
         {count ? (
           <span className="absolute top-1 left-1 rounded-key bg-panel-3 px-1 font-mono text-[10px] leading-snug text-text-2" data-testid="token-tile-count">
@@ -403,7 +433,7 @@ function LibTile({ def, count, armed, onEdit }: { def: TokenDef; count: number; 
         ) : null}
         <TokenPortrait name={def.name} assetId={def.imageAssetId} ring={def.ring} className="size-11 text-[11px]" />
         <span className="w-full truncate text-[11px] leading-tight font-medium text-text">{def.name}</span>
-        <span className="text-[10px] leading-tight text-text-3">{KIND_LABEL[kindOf(def)]}</span>
+        <span className={cn('text-[10px] leading-tight', standing ? 'text-text-2' : 'text-text-3')}>{standing ? 'On the map' : KIND_LABEL[kindOf(def)]}</span>
       </button>
       <Tooltip>
         <TooltipTrigger render={<IconKeyButton size={26} icon={Pencil} label="Edit token type" className="absolute top-0.5 right-0.5" data-testid="token-tile-edit" onClick={onEdit} />} />
@@ -413,16 +443,41 @@ function LibTile({ def, count, armed, onEdit }: { def: TokenDef; count: number; 
   );
 }
 
+/** The Prepped chip: the scene's prepared encounters the search keeps, by name or by who is in them. */
+function PreppedCards({ search }: { search: string }) {
+  const { list, loading, error, retry } = usePreppedEncounters();
+  const q = search.trim().toLowerCase();
+  const shown = list.filter((p) => !q || `${p.label} ${p.roster}`.toLowerCase().includes(q));
+  return (
+    <div className="flex min-h-0 flex-1 gap-2.5 overflow-x-auto">
+      {shown.length === 0 ? (
+        <PreppedNotice
+          loading={loading}
+          error={error}
+          retry={retry}
+          none={list.length === 0 ? 'No room on this scene has an encounter prepared.' : 'No prepared encounter matches the search.'}
+        />
+      ) : (
+        shown.map((p) => (
+          <div key={p.roomId} className="flex w-[200px] shrink-0 flex-col gap-1.5 self-start rounded-float border border-line p-2.5" data-testid="prepped-encounter">
+            <span className="truncate text-[12.5px] font-medium text-text">{p.label}</span>
+            <span className="line-clamp-2 text-xs text-text-3">{p.roster}</span>
+            <SpawnButton encounter={p} testId="prepped-spawn" />
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
 function LibraryView({ morph }: { morph: Morph }) {
   const state = useModuleState<TokensState>('tokens');
   const tokens = useSceneTokens();
-  const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
   const placingDefId = useTokenInteraction((s) => s.placingDefId);
-  const [filter, setFilter] = useState<LibraryFilter>('all');
-  const [search, setSearch] = useState('');
+  const filter = useTokensTab((s) => s.libraryFilter);
+  const search = useTokensTab((s) => s.librarySearch);
   const defs = filterLibrary(state?.library, filter, search);
   const counts = placedCounts(tokens);
-  const prepped = usePreppedEncounters(filter === 'prepped');
   const armed = placingDefId ? state?.library?.[placingDefId] : undefined;
   const edit = (defId?: string) => morph(defId ?? null, () => useTokensTab.setState({ typeEditor: defId ? { defId } : {} }));
 
@@ -431,7 +486,7 @@ function LibraryView({ morph }: { morph: Morph }) {
       <Head morph={morph}>
         <div className="flex items-center gap-1.5">
           {FILTERS.map((f) => (
-            <Chip key={f.id} pressed={filter === f.id} data-testid={`tokens-filter-${f.id}`} onPressedChange={() => setFilter(f.id)}>
+            <Chip key={f.id} pressed={filter === f.id} data-testid={`tokens-filter-${f.id}`} onPressedChange={() => useTokensTab.setState({ libraryFilter: f.id })}>
               {f.label}
             </Chip>
           ))}
@@ -442,7 +497,7 @@ function LibraryView({ morph }: { morph: Morph }) {
           aria-label="Search tokens"
           data-testid="tokens-search"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => useTokensTab.setState({ librarySearch: e.target.value })}
           onKeyDown={(e) => e.stopPropagation()}
         />
         <SecondaryButton icon={Plus} data-testid="token-new" onClick={() => edit()}>
@@ -450,32 +505,19 @@ function LibraryView({ morph }: { morph: Morph }) {
         </SecondaryButton>
       </Head>
       {filter === 'prepped' ? (
-        <div className="flex min-h-0 flex-1 gap-2.5 overflow-x-auto">
-          {prepped.length === 0 ? (
-            <p className="text-xs text-text-3">No room on this scene keys an encounter.</p>
-          ) : (
-            prepped.map((p) => (
-              <div key={p.roomId} className="flex w-[200px] shrink-0 flex-col gap-1.5 self-start rounded-float border border-line p-2.5" data-testid="prepped-encounter">
-                <span className="truncate text-[12.5px] font-medium text-text">{p.label}</span>
-                <span className="line-clamp-2 text-xs text-text-3">{p.roster}</span>
-                <SecondaryButton
-                  className="self-start"
-                  disabled={!!p.inert}
-                  title={p.inert}
-                  data-testid="prepped-spawn"
-                  onClick={() => useSessionStore.getState().sendCommand('triggers', 'spawn-encounter', { sceneId, roomId: p.roomId })}
-                >
-                  Spawn
-                </SecondaryButton>
-              </div>
-            ))
-          )}
-        </div>
+        <PreppedCards search={search} />
       ) : (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5" data-testid="tokens-strip">
           <div className="flex min-w-0 gap-2 overflow-x-auto p-0.5">
             {defs.map((def) => (
-              <LibTile key={def.id} def={def} count={counts.get(def.id) ?? 0} armed={placingDefId === def.id} onEdit={() => edit(def.id)} />
+              <LibTile
+                key={def.id}
+                def={def}
+                count={counts.get(def.id) ?? 0}
+                armed={placingDefId === def.id}
+                standing={kindOf(def) === 'pc' ? tokens.find((t) => t.defId === def.id) : undefined}
+                onEdit={() => edit(def.id)}
+              />
             ))}
           </div>
           <p className="text-xs text-text-2" data-testid="tokens-arm-hint">
@@ -510,7 +552,7 @@ function MapTile({ token, picked, onPick }: { token: Token; picked: boolean; onP
           ring={token.ring}
           className={cn(picked ? 'size-[52px]' : 'size-[38px]', 'text-[11px]', token.hidden && 'opacity-45')}
         />
-        <span className="w-full truncate text-[11px] leading-tight font-medium text-text">{token.name}</span>
+        <NumberedName name={token.name} className="w-full justify-center text-[11px] leading-tight font-medium text-text" />
         <span className={cn('font-mono text-[10px] leading-tight tabular-nums', hpDanger(token) ? 'text-danger' : 'text-text-3')}>
           {token.hp ? `${token.hp.current}/${token.hp.max}` : KIND_LABEL[kindOf(token)]}
         </span>
@@ -530,7 +572,9 @@ function MapTile({ token, picked, onPick }: { token: Token; picked: boolean; onP
 }
 
 function TokenPanel({ token, onBack, onEditType }: { token: Token; onBack: () => void; onEditType: () => void }) {
-  const players = useSessionStore((s) => s.session?.players ?? NO_PLAYERS).filter((p) => p.role === 'player');
+  const players = pickablePlayers(useSessionStore((s) => s.session?.players ?? NO_PLAYERS), token.ownerId);
+  // A deleted type leaves its tokens on the map, and a spawned token never had one.
+  const typed = useSessionStore((s) => !!token.defId && !!(s.session?.modules.tokens as TokensState | undefined)?.library?.[token.defId]);
   // The map's levels: the DM moves a token between floors here (the seat that holds it follows).
   const levels = useStore((s) => s.levels);
   return (
@@ -571,9 +615,14 @@ function TokenPanel({ token, onBack, onEditType }: { token: Token; onBack: () =>
         </div>
         <SwitchRow label="Hidden from players" className="w-[190px] shrink-0" checked={token.hidden} onCheckedChange={(hidden) => sendTokens('hide', { id: token.id, hidden })} />
         <div className="ml-auto flex shrink-0 flex-col gap-1.5 self-stretch">
-          <SecondaryButton icon={Pencil} disabled={!token.defId} data-testid="token-panel-edit-type" onClick={onEditType}>
+          <SecondaryButton icon={Pencil} disabled={!typed} data-testid="token-panel-edit-type" onClick={onEditType}>
             Edit type
           </SecondaryButton>
+          {!typed && (
+            <p className="text-xs text-text-3" data-testid="token-panel-no-type">
+              {token.defId ? 'Its type was deleted.' : 'It has no type.'}
+            </p>
+          )}
           <SecondaryButton
             icon={Trash2}
             className="text-danger"
@@ -611,10 +660,10 @@ function MapView({ morph }: { morph: Morph }) {
       <Head morph={morph}>
         <span className="ml-auto" />
         <SecondaryButton icon={EyeOff} data-testid="tokens-hide-npcs" disabled={!npcs.some((t) => !t.hidden)} onClick={() => hide(npcs.filter((t) => !t.hidden).map((t) => t.id), true)}>
-          Hide all NPCs
+          Hide all monsters and NPCs
         </SecondaryButton>
-        <SecondaryButton icon={Eye} data-testid="tokens-show-all" disabled={!tokens.some((t) => t.hidden)} onClick={() => hide(tokens.filter((t) => t.hidden).map((t) => t.id), false)}>
-          Show all
+        <SecondaryButton icon={Eye} data-testid="tokens-show-all" disabled={!npcs.some((t) => t.hidden)} onClick={() => hide(npcs.filter((t) => t.hidden).map((t) => t.id), false)}>
+          Show all monsters and NPCs
         </SecondaryButton>
       </Head>
       {tokens.length === 0 ? (

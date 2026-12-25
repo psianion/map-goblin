@@ -46,6 +46,7 @@ test.describe('@publish canvas publish reaches the live table', () => {
     await page.getByTestId('fog-switch').click();
     await expect(page.getByTestId('fog-switch')).toHaveAttribute('aria-pressed', 'true');
     // Esc puts the brush the switch armed down; the dock stays open on Fog.
+    await expect(page.getByTestId('fog-brush-clear')).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Escape');
     await page.getByTestId('fog-clear-all').click();
     await expect.poll(() => clearedCells(page)).toBeGreaterThan(0);
