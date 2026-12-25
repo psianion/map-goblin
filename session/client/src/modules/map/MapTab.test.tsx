@@ -7,7 +7,7 @@ import { useSessionStore } from '../../session/store';
 import { closeSheet, openSheetNow } from '../../shell/sheets/registry';
 import { useMapFamily } from './family';
 import { resetLabelChoiceForTests } from './labelsPref';
-import { MapBody, MapStrip } from './MapTab';
+import { MapBody } from './MapTab';
 
 vi.mock('../doors/useLiveDoors', () => ({
   useLiveDoors: () => [
@@ -18,7 +18,7 @@ const { prepNow, frameWorldPoint } = vi.hoisted(() => ({ prepNow: { extra: {} as
 vi.mock('../../renderer/camera', async (real) => ({ ...(await real<object>()), frameWorldPoint }));
 vi.mock('../triggers/scenePrep', () => ({
   useScenePrep: () => ({
-    prep: { triggers: [{ id: 't1', name: 'Bell', enabled: true, when: { kind: 'room-revealed' }, actions: [] }] },
+    prep: { triggers: [{ id: 't1', name: 'Bell', enabled: true, when: { kind: 'room-revealed' }, actions: [] }], rooms: [] },
     inertById: {},
     roomVerdicts: {},
     error: null,
@@ -78,13 +78,8 @@ beforeEach(() => {
 });
 
 describe('Map tab', () => {
-  it('picks a family and shows it in the strip', () => {
-    render(
-      <>
-        <MapBody />
-        <MapStrip />
-      </>,
-    );
+  it('picks a family and shows it beside the list', () => {
+    render(<MapBody />);
     expect(screen.getByTestId('map-rooms')).toBeTruthy();
     fireEvent.click(screen.getByTestId('map-family-doors'));
     expect(screen.getByTestId('map-doors')).toBeTruthy();
@@ -92,7 +87,7 @@ describe('Map tab', () => {
 
   it("opens a room's key, and has no fog of its own to change", () => {
     const sent = capture();
-    render(<MapStrip />);
+    render(<MapBody />);
     expect(screen.queryByText('Reveal')).toBeNull();
     expect(screen.queryByText('Hide')).toBeNull();
     fireEvent.click(screen.getByTestId('room-key'));
@@ -103,7 +98,7 @@ describe('Map tab', () => {
   it('opens, locks and reveals a secret door', () => {
     const sent = capture();
     act(() => useMapFamily.setState({ family: 'doors' }));
-    render(<MapStrip />);
+    render(<MapBody />);
     fireEvent.click(screen.getByTestId('door-toggle'));
     fireEvent.click(screen.getByTestId('door-lock'));
     fireEvent.click(screen.getByTestId('door-reveal-secret'));
@@ -117,7 +112,7 @@ describe('Map tab', () => {
   it('turns a light off', () => {
     const sent = capture();
     act(() => useMapFamily.setState({ family: 'lights' }));
-    render(<MapStrip />);
+    render(<MapBody />);
     fireEvent.click(within(screen.getByTestId('map-lights')).getByRole('switch'));
     expect(sent[0]).toMatchObject({ module: 'triggers', action: 'set-lights', payload: { ids: ['l1'], on: false } });
   });
@@ -125,11 +120,11 @@ describe('Map tab', () => {
   it('says Loading, then why the triggers are missing with a way to ask again, never "none"', () => {
     prepNow.extra = { prep: null, loading: true };
     act(() => useMapFamily.setState({ family: 'triggers' }));
-    const { rerender } = render(<MapStrip />);
+    const { rerender } = render(<MapBody />);
     expect(screen.getByText('Loading…')).toBeTruthy();
     const retry = vi.fn();
     prepNow.extra = { prep: null, error: 'boom', retry };
-    rerender(<MapStrip key="again" />);
+    rerender(<MapBody key="again" />);
     expect(screen.getByText("Could not load this scene's notes.")).toBeTruthy();
     expect(screen.queryByText('No triggers on this scene.')).toBeNull();
     fireEvent.click(screen.getByTestId('prep-retry'));
@@ -137,11 +132,11 @@ describe('Map tab', () => {
   });
 
   it('says why a trigger switched off in the map file cannot be switched here', () => {
-    prepNow.extra = { prep: { triggers: [{ id: 't1', name: 'Bell', enabled: false, when: { kind: 'room-revealed' }, actions: [] }] } };
+    prepNow.extra = { prep: { triggers: [{ id: 't1', name: 'Bell', enabled: false, when: { kind: 'room-revealed' }, actions: [] }], rooms: [] } };
     act(() => useMapFamily.setState({ family: 'triggers' }));
-    render(<MapStrip />);
+    render(<MapBody />);
     expect(screen.getByRole('switch').getAttribute('aria-disabled')).toBe('true');
-    expect(screen.getByText('Switched off in the map file. Turn it on in the editor.')).toBeTruthy();
+    expect(screen.getByText('Off in the map file. Turn it on in the editor.')).toBeTruthy();
   });
 
   it('names each tile’s level, and takes the DM to a door’s level before framing it', () => {
@@ -154,10 +149,10 @@ describe('Map tab', () => {
         ],
       },
     });
-    const { rerender } = render(<MapStrip />);
+    const { rerender } = render(<MapBody />);
     expect(screen.getByTestId('tile-level').textContent).toBe('Ground');
     act(() => useMapFamily.setState({ family: 'doors' }));
-    rerender(<MapStrip />);
+    rerender(<MapBody />);
     expect(screen.getByTestId('tile-level').textContent).toBe('Cellar');
     fireEvent.click(screen.getByText('Gate'));
     expect(sent).toEqual([expect.objectContaining({ module: 'triggers', action: 'set-dm-level', payload: { levelId: 'lv2' } })]);
@@ -171,31 +166,75 @@ describe('Map tab', () => {
     expect(screen.queryByTestId('tile-level')).toBeNull();
   });
 
-  it('counts the lights of every level, as All on and All off reach them, and says "1 door"', () => {
+  it('counts the lights of every level, as All on and All off reach them, and says "1 light"', () => {
     const on = (levelId: string, id: string) => ({ id: levelId, type: 'dungeon', levelId, rooms: [], children: [{ ...light, id }] });
     useStore.setState({ layers: [on('lv1', 'a'), on('lv2', 'b')] as never });
     act(() => useMapFamily.setState({ family: 'lights' }));
     render(<MapBody />);
-    expect(screen.getByText(/^2 lights on every level\./)).toBeTruthy();
+    expect(screen.getByText('2 lights')).toBeTruthy();
+    expect(screen.getByText('on every level')).toBeTruthy();
+    expect(screen.getByTestId('map-count-lights').textContent).toBe('2');
     act(() => useStore.setState({ levels: [{ id: 'lv1', name: 'Ground' }], layers: [on('lv1', 'a')] as never }));
-    expect(screen.getByText(/^1 light\./)).toBeTruthy();
+    expect(screen.getByText('1 light')).toBeTruthy();
+    expect(screen.queryByText('on every level')).toBeNull();
     act(() => useMapFamily.setState({ family: 'doors' }));
-    expect(screen.getByText(/^1 door · 0 locked/)).toBeTruthy();
+    expect(screen.getByTestId('map-count-doors').textContent).toBe('1');
+    expect(screen.getByText(/^0 locked\./)).toBeTruthy();
   });
 
   it('numbers the lights the map left unnamed', () => {
     useStore.setState({ layers: [{ id: 'L', type: 'dungeon', rooms: [], children: [light, { ...light, id: 'l2', name: '' }, { ...light, id: 'l3', name: undefined }] }] as never });
     act(() => useMapFamily.setState({ family: 'lights' }));
-    render(<MapStrip />);
+    render(<MapBody />);
     expect(screen.getByRole('switch', { name: 'Brazier on' })).toBeTruthy();
     expect(screen.getByText('Light 2')).toBeTruthy();
     expect(screen.getByRole('switch', { name: 'Light 3 on' })).toBeTruthy();
   });
 
+  it('marks what each room’s key holds, by name, and says when it holds nothing', () => {
+    const key = (over: object) => ({ roomId: 'r1', readAloud: '', notes: '', treasure: '', traps: [], checks: [], ...over });
+    const marks = () => screen.queryAllByTestId('room-key-mark').map((el) => el.getAttribute('aria-label'));
+    const { rerender } = render(<MapBody />);
+    expect(screen.getByText('Nothing in its key yet')).toBeTruthy();
+    prepNow.extra = { prep: { triggers: [], rooms: [key({ readAloud: 'Cold air.', encounter: { name: 'Ogre', monsters: [] }, notes: 'Trapped.', treasure: '20 gp', checks: [{}] })] } };
+    rerender(<MapBody key="full" />);
+    expect(marks()).toEqual(['Read-aloud', 'Encounter', 'Notes', 'Treasure, Checks']);
+    // While the notes load, or could not be, a room is not called empty.
+    prepNow.extra = { prep: null, loading: true };
+    rerender(<MapBody key="loading" />);
+    expect(screen.getByText('Loading…')).toBeTruthy();
+    expect(screen.queryByText('Nothing in its key yet')).toBeNull();
+    expect(screen.getByTestId('map-count-triggers').textContent).toBe('');
+    prepNow.extra = { prep: null, error: 'boom' };
+    rerender(<MapBody key="failed" />);
+    expect(screen.getByTestId('prep-retry')).toBeTruthy();
+    expect(screen.queryByText('Nothing in its key yet')).toBeNull();
+  });
+
+  it('switches a crossing kind from its card', () => {
+    const sent = capture();
+    act(() => useMapFamily.setState({ family: 'crossings' }));
+    render(<MapBody />);
+    const first = within(screen.getByTestId('map-crossings')).getAllByRole('switch')[0]!;
+    const was = first.getAttribute('aria-checked') === 'true';
+    fireEvent.click(first);
+    expect(sent[0]).toMatchObject({ module: 'crossings', action: 'set-blocks', payload: { blocks: !was } });
+  });
+
+  it('sends a brightness still waiting when the light goes out of sight', () => {
+    const sent = capture();
+    act(() => useMapFamily.setState({ family: 'lights' }));
+    render(<MapBody />);
+    fireEvent.change(within(screen.getByRole('group', { name: 'Brazier brightness' })).getByRole('slider', { hidden: true }), { target: { value: '80' } });
+    expect(sent).toEqual([]);
+    act(() => useMapFamily.setState({ family: 'rooms' }));
+    expect(sent).toEqual([expect.objectContaining({ action: 'set-light', payload: { lightId: 'l1', patch: { intensity: 0.8 } } })]);
+  });
+
   it('fires a trigger', () => {
     const sent = capture();
     act(() => useMapFamily.setState({ family: 'triggers' }));
-    render(<MapStrip />);
+    render(<MapBody />);
     fireEvent.click(screen.getByTestId('trigger-fire'));
     expect(sent[0]).toMatchObject({ module: 'triggers', action: 'fire', payload: { triggerId: 't1' } });
     expect((screen.getByTestId('trigger-rearm') as HTMLButtonElement).disabled).toBe(true);
@@ -207,7 +246,7 @@ describe('Map tab', () => {
     useSessionStore.setState({ session: s });
     const sent = capture();
     act(() => useMapFamily.setState({ family: 'triggers' }));
-    render(<MapStrip />);
+    render(<MapBody />);
     expect((screen.getByTestId('trigger-fire') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId('trigger-rearm'));
     expect(sent[0]).toMatchObject({ module: 'triggers', action: 'rearm', payload: { triggerId: 't1' } });
@@ -216,7 +255,7 @@ describe('Map tab', () => {
   it('shows who sees each level and goes to one', () => {
     const sent = capture();
     act(() => useMapFamily.setState({ family: 'levels' }));
-    render(<MapStrip />);
+    render(<MapBody />);
     expect(screen.getByText('Seats see: Pia')).toBeTruthy();
     fireEvent.click(screen.getAllByTestId('level-go')[1]!);
     expect(sent[0]).toMatchObject({ action: 'set-dm-level', payload: { levelId: 'lv2' } });
@@ -297,10 +336,11 @@ describe('Map tab: light groups and rooms', () => {
     ]);
   });
 
-  it('says there are no groups, and hides Rooms, on a map without them', () => {
+  it('says there are no groups, and shows neither By group nor By room, on a map without them', () => {
     useStore.setState({ layers: [{ id: 'L', type: 'dungeon', visible: true, locked: false, rooms: [], children: [lamp('a', 1)] }] as never });
     render(<MapBody />);
     expect(screen.getByText('No groups. Group lights on their card in the editor.')).toBeTruthy();
     expect(screen.queryByTestId('light-rooms')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'By group' })).toBeNull();
   });
 });

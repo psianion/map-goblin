@@ -1,3 +1,4 @@
+import { Activity } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { notify } from '@dnd/ui/toast';
@@ -39,13 +40,18 @@ function fakePictures() {
 async function choosePicture() {
   fakePictures();
   fireEvent.change(screen.getByTestId('token-art-file'), { target: { files: [new File(['x'], 'bram.png', { type: 'image/png' })] } });
-  await screen.findByText('Choose another picture');
+  await screen.findByText('Choose another');
 }
 
 describe('Token type editor', () => {
-  it('lies in the dock as a row: picture and ring in place, with no Save of the picture editor', () => {
+  it('lies in the dock as zones: picture and ring in place, with no Save of the picture editor', () => {
     seat({ tokens: tokensState([]) });
     render(<TokenTypeEditor onDone={() => {}} />);
+    const zones = () => screen.getAllByRole('region').map((z) => z.getAttribute('aria-label'));
+    expect(zones()).toEqual(['Picture', 'Name and kind', 'Stats', 'Vision and light', 'Shown to players', 'New token']);
+    // Who only for a player character.
+    fireEvent.click(screen.getByTestId('token-type-kind-pc'));
+    expect(zones().slice(-2)).toEqual(['Who', 'New token']);
     expect(screen.getByTestId('token-art-editor').getAttribute('data-layout')).toBe('row');
     expect(screen.queryByTestId('token-art-save')).toBeNull();
     expect(screen.getByTestId('token-type-editor').textContent).toContain('Starts from the values you used last time');
@@ -66,7 +72,7 @@ describe('Token type editor', () => {
     expect(done).toHaveBeenCalledTimes(1);
   });
 
-  it('Back leaves without sending anything', () => {
+  it('Cancel leaves without sending anything', () => {
     const spy = seat({ tokens: tokensState([]) });
     const done = vi.fn();
     render(<TokenTypeEditor onDone={done} />);
@@ -80,7 +86,7 @@ describe('Token type editor', () => {
     const spy = seat({ tokens: tokensState([], [def({ id: 'd-bram', name: 'Bram', kind: 'pc', hp: { current: 20, max: 24 } })]) });
     render(<TokenTypeEditor defId="d-bram" onDone={() => {}} />);
     expect((screen.getByTestId('token-type-name') as HTMLInputElement).value).toBe('Bram');
-    expect(screen.getByTestId('token-type-editor').textContent).toContain('PC type');
+    expect(screen.getByTestId('token-type-kind-pc').getAttribute('aria-pressed')).toBe('true');
     fireEvent.change(screen.getByTestId('token-type-hp'), { target: { value: '30' } });
     fireEvent.click(screen.getByTestId('token-type-save'));
     expect(sent(spy)[0][2]).toMatchObject({ id: 'd-bram', kind: 'pc', hp: { max: 30, current: 20 } });
@@ -188,6 +194,22 @@ describe('Token type editor', () => {
     expect(done).toHaveBeenCalledTimes(1);
   });
 
+  it('takes the delete question back when its tab is put out of sight, and keeps what was typed', () => {
+    seat({ tokens: tokensState([], [def({ id: 'gob', name: 'Goblin', kind: 'monster' })]) });
+    const tab = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <TokenTypeEditor defId="gob" onDone={() => {}} />
+      </Activity>
+    );
+    const { rerender } = render(tab('visible'));
+    fireEvent.change(screen.getByTestId('token-type-name'), { target: { value: 'Hobgoblin' } });
+    fireEvent.click(screen.getByTestId('token-type-delete'));
+    rerender(tab('hidden'));
+    rerender(tab('visible'));
+    expect(screen.queryByTestId('token-type-delete-confirm')).toBeNull();
+    expect((screen.getByTestId('token-type-name') as HTMLInputElement).value).toBe('Hobgoblin');
+  });
+
   it("names the player and what they lose before deleting a player's character", () => {
     const spy = seat({ tokens: tokensState([], [def({ id: 'd-bram', name: 'Bram', kind: 'pc', ownerIdentityId: BRAM.identityId, ownerName: 'Old name' })]) });
     render(<TokenTypeEditor defId="d-bram" onDone={() => {}} />);
@@ -220,11 +242,11 @@ describe('Token type editor', () => {
     type('name', 'Ogre');
     expect(problems()).toEqual([]);
     for (const [id, bad, words] of [
-      ['hp', '0', 'Whole number, 1 to 9999'],
-      ['ac', 'plate', 'Whole number, 0 to 99'],
-      ['speed', '30.5', 'Whole number, 0 to 999'],
-      ['passive', '-1', 'Whole number, 0 to 99'],
-      ['name', 'x'.repeat(61), 'At most 60 characters'],
+      ['hp', '0', 'HP max: whole number, 1 to 9999'],
+      ['ac', 'plate', 'AC: whole number, 0 to 99'],
+      ['speed', '30.5', 'Speed: whole number, 0 to 999'],
+      ['passive', '-1', 'Passive: whole number, 0 to 99'],
+      ['name', 'x'.repeat(61), 'Over 60 letters'],
     ]) {
       const was = (screen.getByTestId(`token-type-${id}`) as HTMLInputElement).value;
       type(id, bad);
@@ -267,6 +289,6 @@ describe('Token type editor', () => {
     fireEvent.click(screen.getByTestId('token-type-save'));
     expect(spy).not.toHaveBeenCalled();
     expect(done).not.toHaveBeenCalled();
-    expect(screen.getByTestId('token-type-problem').textContent).toBe('A token type needs a name');
+    expect(screen.getByTestId('token-type-problem').textContent).toBe('Needs a name');
   });
 });

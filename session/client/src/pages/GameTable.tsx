@@ -12,6 +12,7 @@ import { UnderCurtain } from '../renderer/curtain/UnderCurtain';
 import { ConnectionNotice } from '../shell/Connection';
 import { DiagnosticsChip } from '../shell/DiagnosticsChip';
 import { CombatBar } from '../shell/combat/CombatBar';
+import { TurnBar } from '../shell/combat/TurnBar';
 import { Dock } from '../shell/dock/Dock';
 import { useDockMounts } from '../shell/dock/useDockTabs';
 import { useHotkeys } from '../shell/hotkeys';
@@ -164,6 +165,7 @@ function Table({ frozen, role }: { frozen: boolean; role: ReturnType<typeof useR
         <LobbyStrip />
         <TableRail />
         <TopRight />
+        <TurnBar />
         <CombatBar railed />
         <TabColumn />
         <PartyRail />

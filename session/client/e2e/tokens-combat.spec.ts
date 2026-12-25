@@ -2,7 +2,7 @@
 // (`hostSession`: a DM page at a live table whose campaign has two PC token types, Bram and
 // Yara, and a starting room; `joinAsPlayer(name)`: a second page seated as that player).
 // Unrun until step T.
-import { expect, startTable, test, tokenPoint } from './fixtures';
+import { DEMO_CELL, expect, startTable, test, tokenPoint, worldPoint } from './fixtures';
 
 test.describe('@play tokens and combat', () => {
   test('a picked PC stands in the party start area once the DM starts the table', async ({ hostSession, joinAsPlayer }) => {
@@ -13,7 +13,7 @@ test.describe('@play tokens and combat', () => {
     await page.getByTestId('tokens-view-library').click();
     await page.getByTestId('tokens-filter-pc').click();
     await expect(page.getByTestId('token-tile')).toHaveCount(2);
-    await expect(page.getByTestId('token-tile').filter({ hasText: 'Bram' }).getByTestId('token-tile-count')).toHaveText('1');
+    await expect(page.getByTestId('token-tile').filter({ hasText: 'Bram' })).toContainText('on the map');
   });
 
   test('a player’s picked PC shows on both rails once the table starts, and no card offers Claim', async ({ hostSession, joinAsPlayer }) => {
@@ -21,12 +21,15 @@ test.describe('@play tokens and combat', () => {
     await startTable(hostSession.page, player, 'Bram');
     await expect(hostSession.page.getByTestId('rail-seat').filter({ hasText: 'Bram' })).toBeVisible();
     await expect(player.getByTestId('rail-seat').first().getByTestId('rail-you')).toBeVisible();
-    await player.getByTestId('game-canvas').click({ position: { x: 400, y: 300 } });
+    await expect.poll(() => tokenPoint(player, 'Bram').then(() => true, () => false)).toBe(true);
+    await player.getByTestId('game-canvas').click({ position: await tokenPoint(player, 'Bram') });
     await expect(player.getByTestId('token-card-claim')).toHaveCount(0);
   });
 
   test('token card HP and conditions, and Alt-drag places hidden', async ({ hostSession }) => {
     const { page } = hostSession;
+    // The Invite card lies over the middle of the map, where the token's card opens, until it is put away.
+    await page.getByTestId('invite-card-hide').click();
     await page.keyboard.press('3');
     await page.getByTestId('tokens-view-library').click();
     await page.getByTestId('token-new').click();
@@ -38,7 +41,7 @@ test.describe('@play tokens and combat', () => {
     const tile = page.getByTestId('token-tile').filter({ hasText: 'Ogre' });
     const canvas = page.getByTestId('game-canvas');
     await page.keyboard.down('Alt');
-    await tile.dragTo(canvas, { targetPosition: { x: 300, y: 250 } });
+    await tile.dragTo(canvas, { targetPosition: await worldPoint(page, DEMO_CELL.x, DEMO_CELL.y) });
     await page.keyboard.up('Alt');
 
     // Picked where the token actually stands, not where the drop aimed: the drop snaps to a
@@ -71,10 +74,12 @@ test.describe('@play tokens and combat', () => {
     await expect.poll(() => tokenPoint(page, 'Yara').then(() => true, () => false)).toBe(true);
     await page.keyboard.press('4');
     await page.getByTestId('encounter-start').click();
-    await page.getByTestId('encounter-pick-start').click();
+    // Its button is there before a fight too, off: waited for on the fight's own zone.
+    await expect(page.getByTestId('encounter-begin')).toBeVisible();
     await page.getByTestId('encounter-roll-npcs').click();
     await page.getByTestId('encounter-begin').click();
-    await expect(page.getByTestId('rail-fight')).toBeVisible();
+    await expect(page.getByTestId('turn-bar')).toBeVisible();
+    await expect(page.getByTestId('turn-round')).toHaveText('Round 1');
     await expect(page.getByTestId('encounter-round')).toHaveText('Round 1');
 
     // Damage with half on save to the selection.
@@ -104,13 +109,13 @@ test.describe('@play tokens and combat', () => {
     await page.getByTestId('effect-add').click();
     await expect(page.getByTestId('effect-row').first()).toContainText('2 rd');
     const rows = await page.getByTestId('order-row').count();
-    for (let i = 0; i < rows; i++) await page.getByTestId('encounter-next').click();
+    for (let i = 0; i < rows; i++) await page.getByTestId('turn-next').click();
     await expect(page.getByTestId('encounter-round')).toHaveText('Round 2');
     await expect(page.getByTestId('effect-row').first()).toContainText('1 rd');
 
     // The player whose turn it is ends it.
-    const endTurn = player.getByTestId('rail-end-turn');
-    for (let i = 0; i < rows && !(await endTurn.isVisible()); i++) await page.getByTestId('encounter-next').click();
+    const endTurn = player.getByTestId('turn-end-turn');
+    for (let i = 0; i < rows && !(await endTurn.isVisible()); i++) await page.getByTestId('turn-next').click();
     await endTurn.click();
     await expect(endTurn).toBeHidden();
   });
@@ -134,7 +139,6 @@ test.describe('@play arming and the round', () => {
     await startTable(page, await joinAsPlayer('Sam'), 'Bram');
     await page.keyboard.press('4');
     await page.getByTestId('encounter-start').click();
-    await page.getByTestId('encounter-pick-start').click();
     await expect(page.getByTestId('dock-context')).toHaveText('Rolling initiative');
     await page.getByTestId('encounter-begin').click();
     await expect(page.getByTestId('dock-context')).toContainText('Round 1');

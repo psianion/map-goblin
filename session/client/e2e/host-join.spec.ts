@@ -2,7 +2,7 @@
 import { ADMIN_PASS, DEMO_MAP, SERVER_URL, expect, holdDmPass, joinTable, mintHandoff, standUpOutdoorCave, standUpTable, test } from './fixtures';
 
 test.describe('@host host and join', () => {
-  test('three steps with Back, library cards, starting room, QR, and in', async ({ page }) => {
+  test('the pass, a new campaign, its library and starting room, back through the home page, and in to the Invite card', async ({ page }) => {
     await page.goto('/host?e2e=1');
     await expect(page.getByTestId('host-connect')).toBeVisible();
     await page.locator('#server-url').fill(SERVER_URL);
@@ -12,39 +12,28 @@ test.describe('@host host and join', () => {
     await page.locator('#campaign-name').fill('Host spec');
     await page.getByRole('button', { name: 'Create campaign' }).click();
 
-    await expect(page.getByTestId('host-map')).toBeVisible();
+    await expect(page.getByTestId('campaign-opened')).toBeVisible();
     await page.locator('#map-file').setInputFiles(DEMO_MAP);
     await expect(page.getByTestId('library-card')).toHaveCount(1);
-    await expect(page.getByTestId('library-card')).toContainText('Published');
     await expect(page.getByTestId('host-starting-room')).toBeVisible();
     await expect(page.getByTestId('host-starting-room')).toContainText('Where the party starts');
     await page.getByTestId('start-room').first().click();
 
-    await page.getByTestId('host-back').click();
-    await expect(page.getByTestId('host-campaign')).toBeVisible();
-    await page.getByRole('button', { name: 'Host spec' }).click();
+    // Back to every game, and into the campaign again from its row.
+    await page.getByTestId('home-back').click();
+    await page.getByTestId('campaign-row').filter({ hasText: 'Host spec' }).getByTestId('campaign-host').click();
+    await expect(page.getByTestId('campaign-opened')).toBeVisible();
     await page.getByTestId('library-card').first().click();
     await page.getByTestId('start-room').first().click();
     await page.getByTestId('host-open').click();
 
-    await expect(page.getByTestId('host-invite')).toBeVisible();
-    await expect(page.getByTestId('invite-code')).toHaveText(/^[A-Z0-9]{6}$/);
-    await expect(page.getByTestId('invite-qr')).toBeVisible();
-    await page.getByTestId('enter-table').click();
     await expect(page.locator('[data-page="table"]')).toBeVisible();
+    const card = page.getByTestId('invite-card');
+    await expect(card.getByTestId('invite-code')).toHaveText(/^[A-Z0-9]{6}$/);
+    await expect(card.getByTestId('invite-qr')).toBeVisible();
   });
 
-  test('"Different DM or new campaign" brings the pass step back', async ({ page }) => {
-    const table = await standUpTable('Different DM spec');
-    await holdDmPass(page, table);
-    await page.goto('/host?e2e=1');
-    await expect(page.getByTestId('host-campaign')).toBeVisible();
-    await expect(page.getByTestId('host-connect')).toHaveCount(0);
-    await page.getByTestId('host-different-dm').click();
-    await expect(page.getByTestId('host-connect')).toBeVisible();
-  });
-
-  test('a handoff from the canvas lands on the Map step with the campaign chosen', async ({ page }) => {
+  test('a handoff from the canvas opens the campaign it names', async ({ page }) => {
     // No live table: with one open the handoff resumes it instead (F1, `live-table.spec.ts`).
     const table = await standUpOutdoorCave('Handoff spec');
     const res = await fetch(`${SERVER_URL}/api/campaigns/${table.campaignId}/handoff`, {
@@ -55,8 +44,8 @@ test.describe('@host host and join', () => {
     expect(res.status, `handoff mint: ${minted.error ?? ''}`).toBe(200);
     const code = minted.code!;
     await page.goto(`/host?e2e=1#handoff=${code}`);
-    await expect(page.getByTestId('host-map')).toBeVisible();
-    await expect(page.getByTestId('host-map')).toContainText('Handoff spec');
+    await expect(page.getByTestId('campaign-opened')).toBeVisible();
+    await expect(page.getByTestId('campaign-opened')).toContainText('Handoff spec');
     expect(new URL(page.url()).hash).toBe('');
   });
 

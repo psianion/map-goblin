@@ -1,7 +1,7 @@
 // @play — the DM's undo and redo: a token move, a delete, a fog stroke and a door, each taken
 // back by key and by the top-bar buttons, and put forward again.
 import type { Page } from '@playwright/test';
-import { dragToken, expect, test, tokenAt } from './fixtures';
+import { dragToken, expect, test, tokenAt, worldPoint } from './fixtures';
 
 type Probe = {
   __sessionStore: {
@@ -100,9 +100,10 @@ test.describe('@play undo', () => {
     const all = await clearedCells(page);
     await page.keyboard.press('Shift+W');
     const box = (await page.getByTestId('game-canvas').boundingBox())!;
-    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.45);
+    const [from, to] = [await worldPoint(page, 6, 22), await worldPoint(page, 54, 22)];
+    await page.mouse.move(box.x + from.x, box.y + from.y);
     await page.mouse.down();
-    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.45, { steps: 30 });
+    await page.mouse.move(box.x + to.x, box.y + to.y, { steps: 30 });
     await page.mouse.up();
     await page.keyboard.press('Escape');
     await expect.poll(() => clearedCells(page)).toBeLessThan(all);

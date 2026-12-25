@@ -102,11 +102,11 @@ test.describe('@rooms rooms at the table', () => {
     const rooms = fixtureRooms();
     expect(rooms.map((r) => r.name)).toEqual(['West chamber', 'Narrow way', 'East chamber', 'Camp']);
 
-    // Publish (the fixture's upload) and open the Host wizard from a handoff, as the canvas does.
+    // Publish (the fixture's upload) and open the campaign from a handoff, as the canvas does.
     const table = await standUpOutdoorCave(`Rooms ${Date.now().toString(36)}`, CAVE_CHAMBERS);
     await holdDmPass(page, table);
     await page.goto(`/host?e2e=1#handoff=${await mintHandoff(table, table.sceneId)}`);
-    await expect(page.getByTestId('host-map')).toBeVisible();
+    await expect(page.getByTestId('campaign-opened')).toBeVisible();
 
     // The start list: every room, in number order, each with its outline.
     const tiles = page.getByTestId('host-starting-room').getByTestId('start-room');
@@ -117,10 +117,9 @@ test.describe('@rooms rooms at the table', () => {
     // Start in the west chamber and open the table.
     await tiles.filter({ hasText: 'West chamber' }).click();
     await page.getByTestId('host-open').click();
-    await expect(page.getByTestId('host-invite')).toBeVisible();
-    const invite = (await page.getByTestId('invite-code').textContent())!.trim();
-    await page.getByTestId('enter-table').click();
     await expect(page.locator('[data-page="table"]')).toBeVisible();
+    const invite = (await page.getByTestId('invite-card').getByTestId('invite-code').textContent())!.trim();
+    await page.getByTestId('invite-card-hide').click();
     await assertMapLoaded(page, CAVE_CHAMBERS_NAME);
 
     // The Map tab lists the same rooms.
@@ -142,6 +141,7 @@ test.describe('@rooms rooms at the table', () => {
     await expect.poll(() => roomOfToken(page, 'Bram')).toBe(west.id);
 
     // Through the passage into the east chamber, one move a player may make at a time.
+    await expect(player.getByTestId('loading-screen')).toBeHidden({ timeout: 30_000 });
     for (const room of [narrow, east]) {
       const to = cellOf(room);
       await dragToken(player, 'Bram', to);

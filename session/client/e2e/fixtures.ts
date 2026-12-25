@@ -43,6 +43,9 @@ const postJson = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+/** An open cell near the top of the demo map: clear of the Invite card in the middle and of the strips on the left. */
+export const DEMO_CELL = { x: 14.5, y: 8.5 };
+
 /** The first room of a map file, for the starting room. */
 function firstRoomId(text: string): string | undefined {
   const doc = JSON.parse(text) as { layers?: { type: string; rooms?: { id: string }[] }[] };
@@ -208,11 +211,17 @@ export const test = base.extend<Fixtures>({
   },
 });
 
+/** Two frames on: the dock opening or folding moves the camera on the frame after it, and a point read before that is stale. */
+async function cameraAtRest(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+}
+
 /**
  * Where a token on the live scene sits on the map element, by name: its world position through
  * the camera (`__testProbe.camera`), for a click that picks exactly that token.
  */
 export async function tokenPoint(page: Page, name: string): Promise<{ x: number; y: number }> {
+  await cameraAtRest(page);
   const point = await page.evaluate((wanted) => {
     const w = window as unknown as {
       __sessionStore?: { getState(): { session: { activeSceneId: string | null; modules: Record<string, unknown> } | null } };
@@ -280,8 +289,12 @@ export async function republish(table: { token: string }, sceneId: string, file 
 // Its socket supersedes the DM page's ("one identity, one live socket"): that page misses live frames.
 export const dmCommands = sendCommands;
 
-/** Where a world point sits on the map element, through the camera (`__testProbe.camera`). */
+/**
+ * Where a world point sits on the map element, through the camera (`__testProbe.camera`). For any
+ * click or drag on the map: the pixels move with the dock and the window, the cells do not.
+ */
 export async function worldPoint(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
+  await cameraAtRest(page);
   const camera = await page.evaluate(() => (window as unknown as { __testProbe?: { camera(): { x: number; y: number; scale: number } | null } }).__testProbe?.camera() ?? null);
   expect(camera, 'camera probe').not.toBeNull();
   return { x: camera!.x + x * camera!.scale, y: camera!.y + y * camera!.scale };

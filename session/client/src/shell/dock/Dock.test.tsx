@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { useState } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Clock } from '@dnd/ui/icons';
 import { useSessionStore } from '../../session/store';
@@ -9,6 +10,7 @@ import { armedTool } from './armedTool';
 import { useTableShell } from '../tableShell';
 import { Dock } from './Dock';
 import { dockTabs, registerDockTab } from './registry';
+import { useWhenHidden } from './useWhenHidden';
 import './tabs';
 
 const Stub = () => <p>stub body</p>;
@@ -20,10 +22,10 @@ beforeEach(() => {
 });
 
 describe('Dock', () => {
-  it('lists the nine tabs in order, folded to the tab row', () => {
+  it('lists the eight tabs in order, folded to the tab row', () => {
     render(<Dock />);
-    expect(dockTabs().map((t) => t.id)).toEqual(['fog', 'map', 'tokens', 'encounter', 'story', 'world', 'scenes', 'dice', 'sound']);
-    expect(screen.getAllByRole('tab')).toHaveLength(9);
+    expect(dockTabs().map((t) => t.id)).toEqual(['fog', 'map', 'tokens', 'encounter', 'story', 'scenes', 'dice', 'sound']);
+    expect(screen.getAllByRole('tab')).toHaveLength(8);
     expect(screen.queryByTestId('dock-body-fog')).toBeNull();
   });
 
@@ -36,13 +38,11 @@ describe('Dock', () => {
     expect(screen.queryByTestId('dock-body-map')).toBeNull();
   });
 
-  it('shows the open tab context text and its strip, and the chevron folds', () => {
-    const Strip = () => <span>rooms strip</span>;
-    registerDockTab({ id: 'fog', title: 'Fog', icon: Clock, key: '1', Body: Stub, Strip, context: () => 'on Web Gallery' });
+  it('shows the open tab context text, and the chevron folds', () => {
+    registerDockTab({ id: 'fog', title: 'Fog', icon: Clock, key: '1', Body: Stub, context: () => 'on Web Gallery' });
     render(<Dock />);
     fireEvent.click(screen.getByTestId('dock-tab-fog'));
     expect(screen.getByTestId('dock-context').textContent).toBe('on Web Gallery');
-    expect(screen.getByText('rooms strip')).toBeTruthy();
     fireEvent.click(screen.getByTestId('dock-collapse'));
     expect(useTableShell.getState().dockTab).toBeNull();
   });
@@ -85,7 +85,7 @@ describe('Dock', () => {
   it('names every dock tool with its gesture and the way out, and the template tool', () => {
     const text = (tool: ToolId, detail: string | null = null) => armedTool(null, tool, detail)?.text;
     expect(text('fog', 'Clear')).toBe('Clearing fog, drag on the map, Esc cancels');
-    expect(text('fog', 'Fog')).toBe('Painting fog, drag on the map, Esc cancels');
+    expect(text('fog', 'Cover')).toBe('Painting fog, drag on the map, Esc cancels');
     expect(text('sound')).toBe('Placing a sound, click the map, Esc cancels');
     expect(text('party-start')).toBe('Marking the party start, drag on the map, Esc cancels');
     expect(text('encounter-area')).toBe('Marking the encounter area, drag on the map, Esc cancels');
@@ -171,7 +171,7 @@ describe('Dock', () => {
 
   // Fog rework default d: the size slider and the other brush stay in reach.
   it('stays open while a fog brush is armed, and names it beside the scene', () => {
-    registerDockTab({ id: 'fog', title: 'Fog', icon: Clock, key: '1', layout: 'full', Body: Stub, context: () => 'on Testing' });
+    registerDockTab({ id: 'fog', title: 'Fog', icon: Clock, key: '1', Body: Stub, context: () => 'on Testing' });
     useTableShell.setState({ dockTab: 'fog', lastDockTab: 'fog' });
     render(<Dock />);
     act(() => {
@@ -187,25 +187,60 @@ describe('Dock', () => {
     act(() => useActiveTool.getState().setActiveTool(null));
   });
 
-  it('lays a full tab across the whole dock, with no column and no strip', () => {
-    const Strip = () => <span>strip</span>;
-    registerDockTab({ id: 'fog', title: 'Fog', icon: Clock, key: '1', height: 'sm', layout: 'full', Body: Stub, Strip });
+  it('gives every tab one body of the same height, across the whole dock', () => {
     render(<Dock />);
-    fireEvent.click(screen.getByTestId('dock-tab-fog'));
-    expect(screen.getByTestId('dock-full').textContent).toBe('stub body');
-    expect(screen.queryByTestId('dock-strip')).toBeNull();
-    expect(screen.queryByText('strip')).toBeNull();
-    expect(screen.getByTestId('dock-body-fog').className).toContain('h-36');
+    for (const { id } of dockTabs()) {
+      act(() => useTableShell.setState({ dockTab: id }));
+      expect(screen.getAllByTestId(/^dock-body-/).map((el) => el.dataset.testid)).toEqual([`dock-body-${id}`]);
+      expect(screen.getByTestId(`dock-body-${id}`).className).toContain('dock-body');
+    }
   });
 
-  // F31: short tabs leave more of the map in view.
-  it('opens Fog, Sky, Scenes and Dice short, and Map, Tokens, Encounter, Story and Sound tall', () => {
-    // Fog is the stub `beforeEach` registers here; its real registration is in `tabs.ts`.
-    const heights = Object.fromEntries(dockTabs().filter((t) => t.id !== 'fog').map((t) => [t.id, t.height ?? 'lg']));
-    expect(heights).toEqual({ map: 'lg', tokens: 'lg', encounter: 'lg', story: 'lg', world: 'sm', scenes: 'sm', dice: 'sm', sound: 'lg' });
+  it('keeps an opened body with what was typed, hidden and out of reach, and takes its question back', () => {
+    const Typed = () => {
+      const [name, setName] = useState('');
+      const [asking, setAsking] = useState(false);
+      useWhenHidden(() => setAsking(false));
+      return (
+        <>
+          <input data-testid="typed" value={name} onChange={(e) => setName(e.target.value)} />
+          {asking ? <p>Delete it?</p> : <button onClick={() => setAsking(true)}>Delete</button>}
+        </>
+      );
+    };
+    registerDockTab({ id: 'fog', title: 'Fog', icon: Clock, key: '1', Body: Typed });
+    useTableShell.setState({ dockTab: 'fog', lastDockTab: 'fog' });
     render(<Dock />);
-    fireEvent.click(screen.getByTestId('dock-tab-dice'));
-    expect(screen.getByTestId('dock-body-dice').className).toContain('h-36');
+    fireEvent.change(screen.getByTestId('typed'), { target: { value: 'Old crypt' } });
+    fireEvent.click(screen.getByText('Delete'));
+    expect(screen.getByText('Delete it?')).toBeTruthy();
+    for (const away of ['scenes', null] as const) {
+      act(() => useTableShell.setState({ dockTab: away }));
+      expect(screen.queryByTestId('dock-body-fog')).toBeNull();
+      expect(screen.getByTestId('typed').closest('[data-dock-hidden]')).toBeTruthy();
+      act(() => useTableShell.setState({ dockTab: 'fog' }));
+      expect((screen.getByTestId('typed') as HTMLInputElement).value).toBe('Old crypt');
+      expect(screen.queryByText('Delete it?')).toBeNull();
+      expect(screen.getByTestId('typed').closest('[data-dock-hidden]')).toBeNull();
+    }
+  });
+
+  it('draws a hidden body again only once it shows', () => {
+    const drew = vi.fn();
+    const Counted = () => {
+      drew();
+      return <p>{useSessionStore((s) => s.session?.activeSceneId ?? 'none')}</p>;
+    };
+    registerDockTab({ id: 'fog', title: 'Fog', icon: Clock, key: '1', Body: Counted });
+    useTableShell.setState({ dockTab: 'fog', lastDockTab: 'fog' });
+    render(<Dock />);
+    act(() => useTableShell.getState().foldDock());
+    drew.mockClear();
+    act(() => useSessionStore.setState({ session: { activeSceneId: 'b', scenes: [], players: [], modules: {} } as never }));
+    expect(drew).not.toHaveBeenCalled();
+    act(() => useTableShell.setState({ dockTab: 'fog' }));
+    expect(screen.getByText('b')).toBeTruthy();
+    act(() => useSessionStore.setState({ session: null }));
   });
 
   it('swaps a stub for a real body registered under the same id', () => {

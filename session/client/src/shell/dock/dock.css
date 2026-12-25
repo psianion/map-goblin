@@ -1,0 +1,141 @@
+/* The dock's body: zones side by side, and the rows that scroll inside them. The numbers come
+   from rules.ts as custom properties; this holds only how they are shared out. */
+
+/* 164 with its hairline, 12 of padding. The container is what the one breakpoint is measured on. */
+.dock-body {
+  container: dock / inline-size;
+  box-sizing: border-box;
+  height: 10.25rem;
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+/* A window narrower than 1340: zones under 1238. */
+.dock-zones {
+  --dock-gap: 0.875rem;
+  display: flex;
+  flex: 1 1 auto;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  gap: calc(2 * var(--dock-gap) + 1px);
+}
+@container dock (width < 77.375rem) {
+  .dock-zones {
+    --dock-gap: 0.6875rem;
+  }
+  .dock-zone {
+    --zone-min: var(--zone-narrow-min, var(--zone-wide-min));
+  }
+}
+
+/* Starts at its smallest and grows to its largest; the heavy ones take the spare width first. */
+.dock-zone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: var(--zone-grow) 0 var(--zone-min, var(--zone-wide-min));
+  min-width: var(--zone-min, var(--zone-wide-min));
+  max-width: var(--zone-max);
+  min-height: 0;
+  gap: 0.375rem;
+}
+.dock-zone + .dock-zone::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: calc(-1 * var(--dock-gap) - 1px);
+  width: 1px;
+  background: var(--line);
+}
+
+/* A row that scrolls sideways once its cards are at their smallest. `useSideScroll` sets how deep
+   each edge fades, by how much is hidden past it: a true ramp, and none where nothing is. */
+.dock-scroll {
+  min-width: 0;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.dock-scroll::-webkit-scrollbar {
+  display: none;
+}
+.dock-scroll[data-more] {
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--fade-left, 0px),
+    #000 calc(100% - var(--fade-right, 0px)),
+    transparent 100%
+  );
+}
+/* The row clips what sticks out of it, so focus is drawn inside the card. */
+.dock-row.dock-scroll :focus-visible {
+  outline-offset: -2px;
+}
+
+/* What a card's controls reach past its edge is not more to scroll to: a switch's press area is
+   wider than the switch, and flush at the end of a card or a list row it stuck out of the row. */
+.dock-row > * {
+  overflow: clip;
+}
+
+/* Cards start at their largest and shrink together. */
+.dock-cards {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0.5rem;
+}
+.dock-cards > * {
+  flex: 0 1 auto;
+  width: var(--card-max);
+  min-width: var(--card-min);
+}
+.dock-cards[data-rows='2'] {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  grid-auto-columns: minmax(var(--card-min), var(--card-max));
+  justify-content: start;
+  gap: 0.4375rem 0.5rem;
+}
+.dock-cards[data-rows='2'] > * {
+  width: auto;
+  min-width: 0;
+}
+
+/* A list fills a column, then starts the next. In a wide one a row is the column's width, whatever it holds: its name gives way. */
+.dock-columns {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(var(--column-rows), var(--row-height));
+  grid-auto-columns: max-content;
+  align-content: start;
+  justify-content: start;
+  justify-items: start;
+  gap: var(--row-gap) var(--column-gap);
+}
+/* Not a line of text: a chip in one stood on the text's baseline, 3 px down, and its item clipped it. */
+.dock-columns > * {
+  display: flex;
+}
+.dock-columns[data-wide] {
+  grid-auto-columns: 100%;
+  justify-items: stretch;
+}
+.dock-columns[data-wide] > * {
+  min-width: 0;
+}
+
+/* A ring colour in the type editor's Picture zone: 22, and 18 on a narrow dock. */
+.dock-zone .dock-swatch {
+  width: 1.375rem;
+  height: 1.375rem;
+}
+@container dock (width < 77.375rem) {
+  .dock-zone .dock-swatch {
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+}

@@ -145,7 +145,7 @@ describe('Fog tab', () => {
     expect(sent.at(-1)).toMatchObject({ action: 'set-auto-explore', payload: { autoExplore: false } });
 
     fireEvent.click(screen.getByTestId('fog-brush-fog'));
-    expect(useActiveTool.getState()).toMatchObject({ activeTool: 'fog', toolDetail: 'Fog' });
+    expect(useActiveTool.getState()).toMatchObject({ activeTool: 'fog', toolDetail: 'Cover' });
     expect(screen.getByTestId('fog-brush-fog').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('fog-brush-clear').getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(screen.getByTestId('fog-brush-clear'));

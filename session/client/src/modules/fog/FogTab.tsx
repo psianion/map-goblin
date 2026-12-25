@@ -7,10 +7,12 @@ import { Ban, Cloud, CloudFog, CloudOff, Compass, Eraser, SlidersHorizontal } fr
 import { useModuleState, useSessionStore } from '../../session/store';
 import { UNDO_TOAST_MS, dismissToast, showToast, useToasts } from '../../session/toasts';
 import { useActiveTool } from '../../session/tools';
+import { Reason, Zone, Zones } from '../../shell/dock/parts';
+import { FOG_ZONES } from '../../shell/dock/rules';
+import { ToggleCard } from '../../shell/dock/ToggleCard';
 import { toggleSheet, useSheet } from '../../shell/sheets/registry';
 import { armBrush, toggleBrush, useFogBrush } from './brush';
 import { fogFrame, sceneFog } from './fog';
-import { FogCard, FogZone, ZoneRule } from './FogCard';
 import { foggedShare, groundOfMap } from './ground';
 import { changedCaption, changedFields, previewStrata } from './look';
 
@@ -90,65 +92,60 @@ export function FogBody() {
   };
 
   const fogCard = (
-    <FogZone label="Fog">
-      <FogCard
+    <Zone label="Fog" size={FOG_ZONES.fog}>
+      <ToggleCard
         title="Fog"
         caption={on ? caption : 'Nothing is hidden'}
         on={on}
         icon={CloudOff}
         onIcon={Cloud}
-        className="w-[118px] flex-1"
         onClick={switchFog}
         data-testid="fog-switch"
       />
-    </FogZone>
+    </Zone>
   );
 
   if (!on) {
     return (
-      <div className="flex h-full items-stretch gap-3.5" data-testid="fog-body" data-fog="off">
+      <Zones data-testid="fog-body" data-fog="off">
         {fogCard}
-        <ZoneRule />
-        <div className="flex max-w-[520px] flex-col justify-center gap-1 pl-1.5">
-          <p className="text-[13px] font-medium text-text">Turn fog on to cover the map.</p>
+        <div className="flex max-w-[32.5rem] flex-col justify-center gap-1">
+          <p className="text-[0.8125rem] font-medium text-text">Turn fog on to cover the map.</p>
           <p className="text-xs leading-snug text-text-2">
             The brush arms itself on Clear, so the next thing you do is paint the ground where the party starts. Brush, Auto-explore and Look appear here once fog is on.
           </p>
         </div>
-      </div>
+      </Zones>
     );
   }
 
   const exploring = autoExploreOn(fog);
   return (
-    <div className="flex h-full items-stretch gap-3.5" data-testid="fog-body" data-fog="on">
+    <Zones data-testid="fog-body" data-fog="on">
       {fogCard}
-      <ZoneRule />
-      <FogZone label="Brush">
-        <div className="flex flex-1 gap-2">
-          <FogCard
+      <Zone label="Brush" size={FOG_ZONES.brush}>
+        <div className="flex min-h-0 flex-1 gap-2">
+          <ToggleCard
             title="Clear"
             caption="Uncover ground"
             on={armed('clear')}
             icon={Eraser}
             shortcut="W"
             quiet
-            className="w-[104px]"
             onClick={() => toggleBrush('clear')}
             data-testid="fog-brush-clear"
           />
-          <FogCard
-            title="Fog"
-            caption="Cover it again"
+          <ToggleCard
+            title="Cover"
+            caption="Put the fog back"
             on={armed('fog')}
             icon={CloudFog}
             shortcut="⇧W"
             quiet
-            className="w-[104px]"
             onClick={() => toggleBrush('fog')}
             data-testid="fog-brush-fog"
           />
-          <div className="flex w-[190px] flex-col justify-between">
+          <div className="flex w-[11.5rem] shrink-0 flex-col justify-between">
             <div className="flex flex-col gap-1">
               <SliderRow
                 label="Size"
@@ -160,7 +157,7 @@ export function FogBody() {
                 onValueChange={(v) => useFogBrush.getState().setSize(v)}
                 className="w-full"
               />
-              <span className="text-[11px] text-text-3">Hold Alt to paint the other way.</span>
+              <Reason>Hold Alt to paint the other way.</Reason>
             </div>
             <div className="flex gap-1.5">
               <SecondaryButton data-testid="fog-clear-all" onClick={() => bulk('clear-all', 'Cleared the fog from the whole map.')}>
@@ -172,23 +169,20 @@ export function FogBody() {
             </div>
           </div>
         </div>
-      </FogZone>
-      <ZoneRule />
-      <FogZone label="Party">
-        <FogCard
+      </Zone>
+      <Zone label="Party" size={FOG_ZONES.party}>
+        <ToggleCard
           title="Auto-explore"
           caption={exploring ? 'Tokens clear what they see' : 'Only your brush clears'}
           on={exploring}
           icon={Ban}
           onIcon={Compass}
-          className="w-[148px] flex-1"
           onClick={() => send('set-auto-explore', { autoExplore: !exploring })}
           data-testid="fog-auto-explore"
         />
-      </FogZone>
-      <ZoneRule />
+      </Zone>
       <LookZone />
-    </div>
+    </Zones>
   );
 }
 
@@ -197,7 +191,7 @@ function LookPreview({ look, label }: { look: FogLook; label: string }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const strata = previewStrata(look);
   return (
-    <div role="img" aria-label={label} data-testid="fog-look-preview" className="relative w-[148px] shrink-0 overflow-hidden rounded-float border border-line">
+    <div role="img" aria-label={label} data-testid="fog-look-preview" className="relative min-w-0 flex-1 overflow-hidden rounded-float border border-line">
       <svg aria-hidden className="absolute inset-0 size-full" viewBox="0 0 148 94" preserveAspectRatio="xMidYMid slice">
         <defs>
           {strata.map((s, i) => (
@@ -224,17 +218,17 @@ function LookZone() {
   const mixed = !!fog.look && Object.keys(fog.look).length > 0;
   const open = useSheet()?.id === 'fog-look';
   return (
-    <FogZone label="Look" className="min-w-0 flex-1">
-      <div className="flex flex-1 gap-2.5">
+    <Zone label="Look" size={FOG_ZONES.look}>
+      <div className="flex min-h-0 flex-1 gap-2.5">
         <LookPreview look={look} label={mixed ? 'Preview of your cloud mix' : 'Preview of the default clouds'} />
-        <div className="flex min-w-0 flex-col justify-between">
+        <div className="flex shrink-0 flex-col justify-between">
           <span className="flex flex-col gap-px">
-            <span className="text-[13px] leading-tight font-semibold text-text" data-testid="fog-look-name">
+            <span className="text-[0.8125rem] leading-tight font-semibold text-text" data-testid="fog-look-name">
               {mixed ? 'Your mix' : 'Default clouds'}
             </span>
-            <span className="text-[11px] leading-tight text-text-3">{changedCaption(changedFields(look, authored))}</span>
+            <span className="max-w-[6.5rem] text-[0.6875rem] leading-tight text-text-3">{changedCaption(changedFields(look, authored))}</span>
           </span>
-          <div className="flex gap-1.5">
+          <div className="flex flex-col items-start gap-1">
             <SecondaryButton icon={SlidersHorizontal} active={open} data-testid="fog-look-customise" onClick={() => toggleSheet('fog-look')}>
               Customise
             </SecondaryButton>
@@ -246,6 +240,6 @@ function LookZone() {
           </div>
         </div>
       </div>
-    </FogZone>
+    </Zone>
   );
 }

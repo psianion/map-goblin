@@ -29,7 +29,7 @@ function queryDb<T>(run: (db: Db) => T): T {
 }
 
 test.describe('@publish canvas publish reaches the live table', () => {
-  test('a republish swaps the map, keeps fog and tokens, leaves one mirror file and one map row', async ({ hostSession }) => {
+  test('a republish swaps the map, keeps fog and tokens, leaves one mirror file, and keeps the replaced map for the session record', async ({ hostSession }) => {
     const { page, campaignId, sceneId, token } = hostSession;
     expect(process.env.E2E_DATA_DIR, 'global-setup exposes the server data dir').toBeTruthy();
 
@@ -55,7 +55,7 @@ test.describe('@publish canvas publish reaches the live table', () => {
     await page.getByTestId('tokens-view-library').click();
     await page.getByTestId('tokens-filter-pc').click();
     await expect(page.getByTestId('token-tile')).toHaveCount(2);
-    await expect(page.getByTestId('token-tile-count').first()).toHaveText('1');
+    await expect(page.getByTestId('token-tile').filter({ hasText: 'on the map' })).toHaveCount(2);
 
     // The canvas publishes a revised file over the same scene.
     const revised = JSON.parse(readFileSync(DEMO_MAP, 'utf8')) as { mapSettings: { name: string } };
@@ -96,22 +96,27 @@ test.describe('@publish canvas publish reaches the live table', () => {
     await page.keyboard.press('3');
     await page.getByTestId('tokens-view-library').click();
     await page.getByTestId('tokens-filter-pc').click();
-    await expect(page.getByTestId('token-tile-count').first()).toHaveText('1');
+    await expect(page.getByTestId('token-tile').filter({ hasText: 'on the map' })).toHaveCount(2);
 
-    // On disk: exactly one mirror file for the campaign, exactly one map row for the scene.
+    // On disk: exactly one mirror file for the campaign. In the database: the scene's new
+    // map, and the one it replaced, which this session's record still names.
     const campaignDir = readdirSync(join(process.env.E2E_DATA_DIR!, 'maps')).filter((d) => d.endsWith(`--${campaignId.slice(0, 8)}`));
     expect(campaignDir).toHaveLength(1);
     const files = readdirSync(join(process.env.E2E_DATA_DIR!, 'maps', campaignDir[0]!)).filter((f) => f.endsWith('.ggvtt'));
     expect(files).toHaveLength(1);
 
-    const { scenes, maps } = queryDb((db) => ({
+    const { scenes, maps, recorded } = queryDb((db) => ({
       scenes: db.prepare('SELECT map_id FROM scenes WHERE id = ?').all(sceneId) as { map_id: string }[],
       maps: db.prepare('SELECT id, name FROM maps WHERE campaign_id = ?').all(campaignId) as { id: string; name: string }[],
+      recorded: (db.prepare('SELECT map_id FROM session_maps').all() as { map_id: string }[]).map((r) => r.map_id),
     }));
     expect(scenes).toHaveLength(1);
-    expect(maps).toHaveLength(1);
-    expect(maps[0]!.id).toBe(scenes[0]!.map_id);
-    expect(maps[0]!.name).toBe(REVISED_NAME);
+    expect(maps).toHaveLength(2);
+    const now = maps.find((m) => m.id === scenes[0]!.map_id);
+    const replaced = maps.find((m) => m.id !== scenes[0]!.map_id);
+    expect(now?.name).toBe(REVISED_NAME);
+    expect(replaced?.name).toBe(DEMO_NAME);
+    expect(recorded).toContain(replaced!.id);
     expect(DEMO_NAME).not.toBe(REVISED_NAME);
   });
 });

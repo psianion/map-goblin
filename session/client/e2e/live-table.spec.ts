@@ -31,8 +31,8 @@ test.describe('@live a running table carries on', () => {
     const code = await mintHandoff(hostSession, sceneId);
     const { page } = hostSession;
     await page.goto(`/host?e2e=1#handoff=${code}`);
-    if (await page.getByTestId('host-open').isVisible()) await page.getByTestId('host-open').click();
-    await page.getByTestId('enter-table').click();
+    // The campaign's card on the home page: Open enters the running table.
+    await page.getByTestId('host-open').click();
     await assertMapLoaded(page, SECOND_NAME);
     await assertMapLoaded(player, SECOND_NAME);
   });
@@ -47,7 +47,7 @@ test.describe('@live a running table carries on', () => {
     // From the DM page itself: a `dmCommands` socket would supersede this page's and the
     // `scene-changed` frame that carries the warning would never reach it.
     const { page } = hostSession;
-    await page.keyboard.press('7');
+    await page.keyboard.press('6');
     const card = page.locator(`[data-testid="scene-card"][data-scene-id="${sceneId}"]`);
     await card.getByTestId('scene-switch').click();
     await expect(card.getByTestId('scene-live')).toBeVisible();

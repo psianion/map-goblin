@@ -1,5 +1,5 @@
 // @shell: the table's chrome (plan section 7). Unrun until step T.
-import { expect, startTable, test } from './fixtures';
+import { DEMO_CELL, expect, startTable, test, worldPoint } from './fixtures';
 
 test.describe('@shell chrome', () => {
   test('light by default, dark from the View menu, and the desk follows', async ({ hostSession }) => {
@@ -19,18 +19,14 @@ test.describe('@shell chrome', () => {
     await expect(page.getByTestId('dock-body-fog')).toHaveCount(0);
     await page.keyboard.press('1');
     await expect(page.getByTestId('dock-body-fog')).toBeVisible();
-    // Fog lies across the whole dock at the short height: no left column, no strip.
-    await expect(page.getByTestId('dock-body-fog')).toHaveAttribute('data-height', 'sm');
-    await expect(page.getByTestId('dock-full')).toBeVisible();
-    await expect(page.getByTestId('dock-strip')).toHaveCount(0);
     await page.keyboard.press('6');
-    await expect(page.getByTestId('dock-body-world')).toBeVisible();
+    await expect(page.getByTestId('dock-body-scenes')).toBeVisible();
     await page.keyboard.press('6');
-    await expect(page.getByTestId('dock-body-world')).toHaveCount(0);
+    await expect(page.getByTestId('dock-body-scenes')).toHaveCount(0);
     await page.keyboard.press('b');
-    await expect(page.getByTestId('dock-body-world')).toBeVisible();
+    await expect(page.getByTestId('dock-body-scenes')).toBeVisible();
     await page.getByTestId('dock-collapse').click();
-    await expect(page.getByTestId('dock-body-world')).toHaveCount(0);
+    await expect(page.getByTestId('dock-body-scenes')).toHaveCount(0);
   });
 
   test('rail tools arm by key and Esc puts them down', async ({ hostSession }) => {
@@ -44,7 +40,7 @@ test.describe('@shell chrome', () => {
     await expect(page.getByTestId('rail-select')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('tool-strip')).toHaveCount(0);
     await page.getByTestId('rail-ping').click();
-    await page.getByTestId('game-canvas').click({ position: { x: 400, y: 300 } });
+    await page.getByTestId('game-canvas').click({ position: await worldPoint(page, DEMO_CELL.x, DEMO_CELL.y) });
     await expect(page.locator('[data-mark="ping"]')).toHaveCount(1);
   });
 
@@ -56,6 +52,40 @@ test.describe('@shell chrome', () => {
     await expect(pct).not.toHaveText('100%');
     await page.getByTestId('zoom-fit').click();
     await expect(pct).toHaveText('100%');
+    // A fitted map is fitted again as the dock opens and folds, so it still reads 100%.
+    const camera = () => page.evaluate(() => (window as unknown as { __testProbe: { camera(): { scale: number } } }).__testProbe.camera().scale);
+    const folded = await camera();
+    await page.keyboard.press('1');
+    await expect.poll(camera).toBeLessThan(folded);
+    await expect(pct).toHaveText('100%');
+    await page.keyboard.press('b');
+    await expect.poll(camera).toBeCloseTo(folded, 3);
+    await expect(pct).toHaveText('100%');
+  });
+
+  test('the time chip opens Sky beside the rail, which keeps the digits, and Escape shuts it alone', async ({ hostSession }) => {
+    const { page } = hostSession;
+    await page.keyboard.press('2');
+    await page.getByTestId('title-world').click();
+    const sky = page.getByTestId('sky-popover');
+    await expect(sky).toBeVisible();
+    await page.keyboard.press('1');
+    await expect(page.getByTestId('dock-body-map')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sky).toHaveCount(0);
+    await expect(page.getByTestId('dock-body-map')).toBeVisible();
+  });
+
+  test('what is typed in a tab is still there after another tab and a fold', async ({ hostSession }) => {
+    const { page } = hostSession;
+    await page.keyboard.press('6');
+    await page.getByTestId('scene-card').first().locator('button').first().click();
+    await page.getByTestId('scene-rename').fill('Old crypt');
+    await page.getByTestId('dock-tab-map').click();
+    await expect(page.getByTestId('scene-rename')).toBeHidden();
+    await page.getByTestId('dock-collapse').click();
+    await page.getByTestId('dock-tab-scenes').click();
+    await expect(page.getByTestId('scene-rename')).toHaveValue('Old crypt');
   });
 
   test('? opens the shortcuts sheet listed from the registries', async ({ hostSession }) => {
@@ -71,7 +101,7 @@ test.describe('@shell chrome', () => {
 });
 
 // Table fix pass F13, F26 and F31.
-test.describe('@shell chips, keys and dock heights', () => {
+test.describe('@shell chips, keys and the dock height', () => {
   test('Movement locked shows on a player seat, and a locked drag is told why', async ({ hostSession, joinAsPlayer }) => {
     const player = await joinAsPlayer('Bram');
     const { page } = hostSession;
@@ -91,12 +121,14 @@ test.describe('@shell chips, keys and dock heights', () => {
     await expect(page.getByTestId('dock-body-map')).toHaveCount(0);
   });
 
-  test('Fog, Sky, Scenes and Dice open short; Map, Tokens, Encounter and Story tall', async ({ hostSession }) => {
+  test('every tab opens to the same height, with nothing scrolling up and down in it', async ({ hostSession }) => {
     const { page } = hostSession;
-    for (const [key, id, height] of [['1', 'fog', 'sm'], ['2', 'map', 'lg'], ['8', 'dice', 'sm']] as const) {
-      await page.keyboard.press(key);
-      await expect(page.getByTestId(`dock-body-${id}`)).toHaveAttribute('data-height', height);
-      await page.keyboard.press(key);
+    for (const [i, id] of ['fog', 'map', 'tokens', 'encounter', 'story', 'scenes', 'dice', 'sound'].entries()) {
+      await page.keyboard.press(String(i + 1));
+      const body = page.getByTestId(`dock-body-${id}`);
+      await expect(body).toBeVisible();
+      expect(Math.round((await body.boundingBox())!.height)).toBe(164);
+      expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
     }
   });
 });

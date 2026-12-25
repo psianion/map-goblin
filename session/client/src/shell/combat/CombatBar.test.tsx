@@ -190,24 +190,21 @@ describe('CombatBar in a replay', () => {
   });
 });
 
-// Turn-rail plan 5: on the table the rail is the turn order once the table has started.
-describe('CombatBar beside the rail', () => {
+// On the table a desktop has the turn bar and the rail; this bar is the phone's.
+describe('CombatBar on the table', () => {
   const at = (started: boolean) => {
     const s = session('running');
     useSessionStore.setState({ you: dm, session: { ...s, modules: { ...s.modules, table: { started } } } });
   };
   const bar = () => screen.getByTestId('combat-bar');
 
-  it('on the started table shows only on a phone, where the rail is hidden', () => {
-    at(true);
-    render(<CombatBar railed />);
-    expect(bar().className).toContain('sm:hidden');
-  });
-
-  it('before Start shows at every width, so Next is never lost', () => {
-    at(false);
-    render(<CombatBar railed />);
-    expect(bar().className).not.toContain('sm:hidden');
+  it('shows only on a phone, before Start and after it', () => {
+    for (const started of [false, true]) {
+      at(started);
+      render(<CombatBar railed />);
+      expect(bar().className).toContain('sm:hidden');
+      cleanup();
+    }
   });
 
   it('on the replay page stays as it was', () => {

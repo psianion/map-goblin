@@ -9,7 +9,7 @@ import { useAsPlayers } from '../fog/asPlayers';
 import { resetCatalogue, type SoundEntry } from './catalogue';
 import { openPendingCard, placeSoundAt, usePendingSound, watchRefusedPlace } from './place';
 import { SoundLayer } from './SoundLayer';
-import { SoundBody, SoundStrip } from './SoundTab';
+import { SoundBody } from './SoundTab';
 
 const { frameWorldPoint } = vi.hoisted(() => ({ frameWorldPoint: vi.fn() }));
 vi.mock('../../renderer/camera', async (real) => ({ ...(await real<object>()), frameWorldPoint }));
@@ -48,7 +48,7 @@ describe('Sound tab', () => {
   });
 
   it('shows each music slot as tiles with None first, the slot track marked, and a picked tile sets it', async () => {
-    render(<SoundStrip />);
+    render(<SoundBody />);
     const combat = await screen.findByTestId('sound-music-combat-battle-theme-a');
     expect(combat.getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('sound-music-lobby-none')).toBeTruthy();
@@ -63,7 +63,8 @@ describe('Sound tab', () => {
 
   it('switches table sound and arms the Sound tool from Place a sound', () => {
     render(<SoundBody />);
-    fireEvent.click(screen.getByRole('switch', { name: 'Table sound' }));
+    expect(screen.getByText('Everyone hears it')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('sound-on'));
     expect(sent).toEqual([['sound', 'set-on', { on: false }]]);
     fireEvent.click(screen.getByTestId('sound-place'));
     expect(useActiveTool.getState().activeTool).toBe('sound');
@@ -74,21 +75,22 @@ describe('Sound tab', () => {
     useSessionStore.setState({ session: { activeSceneId: 'sc1', scenes: [], players: [], modules: { sound: { ...SOUND_INITIAL, ...over, byScene: { sc1: sounds } } } } } as never);
   const off = (el: HTMLElement) => (el as HTMLButtonElement).disabled;
 
-  it('reads a row’s range in cells and its level, and a click takes the DM to it and opens its card', () => {
+  it('reads a card’s range in cells and its level, and a click takes the DM to it and opens its card', () => {
     useStore.setState({ levels: [{ id: 'lv1', name: 'Ground' }, { id: 'lv2', name: 'Cellar' }] });
     useStore.getState().setActiveLevelId('lv1');
     withSounds([fire, { ...fire, id: 's2', range: 1, levelId: 'lv2' }]);
     render(<SoundBody />);
     const rows = within(screen.getByTestId('sound-list')).getAllByRole('button');
-    expect(rows[0]!.textContent).toContain('Ground · range 6 cells');
-    expect(rows[1]!.textContent).toContain('Cellar · range 1 cell');
+    expect(rows[0]!.getAttribute('aria-label')).toBe('Fireplace 1, Ground · range 6 cells');
+    expect(rows[1]!.getAttribute('aria-label')).toBe('Fireplace 2, Cellar · range 1 cell');
+    expect(screen.getByText('Cellar · range 1 cell')).toBeTruthy();
     fireEvent.click(rows[1]!);
     expect(useTableShell.getState().card).toBe('sound:s2');
     expect(frameWorldPoint).toHaveBeenLastCalledWith(4.5, 2.5);
     expect(sent).toEqual([['triggers', 'set-dm-level', { levelId: 'lv2' }]]);
   });
 
-  it('switches Place and the rows off while looking as the players, and says why', () => {
+  it('switches Place and the cards off while looking as the players, and says why', () => {
     withSounds([fire]);
     useAsPlayers.setState({ on: true });
     render(<SoundBody />);
@@ -99,17 +101,12 @@ describe('Sound tab', () => {
 
   it('switches everything under Table sound off with it', () => {
     withSounds([fire], { on: false });
-    render(
-      <>
-        <SoundBody />
-        <SoundStrip />
-      </>,
-    );
+    render(<SoundBody />);
     expect(off(screen.getByTestId('sound-place'))).toBe(true);
     expect(screen.getByTestId('sound-list-on').getAttribute('aria-disabled')).toBe('true');
     expect(off(screen.getByTestId('sound-music-table-battle-theme-a'))).toBe(true);
     expect(screen.getByTestId('sound-blocked').textContent).toContain('Table sound is off');
-    expect(screen.getByRole('switch', { name: 'Table sound' }).getAttribute('aria-disabled')).not.toBe('true');
+    expect(off(screen.getByTestId('sound-on'))).toBe(false);
   });
 
   it('puts an armed Sound tool down when sounds can no longer be placed', () => {
@@ -123,7 +120,7 @@ describe('Sound tab', () => {
     resetCatalogue();
     const get = vi.fn().mockResolvedValueOnce({ ok: false, status: 502 }).mockResolvedValueOnce({ ok: true, json: async () => ({ sounds: PACK }) });
     vi.stubGlobal('fetch', get);
-    render(<SoundStrip />);
+    render(<SoundBody />);
     expect(await screen.findByText('Could not load the sounds.')).toBeTruthy();
     fireEvent.click(screen.getByTestId('sound-list-retry'));
     expect(await screen.findByTestId('sound-music-combat-battle-theme-a')).toBeTruthy();

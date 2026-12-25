@@ -30,6 +30,9 @@ const isTyping = (t: EventTarget | null): boolean =>
  */
 const inSheet = (t: EventTarget | null): boolean => t instanceof Element && t.closest('[data-sheet], [data-form]') !== null;
 
+/** A popover that keeps the digits for itself while it is open, wherever the focus is (the Sky popover, whose Auto drops it). */
+const digitsTaken = (): boolean => document.querySelector('[data-keeps-digits]') !== null;
+
 const roleNow = (): Role | undefined => useSessionStore.getState().you?.role;
 
 /** A fixed binding (board 9): not a rail tool or a dock tab, which come from their registries. */
@@ -58,7 +61,8 @@ function stepTurn(action: 'next' | 'previous'): void {
 /** `/`: focus the roll field on screen; the DM's lives in the Dice tab, so it opens first. */
 function focusRollField(): void {
   const focus = (): void => {
-    document.querySelector<HTMLInputElement>('[data-roll-input]')?.focus();
+    // The Dice tab stays mounted once opened: never the field in a tab out of sight.
+    [...document.querySelectorAll<HTMLInputElement>('[data-roll-input]')].find((el) => !el.closest('[data-dock-hidden]'))?.focus();
   };
   if (roleNow() === 'dm' && useTableShell.getState().dockTab !== 'dice') {
     useTableShell.getState().pickDockTab('dice');
@@ -254,7 +258,7 @@ function onKeyDown(e: KeyboardEvent): void {
 
   // F26: a digit typed with focus anywhere in a sheet (the Token type form's selects and
   // buttons, not only its text fields) belongs to that form, never to the dock.
-  if (role === 'dm' && !inSheet(e.target)) {
+  if (role === 'dm' && !inSheet(e.target) && !digitsTaken()) {
     const tab = dockTabs().find((t) => t.key === key);
     if (tab) {
       e.preventDefault();
