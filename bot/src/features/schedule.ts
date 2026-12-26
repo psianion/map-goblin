@@ -87,11 +87,12 @@ function readTime(token: string): [number, number] | undefined {
  * ("sat"), a month ("oct"), a day number ("19"), a time ("8pm", "20:30") — in any order —
  * or a full date, which is offered first exactly as typed.
  *
- * ponytail: local time of the bot process, one default hour. Ceiling: a table in another zone
- * reads 7 pm as the host's 7 pm. Upgrade path: a timezone and usual-slot on the campaign row.
+ * ponytail: local time of the bot process (`TZ` in bot/.env; a container is on UTC without it),
+ * one default hour. Ceiling: a table in another zone reads 7 pm as the host's 7 pm. Upgrade
+ * path: a timezone and usual-slot on the campaign row.
  */
 export function slotSuggestions(query: string, now: number): SlotChoice[] {
-  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const tokens = query.trim().toLowerCase().split(/[\s,]+/).filter(Boolean)
   // "7:30 pm" arrives as two tokens; glue a trailing am/pm onto the number before it.
   for (let i = tokens.length - 1; i > 0; i--)
     if (/^(am|pm)$/.test(tokens[i]!) && /^\d/.test(tokens[i - 1]!)) tokens.splice(i - 1, 2, `${tokens[i - 1]}${tokens[i]}`)
@@ -99,11 +100,18 @@ export function slotSuggestions(query: string, now: number): SlotChoice[] {
   let hour = DEFAULT_HOUR
   let minute = 0
   let offsets: number[] | undefined
+  let day: number | undefined
   const words: string[] = []
-  for (const token of tokens) {
+  const isMonth = (word = ''): boolean => word.length >= 3 && MONTHS.some((m) => m.startsWith(word))
+  for (const [i, token] of tokens.entries()) {
     if (FILLER.has(token)) continue
     if (token in RELATIVE) {
       offsets = [RELATIVE[token]!]
+      continue
+    }
+    // Beside a month a small number is its day, never an hour: "2 Jan".
+    if (/^\d{1,2}$/.test(token) && (isMonth(tokens[i - 1]) || isMonth(tokens[i + 1]))) {
+      day = Number(token)
       continue
     }
     const time = readTime(token)
@@ -124,13 +132,28 @@ export function slotSuggestions(query: string, now: number): SlotChoice[] {
     if (out.length >= MAX_CHOICES) break
     const d = new Date(start)
     d.setDate(start.getDate() + i)
-    if (d.getTime() <= now) continue
+    if (d.getTime() <= now || (day !== undefined && d.getDate() !== day)) continue
     const label = slotLabel(d)
     const hay = [DAYS[d.getDay()]!, MONTHS[d.getMonth()]!, String(d.getDate()), label.toLowerCase()]
     const matches = words.every((w) => hay.some((h) => h.startsWith(w)))
     if (matches) out.push({ name: label, value: slotValue(d) })
   }
   return out
+}
+
+/** A slot written out the way the list shows it: "Sat 26 Dec, 9:00 pm", "26 dec 21:00". */
+const LIST_FORM = /^([a-z]{3,9}[\s,]+)?\d{1,2}\s+[a-z]{3,9}[\s,]+(\d{1,2}:\d{2}(\s*[ap]m)?|\d{1,2}\s*[ap]m)$/i
+
+/**
+ * What a submitted option is kept as: a dated one as typed, one in the list's own form as the
+ * slot it names. Resolved once, here, since that form has no year and is read again later.
+ * Throws BotError(user_input) on anything else.
+ */
+export function readOption(raw: string, now: number): string {
+  const slots = LIST_FORM.test(raw.trim()) ? slotSuggestions(raw, now) : []
+  if (slots.length === 1) return slots[0]!.value
+  parseCandidateDate(raw)
+  return raw
 }
 
 /** Clicking your current option removes your vote; clicking a different one switches it. */

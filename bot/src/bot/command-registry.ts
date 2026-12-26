@@ -85,6 +85,7 @@ import {
   pollAnnouncement,
   pollCreatedConfirmation,
   pollResultAnnouncement,
+  readOption,
   slotSuggestions,
   sessionAnnouncement,
   toggleVote,
@@ -754,13 +755,13 @@ export const registry: Registry = {
     },
     execute: async (interaction, deps) => {
       const campaign = requireCampaign(interaction, deps)
-      const options = [
+      const typed = [
         interaction.options.getString('option1', true),
         interaction.options.getString('option2'),
         interaction.options.getString('option3'),
         interaction.options.getString('option4'),
       ].filter((o): o is string => Boolean(o))
-      options.forEach(parseCandidateDate) // throws user_input on anything Date.parse can't read
+      const options = typed.map((o) => readOption(o, Date.now())) // throws user_input on anything it can't read
 
       // One slot is a decision, not a question: no poll, the campaign keeps the time and the party is told.
       if (options.length === 1) {
