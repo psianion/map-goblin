@@ -1,7 +1,6 @@
-import { readFileSync, readdirSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { test, expect, type Page } from '@playwright/test'
 import { firePointer, gotoApp, waitFrame } from './helpers'
+import { placeholderCells } from './placeholderProps'
 import { dockColumns, openEditor, pickFromFlyout, pickTool, shot } from './shell'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -222,23 +221,11 @@ test('multiple scatter strokes accumulate objects', { tag: '@objects' }, async (
 
 // ─── Props on a copy of the goblin warren ─────────────────────────────────────────
 
-/**
- * An asset's art size in squares, read from its shipped manifest (atlas frames are the
- * natural size, 200 px a square; a "1x1" crate's art need not fill its cell).
- */
-function naturalCells(assetId: string): { w: number; h: number } {
-  const [packId, entryId] = assetId.split(':')
-  const dir = fileURLToPath(new URL(`../../public/packs/${packId}/`, import.meta.url))
-  const file = readdirSync(dir).find((n) => /^pack-.*[.]json$/.test(n))!
-  const entry = JSON.parse(readFileSync(dir + file, 'utf8')).entries[entryId]
-  return { w: entry.frame.w / 200, h: entry.frame.h / 200 }
-}
-
-const CRATE = 'gg-demo:storage_crates_1_dark_1x1_object_A'
-const FIREWOOD = 'gg-demo:firewood_pile_2x1_object_A'
-const RUBBLE_S = 'gg-demo:rubble_small_3x3_object_A'
-const RUBBLE_M = 'gg-demo:rubble_medium_4x2_object_A'
-const THREE = ['gg-demo:storage_barrel_1_dark_1x1_object_A', CRATE, 'gg-demo:chest_1_steel_1x1_object_A']
+const CRATE = 'test-props:box_1_1x1_object_A'
+const FIREWOOD = 'test-props:bar_2x1_object_A'
+const RUBBLE_S = 'test-props:pile_small_3x3_object_A'
+const RUBBLE_M = 'test-props:pile_medium_4x2_object_A'
+const THREE = ['test-props:disc_1_1x1_object_A', CRATE, 'test-props:case_1x1_object_A']
 
 /** Run `fn` (source text) in the page with the store getter, the active dungeon layer and a world to screen mapping. */
 async function inPage<T>(page: Page, fn: string, arg?: unknown): Promise<T> {
@@ -413,7 +400,7 @@ test('a stamp shaped by wheel, right-click, Alt+wheel, F and Shift+wheel lands e
   expect(p.flipX).toBe(true)
   expect(p.scale).toBe(1)
   // The art at 1.1 times its own size.
-  const art = naturalCells(shaped.assetIds[0])
+  const art = placeholderCells(shaped.assetIds[0])
   expect(p.width).toBeCloseTo(art.w * 1.1, 3)
   expect(p.height).toBeCloseTo(art.h * 1.1, 3)
 
@@ -434,7 +421,7 @@ test('a 2x1 prop snaps its footprint, not its centre, to the ½ grid', { tag: '@
   const before = new Set((await propRows(page)).map((p) => p.id))
   await click(page, await screenOf(page, hall.x + 1.37, hall.y + 1.21))
   const p = (await propRows(page)).find((c) => !before.has(c.id))!
-  const art = naturalCells(FIREWOOD)
+  const art = placeholderCells(FIREWOOD)
   expect(p.width).toBeCloseTo(art.w, 3)
   expect(p.height).toBeCloseTo(art.h, 3)
   const onHalf = (v: number) => Math.abs(v * 2 - Math.round(v * 2)) < 1e-6
@@ -602,7 +589,7 @@ test('an erase stroke takes rubble but spares cave rock and an imported image, a
 
 test('the card W on a prop turned 90° grows its own length, not its width on screen', { tag: '@objects' }, async ({ page }) => {
   await openWarren(page)
-  const COT = 'gg-demo:bed_small_single_cot_1x2_object_A'
+  const COT = 'test-props:slab_1x2_object_A'
   const cot = await propOf(page, COT)
   await select(page, [cot.id])
   await expect(card(page)).toHaveAttribute('data-kind', 'asset')
@@ -647,9 +634,9 @@ test('a sibling swap from the card keeps the footprint; Replace opens the librar
   const crate = await propOf(page, CRATE)
   await select(page, [crate.id])
   const variants = card(page).locator('[data-section="Variant"]')
-  await variants.getByRole('button', { name: 'storage crates 2 dark' }).click()
+  await variants.getByRole('button', { name: 'box 2' }).click()
   const swapped = (await propRows(page)).find((p) => p.id === crate.id)!
-  expect(swapped.assetId).toBe('gg-demo:storage_crates_2_dark_1x1_object_A')
+  expect(swapped.assetId).toBe('test-props:box_2_1x1_object_A')
   for (const k of ['x', 'y', 'rotation'] as const) expect(swapped[k]).toBeCloseTo(crate[k])
   expect(swapped.width * swapped.scale).toBeCloseTo(crate.width * crate.scale)
   expect(swapped.height * swapped.scale).toBeCloseTo(crate.height * crate.scale)
@@ -663,7 +650,7 @@ test('a sibling swap from the card keeps the footprint; Replace opens the librar
 test('a locked prop selects on click but never moves, offers Unlock on right-click, and unlocks', { tag: '@objects' }, async ({ page }) => {
   await openWarren(page)
   // The boulder: no light sits on it, so a click and a right-click reach the prop itself.
-  const BOULDER = 'gg-demo:boulder_2x2_object_A'
+  const BOULDER = 'test-props:disc_large_2x2_object_A'
   const boulder = await propOf(page, BOULDER)
   const at = await screenOf(page, boulder.x, boulder.y)
   // Unlocked, a click takes it.
@@ -726,7 +713,7 @@ test('a group has its own card: a name field and Ungroup', { tag: '@objects' }, 
 
 test('an attached light follows nudge, rotate 90, flip, duplicate and move to layer', { tag: '@objects' }, async ({ page }) => {
   await openWarren(page)
-  const BRAZIER = 'gg-demo:light_brazier_1_a_1x1_object_A'
+  const BRAZIER = 'test-props:lamp_a_1x1_object_A'
   const brazier = await propOf(page, BRAZIER)
   // Attach the den's light two squares east of the brazier, clear of its art.
   await page.evaluate(
@@ -810,7 +797,7 @@ test('an attached light follows nudge, rotate 90, flip, duplicate and move to la
 
 test('overhead draws the web above everything; See under overhead, in the View menu, fades it', { tag: '@objects' }, async ({ page }) => {
   await openWarren(page)
-  const WEB = 'gg-demo:spider_web_3x2_object_A'
+  const WEB = 'test-props:sheet_3x2_object_A'
   const web = await propOf(page, WEB)
   await select(page, [web.id])
   await card(page).getByRole('switch', { name: 'Overhead', exact: true }).click()
@@ -859,7 +846,7 @@ const pixiNode = (page: Page, label: string) =>
 test('the Stamp dock: a strip of prop tiles with the Library after them; Scatter defaults and two tints that differ', { tag: '@objects' }, async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 911 })
   await openWarren(page)
-  await page.evaluate((id) => (window as Any).__store.getState().toggleFavourite(id), 'gg-demo:storage_barrel_1_dark_1x1_object_A')
+  await page.evaluate((id) => (window as Any).__store.getState().toggleFavourite(id), 'test-props:disc_1_1x1_object_A')
   await pickTool(page, 'stamp')
   await setBrush(page, { stampMode: true, assetIds: [CRATE] })
   await waitFrame(page, 3)
@@ -867,7 +854,7 @@ test('the Stamp dock: a strip of prop tiles with the Library after them; Scatter
   const tiles = strip.locator('[data-composite="tile"]')
   // Six prop tiles and the Library tile after them, the starred barrel leading, all inside the dock.
   await expect(tiles).toHaveCount(6)
-  await expect(tiles.first()).toHaveAccessibleName(/storage barrel 1 dark/)
+  await expect(tiles.first()).toHaveAccessibleName(/disc 1/)
   await expect(strip.locator('[data-composite="add-tile"]')).toContainText('Library')
   const fit = await page.evaluate(() => {
     const d = document.querySelector('[data-testid="shell-dock"]')!.getBoundingClientRect()
@@ -986,8 +973,8 @@ test('the prop menu: Move to layer stays on the level, Overhead is an empty chec
 
   await select(page, [crate.id])
   await rightClick(page, at)
-  await page.getByRole('menuitemradio', { name: 'storage crates 2 dark' }).click()
+  await page.getByRole('menuitemradio', { name: 'box 2' }).click()
   await waitFrame(page, 2)
-  expect((await propRows(page)).find((p) => p.id === crate.id)!.assetId).toBe('gg-demo:storage_crates_2_dark_1x1_object_A')
+  expect((await propRows(page)).find((p) => p.id === crate.id)!.assetId).toBe('test-props:box_2_1x1_object_A')
   await expect(page.getByRole('menu')).toHaveCount(0)
 })

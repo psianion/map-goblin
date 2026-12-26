@@ -4,6 +4,8 @@ test-results
 *.png
 # …except the tiny image fixtures the e2e suite feeds to the import pipeline.
 !canvas/tests/e2e/fixtures/*.png
+# …and the flat-colour placeholder props the tests stamp.
+!canvas/tests/fixtures/packs/test-props/*.png
 test-screenshots
 .playwright-mcp
 .superpowers

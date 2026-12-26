@@ -14,32 +14,31 @@ import {
   type PropEntryLike,
 } from './propLibrary';
 
-const DEMO_MANIFESTS = import.meta.glob<string>('../../../public/packs/gg-demo/pack-*.json', {
-  eager: true,
-  query: '?raw',
-  import: 'default',
-});
+/** What a big prop pack holds, by set: each name comes in three finishes of four pictures. */
+const LIBRARY: Record<string, string[]> = {
+  furniture: ['table', 'table_round', 'chair', 'stool', 'bench', 'bed_large', 'bookshelf', 'cabinet', 'armchair', 'wardrobe', 'desk', 'dresser'],
+  storage: ['barrel', 'barrel_stack', 'barrel_broken', 'barrel_open', 'barrel_side', 'crate', 'crate_open', 'chest', 'sack', 'basket', 'urn'],
+  gear: ['barrel_rack', 'anvil', 'bellows', 'shield', 'spear', 'armor_rack', 'backpack', 'rope', 'ladder', 'saddle'],
+  nature: ['bare_tree_large', 'bare_tree_small', 'tree_large', 'bush', 'boulder', 'fern', 'log', 'stump', 'reeds'],
+  clutter: ['bones_skull', 'bones', 'bottle', 'paper', 'plate', 'web', 'rag', 'broom'],
+  lighting: ['lamp', 'lantern', 'candle', 'brazier', 'torch', 'chandelier', 'lamp_post'],
+  kitchen: ['bread', 'kettle', 'oven', 'pan', 'cutting_board', 'bucket'],
+  'door-props': ['door_bar', 'door_frame', 'trapdoor', 'gate', 'portcullis'],
+  camp: ['tent', 'bedroll', 'campfire', 'cart'],
+};
 
-/** The shipped gg-demo objects, read the way the catalogue builds its entries. */
-function demoProps(): PropEntryLike[] {
-  // A glob, not a name: the manifest's file name is its content hash.
-  const raw = Object.values(DEMO_MANIFESTS)[0];
-  if (!raw) throw new Error('no gg-demo manifest');
-  const manifest = JSON.parse(raw) as {
-    entries: Record<string, { type: string; set?: string; material: string; gridSize: string; tags: string[]; family?: string }>;
-  };
-  return Object.entries(manifest.entries)
-    .filter(([, e]) => e.type === 'object')
-    .map(([id, e]) => ({
-      id: `gg-demo:${id}`,
-      packId: 'gg-demo',
-      set: e.set,
-      material: e.material,
-      gridSize: e.gridSize,
-      label: e.material.replace(/_/g, ' '),
-      tags: e.tags,
-      family: e.family,
-    }));
+/** A library of 864 props over nine sets, as catalogue entries. */
+function libraryProps(): PropEntryLike[] {
+  return Object.entries(LIBRARY).flatMap(([set, names]) =>
+    names.flatMap((name) =>
+      ['dark', 'pale', 'worn'].flatMap((finish) =>
+        [1, 2, 3, 4].map((n) => {
+          const material = `${name}_${n}_${finish}`;
+          return entry(material, { set: `demo-${set}`, tags: [set], family: `${name}_${finish}` });
+        }),
+      ),
+    ),
+  );
 }
 
 const entry = (id: string, over: Partial<PropEntryLike> = {}): PropEntryLike => ({
@@ -60,26 +59,20 @@ describe('categories', () => {
     expect(categoryLabel('GG_Cave_Ink')).toBe('Cave Ink');
   });
 
-  it('gives the fifteen gg-demo prop categories with their counts, biggest first', () => {
-    const cats = propCategories(demoProps());
+  it('gives a library\'s prop categories with their counts, biggest first', () => {
+    const cats = propCategories(libraryProps());
     expect(cats.map((c) => [c.label, c.count])).toEqual([
-      ['Furniture', 142],
-      ['Clutter', 119],
-      ['Storage', 106],
-      ['Gear', 67],
-      ['Structures', 66],
-      ['Decor', 51],
-      ['Nature', 50],
-      ['Camp', 49],
-      ['Lighting', 44],
-      ['Features', 41],
-      ['Traps', 30],
-      ['Kitchen', 24],
-      ['Door Props', 14],
-      ['Effects', 12],
-      ['Creatures', 10],
+      ['Furniture', 144],
+      ['Storage', 132],
+      ['Gear', 120],
+      ['Nature', 108],
+      ['Clutter', 96],
+      ['Lighting', 84],
+      ['Kitchen', 72],
+      ['Door Props', 60],
+      ['Camp', 48],
     ]);
-    expect(cats.reduce((n, c) => n + c.count, 0)).toBe(825);
+    expect(cats.reduce((n, c) => n + c.count, 0)).toBe(864);
   });
 
   it('lists each set\'s tags, most used first', () => {
@@ -185,8 +178,8 @@ describe('fuzzy search', () => {
     expect(fuzzyScore('barr', 'barrel')).toBeGreaterThan(fuzzyScore('barr', 'bar rack rope'));
   });
 
-  it('ranks barrels first for "barel", "brl" and "barrel dark" over the real pack', () => {
-    const props = demoProps();
+  it('ranks barrels first for "barel", "brl" and "barrel dark" over a whole library', () => {
+    const props = libraryProps();
     for (const q of ['barel', 'brl']) {
       const top = searchProps(props, q).slice(0, 5);
       expect(top.length).toBe(5);
@@ -196,11 +189,12 @@ describe('fuzzy search', () => {
     for (const e of dark) expect(e.label).toMatch(/barrel.*dark/);
   });
 
-  it('leaves out letters strewn far apart, so "barel" finds about ten families, not seventy', () => {
+  it('leaves out letters strewn far apart, so "barel" finds the barrel families and few others', () => {
     expect(fuzzyScore('barel', 'bare tree large')).toBe(0);
-    const families = new Set(searchProps(demoProps(), 'barel').map((e) => e.family ?? e.id));
-    expect(families.size).toBeGreaterThan(5);
-    expect(families.size).toBeLessThan(15);
+    const families = new Set(searchProps(libraryProps(), 'barel').map((e) => e.family ?? e.id));
+    // Six barrels in three finishes, out of 216 families.
+    expect(families.size).toBeGreaterThanOrEqual(18);
+    expect(families.size).toBeLessThan(30);
   });
 
   it('goes to the shorter label on a tie, and an empty query keeps everything in order', () => {
@@ -214,8 +208,8 @@ describe('fuzzy search', () => {
     expect(searchProps(list, 'wood').map((e) => e.id)).toEqual(['p:crate']);
   });
 
-  it('searches the whole pack in well under the 5 ms keystroke budget', () => {
-    const props = demoProps();
+  it('searches a whole library in well under the 5 ms keystroke budget', () => {
+    const props = libraryProps();
     // Warmed as a session is by the time anyone types: enough searches for the engine to have compiled it.
     for (let i = 0; i < 50; i++) searchProps(props, i % 2 ? 'warm up' : 'barrel dark');
     // The median of several batches, so one pause on a busy machine cannot decide it.
@@ -230,7 +224,7 @@ describe('fuzzy search', () => {
   });
 
   it('finds exactly what the search found before its texts were kept, in the same order', () => {
-    const props = demoProps();
+    const props = libraryProps();
     const queries = ['barrel', 'barrel dark', 'brl', 'barel', 'chest', 'cr', 'wood', 'storage', 'door', 'a', 'zz', 'Table Round', 'bones skull', 'tree large', 'demo', 'x1', '  lamp  '];
     for (const q of queries) expect(searchProps(props, q).map((e) => e.id), q).toEqual(searchBefore(props, q).map((e) => e.id));
     // And a second time, from the kept texts.

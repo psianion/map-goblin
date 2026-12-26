@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
 import { gotoApp, waitFrame } from './helpers'
+import { servePlaceholderProps } from './placeholderProps'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any
@@ -19,6 +20,7 @@ export const VIEWPORT = { width: 1400, height: 1000 }
 export async function openEditor(page: Page, theme: 'light' | 'dark' = 'light', viewport = VIEWPORT): Promise<void> {
   await page.setViewportSize(viewport)
   await page.addInitScript((t) => localStorage.setItem('v2-theme', t), theme)
+  await servePlaceholderProps(page)
   await gotoApp(page)
   await page.evaluate(async (data) => {
     const st = (window as Any).__store.getState()

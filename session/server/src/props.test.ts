@@ -67,7 +67,7 @@ const canopy = (id: string, x: number, y: number, overhead = true): AnyChild =>
     childType: 'asset',
     visible: true,
     objectType: 'asset',
-    assetId: 'gg-demo:spider_web_3x2_object_A',
+    assetId: 'test-props:sheet_3x2_object_A',
     position: { x, y },
     rotation: 0.25,
     scale: 1,

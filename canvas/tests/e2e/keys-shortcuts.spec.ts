@@ -124,7 +124,7 @@ async function crateAt(page: Page, at: Pt): Promise<void> {
       })
       s().addChild(layer().id, {
         id: 'crate', name: 'crate', childType: 'asset', visible: true, objectType: 'asset',
-        assetId: 'gg-demo:storage_crates_1_dark_1x1_object_A', position: at, rotation: 0, scale: 1, width: 2, height: 2,
+        assetId: 'test-props:box_1_1x1_object_A', position: at, rotation: 0, scale: 1, width: 2, height: 2,
         tint: '#ffffff', flipX: false, flipY: false,
       })
       s().setSelectedIds(['crate'])

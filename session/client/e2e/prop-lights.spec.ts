@@ -5,10 +5,11 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { servePlaceholderProps } from '../../../canvas/tests/e2e/placeholderProps';
 import { DEMO_MAP, assertMapLoaded, expect, hostMap, joinTable, startTable, test } from './fixtures';
 
 const MAP_NAME = 'Prop Lights';
-const CANDLE = 'gg-demo:light_candle_large_lit_1x1_object_A';
+const CANDLE = 'test-props:candle_lit_1x1_object_A';
 
 /** The demo map, unzoned (so a player gets all of it), with two lit candles grouped "Hall". */
 function propLightsMap(): string {
@@ -66,9 +67,11 @@ async function candles(page: Page) {
 test.describe('@lights prop lights at the table', () => {
   test('the DM switches a group and the player sees the candles go out, pictures and all', async ({ page, browser }) => {
     test.setTimeout(240_000);
+    await servePlaceholderProps(page);
     const table = await hostMap(page, propLightsMap(), MAP_NAME);
     const playerContext = await browser.newContext();
     const player = await playerContext.newPage();
+    await servePlaceholderProps(player);
     try {
       await joinTable(player, table.inviteCode, 'Pim');
       await startTable(page, player);

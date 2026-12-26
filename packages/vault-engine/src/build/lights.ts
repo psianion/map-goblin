@@ -25,7 +25,7 @@ const brazier = (n: number): LightPropRow => ({
 });
 const fixed = (preset: LightPresetId, material: string): LightPropRow => ({ preset, fixed: material });
 
-/** The gg-demo light props (plan section A). Every material named here must exist in the pack. */
+/** The light props gg-demo shipped before 0.2.0 (plan section A). Every material named here must exist in the pack it is written to. */
 export const LIGHT_PROPS: readonly LightPropRow[] = [
   pair('candle', 'light_candle_cluster_lit', 'light_candle_cluster_unlit'),
   pair('candle', 'light_candle_large_lit', 'light_candle_large_unlit'),

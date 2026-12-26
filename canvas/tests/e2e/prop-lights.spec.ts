@@ -1,13 +1,14 @@
 import { test, expect, type Page } from '@playwright/test'
 import { gotoApp, waitFrame } from './helpers'
+import { servePlaceholderProps } from './placeholderProps'
 
 /**
- * The prop lights pass in the editor: stamping a lit large candle brings its light, attached;
+ * The prop lights pass in the editor: stamping a lit candle brings its light, attached;
  * a double-click on the candle switches the light off and the candle to its unlit picture;
  * undo puts both back. Written by the builder and run once in P5.
  */
 
-const CANDLE = 'gg-demo:light_candle_large_lit_1x1_object_A'
+const CANDLE = 'test-props:candle_lit_1x1_object_A'
 
 type Child = { id: string; childType: string; assetId?: string; attachedTo?: string; visible?: boolean; position?: { x: number; y: number } }
 
@@ -49,6 +50,7 @@ const textureOf = (page: Page, propId: string) =>
 
 test('a stamped lit candle brings its light, a double-click puts both out, undo lights them again', async ({ page }) => {
   test.setTimeout(180_000)
+  await servePlaceholderProps(page)
   await gotoApp(page)
   await page.evaluate((asset) => {
     const store = (window as Window & {

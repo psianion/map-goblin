@@ -7,6 +7,7 @@ import type { PackManifest } from '@dnd/vault-engine';
 import { familiesCommand } from './families.js';
 
 const SHIPPED = fileURLToPath(new URL('../../../../canvas/public/packs/gg-demo', import.meta.url));
+const PACK = fileURLToPath(new URL('../../../../canvas/tests/fixtures/packs/test-props', import.meta.url));
 const TEST_DIR = join(tmpdir(), 'families-cli-test-' + Date.now());
 
 async function manifestIn(dir: string): Promise<string> {
@@ -17,14 +18,14 @@ async function run(dir: string, version: string): Promise<void> {
   await familiesCommand().parseAsync(['-p', dir, '--pack-version', version], { from: 'user' });
 }
 
-describe('families command on a copy of the shipped gg-demo manifest', () => {
-  let shippedFile: string;
+describe('families command on a copy of a built pack manifest', () => {
+  let packFile: string;
 
   beforeEach(async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     await mkdir(TEST_DIR, { recursive: true });
-    shippedFile = await manifestIn(SHIPPED);
-    await copyFile(join(SHIPPED, shippedFile), join(TEST_DIR, shippedFile));
+    packFile = await manifestIn(PACK);
+    await copyFile(join(PACK, packFile), join(TEST_DIR, packFile));
   });
 
   afterEach(async () => {
@@ -37,27 +38,30 @@ describe('families command on a copy of the shipped gg-demo manifest', () => {
 
     const files = await readdir(TEST_DIR);
     expect(files).toHaveLength(1);
-    expect(files[0]).not.toBe(shippedFile);
+    expect(files[0]).not.toBe(packFile);
     const m = JSON.parse(await readFile(join(TEST_DIR, files[0]!), 'utf-8')) as PackManifest;
     expect(m.version).toBe('9.9.9');
 
     const entries = Object.values(m.entries);
     const objects = entries.filter((e) => e.type === 'object');
-    expect(objects).toHaveLength(825);
+    expect(objects).toHaveLength(17);
     expect(objects.every((e) => typeof e.family === 'string' && e.family.length > 0)).toBe(true);
-    expect(entries.filter((e) => e.type !== 'object').some((e) => 'family' in e)).toBe(false);
 
     const sizes = new Map<string, number>();
     for (const e of objects) sizes.set(`${e.set}:${e.family}`, (sizes.get(`${e.set}:${e.family}`) ?? 0) + 1);
     const multi = [...sizes.values()].filter((n) => n >= 2);
-    expect(sizes.size).toBe(545);
-    expect(multi).toHaveLength(113);
-    expect(multi.reduce((s, n) => s + n, 0)).toBe(393);
+    expect(sizes.size).toBe(13);
+    expect(multi).toHaveLength(3);
+    expect(multi.reduce((s, n) => s + n, 0)).toBe(7);
   });
 
-  it('the shipped manifest is exactly what the command produces', async () => {
-    const shipped = JSON.parse(await readFile(join(SHIPPED, shippedFile), 'utf-8')) as PackManifest;
-    await run(TEST_DIR, shipped.version);
-    expect(await manifestIn(TEST_DIR)).toBe(shippedFile);
+  it.each([['placeholder', PACK], ['shipped gg-demo', SHIPPED]])('the %s manifest is exactly what the command produces', async (_name, pack) => {
+    const onDisk = await manifestIn(pack);
+    await rm(join(TEST_DIR, packFile));
+    await copyFile(join(pack, onDisk), join(TEST_DIR, onDisk));
+    const { version, entries } = JSON.parse(await readFile(join(pack, onDisk), 'utf-8')) as PackManifest;
+    expect(Object.values(entries).some((e) => e.type !== 'object' && 'family' in e)).toBe(false);
+    await run(TEST_DIR, version);
+    expect(await manifestIn(TEST_DIR)).toBe(onDisk);
   });
 });

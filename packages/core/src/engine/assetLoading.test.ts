@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { getAssetPackManager, resetAssetPackManager } from './assetPackInstance'
 import { bootAssets, resetBootAssets } from './boot'
@@ -46,12 +46,20 @@ vi.mock('pixi.js', () => {
 
 // Tests run from packages/core.
 const PACKS_DIR = resolve(process.cwd(), '../../canvas/public/packs') + '/'
+// The placeholder props the test maps place; no shipped pack has props.
+const TEST_PACKS_DIR = resolve(process.cwd(), '../../canvas/tests/fixtures/packs') + '/'
+const PLACEHOLDERS = 'test-props'
 
 function readPacksFile(rel: string): Buffer {
-  return readFileSync(PACKS_DIR + rel)
+  return readFileSync((rel.startsWith(`${PLACEHOLDERS}/`) ? TEST_PACKS_DIR : PACKS_DIR) + rel)
+}
+
+function placeholderManifestPath(): string {
+  return `${PLACEHOLDERS}/${readdirSync(TEST_PACKS_DIR + PLACEHOLDERS).find((f) => /^pack-[0-9a-f]+\.json$/.test(f))!}`
 }
 
 function shippedManifest(packId: string): PackManifest {
+  if (packId === PLACEHOLDERS) return JSON.parse(readPacksFile(placeholderManifestPath()).toString()) as PackManifest
   const index = JSON.parse(readPacksFile('index.json').toString()) as { packs: Record<string, { manifest: string }> }
   return JSON.parse(readPacksFile(index.packs[packId].manifest).toString()) as PackManifest
 }
@@ -72,8 +80,8 @@ function filesOfSets(manifest: PackManifest, sets: string[]): string[] {
   return [...out].sort()
 }
 
-/** Serves /packs from disk; records the pack files (not index or manifests) fetched. */
-function servePacks(): { packFiles: string[]; all: string[] } {
+/** Serves /packs from disk; records the pack files (not index or manifests) fetched. `placeholders` lists the placeholder props too. */
+function servePacks(placeholders = false): { packFiles: string[]; all: string[] } {
   const seen = { packFiles: [] as string[], all: [] as string[] }
   vi.stubGlobal(
     'fetch',
@@ -85,6 +93,11 @@ function servePacks(): { packFiles: string[]; all: string[] } {
         body = readPacksFile(rel)
       } catch {
         return { ok: false, status: 404 } as Response
+      }
+      if (placeholders && rel === 'index.json') {
+        const index = JSON.parse(body.toString()) as { packs: Record<string, unknown> }
+        index.packs[PLACEHOLDERS] = { manifest: placeholderManifestPath() }
+        body = Buffer.from(JSON.stringify(index))
       }
       if (!/(^index\.json$|\/pack-[0-9a-f]+\.json$)/.test(rel)) seen.packFiles.push(rel)
       return {
@@ -209,7 +222,7 @@ describe('ensureMapAssets', () => {
   })
 
   it('the Goblin Warren fetches only the files its art uses, and the library then skips them', async () => {
-    const seen = servePacks()
+    const seen = servePacks(true)
     const pm = getAssetPackManager()
     await bootAssets(pm)
     const ids = collectMapTextureIds(warren())
@@ -217,26 +230,28 @@ describe('ensureMapAssets', () => {
     await ensureMapAssets(pm, ids)
 
     expect([...seen.packFiles].sort()).toEqual(expected)
+    const props = expected.filter((f) => f.startsWith('test-props/'))
     const demo = expected.filter((f) => f.startsWith('gg-demo/'))
     const forge = expected.filter((f) => f.startsWith('gg-forge/'))
-    expect(demo).toHaveLength(39)
+    expect(props).toHaveLength(12)
+    expect(demo).toHaveLength(1)
     expect(forge).toHaveLength(47)
-    // Against the whole sets those ids belong to: 623 gg-demo files.
-    const wholeSets = [...(pm.assetSetsForTextureIds(ids).get('gg-demo') ?? [])]
-    expect(filesOfSets(shippedManifest('gg-demo'), wholeSets).length).toBeGreaterThan(600)
-    expect(bytesOf(demo)).toBeLessThan(600_000)
+    // Fewer than the whole sets those ids belong to, which is every placeholder there is.
+    const wholeSets = [...(pm.assetSetsForTextureIds(ids).get('test-props') ?? [])]
+    expect(filesOfSets(shippedManifest('test-props'), wholeSets)).toHaveLength(17)
+    expect(bytesOf(props)).toBeLessThan(bytesOf(filesOfSets(shippedManifest('test-props'), wholeSets).map((f) => `test-props/${f}`)))
 
     // A set a map only partly stored is not installed until the library finishes it.
-    expect(pm.getAssetSetStatus('gg-demo').find((s) => s.set === 'demo-traps')).toMatchObject({ installed: false })
-    await installLibrary(pm, ['gg-forge', 'gg-demo'])
+    expect(pm.getAssetSetStatus('test-props').find((s) => s.set === 'test-lamps')).toMatchObject({ installed: false })
+    await installLibrary(pm, ['gg-forge', 'gg-demo', 'test-props'])
     expect(new Set(seen.packFiles).size).toBe(seen.packFiles.length) // nothing fetched twice
-    expect(pm.getAssetSetStatus('gg-demo').every((s) => s.installed)).toBe(true)
+    expect(pm.getAssetSetStatus('test-props').every((s) => s.installed)).toBe(true)
   })
 })
 
 /** The files the art of `ids` lives in, as `<pack>/<file>`, from the manifests on their own terms. */
 function filesOfIds(ids: string[]): string[] {
-  const manifests = { 'gg-forge': shippedManifest('gg-forge'), 'gg-demo': shippedManifest('gg-demo') }
+  const manifests = { 'gg-forge': shippedManifest('gg-forge'), 'gg-demo': shippedManifest('gg-demo'), 'test-props': shippedManifest('test-props') }
   const out = new Set<string>()
   for (const raw of ids) {
     const sep = raw.indexOf(':')
@@ -410,6 +425,7 @@ describe('collectMapTextureIds — fixture over the shipped packs', () => {
     const cache = (pm as unknown as { manifestCache: Map<string, PackManifest> }).manifestCache
     cache.set('gg-forge', shippedManifest('gg-forge'))
     cache.set('gg-demo', shippedManifest('gg-demo'))
+    cache.set('test-props', shippedManifest('test-props'))
     pm.catalogVersion++
     return pm
   }
@@ -419,10 +435,10 @@ describe('collectMapTextureIds — fixture over the shipped packs', () => {
     return Object.fromEntries([...bySet].map(([p, s]) => [p, [...s].sort()]).sort())
   }
 
-  const demo = shippedManifest('gg-demo')
+  const placeholders = shippedManifest('test-props')
   const forge = shippedManifest('gg-forge')
-  const propId = `gg-demo:${Object.keys(demo.entries).find((k) => demo.entries[k].set === 'demo-effects')}`
-  const tokenId = `gg-demo:${Object.keys(demo.entries).find((k) => demo.entries[k].set === 'demo-creatures')}`
+  const propId = `test-props:${Object.keys(placeholders.entries).find((k) => placeholders.entries[k].set === 'test-boxes')}`
+  const tokenId = `test-props:${Object.keys(placeholders.entries).find((k) => placeholders.entries[k].set === 'test-rounds')}`
   const pathId = `gg-forge:${Object.keys(forge.entries).find((k) => forge.entries[k].set === 'GG_Palisade' && forge.entries[k].pieceType === 'path')}`
 
   const prop = { id: 'a', name: 'a', childType: 'asset', objectType: 'asset', assetId: propId, visible: true }
@@ -438,14 +454,14 @@ describe('collectMapTextureIds — fixture over the shipped packs', () => {
       layer.children = children as DungeonLayer['children']
       return layer
     }
-    expect(setsOf(pm, withChildren([prop]))).toEqual({ 'gg-demo': ['demo-effects'] })
+    expect(setsOf(pm, withChildren([prop]))).toEqual({ 'test-props': ['test-boxes'] })
     expect(setsOf(pm, withChildren([path]))).toEqual({ 'gg-forge': ['GG_Palisade'] })
     expect(setsOf(pm, withChildren([plateau]))).toEqual({ 'gg-forge': ['GG_Cave_Ink'] })
     expect(setsOf(pm, withChildren([door]))['gg-forge']).toContain('GG_Door_Kits')
     const painted = bareLayer()
     painted.materials = [patch] as DungeonLayer['materials']
     expect(setsOf(pm, painted)).toEqual({ 'gg-forge': ['GG_Cave_Floor', 'GG_Cave_Ink'] })
-    expect(setsOf(pm, bareLayer(), [tokenId])).toEqual({ 'gg-demo': ['demo-creatures'] })
+    expect(setsOf(pm, bareLayer(), [tokenId])).toEqual({ 'test-props': ['test-rounds'] })
   })
 
   it('resolves the whole fixture map', () => {
@@ -454,8 +470,8 @@ describe('collectMapTextureIds — fixture over the shipped packs', () => {
     layer.children = [prop, path, plateau, door] as unknown as DungeonLayer['children']
     layer.materials = [patch] as DungeonLayer['materials']
     expect(setsOf(pm, layer, [tokenId])).toEqual({
-      'gg-demo': ['demo-creatures', 'demo-effects'],
       'gg-forge': ['GG_Cave_Floor', 'GG_Cave_Ink', 'GG_Door_Kits', 'GG_Palisade'],
+      'test-props': ['test-boxes', 'test-rounds'],
     })
   })
 
@@ -479,8 +495,9 @@ describe('collectMapTextureIds — fixture over the shipped packs', () => {
     const layer = map.layers.find((l): l is DungeonLayer => l.type === 'dungeon')!
     layer.children = [prop] as unknown as DungeonLayer['children']
     expect(resolveMap(pm, map)).toEqual({
-      'gg-demo': ['demo-effects', 'demo-floors'],
+      'gg-demo': ['demo-floors'],
       'gg-forge': ['GG_Fieldstone'],
+      'test-props': ['test-boxes'],
     })
   })
 
@@ -488,11 +505,9 @@ describe('collectMapTextureIds — fixture over the shipped packs', () => {
     const pm = seedShipped()
     const warren = JSON.parse(readFileSync(resolve(process.cwd(), '../../session/testdata/goblin-warren.mapbuilder'), 'utf8'))
     expect(resolveMap(pm, warren)).toEqual({
-      'gg-demo': [
-        'demo-clutter', 'demo-decor', 'demo-effects', 'demo-floors', 'demo-furniture',
-        'demo-gear', 'demo-lighting', 'demo-nature', 'demo-storage', 'demo-traps',
-      ],
+      'gg-demo': ['demo-floors'],
       'gg-forge': ['GG_Cave_Ink', 'GG_Door_Kits'],
+      'test-props': ['test-boxes', 'test-lamps', 'test-large', 'test-rounds'],
     })
   })
 })

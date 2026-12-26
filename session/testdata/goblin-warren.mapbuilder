@@ -2547,7 +2547,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 14.140934534306346,
       "y": 2.6079019026231545
@@ -2566,7 +2566,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 18.231539555084755,
       "y": 4.7219599625766735
@@ -2585,7 +2585,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 17.697331895622685,
       "y": 10.698369289213609
@@ -2604,7 +2604,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 17.97642148485478,
       "y": 10.161868914389883
@@ -2623,7 +2623,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 13.462530395786024,
       "y": 14.051081481011312
@@ -2642,7 +2642,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 16.8156099994089,
       "y": 19.05049710509483
@@ -2661,7 +2661,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 17.30206595787724,
       "y": 18.887491983023477
@@ -2680,7 +2680,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 22.020987073959866,
       "y": 19.598719545025
@@ -2699,7 +2699,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 27.27117282981005,
       "y": 17.083315184901636
@@ -2718,7 +2718,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 26.881034499241107,
       "y": 10.757606698422249
@@ -2737,7 +2737,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 24.399461430304456,
       "y": 6.117197809856376
@@ -2756,7 +2756,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 24.266310494241434,
       "y": 5.584682280725014
@@ -2775,7 +2775,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 28.084169401445013,
       "y": 2.8787046622231305
@@ -2794,7 +2794,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 33.89945508813669,
       "y": 2.6494496964203895
@@ -2813,7 +2813,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 37.0680618122456,
       "y": 6.640889155375942
@@ -2832,7 +2832,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 42.50632318858541,
       "y": 9.74507705591656
@@ -2851,7 +2851,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 46.47199532017841,
       "y": 5.497537165176515
@@ -2870,7 +2870,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 46.97546504083593,
       "y": 5.2346291893888655
@@ -2889,7 +2889,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 52.76829739390397,
       "y": 6.2484621289173585
@@ -2908,7 +2908,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 56.90446558047832,
       "y": 8.363280598066035
@@ -2927,7 +2927,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 55.78242306475172,
       "y": 13.24684108075989
@@ -2946,7 +2946,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 55.50740335703079,
       "y": 19.31704684678095
@@ -2965,7 +2965,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 51.21366973151911,
       "y": 18.97485652463358
@@ -2984,7 +2984,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 51.72953343671654,
       "y": 19.195721549835913
@@ -3003,7 +3003,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 45.953863129692,
       "y": 17.5208511300344
@@ -3022,7 +3022,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 44.82994723916029,
       "y": 12.3076779746637
@@ -3041,7 +3041,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 44.99520768280324,
       "y": 11.8159993489554
@@ -3060,7 +3060,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 37.36386865364571,
       "y": 10.442889373349733
@@ -3079,7 +3079,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 34.95496533281268,
       "y": 14.959911017741085
@@ -3098,7 +3098,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 28.560916671483643,
       "y": 16.289833541714557
@@ -3117,7 +3117,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 25.74687308042514,
       "y": 21.44449426520795
@@ -3136,7 +3136,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 28.14417931249017,
       "y": 28.45875207752624
@@ -3155,7 +3155,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 34.064523187033714,
       "y": 26.87185225077028
@@ -3174,7 +3174,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 33.60710820074665,
       "y": 21.603651075810607
@@ -3193,7 +3193,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 32.94616578219558,
       "y": 21.716574378185907
@@ -3212,7 +3212,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 37.85487837625616,
       "y": 19.058909306011632
@@ -3231,7 +3231,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 37.34012303319155,
       "y": 19.133163145503914
@@ -3250,7 +3250,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 41.106328564733644,
       "y": 21.572076705302383
@@ -3269,7 +3269,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 45.682808240567546,
       "y": 26.218941917210223
@@ -3288,7 +3288,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 45.69091264921185,
       "y": 25.647685296839413
@@ -3307,7 +3307,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 45.915313941252236,
       "y": 31.23702194384202
@@ -3326,7 +3326,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 47.816813702912924,
       "y": 37.328787667979135
@@ -3345,7 +3345,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 52.99105203290035,
       "y": 33.2604312172045
@@ -3364,7 +3364,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 57.00553543357673,
       "y": 34.667100597021594
@@ -3383,7 +3383,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 55.51218279224526,
       "y": 39.50391040551026
@@ -3402,7 +3402,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 54.01554791796136,
       "y": 43.305794113999696
@@ -3421,7 +3421,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 48.538985601040885,
       "y": 44.56509652777617
@@ -3440,7 +3440,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 45.66332004561197,
       "y": 41.2249457911357
@@ -3459,7 +3459,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 45.89819677854744,
       "y": 40.78266611593455
@@ -3478,7 +3478,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 44.746470292866974,
       "y": 35.81805051457452
@@ -3497,7 +3497,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 38.61016400946988,
       "y": 38.08235881770729
@@ -3516,7 +3516,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 33.965198297730424,
       "y": 38.57780383768681
@@ -3535,7 +3535,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 33.51539759973209,
       "y": 38.3108309869963
@@ -3554,7 +3554,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 32.86071203425201,
       "y": 34.011783506284175
@@ -3573,7 +3573,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 29.092314793728477,
       "y": 29.75903722085244
@@ -3592,7 +3592,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 27.06396534174527,
       "y": 33.850927816359764
@@ -3611,7 +3611,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 24.0339168115672,
       "y": 37.79846696478559
@@ -3630,7 +3630,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 24.279274730867556,
       "y": 37.20709040810476
@@ -3649,7 +3649,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 19.07932474891504,
       "y": 35.87407963971259
@@ -3668,7 +3668,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 19.439457248958906,
       "y": 36.193732676299724
@@ -3687,7 +3687,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 13.378291121836698,
       "y": 33.00792879398816
@@ -3706,7 +3706,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 13.64544287429646,
       "y": 32.57039920934289
@@ -3725,7 +3725,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 13.075890648283698,
       "y": 39.133127688621045
@@ -3744,7 +3744,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 11.2220103488197,
       "y": 43.25234180052548
@@ -3763,7 +3763,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 5.782158259280596,
       "y": 44.75519578822191
@@ -3782,7 +3782,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 2.5966430841457133,
       "y": 42.396176427212524
@@ -3801,7 +3801,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 5.841072997347353,
       "y": 37.676666371642355
@@ -3820,7 +3820,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 11.792041046886004,
       "y": 34.20900491609447
@@ -3839,7 +3839,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 10.706948620337782,
       "y": 28.804427533256835
@@ -3858,7 +3858,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 11.011095097954092,
       "y": 29.25774570265623
@@ -3877,7 +3877,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 10.823069464681032,
       "y": 23.674179974957877
@@ -3896,7 +3896,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 10.94983442991488,
       "y": 23.09047127169516
@@ -3915,7 +3915,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 12.998487838935663,
       "y": 18.7510557061385
@@ -3934,7 +3934,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 13.119855394415636,
       "y": 19.224981428968942
@@ -3953,7 +3953,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 7.9624945382127175,
       "y": 18.868225138948418
@@ -3972,7 +3972,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 3.516149934131979,
       "y": 17.085123077505344
@@ -3991,7 +3991,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 3.243069516026947,
       "y": 11.901964076108623
@@ -4010,7 +4010,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 3.3662856933129044,
       "y": 12.420941785558961
@@ -4029,7 +4029,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 4.192014571866107,
       "y": 6.223854219883286
@@ -4048,7 +4048,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 7.97597804169771,
       "y": 2.9644949797521063
@@ -4067,7 +4067,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 19.433759788861355,
       "y": 19.15687323535092
@@ -4086,7 +4086,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 25.49290944910527,
       "y": 8.518694526329117
@@ -4105,7 +4105,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 30.99863774303071,
       "y": 2.9990908875920725
@@ -4124,7 +4124,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 55.80821305698034,
       "y": 16.286794899591
@@ -4143,7 +4143,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 34.067031009210574,
       "y": 24.21989936146618
@@ -4162,7 +4162,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 54.91686907214276,
       "y": 34.18804062037787
@@ -4181,7 +4181,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 21.642713056715156,
       "y": 36.620765947797885
@@ -4200,7 +4200,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 8.44204031084383,
       "y": 43.77755225238024
@@ -4219,7 +4219,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 4.093778909197259,
       "y": 43.70900488503365
@@ -4238,7 +4238,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 10.595952969137533,
       "y": 26.237627051600466
@@ -4257,7 +4257,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 3.5541260366345853,
       "y": 9.03804309738204
@@ -4276,7 +4276,7 @@
      "name": "rubble medium",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_medium_4x2_object_A",
+     "assetId": "test-props:pile_medium_4x2_object_A",
      "position": {
       "x": 18.576709017315043,
       "y": 31.661035529570498
@@ -4295,7 +4295,7 @@
      "name": "rubble small",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rubble_small_3x3_object_A",
+     "assetId": "test-props:pile_small_3x3_object_A",
      "position": {
       "x": 19.876709017315044,
       "y": 32.561035529570496
@@ -4314,7 +4314,7 @@
      "name": "acid mushroom",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:acid_mushroom_1x1_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 6.743320180383314,
       "y": 12.516488162344983
@@ -4333,7 +4333,7 @@
      "name": "acid mushroom",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:acid_mushroom_1x1_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 7.363320180383314,
       "y": 12.176488162344983
@@ -4352,7 +4352,7 @@
      "name": "acid mushroom",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:acid_mushroom_1x1_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 6.303320180383314,
       "y": 11.936488162344983
@@ -4371,7 +4371,7 @@
      "name": "acid mushroom",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:acid_mushroom_1x1_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 7.043320180383314,
       "y": 13.076488162344983
@@ -4390,7 +4390,7 @@
      "name": "rock 2",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rock_2_2x1_object_A",
+     "assetId": "test-props:bar_2x1_object_A",
      "position": {
       "x": 6.943320180383314,
       "y": 8.416488162344983
@@ -4409,7 +4409,7 @@
      "name": "rock 1",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rock_1_2x1_object_A",
+     "assetId": "test-props:bar_2x1_object_A",
      "position": {
       "x": 12.743320180383314,
       "y": 11.916488162344983
@@ -4428,7 +4428,7 @@
      "name": "clutter webs 1 full",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:clutter_webs_1_full_2x1_object_A",
+     "assetId": "test-props:bar_2x1_object_A",
      "position": {
       "x": 12.343320180383316,
       "y": 7.416488162344983
@@ -4447,7 +4447,7 @@
      "name": "storage barrel 1 dark",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:storage_barrel_1_dark_1x1_object_A",
+     "assetId": "test-props:disc_1_1x1_object_A",
      "position": {
       "x": 28.09077946768061,
       "y": 7.642015209125476
@@ -4466,7 +4466,7 @@
      "name": "storage crates 1 dark",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:storage_crates_1_dark_1x1_object_A",
+     "assetId": "test-props:box_1_1x1_object_A",
      "position": {
       "x": 30.790779467680608,
       "y": 8.242015209125476
@@ -4485,7 +4485,7 @@
      "name": "sack pile kitchen",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:sack_pile_kitchen_1x1_object_A",
+     "assetId": "test-props:case_1x1_object_A",
      "position": {
       "x": 32.690779467680606,
       "y": 10.242015209125476
@@ -4504,7 +4504,7 @@
      "name": "storage barrel 5 a dark",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:storage_barrel_5_a_dark_1x1_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 28.19077946768061,
       "y": 10.042015209125475
@@ -4523,7 +4523,7 @@
      "name": "storage crates 2 dark",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:storage_crates_2_dark_1x1_object_A",
+     "assetId": "test-props:box_2_1x1_object_A",
      "position": {
       "x": 30.39077946768061,
       "y": 6.942015209125476
@@ -4542,7 +4542,7 @@
      "name": "storage crate broken 1 dark",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:storage_crate_broken_1_dark_1x1_object_A",
+     "assetId": "test-props:case_1x1_object_A",
      "position": {
       "x": 27.490779467680607,
       "y": 9.242015209125476
@@ -4561,7 +4561,7 @@
      "name": "bed small single cot",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:bed_small_single_cot_1x2_object_A",
+     "assetId": "test-props:slab_1x2_object_A",
      "position": {
       "x": 51.2499502322495,
       "y": 11.132680822826808
@@ -4580,7 +4580,7 @@
      "name": "chest 1 steel",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:chest_1_steel_1x1_object_A",
+     "assetId": "test-props:case_1x1_object_A",
      "position": {
       "x": 52.4999502322495,
       "y": 11.732680822826808
@@ -4599,7 +4599,7 @@
      "name": "decoration bear skin rug",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:decoration_bear_skin_rug_2x2_object_A",
+     "assetId": "test-props:bar_2x1_object_A",
      "position": {
       "x": 48.449950232249506,
       "y": 13.732680822826808
@@ -4618,7 +4618,7 @@
      "name": "clutter skull giant",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:clutter_skull_giant_1x1_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 49.39995023224951,
       "y": 14.332680822826807
@@ -4637,7 +4637,7 @@
      "name": "weapon rack 1 dark",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:weapon_rack_1_dark_1x1_object_A",
+     "assetId": "test-props:case_1x1_object_A",
      "position": {
       "x": 47.7499502322495,
       "y": 10.932680822826809
@@ -4656,7 +4656,7 @@
      "name": "light brazier 1 a",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:light_brazier_1_a_1x1_object_A",
+     "assetId": "test-props:lamp_a_1x1_object_A",
      "position": {
       "x": 50.949950232249506,
       "y": 15.532680822826809
@@ -4675,7 +4675,7 @@
      "name": "campfire",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:campfire_1x1_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 18.376709017315044,
       "y": 26.7610355295705
@@ -4694,7 +4694,7 @@
      "name": "campfire pot cooking",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:campfire_pot_cooking_1x1_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 19.776709017315042,
       "y": 27.361035529570497
@@ -4713,7 +4713,7 @@
      "name": "firewood pile",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:firewood_pile_2x1_object_A",
+     "assetId": "test-props:bar_2x1_object_A",
      "position": {
       "x": 17.076709017315043,
       "y": 25.9610355295705
@@ -4732,7 +4732,7 @@
      "name": "chair stool 1 dark",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:chair_stool_1_dark_1x1_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 17.376709017315044,
       "y": 28.361035529570497
@@ -4751,7 +4751,7 @@
      "name": "chair stool 2 dark",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:chair_stool_2_dark_1x1_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 20.076709017315043,
       "y": 25.561035529570496
@@ -4770,7 +4770,7 @@
      "name": "boulder",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:boulder_2x2_object_A",
+     "assetId": "test-props:disc_large_2x2_object_A",
      "position": {
       "x": 14.576709017315043,
       "y": 24.661035529570498
@@ -4789,7 +4789,7 @@
      "name": "rock outcrop",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rock_outcrop_3x3_object_A",
+     "assetId": "test-props:disc_large_2x2_object_A",
      "position": {
       "x": 22.97670901731504,
       "y": 30.2610355295705
@@ -4808,7 +4808,7 @@
      "name": "spider web",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:spider_web_3x2_object_A",
+     "assetId": "test-props:sheet_3x2_object_A",
      "position": {
       "x": 37.80350966429298,
       "y": 28.757006612410986
@@ -4827,7 +4827,7 @@
      "name": "clutter skull human",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:clutter_skull_human_1x1_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 38.95350966429298,
       "y": 29.257006612410986
@@ -4846,7 +4846,7 @@
      "name": "clutter webs 2 full",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:clutter_webs_2_full_2x1_object_A",
+     "assetId": "test-props:bar_2x1_object_A",
      "position": {
       "x": 35.70350966429298,
       "y": 31.257006612410986
@@ -4865,7 +4865,7 @@
      "name": "storage barrel broken dark",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:storage_barrel_broken_dark_1x1_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 36.55350966429298,
       "y": 31.657006612410985
@@ -4884,7 +4884,7 @@
      "name": "clutter webs 3 full",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:clutter_webs_3_full_2x1_object_A",
+     "assetId": "test-props:bar_2x1_object_A",
      "position": {
       "x": 40.403509664292976,
       "y": 27.15700661241099
@@ -4903,7 +4903,7 @@
      "name": "clutter webs 4 full",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:clutter_webs_4_full_1x1_object_A",
+     "assetId": "test-props:bar_2x1_object_A",
      "position": {
       "x": 39.903509664292976,
       "y": 31.757006612410986
@@ -4922,7 +4922,7 @@
      "name": "campfire ring",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:campfire_ring_2x2_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 8.490644820295984,
       "y": 40.731518675123326
@@ -4941,7 +4941,7 @@
      "name": "bear trap",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:bear_trap_1x1_object_A",
+     "assetId": "test-props:case_1x1_object_A",
      "position": {
       "x": 9.190644820295983,
       "y": 42.93151867512332
@@ -4960,7 +4960,7 @@
      "name": "rock small 1",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rock_small_1_1x1_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 7.490644820295984,
       "y": 43.33151867512333
@@ -4979,7 +4979,7 @@
      "name": "clutter broken boards 1 dark",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:clutter_broken_boards_1_dark_1x2_object_A",
+     "assetId": "test-props:case_1x1_object_A",
      "position": {
       "x": 8.790644820295983,
       "y": 38.43151867512332
@@ -4998,7 +4998,7 @@
      "name": "chest classic large locked",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:chest_classic_large_locked_1x1_object_A",
+     "assetId": "test-props:case_1x1_object_A",
      "position": {
       "x": 52.16735294117647,
       "y": 39.50941176470589
@@ -5017,7 +5017,7 @@
      "name": "sack single kitchen",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:sack_single_kitchen_1x1_object_A",
+     "assetId": "test-props:disc_2_1x1_object_A",
      "position": {
       "x": 52.68735294117647,
       "y": 39.84941176470589
@@ -5036,7 +5036,7 @@
      "name": "chest lockbox 2 wood",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:chest_lockbox_2_wood_1x1_object_A",
+     "assetId": "test-props:case_1x1_object_A",
      "position": {
       "x": 51.50735294117647,
       "y": 39.92941176470589
@@ -5055,7 +5055,7 @@
      "name": "rock outcrop",
      "childType": "asset",
      "objectType": "asset",
-     "assetId": "gg-demo:rock_outcrop_3x3_object_A",
+     "assetId": "test-props:disc_large_2x2_object_A",
      "position": {
       "x": 48.66735294117647,
       "y": 39.90941176470589

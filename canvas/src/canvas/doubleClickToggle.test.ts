@@ -120,7 +120,7 @@ describe('toggleFixtureAt', () => {
       childType: 'asset',
       visible: true,
       objectType: 'asset',
-      assetId: 'gg-demo:light_candle_large_lit_1x1_object_A',
+      assetId: 'test-props:candle_lit_1x1_object_A',
       position: { x: 30, y: 30 },
       rotation: 0,
       scale: 1,

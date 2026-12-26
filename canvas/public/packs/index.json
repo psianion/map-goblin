@@ -2,29 +2,29 @@
   "version": 1,
   "packs": {
     "gg-demo": {
-      "version": "0.1.4",
-      "bundleSize": 18389894,
-      "entryCount": 829,
+      "version": "0.2.0",
+      "bundleSize": 239974,
+      "entryCount": 4,
       "themes": [
         "fantasy"
       ],
       "preview": "gg-demo/preview-46d3ab4d.webp",
-      "manifest": "gg-demo/pack-b07b927d.json"
+      "manifest": "gg-demo/pack-47d7f494.json"
     },
     "gg-forge": {
-      "version": "1.18.1",
-      "bundleSize": 3286976,
-      "entryCount": 218,
+      "version": "1.19.0",
+      "bundleSize": 2260276,
+      "entryCount": 136,
       "themes": [
         "fantasy"
       ],
       "preview": "gg-forge/preview-2d8ce6b3.webp",
-      "manifest": "gg-forge/pack-4f825617.json"
+      "manifest": "gg-forge/pack-49ad8dce.json"
     }
   },
   "catalog": {
-    "totalEntries": 1047,
+    "totalEntries": 140,
     "chunkCount": 0,
-    "lastUpdated": "2026-12-07T08:46:54.219Z"
+    "lastUpdated": "2026-12-25T21:12:34.511Z"
   }
 }

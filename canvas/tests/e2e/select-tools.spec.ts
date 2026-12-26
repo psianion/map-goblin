@@ -593,7 +593,7 @@ const child = (page: Page, id: string) => inPage<Any>(page, `(s, layer, w2s, id)
 const wallOf = (page: Page, id: string) => inPage<Any>(page, `(s, layer, w2s, id) => layer().standaloneWalls.find((w) => w.id === id)`, id)
 
 const prop = (id: string, at: Pt, extra: Record<string, unknown> = {}) => ({
-  id, name: id, childType: 'asset', visible: true, objectType: 'asset', assetId: 'gg-demo:storage_crates_1_dark_1x1_object_A',
+  id, name: id, childType: 'asset', visible: true, objectType: 'asset', assetId: 'test-props:box_1_1x1_object_A',
   position: at, rotation: 0, scale: 1, width: 1, height: 1, tint: '#ffffff', flipX: false, flipY: false, ...extra,
 })
 const light = (id: string, at: Pt) => ({
@@ -882,7 +882,7 @@ function aabb(p: { x: number; y: number; width: number; height: number; scale: n
   return { left: p.x - hw, right: p.x + hw, top: p.y - hh, bottom: p.y + hh }
 }
 
-const THREE = ['gg-demo:storage_barrel_1_dark_1x1_object_A', 'gg-demo:storage_crates_1_dark_1x1_object_A', 'gg-demo:chest_1_steel_1x1_object_A']
+const THREE = ['test-props:disc_1_1x1_object_A', 'test-props:box_1_1x1_object_A', 'test-props:case_1x1_object_A']
 
 test('three props: one box, Align left, Distribute horizontally, each one undo', { tag: '@select' }, async ({ page }) => {
   await openWarren(page)

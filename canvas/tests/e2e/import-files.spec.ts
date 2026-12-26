@@ -373,7 +373,7 @@ test.describe('the map document', () => {
     await pickTool(page, 'stamp')
     await page.evaluate(
       (id) => (window as Any).__store.getState().updateScatterBrushSettings({ stampMode: true, assetIds: [id], stampRotation: 0 }),
-      'gg-demo:storage_crates_1_dark_1x1_object_A',
+      'test-props:box_1_1x1_object_A',
     )
     const ids = () => inPage<string[]>(page, `(s, layer) => layer().children.map((c) => c.id)`)
     const before = await ids()
