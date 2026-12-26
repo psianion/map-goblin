@@ -249,6 +249,23 @@ describe('session stats — who is who at the table', () => {
     ])
   })
 
+  it('names a seat by the character it picked before that character is on the map, and the placed token once it is', () => {
+    const picked = { name: 'Gendry', kind: 'pc' as const, ownerIdentityId: 'id-aino', conditions: [] }
+    const library = { 'def-gendry': picked, 'def-free': { name: 'Nobody', kind: 'pc' as const } }
+    const stats = feed([
+      { type: 'session-state', state: state({ players: [aino] }) },
+      { type: 'tokens', state: { library, byScene: {} } },
+    ])
+    expect(stats.live().players[0].character).toEqual({ name: 'Gendry', conditions: [] })
+
+    stats.apply({ type: 'tokens', state: { library, byScene: { 'scene-1': { t: pc() } } } })
+    expect(stats.live().players[0].character).toMatchObject({ name: 'Nettle', hp: { current: 14, max: 22 } })
+
+    // Let go of, it is nobody's again.
+    stats.apply({ type: 'tokens', state: { library: { 'def-gendry': { ...picked, ownerIdentityId: undefined } }, byScene: { 'scene-1': {} } } })
+    expect(stats.live().players[0].character).toBeUndefined()
+  })
+
   it('keeps hit points off the seat unless the token shows them to everyone', () => {
     for (const showHp of ['dm', 'owner', undefined] as const) {
       const stats = feed([{ type: 'session-state', state: state({ players: [aino] }) }, tokens({ t: pc({ showHp }) })])

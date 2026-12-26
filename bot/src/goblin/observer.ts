@@ -182,8 +182,15 @@ export interface WireToken {
   }
 }
 
-/** The `tokens` module's whole state, keyed scene → token id. */
+/** A character as the campaign keeps it, placed or not: what the board reads off a PC nobody has put on the map. */
+export type WireTokenDef = Pick<WireToken, 'name' | 'kind' | 'hp' | 'showHp' | 'conditions' | 'sheet'> & {
+  /** identityId of the seat that picked it. */
+  ownerIdentityId?: string
+}
+
+/** The `tokens` module's whole state: placed tokens keyed scene → token id, and the campaign's characters. */
 export interface TokensState {
+  library?: Record<string, WireTokenDef>
   byScene: Record<string, Record<string, WireToken>>
 }
 

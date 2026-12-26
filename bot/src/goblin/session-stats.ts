@@ -18,6 +18,7 @@ import type {
   TokensState,
   WireInitiativeEntry,
   WireToken,
+  WireTokenDef,
 } from './observer'
 
 /** The PC a seat plays, read off the token it owns — the table's live state, not a profile. */
@@ -115,8 +116,8 @@ function classesOf(value: unknown): string | undefined {
 const levelOf = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined
 
-/** A token, read for the board. Hit points ride along only when everyone may see them. */
-function characterOf(token: WireToken): SeatCharacter {
+/** A token, or a character not on the map yet, read for the board. Hit points ride along only when everyone may see them. */
+function characterOf(token: WireTokenDef): SeatCharacter {
   const hp = token.hp
   const shown = token.showHp === 'all' && hp && Number.isFinite(hp.current) && Number.isFinite(hp.max) && hp.max > 0
   const avatar = imageUrl(token.sheet?.avatar)
@@ -152,6 +153,8 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed, now: () 
   let peakPlayers = seed?.peakPlayers ?? 0
   /** Latest whole tokens per scene, for the board: the PC each seat owns. */
   const rawTokensByScene = new Map<string, WireToken[]>()
+  /** The campaign's characters: a seat's pick shows here before its token is on any map. */
+  let library: WireTokenDef[] = []
   let fight: FightView | null = null
   let doorsOpened = seed?.doorsOpened ?? 0
   let sceneName: string | null = null
@@ -171,6 +174,7 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed, now: () 
     for (const [scene, tokens] of Object.entries(state?.byScene ?? {})) {
       rawTokensByScene.set(scene, Object.values(tokens ?? {}))
     }
+    if (state?.library) library = Object.values(state.library)
   }
 
   /** Only a running encounter is a fight; its start is the first state the bot saw running. */
@@ -198,7 +202,11 @@ export function createSessionStats(startedAt: number, seed?: StatsSeed, now: () 
 
   function seatView(seat: { player: PlayerInfo; awaySince?: number }): SeatView {
     const { identityId, name, connected, discord } = seat.player
-    const token = pcTokenOf(sceneId ? rawTokensByScene.get(sceneId) : undefined, identityId)
+    // The token on the live scene is the table's word; before it is placed (the lobby, another
+    // scene) the seat's picked character still names it.
+    const token =
+      pcTokenOf(sceneId ? rawTokensByScene.get(sceneId) : undefined, identityId) ??
+      library.find((def) => def.kind === 'pc' && def.ownerIdentityId === identityId)
     return {
       identityId,
       name,
