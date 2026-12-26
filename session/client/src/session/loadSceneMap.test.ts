@@ -601,6 +601,65 @@ describe('state-update that changes the player cut', () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  // Geometry travels only with live updates, so a seat whose connection was down while ground was
+  // cleared or a door opened never hears of what came with it: the snapshot it returns to has to do it.
+  describe('back from a dropped connection', () => {
+    const doors = (open: boolean) => ({ byScene: { 'scene-1': { d1: { open, locked: false } } } });
+    const snapshot = (fog: unknown, doorState: unknown, role = 'player') => {
+      const state = sessionWith(fog) as { modules: Record<string, unknown> };
+      return {
+        type: 'session-state',
+        state: { ...state, modules: { ...state.modules, doors: doorState } },
+        you: { identityId: 'p1', name: 'Ayla', role, connected: true },
+      } as never;
+    };
+    const say = (msg: never) => useSessionStore.getState().applyServerMessage(msg);
+    const before = fogState(true, { upper: cells([[1, 1]]) });
+    const more = fogState(true, { upper: cells([[1, 1], [2, 1]]) });
+
+    it('fetches the map again when ground was cleared meanwhile', async () => {
+      const fresh = { version: '3.0', layers: [], frame: { x: 0, y: 0, width: 100, height: 100 } };
+      const fetchMock = stubFetch(fresh);
+      say(snapshot(before, doors(false)));
+      fetchMock.mockClear();
+
+      say(snapshot(more, doors(false)));
+
+      expect(fetchMock).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(useSessionStore.getState().mapData).toEqual(fresh));
+    });
+
+    it('fetches it again when a door moved meanwhile', () => {
+      const fetchMock = stubFetch({ version: '3.0', layers: [] });
+      say(snapshot(before, doors(false)));
+      fetchMock.mockClear();
+
+      say(snapshot(before, doors(true)));
+
+      expect(fetchMock).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the map in hand when nothing moved, and for the DM', () => {
+      const fetchMock = stubFetch({ version: '3.0', layers: [] });
+      say(snapshot(before, doors(false)));
+      fetchMock.mockClear();
+
+      say(snapshot(before, doors(false)));
+      say(snapshot(more, doors(true), 'dm'));
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('leaves the first snapshot to the scene load', () => {
+      useSessionStore.setState({ session: null });
+      const fetchMock = stubFetch({ version: '3.0', layers: [] });
+
+      say(snapshot(more, doors(false)));
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
 });
 
 // §10 seam: the table asks for `?rooms=derived`, and the server sends each room with its face
