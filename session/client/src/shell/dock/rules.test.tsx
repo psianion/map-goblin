@@ -113,7 +113,7 @@ describe('the width rules', () => {
       lights: { min: 280, max: 'content', first: true },
     });
     expect('first' in MAP_ZONES.lightsByGroup).toBe(false);
-    expect(MAP_CARDS).toEqual({ family: { min: 150, max: 220 }, light: { min: 132, max: 220 } });
+    expect(MAP_CARDS).toEqual({ family: { min: 150, max: 220 }, level: { min: 200, max: 220 }, light: { min: 132, max: 220 } });
     expect(MAP_COLUMNS.lightSwitches).toMatchObject({ rows: 4, height: 28 });
     expect(SCENE_ZONES).toEqual({ scenes: { min: 330, max: 'content', first: true }, picked: { min: 380, max: 480 } });
     expect(SCENE_CARDS.scene).toEqual({ min: 200, max: 260 });

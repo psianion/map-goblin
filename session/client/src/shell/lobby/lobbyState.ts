@@ -2,6 +2,7 @@
 // each seat's character, read the same way by the player's lobby and the DM's roster.
 
 import { useMemo } from 'react';
+import { create } from 'zustand';
 import type { PlayerInfo, SessionState } from '@dnd/core/src/shared/protocol';
 import { TABLE_INITIAL, type TableState } from '@dnd/mechanics/table';
 import type { PartyStartArea, TokenDef, TokensState } from '@dnd/mechanics/tokens';
@@ -104,3 +105,23 @@ export function cellRect(a: Cell, b: Cell): PartyStartArea {
 
 /** Arm the party start tool: the next drag on the DM's map sets the live scene's area. */
 export const armPartyStart = (): void => useActiveTool.getState().setActiveTool('party-start');
+
+/** The level the `level-spot` tool marks, and who is brought there once it is marked. */
+export interface LevelSpotTarget {
+  levelId: string;
+  /** Token ids, or every player character on the scene. */
+  thenBring?: string[] | 'party';
+}
+
+export const useLevelSpotTarget = create<{ target: LevelSpotTarget | null }>()(() => ({ target: null }));
+
+/** Arm the level spot tool: the next drag on the DM's map sets `target`'s spot. `name` is the level's, for the dock's words. */
+export function armLevelSpot(target: LevelSpotTarget, name: string): void {
+  useLevelSpotTarget.setState({ target });
+  useActiveTool.getState().setActiveTool('level-spot');
+  useActiveTool.getState().setToolDetail(name);
+}
+
+/** Bring tokens to a level's spot: the ids, or every player character on the live scene. */
+export const sendBring = (levelId: string, who: string[] | 'party'): void =>
+  sendCommand('tokens', 'bring', { levelId, ...(who === 'party' ? {} : { targets: who }) });

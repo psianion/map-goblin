@@ -10,9 +10,11 @@ import { refusal as refusalText } from '../doors/types'
 import { fanAround } from './fan'
 import { sightPartyIds } from './links'
 import { highestNumber, numberedName } from './names'
-import { besideParty, cellKey, partySpots, standsAt, targetLevel } from './party'
+import { besideParty, cellKey, levelSpotOf, partySpots, standsAt, targetLevel } from './party'
 import {
   CLEAR_EFFECTS,
+  LEVEL_SPOT_FULL,
+  NO_LEVEL_SPOT,
   NO_OWN_PC,
   NO_PC_SPOT,
   PC_ALREADY_OWNED,
@@ -20,6 +22,7 @@ import {
   PC_TAKEN,
   PLAYER_PCS_OFF,
   SHEET_NOT_LINKED,
+  SIZE_CELLS,
 } from './types'
 import type {
   LevelFilterOf,
@@ -178,6 +181,9 @@ export function tokensModule(
       'pc-release': ['player'],
       'set-party-start': ['dm'],
       'place-pc': ['dm'],
+      // Where tokens land on each level, and the tokens brought there.
+      'set-level-spot': ['dm'],
+      bring: ['dm'],
       // The D&D Beyond sheet link: only the seat's own browser links or updates its character.
       'pc-link-sheet': ['player'],
       'pc-sync-sheet': ['player'],
@@ -196,15 +202,19 @@ export function tokensModule(
     },
 
     forgetScene(state, sceneId) {
-      if (!(sceneId in state.byScene) && !state.partyStart?.[sceneId]) return state
+      if (!(sceneId in state.byScene) && !state.partyStart?.[sceneId] && !state.levelSpots?.[sceneId]) return state
       const byScene = { ...state.byScene }
       delete byScene[sceneId]
       const partyStart = { ...state.partyStart }
       delete partyStart[sceneId]
-      return { ...state, byScene, partyStart }
+      if (!state.levelSpots) return { ...state, byScene, partyStart }
+      const levelSpots = { ...state.levelSpots }
+      delete levelSpots[sceneId]
+      return { ...state, byScene, partyStart, levelSpots }
     },
 
-    // Every token on the scene goes, PCs included; the library and the party start area stay.
+    // Every token on the scene goes, PCs included; the library, the party start area and the
+    // levels' spots stay.
     resetScene(state, sceneId) {
       if (!(sceneId in state.byScene)) return state
       const byScene = { ...state.byScene }
@@ -222,8 +232,9 @@ export function tokensModule(
     redact(state, viewer) {
       if (viewer.role === 'dm') return state
       const library = redactLibrary(state.library, viewer)
-      // The party start area is the DM's: a player is told where the party stands at Start.
-      let dropped = library !== state.library || state.partyStart !== undefined
+      // The party start area is the DM's: a player is told where the party stands at Start. So are
+      // the levels' spots.
+      let dropped = library !== state.library || state.partyStart !== undefined || state.levelSpots !== undefined
       const byScene: TokensState['byScene'] = {}
       for (const [sceneId, tokens] of Object.entries(state.byScene)) {
         const scene = visionOf(sceneId, viewer)
@@ -267,6 +278,7 @@ export function tokensModule(
       if (!dropped) return state
       const out: TokensState = { ...state, byScene, library }
       delete out.partyStart
+      delete out.levelSpots
       return out
     },
   }
@@ -380,6 +392,10 @@ function run(
       return setPartyStart(p, ctx)
     case 'place-pc':
       return placePc(p, ctx, visionOf, terrainOf)
+    case 'set-level-spot':
+      return setLevelSpot(p, ctx)
+    case 'bring':
+      return bring(p, ctx, visionOf, terrainOf)
     case 'pc-link-sheet':
       return pcLinkSheet(p, ctx, tableOf)
     case 'pc-sync-sheet':
@@ -1285,29 +1301,116 @@ function sameValue(a: unknown, b: unknown): boolean {
   return ka.length === kb.length && ka.every((k) => k in rb && sameValue(ra[k], rb[k]))
 }
 
-/** `set-party-start {sceneId?, rect | null, levelId?}` — the DM's rectangle of cells, corners in any order. */
+/** The DM's rectangle of cells, corners in any order; `what` names it in the refusal. */
+function parseArea(rect: unknown, what: string): PartyStartArea {
+  const r = obj(rect, 'rect')
+  const cell = (v: unknown, field: string) => {
+    const n = num(v, field)
+    if (!Number.isInteger(n)) bad(`${field} must be a whole cell`)
+    return n
+  }
+  const [ax, ay, bx, by] = [cell(r.x0, 'rect.x0'), cell(r.y0, 'rect.y0'), cell(r.x1, 'rect.x1'), cell(r.y1, 'rect.y1')]
+  const area: PartyStartArea = { x0: Math.min(ax, bx), y0: Math.min(ay, by), x1: Math.max(ax, bx), y1: Math.max(ay, by) }
+  if (area.x1 - area.x0 >= PARTY_START_MAX || area.y1 - area.y0 >= PARTY_START_MAX) {
+    bad(`${what} is at most ${PARTY_START_MAX} cells a side`)
+  }
+  return area
+}
+
+/** The state without one level's spot; the same state when it has none. */
+function withoutLevelSpot(state: TokensState, sceneId: string, levelId: string): TokensState {
+  if (!state.levelSpots?.[sceneId]?.[levelId]) return state
+  const spots = { ...state.levelSpots[sceneId] }
+  delete spots[levelId]
+  return { ...state, levelSpots: { ...state.levelSpots, [sceneId]: spots } }
+}
+
+/**
+ * `set-party-start {sceneId?, rect | null, levelId?}` — the DM's rectangle of cells. On a level
+ * with a spot of its own that spot goes: the party start is the level's spot now.
+ */
 function setPartyStart(p: Payload, ctx: Ctx): void {
-  const { state } = ctx
+  let { state } = ctx
   const sceneId = sceneOf(p, ctx)
   const partyStart = { ...state.partyStart }
   if (p.rect === null) {
     delete partyStart[sceneId]
   } else {
-    const r = obj(p.rect, 'rect')
-    const cell = (v: unknown, field: string) => {
-      const n = num(v, field)
-      if (!Number.isInteger(n)) bad(`${field} must be a whole cell`)
-      return n
+    const area = parseArea(p.rect, 'a party start')
+    if (p.levelId !== undefined && p.levelId !== null) {
+      area.levelId = str(p.levelId, 'levelId', ID_MAX)
+      state = withoutLevelSpot(state, sceneId, area.levelId)
     }
-    const [ax, ay, bx, by] = [cell(r.x0, 'rect.x0'), cell(r.y0, 'rect.y0'), cell(r.x1, 'rect.x1'), cell(r.y1, 'rect.y1')]
-    const area: PartyStartArea = { x0: Math.min(ax, bx), y0: Math.min(ay, by), x1: Math.max(ax, bx), y1: Math.max(ay, by) }
-    if (area.x1 - area.x0 >= PARTY_START_MAX || area.y1 - area.y0 >= PARTY_START_MAX) {
-      bad(`a party start is at most ${PARTY_START_MAX} cells a side`)
-    }
-    if (p.levelId !== undefined && p.levelId !== null) area.levelId = str(p.levelId, 'levelId', ID_MAX)
     partyStart[sceneId] = area
   }
   ctx.setState({ ...state, partyStart })
+}
+
+/**
+ * `set-level-spot {sceneId?, levelId, rect | null}` — where tokens brought to a level land. On the
+ * party start's level it is the party start itself that moves, and that one cannot be cleared here.
+ */
+function setLevelSpot(p: Payload, ctx: Ctx): void {
+  const { state } = ctx
+  const sceneId = sceneOf(p, ctx)
+  const levelId = str(p.levelId, 'levelId', ID_MAX)
+  const holdsStart = state.partyStart?.[sceneId]?.levelId === levelId
+  if (p.rect === null) {
+    if (holdsStart) bad('the party start is that level\'s spot and cannot be cleared here')
+    const next = withoutLevelSpot(state, sceneId, levelId)
+    if (next !== state) ctx.setState(next)
+    return
+  }
+  const area: PartyStartArea = { ...parseArea(p.rect, 'a level spot'), levelId }
+  if (holdsStart) ctx.setState({ ...state, partyStart: { ...state.partyStart, [sceneId]: area } })
+  else {
+    const spots = { ...state.levelSpots?.[sceneId], [levelId]: area }
+    ctx.setState({ ...state, levelSpots: { ...state.levelSpots, [sceneId]: spots } })
+  }
+}
+
+/** Every cell a token of `size` covers when it stands at a snapped point. */
+function cellsUnder(size: Token['size'], x: number, y: number): string[] {
+  const side = Math.max(1, SIZE_CELLS[size])
+  const [x0, y0] = [Math.floor(x - side / 2), Math.floor(y - side / 2)]
+  return Array.from({ length: side * side }, (_, i) => cellKey(x0 + (i % side), y0 + Math.floor(i / side)))
+}
+
+/**
+ * `bring {levelId, targets?}` — tokens on the live scene land on a level's spot, in one write;
+ * with no `targets`, every player character on the scene. One already standing in the spot stays
+ * where it is. All of them land or none does.
+ */
+function bring(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf): void {
+  const levelId = str(p.levelId, 'levelId', ID_MAX)
+  const sceneId = ctx.activeSceneId ?? bad('there is no live scene to bring tokens on')
+  const onScene = Object.values(ctx.state.byScene[sceneId] ?? {})
+  const moved = p.targets === undefined ? onScene.filter((t) => t.kind === 'pc') : targetsOf({ sceneId, targets: p.targets }, ctx).tokens
+  if (moved.length === 0) bad('There is no character on this map to bring.')
+  const area = levelSpotOf(ctx.state, sceneId, levelId)
+  if (!area) bad(refusalText(NO_LEVEL_SPOT, levelId, "That level has no spot yet. Draw the level's spot first."))
+
+  const scene = visionOf(sceneId)
+  const onLevel = (t: Token) => (scene?.levelOf ? scene.levelOf(t.levelId) === scene.levelOf(levelId) : t.levelId === levelId)
+  const inArea = (t: Token) => {
+    const [cx, cy] = [Math.floor(t.x), Math.floor(t.y)]
+    return cx >= area.x0 && cx <= area.x1 && cy >= area.y0 && cy <= area.y1
+  }
+  const ids = new Set(moved.map((t) => t.id))
+  const stays = new Set(moved.filter((t) => onLevel(t) && inArea(t)).map((t) => t.id))
+  const there = onScene.filter((t) => stays.has(t.id) || (!ids.has(t.id) && onLevel(t)))
+  const taken = new Set(there.flatMap((t) => cellsUnder(t.size, t.x, t.y)))
+  const spots = partySpots({ area }, moved.length)
+  const landed = moved.map((t) => {
+    if (stays.has(t.id)) return { ...t, levelId }
+    const at = spots
+      .map((s) => ({ x: snap(s.x, t.size), y: snap(s.y, t.size) }))
+      .find((s) => !cellsUnder(t.size, s.x, s.y).some((c) => taken.has(c)) && standsAt(scene, t.size, s.x, s.y, levelId))
+    if (!at) bad(refusalText(LEVEL_SPOT_FULL, levelId, "There is not enough free ground on that level's spot."))
+    for (const c of cellsUnder(t.size, at.x, at.y)) taken.add(c)
+    return grounded({ ...t, ...at, levelId }, sceneId, terrainOf)
+  })
+  putAll(ctx, sceneId, landed)
 }
 
 /**

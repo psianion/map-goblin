@@ -18,6 +18,7 @@ import { groundLevelId, onLevel } from '@dnd/core/src/shared/visionGate'
 import type { Viewer } from '../contract'
 import { viewedLevel, type SceneTriggers } from '../triggers/types'
 import { tokensModule as buildTokens } from './module'
+import { LEVEL_SPOT_FULL, NO_LEVEL_SPOT, SOLID_GROUND } from './types'
 import type { SceneVision, Token, TokensState } from './types'
 
 const DM: Viewer = { role: 'dm', identityId: 'dm-1' }
@@ -1075,6 +1076,91 @@ describe('spawn (internal, prep v2 encounters)', () => {
 })
 
 // ── Levels (the Lighting pass) ───────────────────────────────────────────────
+
+describe('bring', () => {
+  const AREA = { x0: 4, y0: 4, x1: 6, y1: 6, levelId: 'L2' }
+  /** The table on a map whose Level 1 is L1, with ground where `ground` says. */
+  const bringOn = (state: TokensState, payload: unknown, ground: (x: number, y: number) => boolean = () => true) => {
+    const module = buildTokens(() => ({
+      roomAt: () => null,
+      known: () => true,
+      levelOf: (levelId) => (levelId === 'L2' ? 'L2' : 'L1'),
+      walkRefusal: (_t, to) => (ground(to.x, to.y) ? null : `${SOLID_GROUND}: that space cannot be occupied`),
+    }))
+    const setState = vi.fn()
+    const error =
+      module.handler('bring', payload, {
+        campaignId: 'c-1',
+        sessionId: 's-1',
+        activeSceneId: SCENE,
+        sender: DM,
+        players: ROSTER,
+        state,
+        setState,
+        broadcast: () => {},
+      }) ?? null
+    expect(setState.mock.calls.length).toBe(error ? 0 : 1)
+    const next = (setState.mock.calls[0]?.[0] ?? state) as TokensState
+    return { error, at: (id: string) => next.byScene[SCENE][id] }
+  }
+  const spotted = (...tokens: Token[]): TokensState => ({ ...stateWith(...tokens), levelSpots: { [SCENE]: { L2: AREA } } })
+  const pc = (id: string, over: Partial<Token> = {}) => token({ id, kind: 'pc', ...over })
+
+  it('is dm-only', () => {
+    expect(run(spotted(pc('a')), P1, 'bring', { levelId: 'L2' }).error).toMatchObject({ code: 'unauthorized' })
+  })
+
+  it('takes every PC with no targets, in one write, and leaves the monsters', () => {
+    const { error, at } = bringOn(spotted(pc('a'), pc('b', { levelId: 'L1' }), token({ id: 'gob' })), { levelId: 'L2' })
+    expect(error).toBeNull()
+    expect(at('a')).toMatchObject({ x: 5.5, y: 5.5, levelId: 'L2' })
+    expect(at('b')).toMatchObject({ levelId: 'L2' })
+    expect([at('b').x, at('b').y]).not.toEqual([5.5, 5.5])
+    expect(at('gob')).toEqual(token({ id: 'gob' }))
+  })
+
+  it('takes only the tokens named', () => {
+    const { at } = bringOn(spotted(pc('a'), token({ id: 'gob' })), { levelId: 'L2', targets: ['gob'] })
+    expect(at('gob')).toMatchObject({ x: 5.5, y: 5.5, levelId: 'L2' })
+    expect(at('a').levelId).toBeUndefined()
+    expect(bringOn(spotted(pc('a')), { levelId: 'L2', targets: ['nobody'] }).error).toMatchObject({ code: 'invalid-command' })
+  })
+
+  it('leaves one already standing in the spot where it is, and gives its cell to nobody', () => {
+    const { at } = bringOn(spotted(pc('a'), pc('b', { x: 5.5, y: 5.5, levelId: 'L2' })), { levelId: 'L2' })
+    expect(at('b')).toMatchObject({ x: 5.5, y: 5.5, levelId: 'L2' })
+    expect([at('a').x, at('a').y]).not.toEqual([5.5, 5.5])
+    // The same cell on another level is not the spot: it comes over.
+    expect(bringOn(spotted(pc('c', { x: 4.5, y: 4.5 })), { levelId: 'L2' }).at('c')).toMatchObject({ x: 5.5, y: 5.5, levelId: 'L2' })
+  })
+
+  it('skips a cell taken on that level, never one taken on another; no level is Level 1', () => {
+    const over = token({ id: 'gob', x: 5.5, y: 5.5 })
+    expect(bringOn(spotted(pc('a'), over), { levelId: 'L2' }).at('a')).toMatchObject({ x: 5.5, y: 5.5 })
+    const beside = bringOn(spotted(pc('a'), { ...over, levelId: 'L2' }), { levelId: 'L2' }).at('a')
+    expect([beside.x, beside.y]).not.toEqual([5.5, 5.5])
+    // Brought to Level 1, the token with no level is in the way.
+    const low: TokensState = { ...stateWith(pc('a', { levelId: 'L2' }), over), partyStart: { [SCENE]: { ...AREA, levelId: 'L1' } } }
+    const down = bringOn(low, { levelId: 'L1' }).at('a')
+    expect(down.levelId).toBe('L1')
+    expect([down.x, down.y]).not.toEqual([5.5, 5.5])
+  })
+
+  it('keeps every cell under a large token clear', () => {
+    const { at } = bringOn(spotted(pc('big', { size: 'large' }), pc('a')), { levelId: 'L2' })
+    expect(at('big')).toMatchObject({ x: 6, y: 6 })
+    expect([5, 6]).not.toContain(at('a').y - 0.5)
+  })
+
+  it('refuses in plain words, changing nothing: no spot, not enough ground, nobody to bring', () => {
+    expect(bringOn(stateWith(pc('a')), { levelId: 'L2' }).error?.message).toBe(
+      `${NO_LEVEL_SPOT} L2: That level has no spot yet. Draw the level's spot first.`,
+    )
+    const one = bringOn(spotted(pc('a'), pc('b')), { levelId: 'L2' }, (x, y) => x === 4.5 && y === 4.5)
+    expect(one.error?.message).toBe(`${LEVEL_SPOT_FULL} L2: There is not enough free ground on that level's spot.`)
+    expect(bringOn(spotted(token()), { levelId: 'L2' }).error?.message).toBe('There is no character on this map to bring.')
+  })
+})
 
 describe('set-token-level', () => {
   it('is dm-only, moves a token to a level and back to Level 1 (no level of its own) on null', () => {

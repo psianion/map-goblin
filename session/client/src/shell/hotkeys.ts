@@ -102,6 +102,8 @@ const STEP_NAMES: Record<string, string> = {
   'tokens.set-effect': 'effect change',
   'tokens.assign': 'token owner change',
   'tokens.set-token-level': 'level change',
+  'tokens.bring': 'move to a level',
+  'tokens.set-level-spot': 'level spot',
   'tokens.library-upsert': 'token type edit',
   'tokens.library-delete': 'token type removal',
   'fog.region-set': 'fog brush stroke',

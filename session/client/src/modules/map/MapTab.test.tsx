@@ -4,7 +4,11 @@ import { PROTOCOL_VERSION, type PlayerInfo, type SessionState } from '@dnd/core/
 import { useStore } from '@dnd/core/src/store/store';
 import type { WebSocketClient } from '../../session/WebSocketClient';
 import { useSessionStore } from '../../session/store';
+import { useActiveTool } from '../../session/tools';
+import { useLevelSpotTarget } from '../../shell/lobby/lobbyState';
 import { closeSheet, openSheetNow } from '../../shell/sheets/registry';
+import { useTokenInteraction } from '../tokens/drag';
+import { token } from '../tokens/playTestSeat';
 import { useMapFamily } from './family';
 import { resetLabelChoiceForTests } from './labelsPref';
 import { MapBody } from './MapTab';
@@ -256,9 +260,90 @@ describe('Map tab', () => {
     const sent = capture();
     act(() => useMapFamily.setState({ family: 'levels' }));
     render(<MapBody />);
-    expect(screen.getByText('Seats see: Pia')).toBeTruthy();
+    expect(screen.getAllByTestId('level-seat-p1').map((c) => c.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
     fireEvent.click(screen.getAllByTestId('level-go')[1]!);
     expect(sent[0]).toMatchObject({ action: 'set-dm-level', payload: { levelId: 'lv2' } });
+  });
+
+  describe('a level’s spot and who is brought there', () => {
+    const area = { x0: 1, y0: 1, x1: 3, y1: 3 };
+    const start = { partyStart: { a: { ...area, levelId: 'lv1' } } };
+    const both = { ...start, levelSpots: { a: { lv2: { ...area, levelId: 'lv2' } } } };
+    const pcs = [token({ id: 'bram', kind: 'pc' }), token({ id: 'gob' })];
+    const show = (tokens: object, onMap = pcs) => {
+      const s = session();
+      s.modules.tokens = { library: {}, byScene: { a: Object.fromEntries(onMap.map((t) => [t.id, t])) }, ...tokens };
+      useSessionStore.setState({ session: s });
+      const sent = capture();
+      useMapFamily.setState({ family: 'levels' });
+      render(<MapBody />);
+      return () => sent.map((m) => [m.module, m.action, m.payload]);
+    };
+    const texts = (id: string) => screen.getAllByTestId(id).map((b) => b.textContent);
+    const button = (id: string, nth: number) => screen.getAllByTestId(id)[nth] as HTMLButtonElement;
+    beforeEach(() => {
+      act(() => {
+        useActiveTool.getState().setActiveTool(null);
+        useTokenInteraction.getState().select(null);
+      });
+    });
+
+    it('says what each button does, and tags the party start’s level', () => {
+      show(start);
+      expect(texts('level-spot')).toEqual(['Move spot', 'Set spot']);
+      expect(texts('level-bring')).toEqual(['Bring party', 'Bring party']);
+      expect(screen.getAllByTestId('level-party-start')).toHaveLength(1);
+      expect(within(screen.getByTestId('map-levels').children[0] as HTMLElement).getByText('Party start')).toBeTruthy();
+      act(() => useTokenInteraction.getState().selectMany(['bram', 'gob']));
+      expect(texts('level-bring')).toEqual(['Bring 2 selected', 'Bring 2 selected']);
+    });
+
+    it('arms the spot tool for its level, going there first; a second click puts it down', () => {
+      const sent = show(start);
+      fireEvent.click(button('level-spot', 1));
+      expect(sent()).toEqual([['triggers', 'set-dm-level', { levelId: 'lv2' }]]);
+      expect(useActiveTool.getState()).toMatchObject({ activeTool: 'level-spot', toolDetail: 'Cellar' });
+      expect(useLevelSpotTarget.getState().target).toEqual({ levelId: 'lv2' });
+      expect(screen.getAllByTestId('level-spot').map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
+      fireEvent.click(button('level-spot', 1));
+      expect(useActiveTool.getState().activeTool).toBeNull();
+      // On the level already shown there is nothing to switch.
+      fireEvent.click(button('level-spot', 0));
+      expect(sent()).toHaveLength(1);
+    });
+
+    it('brings the party, or the selected tokens, then shows the DM that level', () => {
+      const sent = show(both);
+      fireEvent.click(button('level-bring', 1));
+      act(() => useTokenInteraction.getState().selectMany(['gob']));
+      fireEvent.click(button('level-bring', 0));
+      expect(sent()).toEqual([
+        ['tokens', 'bring', { levelId: 'lv2' }],
+        ['triggers', 'set-dm-level', { levelId: 'lv2' }],
+        ['tokens', 'bring', { levelId: 'lv1', targets: ['gob'] }],
+      ]);
+      expect(useActiveTool.getState().activeTool).toBeNull();
+    });
+
+    it('with no spot on the level, asks for it first and keeps who was to come', () => {
+      const sent = show(start);
+      fireEvent.click(button('level-bring', 1));
+      expect(sent()).toEqual([['triggers', 'set-dm-level', { levelId: 'lv2' }]]);
+      expect(useActiveTool.getState().activeTool).toBe('level-spot');
+      expect(useLevelSpotTarget.getState().target).toEqual({ levelId: 'lv2', thenBring: 'party' });
+      act(() => useTokenInteraction.getState().selectMany(['gob']));
+      fireEvent.click(button('level-bring', 1));
+      expect(useLevelSpotTarget.getState().target).toEqual({ levelId: 'lv2', thenBring: ['gob'] });
+    });
+
+    it('has nobody to bring with no character on the map and nothing selected, and says so', () => {
+      show(both, [token({ id: 'gob' })]);
+      expect(button('level-bring', 0).disabled).toBe(true);
+      expect(screen.getByText(/^No character on this map to bring\./)).toBeTruthy();
+      act(() => useTokenInteraction.getState().selectMany(['gob']));
+      expect(button('level-bring', 0).disabled).toBe(false);
+      expect(screen.queryByText(/^No character on this map to bring\./)).toBeNull();
+    });
   });
 
   it('toggles the map labels', () => {

@@ -219,6 +219,16 @@ describe('Auto-explore (rows 7, 8, 10, 16)', () => {
     // The cellar keeps only what the PC saw before it climbed.
     expect(t.cleared('lvl-low', 14.5, 6.5)).toBe(false)
   })
+
+  it('clears a level from the PC brought to its spot', () => {
+    const t = table(TWO_LEVELS)
+    expect(t.run('fog', 'set-on', { on: true })).toBeNull()
+    placePc(t, 9.5, 6.5, { levelId: 'lvl-low' })
+    expect(t.run('tokens', 'set-level-spot', { levelId: 'lvl-high', rect: { x0: 9, y0: 6, x1: 9, y1: 6 } })).toBeNull()
+    expect(t.run('tokens', 'bring', { levelId: 'lvl-high' })).toBeNull()
+    expect(t.tokens()[0]).toMatchObject({ x: 9.5, y: 6.5, levelId: 'lvl-high' })
+    expect(t.cleared('lvl-high', 14.5, 6.5)).toBe(true)
+  })
 })
 
 const P1: Viewer = { role: 'player', identityId: 'p-1' }

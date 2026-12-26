@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
+import { useStore } from '@dnd/core/src/store/store';
 import { TABLE_INITIAL } from '@dnd/mechanics/table';
 import { useSessionStore } from '../../session/store';
 import { useActiveTool } from '../../session/tools';
 import { BRAM, DM, SCENE, def, seat, sent, token, tokensState } from '../../modules/tokens/playTestSeat';
+import { useTableShell } from '../tableShell';
 import { SessionMenu } from '../top/SessionMenu';
 import { cellRect, handCharacter } from './lobbyState';
 import { LobbyStrip } from './LobbyStrip';
@@ -181,6 +183,60 @@ describe('the party start area', () => {
     useActiveTool.getState().setActiveTool('party-start');
     rerender(<PartyStartLayer />);
     expect(screen.getByTestId('party-start-outline')).toBeTruthy();
+  });
+});
+
+describe('a level’s spot on a map with several levels', () => {
+  const start = { x0: 1, y0: 1, x1: 3, y1: 3, levelId: 'lv1' };
+  const spots = { partyStart: { [SCENE]: start }, levelSpots: { [SCENE]: { lv2: { x0: 5, y0: 5, x1: 6, y1: 6, levelId: 'lv2' } } } };
+  const levels = useStore.getState().levels;
+  const at = (levelId: string, started: boolean, tokens: object = spots) => {
+    cleanup();
+    useStore.getState().setActiveLevelId(levelId);
+    seat({ table: started ? { ...TABLE_INITIAL } : notStarted, tokens: { ...tokensState([]), ...tokens } }, DM, players);
+    render(<PartyStartLayer />);
+    return [screen.queryByTestId('party-start-outline')?.textContent, screen.queryByTestId('level-spot-outline')?.textContent];
+  };
+  beforeEach(() => {
+    useStore.setState({ levels: ['lv1', 'lv2', 'lv3'].map((id) => ({ id, name: id })) as never });
+    useTableShell.setState({ dockTab: null });
+  });
+  afterEach(() => {
+    useStore.setState({ levels });
+    useTableShell.setState({ dockTab: null });
+  });
+
+  it('is outlined on its own level only: Party start on that one, Arrival on the others', () => {
+    expect(at('lv1', false)).toEqual(['Party start', undefined]);
+    expect(at('lv2', false)).toEqual([undefined, 'Arrival']);
+    expect(at('lv3', false)).toEqual([undefined, undefined]);
+  });
+
+  it('after Start shows with the dock on the Map tab or a spot tool armed, and not otherwise', () => {
+    expect(at('lv2', true)).toEqual([undefined, undefined]);
+    useTableShell.setState({ dockTab: 'tokens' });
+    expect(at('lv2', true)).toEqual([undefined, undefined]);
+    useTableShell.setState({ dockTab: 'map' });
+    expect(at('lv2', true)).toEqual([undefined, 'Arrival']);
+    expect(at('lv1', true)).toEqual(['Party start', undefined]);
+    useTableShell.setState({ dockTab: null });
+    for (const tool of ['party-start', 'level-spot'] as const) {
+      // The layer puts an armed spot down as it goes.
+      cleanup();
+      useActiveTool.getState().setActiveTool(tool);
+      expect(at('lv2', true)).toEqual([undefined, 'Arrival']);
+      useActiveTool.getState().setActiveTool(null);
+    }
+  });
+
+  it('a party start with no level shows as on a one-level map: on whatever is shown, and not for the Map tab', () => {
+    const bare = { partyStart: { [SCENE]: { x0: 1, y0: 1, x1: 3, y1: 3 } } };
+    expect(at('lv2', false, bare)).toEqual(['Party start', undefined]);
+    useTableShell.setState({ dockTab: 'map' });
+    expect(at('lv2', true, bare)).toEqual([undefined, undefined]);
+    useStore.setState({ levels: [{ id: 'lv1', name: 'lv1' }] as never });
+    expect(at('lv1', true)).toEqual([undefined, undefined]);
+    expect(at('lv1', false)).toEqual(['Party start', undefined]);
   });
 });
 

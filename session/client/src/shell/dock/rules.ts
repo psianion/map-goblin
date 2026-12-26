@@ -52,6 +52,8 @@ export const MAP_ZONES = {
 
 export const MAP_CARDS = {
   family: { min: 150, max: 220 },
+  /** Its two buttons side by side, whole. */
+  level: { min: 200, max: 220 },
   light: { min: 132, max: 220 },
 } satisfies Record<string, CardSize>;
 

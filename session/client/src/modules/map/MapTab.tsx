@@ -7,14 +7,17 @@ import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { Level } from '@dnd/core/src/shared/types';
 import { layersOnLevel } from '@dnd/core/src/shared/visionGate';
 import { sceneCrossings, type CrossingsState } from '@dnd/mechanics/crossings';
+import { levelSpotOf, type TokensState } from '@dnd/mechanics/tokens';
 import { sceneTriggersOf, type TriggersState } from '@dnd/mechanics/triggers';
 import { Button, Chip, SecondaryButton, Slider, Switch, SwitchRow, Tooltip, TooltipContent, TooltipTrigger, cn } from '@dnd/ui';
 import { BookOpen, DoorOpen, Ellipsis, Footprints, KeyRound, Layers, Lightbulb, NotebookPen, SquareDashed, Swords, Type, Zap, type LucideIcon } from '@dnd/ui/icons';
 import { frameWorldPoint } from '../../renderer/camera';
 import { useModuleState, useSessionStore } from '../../session/store';
+import { useActiveTool } from '../../session/tools';
 import { countOf } from '../../shell/dock/count';
-import { CARD, CARD_NAME, CardRow, ColumnList, Reason, Zone, Zones } from '../../shell/dock/parts';
+import { CARD, CARD_NAME, CardRow, ColumnList, NOTE, Reason, Zone, Zones } from '../../shell/dock/parts';
 import { MAP_CARDS, MAP_COLUMNS, MAP_ZONES } from '../../shell/dock/rules';
+import { armLevelSpot, sendBring, useLevelSpotTarget } from '../../shell/lobby/lobbyState';
 import { openSheet } from '../../shell/sheets/registry';
 import { withoutSupersededSeats } from '../../shell/top/roster';
 import { DoorActions } from '../doors/DoorActions';
@@ -25,6 +28,8 @@ import { serverRooms } from '../fog/fog';
 import { switchLightOn, useLightCommit } from '../lights/lightCommit';
 import { lightSwitchRows, mapLights, sendSwitch, type LightHit, type SwitchRowModel } from '../lights/lights';
 import { useLightSelection } from '../lights/selection';
+import { useTokenInteraction } from '../tokens/drag';
+import { sceneTokens } from '../tokens/play';
 import { useScenePrep, type ScenePrepRead } from '../triggers/scenePrep';
 import { setMapFamily, useMapFamily, type MapFamily } from './family';
 import { setLabelsShown } from './labelsPref';
@@ -444,28 +449,72 @@ function Levels() {
   const scene = state && sceneId ? sceneTriggersOf(state, sceneId) : undefined;
   const seats = withoutSupersededSeats(roster).filter((p) => p.role !== 'dm');
   const many = levels.length > 1;
+  const tokens = useModuleState<TokensState>('tokens');
+  const onScene = sceneTokens(tokens, sceneId);
+  const selectedIds = useTokenInteraction((s) => s.selectedIds);
+  const selected = selectedIds.filter((id) => onScene.some((t) => t.id === id));
+  const armedFor = useLevelSpotTarget((s) => s.target?.levelId);
+  const armed = useActiveTool((s) => s.activeTool === 'level-spot');
+  const who = selected.length > 0 ? selected : 'party';
+  const nobody = who === 'party' && !onScene.some((t) => t.kind === 'pc');
+  const hint = nobody
+    ? 'No character on this map to bring. Set spot marks where tokens land on a level.'
+    : 'Go shows you a level. Seats follow their tokens unless pinned on a level here. Set spot marks where tokens land, and Bring puts them there.';
+  const show = (levelId: string) => {
+    if (levelId !== mine) triggers('set-dm-level', { levelId });
+  };
+  const mark = (l: Level, thenBring?: string[] | 'party') => {
+    show(l.id);
+    armLevelSpot({ levelId: l.id, ...(thenBring ? { thenBring } : {}) }, l.name);
+  };
   return (
-    <Zone label="Levels" hint={many && 'Go shows you a level. Seats follow their tokens unless pinned on a level here.'} size={MAP_ZONES.family}>
+    <Zone label="Levels" hint={many && hint} size={MAP_ZONES.family}>
       {!many ? (
         <Reason>This map has one level.</Reason>
       ) : (
-        <CardRow size={MAP_CARDS.family} data-testid="map-levels">
+        <CardRow size={MAP_CARDS.level} data-testid="map-levels">
           {levels.map((l) => {
-            const pinned = seats.filter((p) => scene?.seatLevel?.[p.identityId] === l.id).map((p) => p.name);
-            const seen = pinned.length ? `Seats see: ${pinned.join(', ')}` : 'No seat pinned';
+            const spot = levelSpotOf(tokens, sceneId ?? '', l.id);
+            const marking = armed && armedFor === l.id;
             return (
               <li key={l.id} className={cn(CARD, 'gap-1')} data-level-id={l.id}>
                 <div className="flex items-center gap-1.5">
                   <span className={cn(CARD_NAME, 'min-w-0 flex-1 truncate')} title={l.name}>
                     {l.name}
                   </span>
+                  {spot && spot === tokens?.partyStart?.[sceneId ?? ''] && (
+                    <span className={cn(NOTE, 'shrink-0')} data-testid="level-party-start">
+                      Party start
+                    </span>
+                  )}
                   <Button variant="outline" size="xs" disabled={l.id === mine} data-testid="level-go" onClick={() => triggers('set-dm-level', { levelId: l.id })}>
                     {l.id === mine ? 'Showing' : 'Go'}
                   </Button>
                 </div>
-                <span className="truncate text-[0.6875rem] leading-[0.875rem] text-text-3" title={seen}>
-                  {seen}
-                </span>
+                <div className="flex gap-1">
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    aria-pressed={marking}
+                    data-testid="level-spot"
+                    onClick={() => (marking ? useActiveTool.getState().setActiveTool(null) : mark(l))}
+                  >
+                    {spot ? 'Move spot' : 'Set spot'}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={nobody}
+                    data-testid="level-bring"
+                    onClick={() => {
+                      if (!spot) return mark(l, who);
+                      sendBring(l.id, who);
+                      show(l.id);
+                    }}
+                  >
+                    {who === 'party' ? 'Bring party' : `Bring ${who.length} selected`}
+                  </Button>
+                </div>
                 {seats.length > 0 && (
                   <ColumnList size={MAP_COLUMNS.levelSeats} className="mt-auto" data-testid="level-seats">
                     {seats.map((p) => {
