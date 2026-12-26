@@ -28,6 +28,7 @@ import type { AttachedFile, ContainerSpec } from '../lib/ui'
 import { cardText } from '../lib/card'
 import { ButtonStyle, Collection, ComponentType, MessageFlags } from 'discord.js'
 import { payloadText } from '../lib/ui'
+import { slotSuggestions } from '../features/schedule'
 
 const campaign: Campaign = {
   goblinCampaignId: 'camp-1',
@@ -1235,6 +1236,14 @@ describe('/schedule — poll create, vote toggle/switch, close', () => {
     expect(sent[0].spec.rows).toBeUndefined() // nothing to vote on
     expect(deps.campaigns.byId('camp-1')!.nextSessionAt).toBe(Date.parse('2026-08-21T20:00:00Z'))
     expect(deps.schedulePolls.byId(1)).toBeUndefined()
+  })
+
+  it("takes a slot typed the way the list shows it, and saves that slot's time", async () => {
+    const { deps, sent } = seededDeps()
+    const slot = slotSuggestions('9pm', Date.now())[1]!
+    await registry.schedule.execute(chatInteraction({ strings: { option1: slot.name } }) as never, deps)
+    expect(cardText(sent[0].spec)).toContain(`<t:${Date.parse(slot.value) / 1000}:F>`)
+    expect(deps.campaigns.byId('camp-1')!.nextSessionAt).toBe(Date.parse(slot.value))
   })
 
   it('rejects an unparseable candidate date before creating anything', async () => {

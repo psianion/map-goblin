@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SchedulePoll } from '../db/stores'
-import { parseCandidateDate, pollAnnouncement, pollResultAnnouncement, slotStamp, slotSuggestions, toggleVote, voteConfirmation, winningOption } from './schedule'
+import { parseCandidateDate, pollAnnouncement, pollResultAnnouncement, readOption, slotStamp, slotSuggestions, toggleVote, voteConfirmation, winningOption } from './schedule'
 import { cardText, componentCount, MAX_COMPONENTS } from '../lib/card'
 
 describe('parseCandidateDate', () => {
@@ -10,6 +10,33 @@ describe('parseCandidateDate', () => {
 
   it('throws user_input on garbage', () => {
     expect(() => parseCandidateDate('whenever works')).toThrowError(/couldn't read/i)
+  })
+})
+
+describe('readOption', () => {
+  // Sat 26 Dec 2026, 19:00 local.
+  const now = new Date(2026, 11, 26, 19, 0, 0).getTime()
+
+  it('reads a slot written the way the list shows it', () => {
+    expect(readOption('Sat 26 Dec, 9:00 pm', now)).toBe('2026-12-26 21:00')
+    expect(readOption('Sat 26 Dec, 21:00 pm', now)).toBe('2026-12-26 21:00')
+    expect(readOption('Sat 26 Dec, 21:00', now)).toBe('2026-12-26 21:00')
+    expect(readOption('27 december 8pm', now)).toBe('2026-12-27 20:00')
+  })
+
+  it('reads every slot the list offers, into the new year', () => {
+    for (const slot of slotSuggestions('9pm', now)) expect(readOption(slot.name, now)).toBe(slot.value)
+    expect(readOption('Sat 2 Jan, 9:00 pm', now)).toBe('2027-01-02 21:00')
+  })
+
+  it('keeps a dated option as typed, its own zone included', () => {
+    expect(readOption('2026-12-26 21:00', now)).toBe('2026-12-26 21:00')
+    expect(parseCandidateDate(readOption('2026-12-26 21:00 +05:30', now))).toBe(Date.parse('2026-12-26T15:30:00Z'))
+  })
+
+  it('refuses a wrong weekday, a time gone by, a day past the list and no time at all', () => {
+    for (const raw of ['Fri 26 Dec, 9:00 pm', 'Sat 26 Dec, 6:00 pm', '9 Mar, 9:00 pm', '26 Dec', 'tonight 9pm'])
+      expect(() => readOption(raw, now), raw).toThrowError(/couldn't read/i)
   })
 })
 
