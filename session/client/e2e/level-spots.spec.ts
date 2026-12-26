@@ -66,12 +66,15 @@ test('@levels level spots: mark, bring, undo, outlines', async ({ page, newConte
   page.setDefaultTimeout(15_000);
   watch(page, 'dm');
 
+  // A step that fails is logged and pictured, the walk goes on, and the test fails at the end.
+  const failed: string[] = [];
   const step = async (name: string, body: () => Promise<void>) => {
     try {
       await body();
       log(`STEP ${name}: PASS`);
     } catch (e) {
-      log(`STEP ${name}: FAIL ${(e as Error).message.replace(/\u001b\[[0-9;]*m/g, '').slice(0, 700)}`);
+      failed.push(name);
+      log(`STEP ${name}: FAIL ${(e as Error).message.slice(0, 700)}`);
       await shot(page, `${name}-fail`);
     }
   };
@@ -249,4 +252,5 @@ test('@levels level spots: mark, bring, undo, outlines', async ({ page, newConte
   });
 
   log(`CONSOLE ERRORS (${errors.length}): ${JSON.stringify(errors.slice(0, 20))}`);
+  expect(failed, 'steps that failed').toEqual([]);
 });
