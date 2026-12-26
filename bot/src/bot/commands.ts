@@ -150,9 +150,9 @@ export const gold = guildOnly(
 export const schedule = guildOnly(
   new SlashCommandBuilder()
     .setName('schedule')
-    .setDescription('Poll the party for the next session time (DM only)')
+    .setDescription('Set the next session time, or poll the party with two or more (DM only)')
     .addStringOption((o) => o.setName('option1').setDescription('Pick a slot or type one, e.g. sat 8pm').setRequired(true).setAutocomplete(true))
-    .addStringOption((o) => o.setName('option2').setDescription('Second slot').setRequired(true).setAutocomplete(true))
+    .addStringOption((o) => o.setName('option2').setDescription('Second slot: adding one makes it a poll').setRequired(false).setAutocomplete(true))
     .addStringOption((o) => o.setName('option3').setDescription('Third slot').setRequired(false).setAutocomplete(true))
     .addStringOption((o) => o.setName('option4').setDescription('Fourth slot').setRequired(false).setAutocomplete(true)),
 )

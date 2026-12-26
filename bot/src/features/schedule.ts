@@ -176,6 +176,20 @@ export function pollAnnouncement(campaignName: string, roleId: string, options: 
   }
 }
 
+/** One slot and no vote: the DM has decided, and the party is told. The role line must notify,
+ * so this card never sets noPing either. */
+export function sessionAnnouncement(campaignName: string, roleId: string, option: string, thumb?: string): ContainerSpec {
+  const ms = parseCandidateDate(option)
+  return {
+    accent: TONE.live,
+    eyebrow: `Next session · ${campaignName}`,
+    header: 'Session scheduled',
+    ...(thumb ? { thumb, thumbAlt: 'Next session' } : {}),
+    blocks: [`<@&${roleId}> the next session is set.`, { rule: 'line' }, `### ${stamp(ms, 'F')}\n${stamp(ms, 'R')}`],
+    footer: 'The time shows in your own timezone',
+  }
+}
+
 export function pollResultAnnouncement(winner: Winner | undefined, thumb?: string): ContainerSpec {
   const thumbed = thumb ? { thumb, thumbAlt: 'Session poll' } : {}
   if (!winner)
