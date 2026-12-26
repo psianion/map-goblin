@@ -40,6 +40,116 @@
       "author": "frosty ham",
       "licence": "CC0",
       "source": "https://opengameart.org/content/click-0"
+    },
+    {
+      "id": "vampires-piano",
+      "title": "Dark Piano",
+      "kind": "music",
+      "file": "vampires-piano-dafa18d8.mp3",
+      "seconds": 89.44,
+      "author": "TAD",
+      "licence": "CC0",
+      "source": "https://opengameart.org/content/vampires-piano"
+    },
+    {
+      "id": "evil-battle",
+      "title": "Evil Battle",
+      "kind": "music",
+      "file": "evil-battle-8095d6e3.mp3",
+      "seconds": 42,
+      "author": "Karate Studios",
+      "licence": "CC0",
+      "source": "https://opengameart.org/content/evil-battle"
+    },
+    {
+      "id": "apparitions-ball",
+      "title": "Ghost Ball",
+      "kind": "loop",
+      "file": "apparitions-ball-d5cfed3d.mp3",
+      "seconds": 37.96,
+      "author": "Bobjt",
+      "licence": "CC0",
+      "source": "https://opengameart.org/content/apparitions-ball"
+    },
+    {
+      "id": "music-box-waltz",
+      "title": "Music Box",
+      "kind": "loop",
+      "file": "music-box-waltz-8b37f8af.mp3",
+      "seconds": 106.67,
+      "author": "Aureolus_Omicron",
+      "licence": "CC0",
+      "source": "https://opengameart.org/content/4-music-box-tracks"
+    },
+    {
+      "id": "ghost-whispers",
+      "title": "Whispers",
+      "kind": "loop",
+      "file": "ghost-whispers-f31833cb.mp3",
+      "seconds": 23.41,
+      "author": "Litruv",
+      "licence": "CC0",
+      "source": "https://freesound.org/s/175944/"
+    },
+    {
+      "id": "creaking-floor",
+      "title": "Creaking",
+      "kind": "loop",
+      "file": "creaking-floor-26d35eb6.mp3",
+      "seconds": 20.67,
+      "author": "Nox_Sound",
+      "licence": "CC0",
+      "source": "https://freesound.org/s/822745/"
+    },
+    {
+      "id": "incoherent-chanting",
+      "title": "Chanting",
+      "kind": "loop",
+      "file": "incoherent-chanting-86dd8cd7.mp3",
+      "seconds": 41.19,
+      "author": "OwlishMedia",
+      "licence": "CC0",
+      "source": "https://opengameart.org/content/creepy-incoherent-chanting"
+    },
+    {
+      "id": "evil-temple",
+      "title": "Evil Temple",
+      "kind": "loop",
+      "file": "evil-temple-2b252a91.mp3",
+      "seconds": 84,
+      "author": "HaelDB",
+      "licence": "CC0",
+      "source": "https://opengameart.org/content/evil-temple-ambiance-loop"
+    },
+    {
+      "id": "gregorian-chant",
+      "title": "Gregorian",
+      "kind": "loop",
+      "file": "gregorian-chant-3489e175.mp3",
+      "seconds": 162.3,
+      "author": "christislord",
+      "licence": "CC0",
+      "source": "https://opengameart.org/content/chant"
+    },
+    {
+      "id": "woman-scream",
+      "title": "Scream",
+      "kind": "once",
+      "file": "woman-scream-fa3f4f5e.mp3",
+      "seconds": 4.46,
+      "author": "nick121087",
+      "licence": "CC0",
+      "source": "https://freesound.org/s/333832/"
+    },
+    {
+      "id": "phantom-scream",
+      "title": "Ghost Wail",
+      "kind": "once",
+      "file": "phantom-scream-a86a4e9f.mp3",
+      "seconds": 5.48,
+      "author": "VishwaJai",
+      "licence": "CC BY 4.0",
+      "source": "https://opengameart.org/content/phantom-scream"
     }
   ]
 }

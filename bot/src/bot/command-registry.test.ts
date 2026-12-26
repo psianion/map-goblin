@@ -1223,6 +1223,20 @@ describe('/schedule — poll create, vote toggle/switch, close', () => {
     expect(poll).toMatchObject({ channelId: 'player-chan', messageId: 'msg-1', status: 'open' })
   })
 
+  it('with one slot posts the session time to the player channel, saves it, and opens no poll', async () => {
+    const { deps, sent } = seededDeps()
+    const interaction = chatInteraction({ strings: { option1: '2026-08-21T20:00:00Z' } })
+    await registry.schedule.execute(interaction as never, deps)
+    expect(sent).toHaveLength(1)
+    expect(sent[0].channelId).toBe('player-chan')
+    const text = cardText(sent[0].spec)
+    expect(text).toContain('<@&role-1>')
+    expect(text).toContain(`<t:${Math.floor(Date.parse('2026-08-21T20:00:00Z') / 1000)}:F>`)
+    expect(sent[0].spec.rows).toBeUndefined() // nothing to vote on
+    expect(deps.campaigns.byId('camp-1')!.nextSessionAt).toBe(Date.parse('2026-08-21T20:00:00Z'))
+    expect(deps.schedulePolls.byId(1)).toBeUndefined()
+  })
+
   it('rejects an unparseable candidate date before creating anything', async () => {
     const { deps } = seededDeps()
     const interaction = chatInteraction({ strings: { option1: 'whenever', option2: '2026-08-22T14:00:00Z' } })

@@ -78,6 +78,7 @@ import {
   SEE_UNDER_ALPHA,
   overheadEntries,
   setAssetChildrenAlpha,
+  setOnlyDrawnAssets,
   setOverheadFade,
   shownAssetStats,
   subscribeToAssets,
@@ -232,6 +233,22 @@ describe('subscribeToAssets', () => {
 
     setAssetChildrenAlpha(layerId, ['a1'], 1);
     expect(sprite('a1').alpha).toBe(0.5);
+  });
+
+  it('draws only the props it is told to, at once and through map edits, then all of them again', () => {
+    useStore.getState().addChild(layerId, asset('seen'));
+    useStore.getState().addChild(layerId, asset('unseen'));
+    unsub = subscribeToAssets();
+    const drawn = () => objects.children.map((s) => s.label);
+    expect(drawn()).toEqual(['placed-seen', 'placed-unseen']);
+
+    setOnlyDrawnAssets(new Set(['seen']));
+    expect(drawn()).toEqual(['placed-seen']);
+    useStore.getState().updateChild(layerId, 'unseen', { position: { x: 2, y: 2 } } as never);
+    expect(drawn()).toEqual(['placed-seen']);
+
+    setOnlyDrawnAssets(null);
+    expect(drawn()).toEqual(['placed-seen', 'placed-unseen']);
   });
 
   it('puts overhead props in the overhead container, ordered by layer then index', () => {

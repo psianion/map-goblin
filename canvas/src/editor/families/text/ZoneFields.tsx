@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '@/store/store';
 import type { ZoneShape } from '@/store/types';
+import { conditionZoneId } from '@dnd/core/src/shared/prep';
 import { InputRow, SecondaryButton, SettingRow, Input } from '@dnd/ui';
 import type { SettingProps } from '@/editor/registry/types';
 import { useShell } from '@/editor/shell/shellStore';
@@ -108,14 +109,18 @@ export function ZonePanel() {
   );
 }
 
-/** How many triggers watch this zone, More for its sheet, Prep overview for the map's. */
-export function ZoneTriggersField({ def, value }: SettingProps<number>) {
+/**
+ * How many triggers watch this zone, More for its sheet, Prep overview for the map's. Counted
+ * here and not from the card's value, which is read again only when the zone itself changes.
+ */
+export function ZoneTriggersField({ def }: SettingProps<number>) {
   const id = useStore(useShallow((s) => s.selection.selectedIds[0] ?? ''));
+  const count = useStore((s) => (s.prep?.triggers ?? []).filter((t) => conditionZoneId(t.when) === id).length);
   const open = useShell((s) => s.openSheet);
   return (
     <div className="flex flex-col gap-1.5">
       <SettingRow label={def.label}>
-        <span className="font-mono text-[11px] text-text tabular-nums">{value}</span>
+        <span className="font-mono text-[11px] text-text tabular-nums">{count}</span>
       </SettingRow>
       <span className="flex gap-1.5">
         <SecondaryButton onClick={() => open({ kind: 'zone', target: id })}>More…</SecondaryButton>

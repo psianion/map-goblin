@@ -14,7 +14,7 @@
 //   - a prop with "Blocks light and sight" in this seat's copy of the map: the ring it blocks
 //     along (`propEdges`), filled. Sight stops at that ring, so no cell under it is ever cleared:
 //     it is discovered as the server sends it, once a cleared cell lies under its box or in the
-//     ring of cells round those (`propReach`).
+//     ring of cells round those (`propReach`), on its own side of the level's walls (`onOwnSide`).
 //
 // Worked out once per map and kept: a layer's bands are worked out again only when one of what
 // they are read from is replaced, which on the table is a new map, a reveal, the engine saving
@@ -22,6 +22,7 @@
 
 import type { AssetChild, DungeonLayer, Level, RockLine, RoomLook } from '@dnd/core/src/store/types';
 import { levelOf } from '@dnd/core/src/shared/lookScope';
+import { extractMoveSegments, type MoveSegment } from '@dnd/core/src/engine/lighting/raycaster';
 import { blocksLightProp, propEdges, propOccluderKey } from '@dnd/core/src/shared/propOcclusion';
 import { onRockEdge } from '@dnd/core/src/shared/rockLines';
 import { edgeStyles, levelStyle, ringStyles, standaloneWallLook } from '@dnd/core/src/shared/wallLook';
@@ -179,7 +180,45 @@ function propBands(layer: DungeonLayer): WallBand[] {
     half: 0,
     filled: true,
     reach: propReach(prop),
+    at: [prop.position.x, prop.position.y],
   }));
+}
+
+const SIDE_EPS = 1e-9;
+
+/**
+ * Whether the line p→q crosses a span: p strictly on one side of it, q on the other or on it, and
+ * the span's ends either side of the line or on it (`crosses` in session/server/src/fog/redactMap.ts).
+ */
+function crosses(px: number, py: number, qx: number, qy: number, s: MoveSegment): boolean {
+  const side = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  const d1 = side(s.x1, s.y1, s.x2, s.y2, px, py);
+  const d2 = side(s.x1, s.y1, s.x2, s.y2, qx, qy);
+  if (Math.abs(d1) <= SIDE_EPS || (d1 > 0 ? d2 > SIDE_EPS : d2 < -SIDE_EPS)) return false;
+  return side(px, py, qx, qy, s.x1, s.y1) * side(px, py, qx, qy, s.x2, s.y2) <= 0;
+}
+
+/**
+ * A blocking prop is discovered from its own side of walls alone, as the server sends it
+ * (`ownSide` in session/server/src/fog/redactMap.ts): a cell of its reach counts only when the line
+ * from the prop's centre to the cell's centre crosses no wall and no shut door of the level, and
+ * the cell its centre is in always counts. A cupboard against a wall has cells of the next room
+ * round it, and ground cleared there cut the cupboard out of the cloud over a room nobody had seen:
+ * for a seat still holding it after the room was fogged again, and for the DM's "As players see it".
+ */
+function onOwnSide(bands: WallBand[], layers: readonly DungeonLayer[]): WallBand[] {
+  if (!bands.some((b) => b.filled)) return bands;
+  const spans = extractMoveSegments([...layers]).filter((s) => s.wallKind !== undefined || s.doorId !== undefined);
+  if (spans.length === 0) return bands;
+  return bands.map((band) => {
+    const { at, reach } = band;
+    if (!band.filled || !at || !reach) return band;
+    const own = reach.filter(
+      ([col, row]) =>
+        (col === Math.floor(at[0]) && row === Math.floor(at[1])) || !spans.some((s) => crosses(at[0], at[1], col + 0.5, row + 0.5, s)),
+    );
+    return own.length === reach.length ? band : { ...band, reach: own };
+  });
 }
 
 /** Whether two lists hold the same points, number for number. */
@@ -191,7 +230,7 @@ const sameBands = (a: readonly WallBand[], b: readonly WallBand[]): boolean =>
   a.length === b.length &&
   a.every((p, i) => {
     const q = b[i]!;
-    return p.closed === q.closed && p.half === q.half && p.filled === q.filled && p.rock === q.rock && sameList(p.points, q.points) && sameList(p.reach, q.reach);
+    return p.closed === q.closed && p.half === q.half && p.filled === q.filled && p.rock === q.rock && sameList(p.points, q.points) && sameList(p.reach, q.reach) && p.at?.[0] === q.at?.[0] && p.at?.[1] === q.at?.[1];
   });
 
 /** What a layer's bands are read from, by identity, and the bands they gave. */
@@ -229,7 +268,7 @@ let lastKey = 0;
 export function levelWallBands(layers: readonly DungeonLayer[], levels: readonly Level[]): WallBands {
   const parts = layers.map((layer) => layerWallBands(layer, levelOf(levels, layer).look));
   if (last && last.parts.length === parts.length && parts.every((p, i) => p === last!.parts[i])) return last.walls;
-  const bands = parts.flat();
+  const bands = onOwnSide(parts.flat(), layers);
   const walls = bands.length === 0 ? NO_WALLS : wallBandsOf(++lastKey, bands);
   last = { parts, walls };
   return walls;

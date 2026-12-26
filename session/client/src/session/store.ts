@@ -265,6 +265,41 @@ export function fogRecuts(prev: unknown, next: unknown): string[] {
   });
 }
 
+/**
+ * The scenes whose fog or doors differ between the state a seat held and a fresh snapshot: the
+ * two things that decide what geometry it is sent. Geometry travels only with live updates, so
+ * whatever a change made while the seat was away brought with it never reached this copy.
+ */
+export function missedScenes(prev: SessionState | null, next: SessionState): string[] {
+  if (!prev) return [];
+  const sliceOf = (state: SessionState, module: string, sceneId: string): string =>
+    JSON.stringify((state.modules[module] as { byScene?: Record<string, unknown> } | undefined)?.byScene?.[sceneId] ?? null);
+  return next.scenes
+    .map((s) => s.id)
+    .filter((id) => ['fog', 'doors'].some((module) => sliceOf(prev, module, id) !== sliceOf(next, module, id)));
+}
+
+/** Drop the cached copies of these scenes, and fetch the one in hand again as the server cuts it now. */
+function recutScenes(sceneIds: readonly string[]): void {
+  const { loadedScene, token } = useSessionStore.getState();
+  for (const sceneId of sceneIds) {
+    // Any cached copy of that scene was cut under the old fog, whether or not this
+    // seat happens to be looking at it now.
+    invalidateSceneDocs(sceneId);
+    if (!token || loadedScene?.sceneId !== sceneId) continue;
+    // The loader comes with the table (it reaches the renderer). A scene in hand was put
+    // there by it, so it has already handed over its swap, and the re-cut starts now.
+    const swap = heldSceneSwap();
+    const recut = swap
+      ? swap(sceneId, loadedScene.mapId, token, true)
+      : import('./loadSceneMap').then((m) => m.swapSceneMap(sceneId, loadedScene.mapId, token, true));
+    void recut.catch((err: unknown) => {
+      // The seat keeps the document it has — stale fog beats no map.
+      console.warn('[store] re-cut after a fog change failed:', err);
+    });
+  }
+}
+
 // ponytail: plain zustand — no immer/devtools/subscribeWithSelector like the
 // editor store. Session state arrives as whole snapshots (§2.5), so there is
 // nothing to draft-mutate and no deep selector traffic to memoize.
@@ -350,14 +385,17 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
     try {
       switch (msg.type) {
         case 'session-state': {
-          // §2.5: the snapshot replaces client state wholesale. No deltas, ever.
+          // §2.5: the snapshot replaces client state wholesale. No deltas, ever: a player back from
+          // a dropped connection fetches the map again if its fog or doors moved meanwhile.
           const live = msg.state.scenes.find((s) => s.id === msg.state.activeSceneId);
           if (live) announceRepublish(get().session, live.id, live.mapId);
           // Every module whole: the server's patches for each follow on from frame 0.
           moduleSeqs.clear();
           resyncing.clear();
           for (const module of Object.keys(msg.state.modules)) moduleSeqs.set(module, 0);
+          const missed = msg.you.role === 'dm' ? [] : missedScenes(get().session, msg.state);
           set({ session: msg.state, you: msg.you });
+          recutScenes(missed);
           break;
         }
 
@@ -399,25 +437,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
           // same path a reload takes. A stroke that only clears, the common case, does not:
           // its new ground arrives as a delta with it. The DM is skipped — their copy is the
           // file, untouched, whatever the fog does.
-          if (msg.module === 'fog' && get().you?.role !== 'dm') {
-            const { loadedScene, token } = get();
-            for (const sceneId of fogRecuts(session.modules.fog, state)) {
-              // Any cached copy of that scene was cut under the old fog, whether or not this
-              // seat happens to be looking at it now.
-              invalidateSceneDocs(sceneId);
-              if (!token || loadedScene?.sceneId !== sceneId) continue;
-              // The loader comes with the table (it reaches the renderer). A scene in hand was put
-              // there by it, so it has already handed over its swap, and the re-cut starts now.
-              const swap = heldSceneSwap();
-              const recut = swap
-                ? swap(sceneId, loadedScene.mapId, token, true)
-                : import('./loadSceneMap').then((m) => m.swapSceneMap(sceneId, loadedScene.mapId, token, true));
-              void recut.catch((err: unknown) => {
-                // The seat keeps the document it has — stale fog beats no map.
-                console.warn('[store] re-cut after a fog change failed:', err);
-              });
-            }
-          }
+          if (msg.module === 'fog' && get().you?.role !== 'dm') recutScenes(fogRecuts(session.modules.fog, state));
           break;
         }
 

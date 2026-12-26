@@ -86,6 +86,7 @@ import {
   pollCreatedConfirmation,
   pollResultAnnouncement,
   slotSuggestions,
+  sessionAnnouncement,
   toggleVote,
   voteConfirmation,
   winningOption,
@@ -755,11 +756,25 @@ export const registry: Registry = {
       const campaign = requireCampaign(interaction, deps)
       const options = [
         interaction.options.getString('option1', true),
-        interaction.options.getString('option2', true),
+        interaction.options.getString('option2'),
         interaction.options.getString('option3'),
         interaction.options.getString('option4'),
       ].filter((o): o is string => Boolean(o))
       options.forEach(parseCandidateDate) // throws user_input on anything Date.parse can't read
+
+      // One slot is a decision, not a question: no poll, the campaign keeps the time and the party is told.
+      if (options.length === 1) {
+        deps.campaigns.setNextSession(campaign.goblinCampaignId, parseCandidateDate(options[0]))
+        const glass = placeholderThumb('schedule')
+        const sent = await deps.announce(
+          campaign.channelId,
+          sessionAnnouncement(campaign.name, campaign.roleId, options[0], glass.url),
+          [glass.file],
+        )
+        const said = sent ? 'Session time posted to the player channel.' : 'Session time saved. The player channel could not be reached.'
+        await interaction.editReply(card(notice(said, 'Next session')))
+        return
+      }
 
       const poll = deps.schedulePolls.create(campaign.goblinCampaignId, options)
       const glass = placeholderThumb('schedule')

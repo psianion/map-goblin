@@ -29,6 +29,7 @@ import { syncDoorsToLighting } from '../modules/doors/doorLighting';
 import { syncLightsToScene } from '../modules/triggers/lightSync';
 import { syncWorldToScene } from '../modules/world/worldSync';
 import { mountPlayerFogWhenReady } from '../modules/fog/FogRenderer';
+import { syncPlayerProps } from '../modules/fog/playerProps';
 import { releaseEngine } from './overlayLayer';
 import { installTableDesk } from './desk';
 import { markFirstSceneDone, startAssetBoot, useTableAssets } from './assetLoading';
@@ -223,6 +224,7 @@ export function GameRenderer({ manualFrames = false }: { manualFrames?: boolean 
   // (the fog *tool* is the DM's), and the door→lighting feed is D3 layer 1, which is always
   // on for both roles. Each waits for the engine on its own and is role-aware inside.
   useEffect(() => mountPlayerFogWhenReady(), []);
+  useEffect(() => syncPlayerProps(), []);
   useEffect(() => syncDoorsToLighting(), []);
   // A trigger's `light` action is the same live-relight shape as a door: always on, both
   // roles, no panel of its own (M5).

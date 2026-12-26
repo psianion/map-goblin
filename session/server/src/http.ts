@@ -250,6 +250,7 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
   if (method === 'DELETE' && resource === 'scenes' && id && !sub) return deleteScene(deps, req, res, id)
   if (method === 'POST' && resource === 'scenes' && id && sub === 'reset' && !sub2) return resetScene(deps, req, res, id)
   if (method === 'GET' && resource === 'scenes' && id && sub === 'prep') return getScenePrep(deps, req, res, id)
+  if (method === 'GET' && resource === 'scenes' && id && sub === 'player-children') return getPlayerChildren(deps, req, res, id)
   if (method === 'PUT' && resource === 'scenes' && id && sub === 'prep')
     return putScenePrep(deps, req, res, id)
 
@@ -1328,6 +1329,23 @@ function getScenePrep(deps: HttpDeps, req: IncomingMessage, res: ServerResponse,
     resolvedNotes,
     resolvedRooms,
   })
+}
+
+/**
+ * GET /api/scenes/:id/player-children — DM only, campaign-scoped. The ids of the map children a
+ * player's copy holds right now, so "As players see it" leaves the rest undrawn by the server's
+ * own cut and not by a second copy of it. Null when the scene has no map.
+ */
+function getPlayerChildren(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, sceneId: string): void {
+  const identity = requireSession(deps, req, res)
+  if (!identity) return
+  const scene = deps.stores.scenes.get(sceneId)
+  if (!scene || scene.campaign_id !== identity.campaign_id) {
+    return json(res, 404, { error: 'no such scene' })
+  }
+  if (identity.role !== 'dm') return json(res, 403, { error: 'dm only' })
+  const ids = deps.vision.playerChildrenOf(sceneId)
+  json(res, 200, { ids: ids && [...ids] })
 }
 
 /**

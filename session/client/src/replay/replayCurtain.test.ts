@@ -56,7 +56,7 @@ vi.mock('@dnd/core/src/engine/sceneGraph', () => ({
 }));
 vi.mock('@dnd/core/src/engine/renderLoop', () => ({ setupRenderLoop: () => {} }));
 vi.mock('@dnd/core/src/engine/subscribeToStore', () => ({ subscribeToStore: () => () => {} }));
-vi.mock('@dnd/core/src/engine/subscribeToAssets', () => ({ subscribeToAssets: () => () => {} }));
+vi.mock('@dnd/core/src/engine/subscribeToAssets', () => ({ subscribeToAssets: () => () => {}, setOnlyDrawnAssets: () => {} }));
 vi.mock('@dnd/core/src/engine/subscribeToTextLabels', () => ({ subscribeToTextLabels: () => () => {} }));
 vi.mock('@dnd/core/src/store/boundLabels', () => ({ installBoundLabelSync: () => () => {} }));
 vi.mock('@dnd/core/src/engine/camera', () => ({ listenDprChanges: () => () => {} }));
