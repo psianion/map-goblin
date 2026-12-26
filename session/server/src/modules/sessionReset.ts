@@ -33,12 +33,12 @@ export function startStates(start: StartState, tokensNow: TokensState | undefine
   return states
 }
 
-/** Every scene a module state names: its `byScene` keys, and the tokens' party start areas. */
+/** Every scene a module state names: its `byScene` keys, and the tokens' party start areas and level spots. */
 export function scenesNamed(states: Readonly<Record<string, unknown>>): string[] {
   const named = new Set<string>()
   for (const state of Object.values(states)) {
-    const { byScene, partyStart } = (state ?? {}) as { byScene?: unknown; partyStart?: unknown }
-    for (const keyed of [byScene, partyStart]) {
+    const { byScene, partyStart, levelSpots } = (state ?? {}) as { byScene?: unknown; partyStart?: unknown; levelSpots?: unknown }
+    for (const keyed of [byScene, partyStart, levelSpots]) {
       if (keyed && typeof keyed === 'object') for (const sceneId of Object.keys(keyed)) named.add(sceneId)
     }
   }

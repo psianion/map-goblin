@@ -22,7 +22,7 @@ import type { Vision } from './vision'
  * happened to take a step.
  */
 const TRIGGERS: Record<string, readonly string[]> = {
-  tokens: ['move', 'place', 'claim', 'assign', 'update', 'hide', 'delete', 'set-sight-link', 'set-token-level'],
+  tokens: ['move', 'place', 'claim', 'assign', 'update', 'hide', 'delete', 'set-sight-link', 'set-token-level', 'bring'],
   doors: ['toggle', 'reveal-secret'],
   // Switching Auto-explore on clears what the party sees now, not on its next step. A DM's fog
   // stroke, Fog all and the switch itself are deliberately absent: fogged ground stays fogged

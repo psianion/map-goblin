@@ -47,6 +47,13 @@ const DOCK_TOOLS: Partial<Record<ToolId, DockTool>> = {
     how: 'drag on the map, Esc cancels',
     hint: () => 'Drag a box over the cells where the party appears at Start.',
   },
+  // The detail is the level's name (`armLevelSpot`).
+  'level-spot': {
+    tab: 'map',
+    what: (detail) => `Marking the spot for ${detail ?? 'this level'}`,
+    how: 'drag on the map, Esc cancels',
+    hint: () => 'Drag a box over the cells where tokens land on this level.',
+  },
   'encounter-area': {
     tab: 'encounter',
     what: () => 'Marking the encounter area',

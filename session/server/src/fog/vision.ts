@@ -338,6 +338,7 @@ export function createVision(stores: Stores): Vision {
       return {
         roomAt: (x, y) => map.roomAt(x, y),
         known: (levelId, x, y) => computed.clearedAt(levelOf(levelId))(x, y),
+        levelOf,
         walkRefusal: map.frame
           ? (token, to, from) => {
               const levelId = levelOfToken(map, token)

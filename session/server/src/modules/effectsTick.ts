@@ -30,11 +30,11 @@ export const effectsClear: AfterWrite = ({ module, action, sceneId }, ctx, regis
 
 /**
  * The writes that can change which tokens a player is sent, besides every fog and door write:
- * a token hidden, shown, deleted, placed, spawned or stood on another level; a move (only the
+ * a token hidden, shown, deleted, placed, spawned, or stood on or brought to another level; a move (only the
  * one that ends a drag reaches here, see below); a seat's, the DM's or the start level set.
  */
 const VIEW_CHANGES: Record<string, readonly string[]> = {
-  tokens: ['hide', 'delete', 'place', 'spawn', 'set-token-level', 'move'],
+  tokens: ['hide', 'delete', 'place', 'spawn', 'set-token-level', 'bring', 'move'],
   triggers: ['set-seat-level', 'set-dm-level', 'set-start-level'],
 }
 

@@ -141,6 +141,10 @@ describe('the turn order is re-sent when what a player is sent can change', () =
     run('tokens', 'set-token-level', { tokenId: gob.id, levelId: null })
     run('tokens', 'place', { name: 'Gob 2', x: 5, y: 5 })
     expect(orders()).toBe(3)
+    run('tokens', 'set-level-spot', { levelId: 'upstairs', rect: { x0: 0, y0: 0, x1: 2, y1: 2 } })
+    expect(orders()).toBe(3)
+    run('tokens', 'bring', { levelId: 'upstairs', targets: [gob.id] })
+    expect(orders()).toBe(4)
     for (const [module, action] of [
       ['fog', 'region-set'],
       ['doors', 'toggle'],
@@ -150,10 +154,10 @@ describe('the turn order is re-sent when what a player is sent can change', () =
     ]) {
       rule(module!, action!)
     }
-    expect(orders()).toBe(8)
+    expect(orders()).toBe(9)
     // A write that cannot change what a player is sent re-sends nothing.
     run('tokens', 'set-effect', { target: gob.id, name: 'Bless', rounds: 2 })
-    expect(orders()).toBe(8)
+    expect(orders()).toBe(9)
   })
 
   it('asks who no player is sent only for the DM’s copy of those re-sends, never per streamed step', () => {

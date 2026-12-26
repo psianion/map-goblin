@@ -5,7 +5,7 @@
 
 import { fanAround } from './fan'
 import { OUTSIDE_MAP, SOLID_GROUND } from './types'
-import type { PartyStartArea, SceneVision, Token, TokenSize } from './types'
+import type { PartyStartArea, SceneVision, Token, TokenSize, TokensState } from './types'
 
 /** Where the party goes: the DM's area, or fanned out beside a point. */
 export type PartyTarget = { area: PartyStartArea } | { near: { x: number; y: number }; levelId?: string }
@@ -28,6 +28,16 @@ export function besideParty(onScene: readonly Token[]): PartyTarget | null {
 /** The level a target puts the party on; absent is Level 1, as for any token with no level. */
 export const targetLevel = (target: PartyTarget): string | undefined =>
   'area' in target ? target.area.levelId : target.levelId
+
+/** Where tokens land on a level: the party start area on its own level, else the level's own spot. */
+export function levelSpotOf(
+  state: Pick<TokensState, 'partyStart' | 'levelSpots'> | undefined,
+  sceneId: string,
+  levelId: string,
+): PartyStartArea | undefined {
+  const start = state?.partyStart?.[sceneId]
+  return start?.levelId === levelId ? start : state?.levelSpots?.[sceneId]?.[levelId]
+}
 
 /** The spots tried for `count` PCs, nearest the centre first: the area's cells, then the fan round its centre. */
 export function partySpots(target: PartyTarget, count: number): { x: number; y: number }[] {

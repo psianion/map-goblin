@@ -88,6 +88,7 @@ describe('Dock', () => {
     expect(text('fog', 'Cover')).toBe('Painting fog, drag on the map, Esc cancels');
     expect(text('sound')).toBe('Placing a sound, click the map, Esc cancels');
     expect(text('party-start')).toBe('Marking the party start, drag on the map, Esc cancels');
+    expect(text('level-spot', 'Cellar')).toBe('Marking the spot for Cellar, drag on the map, Esc cancels');
     expect(text('encounter-area')).toBe('Marking the encounter area, drag on the map, Esc cancels');
     expect(text('template')).toBe('Template');
     expect(armedTool(null, 'ping', null)).toBeNull();
@@ -100,7 +101,7 @@ describe('Dock', () => {
     const tool = () => useActiveTool.getState().activeTool;
     const { pickDockTab, toggleDock } = useTableShell.getState();
     render(<Dock />);
-    for (const [id, own] of [['fog', 'fog'], ['sound', 'sound'], ['party-start', 'tokens'], ['encounter-area', 'encounter']] as const) {
+    for (const [id, own] of [['fog', 'fog'], ['sound', 'sound'], ['party-start', 'tokens'], ['level-spot', 'map'], ['encounter-area', 'encounter']] as const) {
       act(() => {
         useTableShell.setState({ dockTab: null, lastDockTab: 'map' });
         useActiveTool.getState().setActiveTool(id);

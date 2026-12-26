@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Viewer } from '../contract'
 import { tokensModule as buildTokens } from './module'
+import { levelSpotOf } from './party'
 import {
   NO_OWN_PC,
   NO_PC_SPOT,
@@ -215,6 +216,56 @@ describe('the party start area', () => {
     const { run, module } = harness()
     const set = run(start, DM, 'set-party-start', { rect: { x0: 0, y0: 0, x1: 2, y1: 2 } }).next
     expect(module.forgetScene!(set, SCENE).partyStart).toEqual({})
+  })
+})
+
+describe('a level’s spot', () => {
+  const low = { x0: 0, y0: 0, x1: 2, y1: 2 }
+  const high = { x0: 5, y0: 5, x1: 7, y1: 6 }
+
+  it('is set, replaced and cleared per level, under the party start’s own rules, and never sent to a player', () => {
+    const { run, module } = harness()
+    const set = run(start, DM, 'set-level-spot', { levelId: 'L2', rect: { x0: 7, y0: 6, x1: 5, y1: 5 } })
+    expect(set.error).toBeUndefined()
+    expect(set.next.levelSpots).toEqual({ [SCENE]: { L2: { ...high, levelId: 'L2' } } })
+    expect(levelSpotOf(set.next, SCENE, 'L2')).toEqual({ ...high, levelId: 'L2' })
+    expect(levelSpotOf(set.next, SCENE, 'L1')).toBeUndefined()
+    const moved = run(set.next, DM, 'set-level-spot', { levelId: 'L2', rect: low }).next
+    expect(moved.levelSpots).toEqual({ [SCENE]: { L2: { ...low, levelId: 'L2' } } })
+    expect(run(moved, DM, 'set-level-spot', { levelId: 'L2', rect: null }).next.levelSpots).toEqual({ [SCENE]: {} })
+
+    expect(module.redact!(set.next, P1).levelSpots).toBeUndefined()
+    expect(module.redact!(set.next, DM).levelSpots).toEqual(set.next.levelSpots)
+    expect(run(start, DM, 'set-level-spot', { levelId: 'L2', rect: { x0: 0, y0: 0, x1: 40, y1: 1 } }).error).toMatchObject({ code: 'invalid-command' })
+    expect(run(start, DM, 'set-level-spot', { levelId: 'L2', rect: { x0: 0.5, y0: 0, x1: 1, y1: 1 } }).error).toMatchObject({ code: 'invalid-command' })
+    expect(run(start, DM, 'set-level-spot', { rect: low }).error).toMatchObject({ code: 'invalid-command' })
+    expect(run(start, P1, 'set-level-spot', { levelId: 'L2', rect: low }).error).toMatchObject({ code: 'unauthorized' })
+  })
+
+  it('on the party start’s level is the party start: it moves with it, and cannot be cleared', () => {
+    const { run } = harness()
+    const begun = run(start, DM, 'set-party-start', { rect: low, levelId: 'L1' }).next
+    const moved = run(begun, DM, 'set-level-spot', { levelId: 'L1', rect: high }).next
+    expect(moved.partyStart).toEqual({ [SCENE]: { ...high, levelId: 'L1' } })
+    expect(moved.levelSpots).toBeUndefined()
+    const cleared = run(moved, DM, 'set-level-spot', { levelId: 'L1', rect: null })
+    expect(cleared.error).toMatchObject({ code: 'invalid-command' })
+    expect(cleared.next).toBe(moved)
+  })
+
+  it('goes when the party start moves onto its level; the other levels keep theirs', () => {
+    const { run } = harness()
+    const two = ['L2', 'L3'].reduce((s, levelId) => run(s, DM, 'set-level-spot', { levelId, rect: high }).next, start)
+    const next = run(two, DM, 'set-party-start', { rect: low, levelId: 'L2' }).next
+    expect(next.levelSpots).toEqual({ [SCENE]: { L3: { ...high, levelId: 'L3' } } })
+    expect(levelSpotOf(next, SCENE, 'L2')).toEqual({ ...low, levelId: 'L2' })
+  })
+
+  it('goes with its scene, and stays through a scene reset', () => {
+    const { run, module } = harness()
+    const set = run({ library: {}, byScene: {} }, DM, 'set-level-spot', { levelId: 'L2', rect: low }).next
+    expect(module.forgetScene!(set, SCENE).levelSpots).toEqual({})
+    expect(module.resetScene!({ ...set, byScene: { [SCENE]: {} } }, SCENE).levelSpots).toEqual(set.levelSpots)
   })
 })
 

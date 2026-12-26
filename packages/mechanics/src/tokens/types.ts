@@ -186,6 +186,12 @@ export interface TokensState {
   byScene: Record<string, Record<string, Token>>
   /** The DM's party start area per scene. Absent on rows written before it; never sent to players. */
   partyStart?: Record<string, PartyStartArea>
+  /**
+   * Where tokens land when the DM brings them to a level, per scene and level; each area carries
+   * its `levelId`. The party start's level has none: that area is its spot (`levelSpotOf`). Absent
+   * on rows written before it; never sent to players.
+   */
+  levelSpots?: Record<string, Record<string, PartyStartArea>>
 }
 
 /** Why a player's character command was refused, at the head of the message. */
@@ -195,6 +201,9 @@ export const PLAYER_PCS_OFF = 'player-pcs-off'
 export const NO_OWN_PC = 'no-own-pc'
 /** The DM's `place-pc` found no free ground near the party or its start area. */
 export const NO_PC_SPOT = 'no-pc-spot'
+/** The DM's `bring`: the level has no spot drawn, or its spot has no free ground for them all. */
+export const NO_LEVEL_SPOT = 'no-level-spot'
+export const LEVEL_SPOT_FULL = 'level-spot-full'
 /** `pc-link-sheet`: the character already follows another sheet; resend with `replace: true`. */
 export const PC_OTHER_SHEET = 'pc-other-sheet'
 /** `pc-sync-sheet`: the character does not follow that sheet. */
@@ -223,6 +232,8 @@ export interface SceneVision {
    * move rule where the scene has no walk grid.
    */
   known(levelId: string | undefined, x: number, y: number): boolean
+  /** The level a token's `levelId` puts it on: its own when the map has it, else Level 1. */
+  levelOf?(levelId: string | undefined): string
 }
 
 /**

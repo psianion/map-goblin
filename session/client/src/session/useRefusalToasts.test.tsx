@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
 import { DOOR_CLOSED, DOOR_LOCKED, refusal } from '@dnd/mechanics/doors';
 import { TABLE_NOT_STARTED_ERROR, TABLE_PAUSED_ERROR } from '@dnd/mechanics/table';
-import { MOVE_BLOCKED, OUTSIDE_MAP, ROOM_UNEXPLORED } from '@dnd/mechanics/tokens';
+import { LEVEL_SPOT_FULL, MOVE_BLOCKED, NO_LEVEL_SPOT, OUTSIDE_MAP, ROOM_UNEXPLORED } from '@dnd/mechanics/tokens';
 import { useToasts } from './toasts';
 import { useSessionStore } from './store';
 import { refusalToast, useRefusalToasts } from './useRefusalToasts';
@@ -33,6 +33,11 @@ describe('the words a refusal gets', () => {
     expect(refusalToast(say(OUTSIDE_MAP), [])).toBe('There is no ground there.');
     expect(refusalToast(say(ROOM_UNEXPLORED), [])).toBe('You have not been that way yet.');
     expect(refusalToast(say(MOVE_BLOCKED), [])).toBe('The way there is blocked.');
+  });
+
+  it('says why tokens could not be brought to a level, as the server put it', () => {
+    expect(refusalToast(refusal(NO_LEVEL_SPOT, 'L2', 'Draw it first.'), [])).toBe('Draw it first.');
+    expect(refusalToast(refusal(LEVEL_SPOT_FULL, 'L2', 'No room.'), [])).toBe('No room.');
   });
 
   it('names the door when a door is what stopped the move', () => {
