@@ -94,6 +94,19 @@ describe('the wall bands of a layer', () => {
     expect(reach).toEqual(expected);
   });
 
+  it('reaches a blocking prop from its own side of the level’s walls only', () => {
+    // A cupboard against the room's top wall (y = 0): the row of cells above it is the next room's,
+    // and ground cleared there is no sight of the cupboard.
+    const cupboard = prop({ blocksLight: true, position: { x: 3, y: 0.5 } });
+    const { bands } = levelWallBands([layerOf({ children: [cupboard] })], []);
+    const reach = bands.find((b) => b.filled)!.reach!.map(([c, r]) => `${c},${r}`).sort();
+    const expected: string[] = [];
+    for (let c = 1; c <= 4; c++) for (let r = 0; r <= 1; r++) expected.push(`${c},${r}`);
+    expect(reach).toEqual(expected.sort());
+    // The layer's own bands still carry the whole ring: the walls of every layer of the level decide.
+    expect(layerWallBands(layerOf({ children: [cupboard] }), undefined).find((b) => b.filled)!.reach).toHaveLength(12);
+  });
+
   it('picks a blocking prop up as it arrives, moves or is switched to block, and nothing else in the children', () => {
     const layer = layerOf({ children: [] });
     const first = levelWallBands([layer], []);

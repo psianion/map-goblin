@@ -260,6 +260,8 @@ export interface WallBand {
   filled?: boolean;
   /** The world cells, `[col, row]`, whose clearing discovers a filled shape. */
   reach?: readonly (readonly [number, number])[];
+  /** A filled shape's centre, in cells: its reach is counted on this side of walls (`wallBands.ts`). */
+  at?: readonly [number, number];
   /**
    * A pack kit's rock, laid along a line that wanders off the floor's edge: found from
    * `ROCK_FIND` further than its own half width.
