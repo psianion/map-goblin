@@ -280,6 +280,21 @@ export function overheadEntries(): { childId: string; sprite: Sprite; obb: Obb }
   }));
 }
 
+/** The only placed children to draw, or null for all of them. View state: the map is not touched. */
+let onlyDrawn: ReadonlySet<string> | null = null;
+/** Runs the live subscription's sync again; null when nothing is subscribed. */
+let resync: (() => void) | null = null;
+
+const drawnAssets = (children: DungeonLayer['children']): AssetChild[] =>
+  children.filter((c): c is AssetChild => c.childType === 'asset' && (onlyDrawn === null || onlyDrawn.has(c.id)));
+
+/** Draw only these placed children, their shadows and grids with them (the table, for the DM seeing a player's map); null draws all. */
+export function setOnlyDrawnAssets(ids: ReadonlySet<string> | null): void {
+  if (ids === onlyDrawn) return;
+  onlyDrawn = ids;
+  resync?.();
+}
+
 function dropSprite(childId: string, sprite: Sprite): void {
   sprite.parent?.removeChild(sprite);
   sprite.destroy();
@@ -292,110 +307,109 @@ function dropSprite(childId: string, sprite: Sprite): void {
  * Called once from CanvasHost. Returns cleanup function.
  */
 export function subscribeToAssets(): () => void {
-  const unsub = useStore.subscribe(
-    (state) =>
-      state.layers.flatMap((l, index) =>
-        l.type === 'dungeon'
-          ? [
-              {
-                id: l.id,
-                index,
-                shown: isLayerShown(state, l),
-                opacity: l.opacity,
-                seeUnder: state.ui.seeUnderOverhead,
-                assets: l.children.filter((c): c is AssetChild => c.childType === 'asset'),
-                gridColor: l.style?.wallColor,
-                // Whole cells; the editor adds the snap step (the table's desk turns it off).
-                gridDivision: deskSubdividesGrid(getEditorDesk()) ? gridDivision(state.grid) : 1,
-                waters: watersUnder(state.layers, index),
-              },
-            ]
-          : [],
-      ),
-    (dungeonLayers) => {
-      const currentLayerIds = new Set(dungeonLayers.map((l) => l.id));
-      // Light props read their attached lights, which may stand on any layer.
-      const layersNow = useStore.getState().layers;
+  const select = (state: ReturnType<typeof useStore.getState>) =>
+    state.layers.flatMap((l, index) =>
+      l.type === 'dungeon'
+        ? [
+            {
+              id: l.id,
+              index,
+              shown: isLayerShown(state, l),
+              opacity: l.opacity,
+              seeUnder: state.ui.seeUnderOverhead,
+              assets: drawnAssets(l.children),
+              gridColor: l.style?.wallColor,
+              // Whole cells; the editor adds the snap step (the table's desk turns it off).
+              gridDivision: deskSubdividesGrid(getEditorDesk()) ? gridDivision(state.grid) : 1,
+              waters: watersUnder(state.layers, index),
+            },
+          ]
+        : [],
+    );
+  const sync = (dungeonLayers: ReturnType<typeof select>): void => {
+    const currentLayerIds = new Set(dungeonLayers.map((l) => l.id));
+    // Light props read their attached lights, which may stand on any layer.
+    const layersNow = useStore.getState().layers;
 
-      // ── Remove sprite maps for layers that no longer exist ──────────
-      for (const [layerId, spriteMap] of spriteMaps.entries()) {
-        if (!currentLayerIds.has(layerId)) {
-          for (const [id, sprite] of spriteMap) dropSprite(id, sprite);
-          spriteMaps.delete(layerId);
+    // ── Remove sprite maps for layers that no longer exist ──────────
+    for (const [layerId, spriteMap] of spriteMaps.entries()) {
+      if (!currentLayerIds.has(layerId)) {
+        for (const [id, sprite] of spriteMap) dropSprite(id, sprite);
+        spriteMaps.delete(layerId);
+      }
+    }
+
+    // ── Sync each dungeon layer's asset children ──────────────────────
+    for (const layer of dungeonLayers) {
+      const entry = getLayerEntry(layer.id);
+      if (!entry?.sublayers) continue; // scene graph not ready yet for this layer
+      const objectsLayer = entry.sublayers.objects;
+      const overheadLayer = getOverheadContainer() ?? objectsLayer;
+
+      // Ensure a sprite map exists for this layer
+      if (!spriteMaps.has(layer.id)) {
+        spriteMaps.set(layer.id, new Map());
+      }
+      const spriteMap = spriteMaps.get(layer.id)!;
+      const currentObjectIds = new Set(layer.assets.map((o) => o.id));
+
+      // Remove sprites for deleted children
+      for (const [objId, sprite] of spriteMap.entries()) {
+        if (!currentObjectIds.has(objId)) {
+          dropSprite(objId, sprite);
+          spriteMap.delete(objId);
         }
       }
 
-      // ── Sync each dungeon layer's asset children ──────────────────────
-      for (const layer of dungeonLayers) {
-        const entry = getLayerEntry(layer.id);
-        if (!entry?.sublayers) continue; // scene graph not ready yet for this layer
-        const objectsLayer = entry.sublayers.objects;
-        const overheadLayer = getOverheadContainer() ?? objectsLayer;
-
-        // Ensure a sprite map exists for this layer
-        if (!spriteMaps.has(layer.id)) {
-          spriteMaps.set(layer.id, new Map());
+      // Add / update sprites for current asset children. Index within
+      // `layer.assets` (filter preserves relative order from layer.children)
+      // becomes zIndex — objects.sortableChildren draws by it. Shapes/walls
+      // stay union-rendered (Clipper2), so no per-child order applies there.
+      // Overhead children go to the overhead container instead, above every
+      // layer, ordered by layer and then the same index.
+      for (let i = 0; i < layer.assets.length; i++) {
+        const obj = layer.assets[i];
+        let sprite = spriteMap.get(obj.id);
+        if (!sprite) {
+          sprite = new Sprite(Texture.WHITE);
+          sprite.anchor.set(0.5, 0.5);
+          sprite.label = 'placed-' + obj.id;
+          spriteMap.set(obj.id, sprite);
         }
-        const spriteMap = spriteMaps.get(layer.id)!;
-        const currentObjectIds = new Set(layer.assets.map((o) => o.id));
-
-        // Remove sprites for deleted children
-        for (const [objId, sprite] of spriteMap.entries()) {
-          if (!currentObjectIds.has(objId)) {
-            dropSprite(objId, sprite);
-            spriteMap.delete(objId);
-          }
-        }
-
-        // Add / update sprites for current asset children. Index within
-        // `layer.assets` (filter preserves relative order from layer.children)
-        // becomes zIndex — objects.sortableChildren draws by it. Shapes/walls
-        // stay union-rendered (Clipper2), so no per-child order applies there.
-        // Overhead children go to the overhead container instead, above every
-        // layer, ordered by layer and then the same index.
-        for (let i = 0; i < layer.assets.length; i++) {
-          const obj = layer.assets[i];
-          let sprite = spriteMap.get(obj.id);
-          if (!sprite) {
-            sprite = new Sprite(Texture.WHITE);
-            sprite.anchor.set(0.5, 0.5);
-            sprite.label = 'placed-' + obj.id;
-            spriteMap.set(obj.id, sprite);
-          }
-          const isOverhead = propField(obj, 'overhead');
-          const home = isOverhead ? overheadLayer : objectsLayer;
-          if (sprite.parent !== home) home.addChild(sprite);
-          const opacity = propField(obj, 'opacity');
-          looks.set(
-            sprite,
-            isOverhead
-              ? { alpha: opacity * layer.opacity * (layer.seeUnder ? SEE_UNDER_ALPHA : 1), shown: layer.shown }
-              : { alpha: opacity, shown: true },
-          );
-          if (isOverhead) overhead.set(obj.id, { sprite, obj });
-          else overhead.delete(obj.id);
-          // Covers both a fresh sprite and a swapped assetId on an existing
-          // one. Texture before syncSprite: the width/height setters compute
-          // scale relative to whatever texture the sprite holds.
-          const shown = shownAssetOf(obj, layersNow);
-          if (texturedAs.get(sprite) !== shown) applyTexture(sprite, obj, spriteMap, layer.waters, shown);
-          syncSprite(sprite, obj, layer.waters);
-          sprite.zIndex = isOverhead ? layer.index * LAYER_Z + i : i;
-        }
-
-        // P3a — every prop that stands on this layer lays a silhouette down on it. Here rather
-        // than in the shadow pass because this is the one loop that knows a child's texture,
-        // and it is the same loop on the Table as in the Editor.
-        syncPropShadows(
-          layer.id,
-          layer.assets.map((obj) => ({ sprite: spriteMap.get(obj.id)!, obj })),
+        const isOverhead = propField(obj, 'overhead');
+        const home = isOverhead ? overheadLayer : objectsLayer;
+        if (sprite.parent !== home) home.addChild(sprite);
+        const opacity = propField(obj, 'opacity');
+        looks.set(
+          sprite,
+          isOverhead
+            ? { alpha: opacity * layer.opacity * (layer.seeUnder ? SEE_UNDER_ALPHA : 1), shown: layer.shown }
+            : { alpha: opacity, shown: true },
         );
-        // The grid over its pictures, which their opaque art would otherwise hide.
-        syncImageGrid(entry.sublayers.imageGrid, gridImages(layer.assets), layer.gridColor, layer.gridDivision);
+        if (isOverhead) overhead.set(obj.id, { sprite, obj });
+        else overhead.delete(obj.id);
+        // Covers both a fresh sprite and a swapped assetId on an existing
+        // one. Texture before syncSprite: the width/height setters compute
+        // scale relative to whatever texture the sprite holds.
+        const shown = shownAssetOf(obj, layersNow);
+        if (texturedAs.get(sprite) !== shown) applyTexture(sprite, obj, spriteMap, layer.waters, shown);
+        syncSprite(sprite, obj, layer.waters);
+        sprite.zIndex = isOverhead ? layer.index * LAYER_Z + i : i;
       }
-    },
-    { fireImmediately: true },
-  );
+
+      // P3a — every prop that stands on this layer lays a silhouette down on it. Here rather
+      // than in the shadow pass because this is the one loop that knows a child's texture,
+      // and it is the same loop on the Table as in the Editor.
+      syncPropShadows(
+        layer.id,
+        layer.assets.map((obj) => ({ sprite: spriteMap.get(obj.id)!, obj })),
+      );
+      // The grid over its pictures, which their opaque art would otherwise hide.
+      syncImageGrid(entry.sublayers.imageGrid, gridImages(layer.assets), layer.gridColor, layer.gridDivision);
+    }
+  };
+  const unsub = useStore.subscribe(select, sync, { fireImmediately: true });
+  resync = () => sync(select(useStore.getState()));
 
   // Pack art decodes on first use, so a prop synced before its file landed holds the
   // fallback: give those sprites their texture once textures arrive.
@@ -404,7 +418,7 @@ export function subscribeToAssets(): () => void {
     layers.forEach((layer, index) => {
       const spriteMap = spriteMaps.get(layer.id);
       if (layer.type !== 'dungeon' || !spriteMap) return;
-      const assets = layer.children.filter((c): c is AssetChild => c.childType === 'asset');
+      const assets = drawnAssets(layer.children);
       let changed = false;
       for (const obj of assets) {
         const sprite = spriteMap.get(obj.id);
@@ -429,6 +443,7 @@ export function subscribeToAssets(): () => void {
   });
 
   return () => {
+    resync = null;
     unsub();
     unsubTextures();
     // Destroy all tracked sprites on cleanup

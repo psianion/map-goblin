@@ -583,6 +583,28 @@ describe('fog redaction on the map payload (§2.6, D4)', () => {
     })
   })
 
+  it('tells the DM, and only the DM, which children a player holds', async () => {
+    await withServer({}, async (server) => {
+      const { sceneId, dm } = await crypts(server, 'FGK', 1)
+      const revealed = nextState(dm, 'fog')
+      sendCommand(dm, 'fog', 'region-set', brush(roomOf(AJAR.roomA).id, 'clear'))
+      await revealed
+
+      const seat = { name: 'P0', session: 'FGK', identity: 'FGK-p0' }
+      const map = JSON.parse(await fetchMap(server, seat, sceneId)) as SerializedMapData
+      const held = map.layers.flatMap((l) => (l.type === 'dungeon' ? l.children.map((c) => c.id) : []))
+      const ask = async (who: Seat) =>
+        await fetch(`http://127.0.0.1:${server.port}/api/scenes/${sceneId}/player-children`, {
+          headers: { Authorization: `Bearer ${ticket(server, who)}` },
+        })
+
+      const { ids } = (await (await ask({ role: 'dm', name: 'Ann', session: 'FGK' })).json()) as { ids: string[] }
+      expect(ids.sort()).toEqual(held.sort())
+      for (const prop of STRANDED) expect(ids).not.toContain(prop.id)
+      expect((await ask(seat)).status).toBe(403)
+    })
+  })
+
   it('gives the DM the file exactly as it was uploaded', async () => {
     await withServer({}, async (server) => {
       const { sceneId, dm } = await crypts(server, 'FGB', 1)

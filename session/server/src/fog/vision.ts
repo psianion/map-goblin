@@ -130,6 +130,8 @@ export interface Vision {
   keptLightsOf(sceneId: string): ReadonlySet<string> | null
   /** P9 — the real room ids a player's copy holds (the triggers module's `keptRoomsOf`). */
   keptRoomsOf(sceneId: string): ReadonlySet<string> | null
+  /** The map children a player's copy holds, for the DM's "As players see it". Null with no map. */
+  playerChildrenOf(sceneId: string): ReadonlySet<string> | null
   /**
    * Backs `tokensModule`'s level cut: which tokens a player's viewed level shows. Null on a
    * one-level map, for the DM, or with no map — every token shows.
@@ -408,6 +410,8 @@ export function createVision(stores: Stores): Vision {
     },
 
     keptRoomsOf: (sceneId) => compute(sceneId)?.explored ?? null,
+
+    playerChildrenOf: (sceneId) => compute(sceneId)?.playerChildren ?? null,
 
     levelFilterOf: (sceneId, viewer) => {
       if (viewer.role === 'dm') return null

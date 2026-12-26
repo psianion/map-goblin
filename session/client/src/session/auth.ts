@@ -411,6 +411,11 @@ export function getScenePrep(
   return request(`/api/scenes/${encodeURIComponent(sceneId)}/prep`, { method: 'GET' }, token);
 }
 
+/** GET /api/scenes/:id/player-children — DM only. The map children a player's copy holds; null with no map. */
+export function getPlayerChildren(sceneId: string, token: string): Promise<{ ids: string[] | null }> {
+  return request(`/api/scenes/${encodeURIComponent(sceneId)}/player-children`, { method: 'GET' }, token);
+}
+
 /** DELETE /api/sessions/:id — the DM closes the table (M1 Session popover). Broadcasts
  *  `session-ended` to every seat, including the caller's own — the store's existing handler
  *  is what actually tears the socket down; this just asks the server to send it. */
