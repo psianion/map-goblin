@@ -2,6 +2,8 @@
 //
 //   pnpm exec tsx scripts/bench-record.ts speed cold    1,000 player moves on a fresh process
 //   pnpm exec tsx scripts/bench-record.ts speed warm    the same after a 200-move warm-up
+//   pnpm exec tsx scripts/bench-record.ts speed warm fight   on the mover's turn in a running fight
+//   pnpm exec tsx scripts/bench-record.ts speed warm limit   the same with the speed limit on
 //   pnpm exec tsx scripts/bench-record.ts size          500 moves with Auto-explore on: rows and bytes per kind
 //   pnpm exec tsx scripts/bench-record.ts size script   the same for the record tests' scripted session
 //
@@ -14,7 +16,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 
-const [mode = 'speed', temperature = 'cold'] = process.argv.slice(2)
+const [mode = 'speed', temperature = 'cold', state = 'none'] = process.argv.slice(2)
+if (!['none', 'fight', 'limit'].includes(state)) throw new Error(`state is none, fight or limit, not '${state}'`)
 const dir = mkdtempSync(join(tmpdir(), 'bench-record-'))
 process.env.GAME_SERVER_DATA = dir
 
@@ -72,7 +75,7 @@ stores.maps.insert(SCENE, campaignId, 'Bench', JSON.stringify(map))
 stores.scenes.create(SCENE, campaignId, SCENE, 'Bench')
 const sessionId = stores.sessions.createSession(campaignId, 'BENCH1').id
 stores.sessions.setActiveScene(sessionId, SCENE)
-stores.sessions.setTableFlags(sessionId, { paused: false, movementLocked: false, started: true, playersMakePcs: true, lobbyShowsScene: false })
+stores.sessions.setTableFlags(sessionId, { paused: false, movementLocked: false, started: true, playersMakePcs: true, lobbyShowsScene: false, speedLimit: state === 'limit' })
 
 let errors = 0
 let lastError = ''
@@ -112,6 +115,20 @@ type TokensState = { byScene: Record<string, Record<string, { id: string; name: 
 const tokens = (stores.moduleState.get(campaignId, 'tokens') as TokensState).byScene[SCENE]
 const pc = Object.values(tokens).find((t) => t.name === 'Bram')!.id
 dm('tokens', 'assign', { sceneId: SCENE, id: pc, identityId: 'p-1' })
+if (state !== 'none') {
+  const rats = Object.values(tokens).filter((t) => t.id !== pc).slice(0, 5)
+  dm('initiative', 'start', {
+    sceneId: SCENE,
+    entries: [
+      { name: 'Bram', kind: 'pc', tokenId: pc, identityId: 'p-1', initiative: 20 },
+      ...rats.map((t) => ({ name: t.name, kind: 'npc', tokenId: t.id, initiative: 10 })),
+    ],
+  })
+  // Bram rolled highest: it is his turn throughout, and the timed moves stay one step from its start.
+  dm('initiative', 'begin', {})
+}
+// Off on a commit from before the speed limit, whatever was asked for.
+const limited = (stores.sessions.get(sessionId) as { speed_limit?: number }).speed_limit === 1
 if (Object.keys(tokens).length !== 200 || errors) throw new Error(`setup failed: ${Object.keys(tokens).length} tokens, ${lastError}`)
 
 const tick = () => new Promise<void>((done) => setImmediate(done))
@@ -136,6 +153,8 @@ if (mode === 'speed') {
     JSON.stringify({
       mode,
       temperature,
+      state,
+      limited,
       median: +pct(times, 0.5).toFixed(4),
       p95: +pct(times, 0.95).toFixed(4),
       max: +times.at(-1)!.toFixed(4),
