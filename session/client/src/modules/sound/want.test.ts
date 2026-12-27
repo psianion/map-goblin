@@ -36,6 +36,7 @@ function input(over: Partial<WantInput> = {}, sounds: PlacedSound[] = [fire()], 
   return {
     sound,
     started: true,
+    ended: false,
     combat: false,
     sceneId: 'sc1',
     listeners: [{ x: 5.5, y: 5.5 }],
@@ -99,6 +100,27 @@ describe('want', () => {
     expect(placed(input({ listeners: [{ x: 5.5, y: 5.5, levelId: 'L2' }] }))).toBeUndefined();
     expect(placed(input({ listeners: [{ x: 5.5, y: 5.5, levelId: 'L1' }] }))).toBeDefined();
     expect(placed(input({ listeners: [{ x: 5.5, y: 5.5 }] }, [fire({ levelId: 'L1' })]))).toBeDefined();
+  });
+
+  describe('a table loop', () => {
+    const sound: SoundState = { ...SOUND_INITIAL, loops: [{ id: 'w', soundId: 'ghost-whispers', volume: 0.5 }] };
+    const loop = (over: Partial<WantInput> = {}) => want(input({ sound, ...over })).find((v) => v.key === 'loop:w');
+
+    it('is heard at its volume under the music, by a seat on any level and by one with no token', () => {
+      const heard = { key: 'loop:w', soundId: 'ghost-whispers', bus: 'sounds', gain: 0.5, muffled: false };
+      expect(music(input({ sound }))).toHaveLength(1);
+      expect(loop()).toEqual(heard);
+      expect(loop({ listeners: [{ x: 90, y: 90, levelId: 'L2' }] })).toEqual(heard);
+      expect(loop({ listeners: [] })).toEqual(heard);
+      expect(loop({ sceneId: null, listeners: [] })).toEqual(heard);
+    });
+
+    it('is silent in the lobby, with table sound off, and once the table has ended', () => {
+      expect(loop({ started: false })).toBeUndefined();
+      expect(loop({ sound: { ...sound, on: false } })).toBeUndefined();
+      expect(loop({ ended: true })).toBeUndefined();
+      expect(music(input({ sound, ended: true }))).toHaveLength(1);
+    });
   });
 
   it('leaves out a sound the DM switched off', () => {

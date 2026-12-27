@@ -24,7 +24,7 @@ const OVERLAP: Record<Bus, number> = { music: 3, sounds: 1 };
 export const MUSIC_FADE_S = 2;
 /** A placed sound's gain follows its listener this smoothly. */
 export const SOUND_EASE_S = 0.15;
-/** A placed sound starting or stopping. */
+/** A placed sound or a table loop starting or stopping. */
 const SOUND_START_S = 0.4;
 /** The player's own levels. */
 const LEVEL_RAMP_S = 0.2;
@@ -141,6 +141,11 @@ class Mixer {
       this.drop(v, v.spec.bus === 'music' ? MUSIC_FADE_S : SOUND_START_S);
     }
     this.sayBlocked();
+  }
+
+  /** Whether a sound started now is heard now: a context still waiting for a press would keep it for later. */
+  running(): boolean {
+    return this.context()?.state === 'running';
   }
 
   /** One sound, once, on the sounds bus. */

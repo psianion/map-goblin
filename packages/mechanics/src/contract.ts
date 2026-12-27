@@ -60,6 +60,11 @@ export interface GameModule<S = unknown> {
    * as published again. Pure. Absent = nothing on a scene is play (placed sounds are setup).
    */
   resetScene?(state: S, sceneId: string): S
+  /**
+   * The state as a closing table leaves it for the next one. Pure; the same object back when
+   * nothing goes. Absent = all of it is kept.
+   */
+  closeTable?(state: S): S
 }
 
 export const ANY_ROLE: readonly Role[] = ['dm', 'player']

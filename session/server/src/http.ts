@@ -2092,7 +2092,7 @@ async function openSession(deps: HttpDeps, req: IncomingMessage, res: ServerResp
 
 /**
  * DELETE /api/sessions/:id (or POST .../end) — DM closes the table, once the closing card's picture
- * is taken (`keepClosingPicture`).
+ * is taken (`keepClosingPicture`). The loops playing for the whole table stop with it.
  */
 async function closeSession(
   deps: RouteDeps,
@@ -2116,6 +2116,7 @@ async function closeSession(
   await keepClosingPicture(deps, session)
   // Someone else may have closed or reset it during the wait: it is closed either way.
   if (deps.stores.sessions.get(sessionId)?.active === 1) {
+    deps.modules.closeTable({ campaignId: session.campaign_id, sessionId, sender: { role: 'dm', identityId: identity.id } })
     deps.stores.sessions.endSession(sessionId)
     deps.sessionManager.endSession(sessionId)
   }

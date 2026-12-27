@@ -70,8 +70,12 @@ export const SCENE_ZONES = {
 export const SCENE_CARDS = { scene: { min: 200, max: 260 } } satisfies Record<string, CardSize>;
 
 export const SOUND_ZONES = {
-  table: { min: 110, max: 130 },
-  music: { min: 564, max: 744 },
+  /** The switch, and a chip for each thing playing. */
+  table: { min: 150, max: 180 },
+  /** Four tracks and None at 56. */
+  music: { min: 312, max: 392 },
+  /** Two rows of six tiles at 56. */
+  board: { min: 376, max: 472 },
   placed: { min: 270, max: 'content', first: true },
 } satisfies Record<string, ZoneSize>;
 

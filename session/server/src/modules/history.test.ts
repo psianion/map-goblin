@@ -1,7 +1,9 @@
 // Undo for the DM: the diff, putting either side back, grouping, the cap and the redo list.
 import { describe, expect, it } from 'vitest'
 
+import type { ModuleContext } from '@dnd/mechanics/contract'
 import { fogHistory, getCell, regionOf, setCells, type RegionMask } from '@dnd/mechanics/fog'
+import { SOUND_INITIAL, soundModule, type SoundState } from '@dnd/mechanics/sound'
 import {
   HISTORY_MAX,
   History,
@@ -178,6 +180,45 @@ describe('History', () => {
     }
     expect(count).toBe(HISTORY_MAX)
     expect(last?.changes.tokens[0].before).toBe(5)
+  })
+})
+
+describe('table sounds', () => {
+  /** The state after one sound command. */
+  const after = (state: SoundState, action: string, payload: unknown): SoundState => {
+    let next = state
+    const refused = soundModule.handler(action, payload, {
+      sender: { role: 'dm', identityId: 'dm-1' },
+      state,
+      setState: (s: SoundState) => {
+        next = s
+      },
+    } as ModuleContext<SoundState>)
+    expect(refused).toBeUndefined()
+    return next
+  }
+  const { on, music, byScene } = SOUND_INITIAL
+  const old = { on, music, byScene }
+
+  it('a fired one-shot is no step and keeps the redo list, on a table stored before there were any too', () => {
+    for (const before of [SOUND_INITIAL, old as SoundState]) {
+      const h = new History()
+      h.record(step([{ path: ['a'], before: 1, after: 2 }]))
+      h.undo()
+      const changes = diff(before, after(before, 'play', { soundId: 'woman-scream' }))
+      expect(changes).toEqual([])
+      h.record(step([], { name: { module: 'sound', action: 'play' }, changes: { sound: changes } }))
+      expect(h.names()).toEqual({ undo: null, redo: { module: 'tokens', action: 'move' } })
+    }
+  })
+
+  it('undo stops a loop that was started and redo starts it again, firing no one-shot either way', () => {
+    const playing = after(SOUND_INITIAL, 'loop-add', { soundId: 'ghost-whispers' })
+    const changes = diff(SOUND_INITIAL, playing)
+    const now = after(playing, 'play', { soundId: 'woman-scream' })
+    const undone = applyChanges(now, changes, 'before') as SoundState
+    expect(undone).toEqual({ ...SOUND_INITIAL, shots: now.shots })
+    expect(applyChanges(undone, changes, 'after')).toEqual(now)
   })
 })
 

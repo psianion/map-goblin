@@ -8,7 +8,7 @@ import type { Listener } from '@dnd/core/src/shared/hearing';
 import { tokenLevelId } from '@dnd/core/src/shared/visionGate';
 import { useStore } from '@dnd/core/src/store/store';
 import type { InitiativeState } from '@dnd/mechanics/initiative';
-import { SOUND_INITIAL, type SoundState } from '@dnd/mechanics/sound';
+import { soundOf as filled, type MusicSlot, type SoundState, type TableShot } from '@dnd/mechanics/sound';
 import type { TokensState } from '@dnd/mechanics/tokens';
 import { sceneTriggersOf, type TriggerLogEntry, type TriggersState } from '@dnd/mechanics/triggers';
 import { useTableAssets } from '../../renderer/assetLoading';
@@ -20,7 +20,7 @@ import { tokensOf } from '../tokens/TokenRenderer';
 import { HearingMap } from './fields';
 import { mixer } from './mixer';
 import { readSoundSettings, subscribeSoundSettings } from './settings';
-import { cueGain, want } from './want';
+import { cueGain, musicSlot, want } from './want';
 
 /** How often the DM's view is read for where they hear from, when no token is selected. */
 const VIEW_POLL_MS = 300;
@@ -29,14 +29,32 @@ type Session = ReturnType<typeof useSessionStore.getState>;
 
 /** The `sound` slice with every field filled; an old table has none. */
 export function soundOf(session: Session['session']): SoundState {
-  const slice = session?.modules.sound as Partial<SoundState> | undefined;
-  return { ...SOUND_INITIAL, ...slice, music: { ...SOUND_INITIAL.music, ...slice?.music } };
+  return filled(session?.modules.sound as Partial<SoundState> | undefined);
 }
+
+/** The scene this seat hears: the one on screen, none in the lobby. */
+const heardScene = (s: Session): string | null => (isInLobby(s) || !s.loadedScene ? null : shownSceneId(s));
+
+/** From "roll initiative" on, as the combat bar counts it (`useCombatBar`). */
+function inCombat(s: Session, sceneId: string | null): boolean {
+  const initiative = s.session?.modules.initiative as InitiativeState | undefined;
+  return !!sceneId && !!initiative && initiative.status !== 'idle' && initiative.sceneId === sceneId;
+}
+
+/** The music slot playing now. */
+export const liveSlot = (s: Session): MusicSlot => musicSlot(tableOf(s.session).started, inCombat(s, heardScene(s)));
 
 /** New trap lines carrying a sound, out of ones not seen. Exported for the tests. */
 export function newCues(log: readonly TriggerLogEntry[], seen: Set<string>): TriggerLogEntry[] {
   const fresh = log.filter((e) => e.sound && !seen.has(e.id));
   for (const e of log) seen.add(e.id);
+  return fresh;
+}
+
+/** The shots not seen yet; every one there is seen from now on. */
+function newShots(shots: readonly TableShot[], seen: Set<string>): TableShot[] {
+  const fresh = shots.filter((shot) => !seen.has(shot.id));
+  for (const shot of shots) seen.add(shot.id);
   return fresh;
 }
 
@@ -75,6 +93,8 @@ export function startSoundDirector(): () => void {
   let seenScene: string | null = null;
   let seenSeeks = 0;
   const seen = new Set<string>();
+  let shotsAt: { snapshots: number; seeks: number } | null = null;
+  const seenShots = new Set<string>();
 
   const update = (): void => {
     const s = useSessionStore.getState();
@@ -88,10 +108,17 @@ export function startSoundDirector(): () => void {
     const m = session?.modules;
     const next = [
       m?.sound, m?.table, m?.initiative, m?.tokens, m?.triggers, s.loadedScene, s.you, session?.activeSceneId,
-      core.layers, core.levels, core.ui.activeLevelId, selected, view, settings, replay, lobby, lobbyPainted, drawn,
+      core.layers, core.levels, core.ui.activeLevelId, selected, view, settings, replay, lobby, lobbyPainted, drawn, s.snapshots, s.sessionEnded,
     ];
     if (next.length === deps.length && next.every((d, i) => d === deps[i])) return;
     deps = next;
+
+    const sound = soundOf(session);
+    // Shots a snapshot or a replay's jump brought are history, whatever else is going on here.
+    const live = shotsAt?.snapshots === s.snapshots && shotsAt.seeks === replay.seeks;
+    if (!live) seenShots.clear();
+    const shots = newShots(sound.shots, seenShots);
+    shotsAt = { snapshots: s.snapshots, seeks: replay.seeks };
 
     if (!session || !s.you || (replay.on && replay.paused)) {
       mixer.apply([]);
@@ -109,15 +136,13 @@ export function startSoundDirector(): () => void {
     }
     mixer.setAllowLoad(lobby ? lobbyPainted : drawn);
 
-    const sound = soundOf(session);
-    const sceneId = lobby || !s.loadedScene ? null : shownSceneId(s);
-    const initiative = m?.initiative as InitiativeState | undefined;
+    const sceneId = heardScene(s);
     map.setLayers(core.layers);
     const input = {
       sound,
       started: tableOf(session).started,
-      // From "roll initiative" on, as the combat bar counts it (`useCombatBar`).
-      combat: !!sceneId && !!initiative && initiative.status !== 'idle' && initiative.sceneId === sceneId,
+      ended: s.sessionEnded,
+      combat: inCombat(s, sceneId),
       sceneId,
       listeners: sceneId ? listenersOf(s, sceneId, view) : [],
       firstLevelId: core.levels[0]?.id,
@@ -126,6 +151,11 @@ export function startSoundDirector(): () => void {
     };
     mixer.setLevels(settings, sound.on);
     mixer.apply(want(input));
+
+    // Dropped, never kept for later, by a seat whose browser is still waiting for a press.
+    if (live && shots.length > 0 && sound.on && input.started && !input.ended && (!replay.on || replay.cues) && mixer.running()) {
+      for (const shot of shots) mixer.playOnce(shot.soundId, shot.volume, false);
+    }
 
     // A trap's sound: lines already there when the scene is first seen are history.
     const triggers = m?.triggers as TriggersState | undefined;

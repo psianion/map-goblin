@@ -491,6 +491,22 @@ export class ModuleRegistry {
   }
 
   /**
+   * The table closes: what each module does not keep for the next one (`closeTable`) goes, and
+   * the record is told while the session is still open. Nothing is broadcast: every seat is told
+   * the end next.
+   */
+  closeTable(at: WrittenAt): void {
+    for (const module of this.modules.values()) {
+      const state = module.closeTable ? this.store.get(at.campaignId, module.name) : undefined
+      if (state === undefined) continue
+      const next = module.closeTable!(state)
+      if (next === state) continue
+      this.store.put(at.campaignId, module.name, next)
+      this.wroteOutside(at, module.name, 'close', state, next)
+    }
+  }
+
+  /**
    * Table reset — the campaign's modules put back to the states given (a session's Start, made
    * ready by the caller), with every scene in `gone` forgotten out of them. A module not named
    * keeps what it has. Nothing is broadcast: the session this happens under is ending.

@@ -82,9 +82,10 @@ export interface DiffStats {
 
 /**
  * A `log` (the slice's own, or a scene's in triggers) is never part of a step: an undo neither
- * drops the lines written since nor brings back old ones.
+ * drops the lines written since nor brings back old ones. Nor are sound's `shots`: a fired
+ * one-shot is heard and gone, so it is nothing to undo and leaves the redo list alone.
  */
-const skipped = (key: string): boolean => key === 'log'
+const skipped = (key: string): boolean => key === 'log' || key === 'shots'
 
 /** A copied array holding the very same items is no change (triggers copies its lists). */
 const sameItems = (a: unknown, b: unknown): boolean =>

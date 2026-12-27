@@ -1,56 +1,55 @@
-import { SecondaryButton, Switch, cn } from '@dnd/ui';
-import { Flame, Plus, Volume2, VolumeX } from '@dnd/ui/icons';
+import { useState } from 'react';
+import { SecondaryButton, Seg, Switch, SwitchRow, cn } from '@dnd/ui';
+import { Flame, Plus } from '@dnd/ui/icons';
 import type { MusicSlot } from '@dnd/mechanics/sound';
 import { useSessionStore } from '../../session/store';
 import { useActiveTool } from '../../session/tools';
 import { countOf } from '../../shell/dock/count';
-import { CARD, CARD_NAME, CardRow, Reason, Zone, Zones } from '../../shell/dock/parts';
+import { CARD, CARD_NAME, CardRow, Reason, SEG_WIDE, Zone, Zones } from '../../shell/dock/parts';
 import { SOUND_CARDS, SOUND_ZONES } from '../../shell/dock/rules';
-import { ToggleCard } from '../../shell/dock/ToggleCard';
+import { useTable } from '../../shell/lobby/lobbyState';
 import { useTableShell } from '../../shell/tableShell';
 import { showOnLevel } from '../map/levels';
-import { loadCatalogue, useCatalogue, useCatalogueFailed } from './catalogue';
-import { soundOf } from './director';
+import { loadCatalogue, useCatalogue, useCatalogueFailed, type SoundEntry } from './catalogue';
+import { liveSlot, soundOf } from './director';
 import { KIND_ICON } from './kindIcon';
 import { sendSound } from './place';
+import { PlayingNow } from './PlayingNow';
 import { usePlaceBlocked, useSceneSounds, useSoundLevel } from './sceneSounds';
 import { SoundTiles } from './SoundTiles';
 
-const SLOTS: { slot: MusicSlot; label: string }[] = [
-  { slot: 'lobby', label: 'Lobby' },
-  { slot: 'table', label: 'Table' },
-  { slot: 'combat', label: 'Combat' },
+const SLOTS: { value: MusicSlot; label: string }[] = [
+  { value: 'lobby', label: 'Lobby' },
+  { value: 'table', label: 'Table' },
+  { value: 'combat', label: 'Combat' },
 ];
 
 const useSound = () => soundOf(useSessionStore((s) => s.session));
 
-/** The Sound tab: the master switch, the three music slots, and this scene's placed sounds. */
+/** The Sound tab: the master switch and what is playing, the music, the Board, and this scene's placed sounds. */
 export function SoundBody() {
   const sound = useSound();
   return (
     <Zones data-testid="sound-body">
       <Zone label="Table sound" size={SOUND_ZONES.table}>
-        <ToggleCard
-          title="Sound"
-          caption={sound.on ? 'Everyone hears it' : 'Nobody hears it'}
-          on={sound.on}
-          icon={VolumeX}
-          onIcon={Volume2}
-          onClick={() => sendSound('set-on', { on: !sound.on })}
-          data-testid="sound-on"
-        />
+        <SwitchRow label="Sound" className="w-full shrink-0" checked={sound.on} onCheckedChange={(on) => sendSound('set-on', { on })} />
+        <PlayingNow />
       </Zone>
       <Music />
+      <Board />
       <Placed />
     </Zones>
   );
 }
 
-/** The three music slots side by side, each a row of tiles with None first. */
+/** One music slot's tiles with None first, and the switch between the three: the slot playing now, until the DM picks another. */
 function Music() {
   const sound = useSound();
   const music = useCatalogue().filter((s) => s.kind === 'music');
   const failed = useCatalogueFailed();
+  const live = useSessionStore(liveSlot);
+  const [picked, setPicked] = useState<MusicSlot | null>(null);
+  const slot = picked ?? live;
   // On the zone's own line, so a failed list takes no room from the slots.
   const hint = failed ? (
     <span role="alert" className="text-danger" data-testid="sound-list-failed">
@@ -69,22 +68,56 @@ function Music() {
   );
   return (
     <Zone label="Music" hint={hint} size={SOUND_ZONES.music}>
-      <div className="flex min-h-0 flex-1 gap-6" data-testid="sound-music">
-        {SLOTS.map(({ slot, label }) => (
-          <div key={slot} role="group" aria-label={`${label} music`} className="flex min-w-0 flex-1 basis-0 flex-col gap-1">
-            <span className="text-xs leading-[1.375rem] text-text-2">{label}</span>
-            <SoundTiles
-              testId={`sound-music-${slot}`}
-              sounds={music}
-              value={sound.music[slot]}
-              none
-              row={SOUND_CARDS.track}
-              disabled={!sound.on}
-              onPick={(soundId) => sendSound('set-music', { slot, soundId })}
-            />
-          </div>
-        ))}
-      </div>
+      <Seg
+        aria-label="Music for"
+        className={cn(SEG_WIDE, 'shrink-0')}
+        options={SLOTS.map((s) => ({ ...s, testId: `sound-slot-${s.value}` }))}
+        value={slot}
+        onValueChange={(v) => setPicked(v as MusicSlot)}
+      />
+      <SoundTiles
+        testId={`sound-music-${slot}`}
+        sounds={music}
+        value={sound.music[slot]}
+        none
+        row={SOUND_CARDS.track}
+        disabled={!sound.on}
+        onPick={(soundId) => sendSound('set-music', { slot, soundId })}
+      />
+    </Zone>
+  );
+}
+
+/** Every repeating sound and one-shot, one press each for the whole table: a loop starts or stops, a one-shot plays. */
+function Board() {
+  const sound = useSound();
+  const { started } = useTable();
+  const catalogue = useCatalogue();
+  const loopOf = (soundId: string) => sound.loops.find((l) => l.soundId === soundId);
+  const press = (soundId: string | null): void => {
+    const entry = catalogue.find((s) => s.id === soundId);
+    if (!entry) return;
+    if (entry.kind === 'once') return sendSound('play', { soundId });
+    const loop = loopOf(entry.id);
+    if (loop) sendSound('loop-stop', { id: loop.id });
+    else sendSound('loop-add', { soundId });
+  };
+  const why = (s: SoundEntry): string | null =>
+    !sound.on ? 'Table sound is off' : s.kind === 'once' && !started ? 'The table has not started yet' : null;
+  const hint = !sound.on ? 'Turn table sound on to play these.' : started ? 'One press, and everyone hears it.' : 'Heard once the table starts.';
+  return (
+    <Zone label="Board" hint={hint} size={SOUND_ZONES.board}>
+      <SoundTiles
+        testId="sound-board"
+        sounds={[...catalogue.filter((s) => s.kind === 'loop'), ...catalogue.filter((s) => s.kind === 'once')]}
+        pressed={(s) => (s.kind === 'loop' ? !!loopOf(s.id) : undefined)}
+        why={why}
+        disabled={!sound.on}
+        row={SOUND_CARDS.track}
+        rows={2}
+        playLabel={(s) => `Preview ${s.title}, for you only`}
+        onPick={press}
+      />
     </Zone>
   );
 }

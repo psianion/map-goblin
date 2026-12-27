@@ -122,6 +122,8 @@ export interface SessionStore {
   tableUpdated: boolean;
   you: PlayerInfo | null;
   session: SessionState | null;
+  /** Whole snapshots taken in so far: one more is a join, a reconnect or a replay's jump, and all it holds is history. */
+  snapshots: number;
   /** Roster changes seen this tab's lifetime, oldest first, capped. */
   presence: PresenceEvent[];
   mapData: unknown | null;
@@ -312,6 +314,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
   tableUpdated: false,
   you: null,
   session: null,
+  snapshots: 0,
   presence: [],
   mapData: null,
   docShown: null,
@@ -395,7 +398,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
           resyncing.clear();
           for (const module of Object.keys(msg.state.modules)) moduleSeqs.set(module, 0);
           const missed = msg.you.role === 'dm' ? [] : missedScenes(get().session, msg.state);
-          set({ session: msg.state, you: msg.you });
+          set({ session: msg.state, you: msg.you, snapshots: get().snapshots + 1 });
           recutScenes(missed);
           break;
         }

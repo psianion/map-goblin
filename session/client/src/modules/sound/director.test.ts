@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SOUND_INITIAL, type PlacedSound } from '@dnd/mechanics/sound';
+import { SOUND_INITIAL, type PlacedSound, type SoundState, type TableShot } from '@dnd/mechanics/sound';
 import { TABLE_INITIAL } from '@dnd/mechanics/table';
 import type { TriggerLogEntry } from '@dnd/mechanics/triggers';
 import { useSessionStore } from '../../session/store';
@@ -149,6 +149,121 @@ describe('a replay', () => {
     seat(6.5, [cue('a'), cue('b')]);
     setReplaySound({ cues: true });
     expect(once).not.toHaveBeenCalled();
+  });
+});
+
+describe('what the whole table hears', () => {
+  const shot = (id: string): TableShot => ({ id, soundId: 'woman-scream', volume: 0.8, at: 0 });
+  const WHISPERS = { id: 'w', soundId: 'ghost-whispers', volume: 0.5 };
+  let stop: () => void = () => {};
+  let running: ReturnType<typeof vi.spyOn>;
+  let applied: ReturnType<typeof vi.spyOn>;
+  let once: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    applied = vi.spyOn(mixer, 'apply');
+    once = vi.spyOn(mixer, 'playOnce').mockImplementation(() => undefined);
+    running = vi.spyOn(mixer, 'running').mockReturnValue(true);
+    seat(6.5);
+  });
+  afterEach(() => {
+    stop();
+    setReplaying(false);
+    useSessionStore.setState({ sessionEnded: false });
+    vi.restoreAllMocks();
+  });
+
+  /** The table's session with these sounds. */
+  const withSound = (over: Partial<SoundState>, started = true) => {
+    const session = useSessionStore.getState().session!;
+    return { ...session, modules: { ...session.modules, table: { ...TABLE_INITIAL, started }, sound: { ...SOUND_INITIAL, ...over } } };
+  };
+  /** A write by the DM reaching this seat. */
+  const update = (over: Partial<SoundState>, started = true) => useSessionStore.setState({ session: withSound(over, started) } as never);
+  /** A whole snapshot: a join or a reconnect. */
+  const snapshot = (over: Partial<SoundState>) =>
+    useSessionStore.getState().applyServerMessage({ type: 'session-state', state: withSound(over), you: ME } as never);
+  const loopNow = () => (applied.mock.lastCall![0] as { key: string }[]).some((v) => v.key === 'loop:w');
+
+  it('plays a fired shot exactly once, at its volume, and the same sound fired again', () => {
+    stop = startSoundDirector();
+    update({ shots: [shot('a')] });
+    expect(once.mock.calls).toEqual([['woman-scream', 0.8, false]]);
+    seat(7.5);
+    update({ shots: [shot('a')] });
+    update({ shots: [shot('a')], loops: [WHISPERS] });
+    expect(once).toHaveBeenCalledTimes(1);
+    update({ shots: [shot('a'), shot('b')] });
+    expect(once).toHaveBeenCalledTimes(2);
+  });
+
+  it('plays none that a join or a reconnect brings, and the next one fired after it', () => {
+    snapshot({ shots: [shot('a')] });
+    stop = startSoundDirector();
+    expect(once).not.toHaveBeenCalled();
+    snapshot({ shots: [shot('a'), shot('b')] });
+    expect(once).not.toHaveBeenCalled();
+    update({ shots: [shot('a'), shot('b'), shot('c')] });
+    expect(once).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a shot, and does not keep it, while the browser waits for a press or table sound is off', () => {
+    stop = startSoundDirector();
+    running.mockReturnValue(false);
+    update({ shots: [shot('a')] });
+    running.mockReturnValue(true);
+    update({ on: false, shots: [shot('a'), shot('b')] });
+    update({ shots: [shot('a'), shot('b')] });
+    expect(once).not.toHaveBeenCalled();
+  });
+
+  it('is silent in the lobby: a loop starts with the table, a shot fired before it is never heard', () => {
+    update({}, false);
+    stop = startSoundDirector();
+    update({ loops: [WHISPERS], shots: [shot('a')] }, false);
+    expect(loopNow()).toBe(false);
+    update({ loops: [WHISPERS], shots: [shot('a')] });
+    expect(loopNow()).toBe(true);
+    update({ loops: [WHISPERS], shots: [shot('a')] }, false);
+    expect(loopNow()).toBe(false);
+    expect(once).not.toHaveBeenCalled();
+  });
+
+  it('stops the loops of a table that has ended, and leaves the music as it is', () => {
+    update({ loops: [WHISPERS] });
+    stop = startSoundDirector();
+    expect(loopNow()).toBe(true);
+    useSessionStore.setState({ sessionEnded: true });
+    expect(loopNow()).toBe(false);
+    expect((applied.mock.lastCall![0] as { key: string }[]).some((v) => v.key.startsWith('music:'))).toBe(true);
+    update({ loops: [WHISPERS], shots: [shot('a')] });
+    expect(once).not.toHaveBeenCalled();
+  });
+
+  it('in a replay plays a shot as its row is played, none a jump brings, and none at 4×', () => {
+    setReplaying(true);
+    stop = startSoundDirector();
+    let seeks = 0;
+    const jump = (shots: TableShot[]) => {
+      setReplaySound({ cues: false });
+      update({ shots });
+      setReplaySound({ seeks: ++seeks });
+      setReplaySound({ cues: true });
+    };
+    update({ shots: [shot('a')] });
+    setReplaySound({ paused: false, cues: true });
+    expect(once).not.toHaveBeenCalled();
+    update({ shots: [shot('a'), shot('b')] });
+    expect(once).toHaveBeenCalledTimes(1);
+    jump([shot('a'), shot('b'), shot('c')]);
+    jump([shot('a')]);
+    expect(once).toHaveBeenCalledTimes(1);
+    update({ shots: [shot('a'), shot('b')] });
+    expect(once).toHaveBeenCalledTimes(2);
+    setReplaySound({ cues: false });
+    update({ shots: [shot('a'), shot('b'), shot('c')] });
+    setReplaySound({ cues: true });
+    expect(once).toHaveBeenCalledTimes(2);
   });
 });
 
