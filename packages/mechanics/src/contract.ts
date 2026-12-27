@@ -14,6 +14,8 @@ export interface Viewer {
   identityId: string
   /** One of the bot's own seats (the identity row's service mark), never inferred from a name. */
   service?: true
+  /** A picture's own viewer: the level it is drawn on, over the one the seat looks at. */
+  viewLevelId?: string
 }
 
 /** A typed refusal delivered to the sender alone; the connection stays open. */

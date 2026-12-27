@@ -415,6 +415,16 @@ describe('Reset session (POST /api/sessions/:id/reset)', () => {
     })
   })
 
+  it('asks for no closing picture in a campaign without the bot, and mints the bot no seat', async () => {
+    await withTable(async (t) => {
+      await t.start()
+      expect((await call(t.server, 'POST', `/api/sessions/${t.sessionId}/reset`, { token: t.dmToken })).status).toBe(200)
+      expect(t.dm.frames.some((m) => m.type === 'view-request')).toBe(false)
+      expect(t.server.stores.identities.findService(t.campaignId, 'dm')).toBeUndefined()
+      expect(t.server.stores.identities.findService(t.campaignId, 'player')).toBeUndefined()
+    })
+  })
+
   it('a republished map and a deleted scene come through it', async () => {
     await withTable(async (t) => {
       // State on the second scene before Start, so the snapshot holds it.

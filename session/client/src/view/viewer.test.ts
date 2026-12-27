@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlayerInfo, SessionState } from '@dnd/core/src/shared/protocol';
 import { useSessionStore } from '../session/store';
-import { isViewJob } from './messages';
-import { loadView, placeholdersIn, sceneArtIds, startViewer, waitForArt, withoutHiddenTokens } from './viewer';
+import { viewedLevel, type TriggersState } from '@dnd/mechanics/triggers';
+import { VIEW_HEIGHT, VIEW_WIDTH, isViewJob } from './messages';
+import { cameraOn, loadView, pinnedTo, placeholdersIn, sceneArtIds, startViewer, waitForArt, withoutHiddenTokens } from './viewer';
 
 // As in loadSceneMap.test: image decoding and texture warm-up need a GPU and IndexedDB, which
 // are beside the point of what this page is allowed to hold.
@@ -69,13 +70,13 @@ const MAP = {
 
 let calls: { url: string; auth: string | undefined }[] = [];
 
-function serve(state: SessionState, you: PlayerInfo = BOT) {
+function serve(state: SessionState, you: PlayerInfo = BOT, view?: object) {
   calls = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       calls.push({ url, auth: (init?.headers as Record<string, string> | undefined)?.Authorization });
-      if (url.includes('/view-state')) return { ok: true, json: async () => ({ state, you }) };
+      if (url.includes('/view-state')) return { ok: true, json: async () => ({ state, you, view }) };
       if (url.includes('/api/maps/scene-1')) return { ok: true, json: async () => structuredClone(MAP) };
       return { ok: false, status: 404, statusText: 'Not Found' };
     }),
@@ -140,6 +141,36 @@ describe('the players view page', () => {
     expect(isViewJob({ ...JOB, token: '' })).toBe(false);
     expect(isViewJob({ sessionId: 'a', sceneId: 'b', token: 'c' })).toBe(false);
     expect(isViewJob(null)).toBe(false);
+  });
+
+  it('a picture of the party looks at its level and answers what to frame; the next of the whole map looks where any seat does', async () => {
+    const view = { levelId: 'attic', frame: { x: 0, y: 0, w: 9, h: 9 } };
+    const pinned = () => (useSessionStore.getState().session!.modules.triggers as TriggersState | undefined)?.byScene['scene-1']?.seatLevel;
+    serve(stateWith(), BOT, view);
+    expect(await loadView(JOB)).toEqual(view);
+    expect(pinned()).toEqual({ 'bot-player': 'attic' });
+    serve(stateWith());
+    expect(await loadView(JOB)).toBeUndefined();
+    expect(pinned()).toBeUndefined();
+  });
+
+  it('pins its own seat only, over the scene’s start level, and keeps the rest of the state', () => {
+    const state = stateWith();
+    state.modules.triggers = { byScene: { 'scene-1': { startLevelId: 'hall', seatLevel: { pim: 'cellar' }, lightEdits: {}, lightOverrides: {} }, 'scene-2': { lightEdits: {} } } };
+    const next = pinnedTo(state, 'scene-1', 'bot-player', 'attic').modules.triggers as TriggersState;
+    const looks = (identityId: string) => viewedLevel(next.byScene['scene-1']!, [], { role: 'player', identityId }, 'ground');
+    expect([looks('bot-player'), looks('pim'), looks('aino')]).toEqual(['attic', 'cellar', 'hall']);
+    expect(next.byScene['scene-2']).toEqual({ lightEdits: {} });
+  });
+
+  it('fits the frame in the picture, whichever side is the tighter, with its middle in the middle', () => {
+    for (const frame of [{ x: 10, y: 4, w: 9, h: 9 }, { x: -6, y: 2, w: 40, h: 9 }]) {
+      const { zoom, x, y } = cameraOn(frame);
+      expect(zoom).toBe(Math.min(VIEW_WIDTH / frame.w, VIEW_HEIGHT / frame.h));
+      expect(x + (frame.x + frame.w / 2) * zoom).toBeCloseTo(VIEW_WIDTH / 2);
+      expect(y + (frame.y + frame.h / 2) * zoom).toBeCloseTo(VIEW_HEIGHT / 2);
+    }
+    expect(cameraOn({ x: 10, y: 4, w: 9, h: 9 }).zoom).toBe(80);
   });
 
   it('keeps a state with no tokens as it is', () => {

@@ -419,7 +419,7 @@ export function createVision(stores: Stores): Vision {
       const computed = compute(sceneId)
       const levels = computed?.map.data.levels ?? []
       if (!computed || levels.length <= 1) return null
-      const viewed = viewedLevel(computed.triggers, Object.values(computed.tokens), viewer, groundLevelId(computed.map.data))
+      const viewed = viewer.viewLevelId ?? viewedLevel(computed.triggers, Object.values(computed.tokens), viewer, groundLevelId(computed.map.data))
       return (levelId) => onLevel(computed.map.data, { levelId }, viewed)
     },
   }

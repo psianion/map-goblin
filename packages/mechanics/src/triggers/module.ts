@@ -79,6 +79,8 @@ export interface EncounterEffects {
   spawn: {
     id: string
     name: string
+    /** The name without its number: what a token type of the library is matched by. */
+    base: string
     x: number
     y: number
     size: MonsterEntry['size'] & string
@@ -1311,6 +1313,7 @@ function runEncounter(
         spawn.push({
           id,
           name,
+          base,
           x,
           y,
           size: monster.size ?? 'medium',

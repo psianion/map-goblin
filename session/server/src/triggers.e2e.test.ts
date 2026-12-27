@@ -461,7 +461,7 @@ describe('a fired encounter (prep v2)', () => {
     enabled: true,
   }
 
-  it('spawns hostile tokens at the zone and seeds the tracker, HP behind the screen', async () => {
+  it('spawns hidden hostile tokens at the zone and seeds the tracker, HP behind the screen', async () => {
     await withServer(async (server) => {
       const { campaignId, dmToken, mintPlayer } = seed(server, {
         version: 2,
@@ -492,7 +492,8 @@ describe('a fired encounter (prep v2)', () => {
       for (const t of spawned) {
         expect(t.disposition).toBe('hostile')
         expect(t.ownerId).toBeNull()
-        expect(t.hidden).toBe(false)
+        // Hidden until the fight begins.
+        expect(t).toMatchObject({ hidden: true, revealOnBegin: true })
         // Inside/around the trap zone (anchor 12,12 with a 2-ring fan and grid snap).
         expect(Math.abs(t.x - 12)).toBeLessThanOrEqual(3)
         expect(Math.abs(t.y - 12)).toBeLessThanOrEqual(3)

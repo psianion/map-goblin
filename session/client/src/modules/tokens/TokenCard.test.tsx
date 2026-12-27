@@ -6,7 +6,7 @@ import { useTokenInteraction } from './drag';
 import { TokenCards } from './TokenCard';
 import { DEFAULT_LIGHT } from './sight';
 import { useTokensTab } from './tokensTabState';
-import { BRAM, DM, YARA, seat, sent, token, tokensState } from './playTestSeat';
+import { BRAM, DM, YARA, def, seat, sent, token, tokensState } from './playTestSeat';
 
 beforeEach(() => useTokenInteraction.setState({ selectedId: null, selectedIds: [], draggingId: null, cardOpen: false, railOpen: null }));
 afterEach(cleanup);
@@ -75,6 +75,36 @@ describe('token card', () => {
       ['tokens', 'update', { id: 'ogre', light: DEFAULT_LIGHT }],
       ['tokens', 'update', { id: 'ogre', light: null }],
     ]);
+  });
+
+  it('a token with no type takes a picture on its own card; one with a type is left to the type editor', async () => {
+    const spy = seat({ tokens: tokensState([ogre]) });
+    useTokenInteraction.getState().openCard('ogre');
+    render(<TokenCards />);
+    fireEvent.click(screen.getByTestId('token-card-picture'));
+    // The same card, its actions gone while the picture is open.
+    expect(screen.getByTestId('token-card').contains(screen.getByTestId('token-art-editor'))).toBe(true);
+    expect(screen.queryByTestId('token-card-delete')).toBeNull();
+    fireEvent.click(screen.getByTestId('token-art-cancel'));
+    expect(screen.queryByTestId('token-art-editor')).toBeNull();
+    fireEvent.click(screen.getByTestId('token-card-picture'));
+    fireEvent.click(screen.getByTestId('token-art-save'));
+    // A ring nobody touched is not written.
+    await waitFor(() => expect(sent(spy)).toEqual([['tokens', 'update', { id: 'ogre', imageAssetId: null }]]));
+    expect(screen.queryByTestId('token-art-editor')).toBeNull();
+    fireEvent.click(screen.getByTestId('token-card-picture'));
+    fireEvent.click(screen.getByTestId('token-art-ring-none'));
+    fireEvent.click(screen.getByTestId('token-art-save'));
+    await waitFor(() => expect(sent(spy)[1]).toEqual(['tokens', 'update', { id: 'ogre', imageAssetId: null, ring: 'none' }]));
+
+    const typed = token({ id: 'gob', name: 'Goblin', defId: 'goblin' });
+    act(() => void seat({ tokens: tokensState([typed], [def({ id: 'goblin', name: 'Goblin' })]) }));
+    act(() => useTokenInteraction.getState().openCard('gob'));
+    expect(screen.getByTestId('token-card').textContent).toContain('Goblin');
+    expect(screen.queryByTestId('token-card-picture')).toBeNull();
+    // Its type deleted since: it has none to take one from either.
+    act(() => void seat({ tokens: tokensState([typed]) }));
+    expect(screen.getByTestId('token-card-picture')).toBeTruthy();
   });
 
   it('keeps play actions only: no Owner, Nameplate, HP bar, Level or Frame', () => {

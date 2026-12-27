@@ -19,7 +19,7 @@ import type { Viewer } from '../contract'
 import { viewedLevel, type SceneTriggers } from '../triggers/types'
 import { tokensModule as buildTokens } from './module'
 import { LEVEL_SPOT_FULL, NO_LEVEL_SPOT, SOLID_GROUND } from './types'
-import type { SceneVision, Token, TokensState } from './types'
+import type { SceneVision, Token, TokenDef, TokensState } from './types'
 
 const DM: Viewer = { role: 'dm', identityId: 'dm-1' }
 const P1: Viewer = { role: 'player', identityId: 'p-1' }
@@ -1003,9 +1003,10 @@ describe('redact by the point a token stands on', () => {
 
 describe('spawn (internal, prep v2 encounters)', () => {
   /** The server's own call site — direct handler invocation, the way dispatchInternal runs it. */
-  function spawnInternal(state: TokensState, payload: unknown) {
+  const spawnInternal = (state: TokensState, payload: unknown) => internal(state, 'spawn', payload)
+  function internal(state: TokensState, action: string, payload: unknown) {
     let next = state
-    const error = tokensModule.handler('spawn', payload, {
+    const error = tokensModule.handler(action, payload, {
       campaignId: 'c-1',
       sessionId: 's-1',
       activeSceneId: SCENE,
@@ -1022,13 +1023,13 @@ describe('spawn (internal, prep v2 encounters)', () => {
 
   it('is not a wire command for any role', () => {
     for (const sender of [DM, P1]) {
-      expect(run(stateWith(), sender, 'spawn', { tokens: [] }).error).toMatchObject({
-        code: 'invalid-command',
-      })
+      for (const action of ['spawn', 'reveal']) {
+        expect(run(stateWith(), sender, action, { tokens: [] }).error).toMatchObject({ code: 'invalid-command' })
+      }
     }
   })
 
-  it('materializes hostile, unowned, visible tokens with the caller-minted ids', () => {
+  it('materializes hostile, unowned, hidden tokens with the caller-minted ids', () => {
     const { error, next } = spawnInternal(stateWith(), {
       sceneId: SCENE,
       tokens: [
@@ -1042,7 +1043,8 @@ describe('spawn (internal, prep v2 encounters)', () => {
     expect(placed.etok1).toMatchObject({
       name: 'Goblin 1',
       disposition: 'hostile',
-      hidden: false,
+      kind: 'monster',
+      hidden: true,
       ownerId: null,
       defId: null,
       size: 'medium',
@@ -1072,6 +1074,78 @@ describe('spawn (internal, prep v2 encounters)', () => {
     })
     expect(error).toBeNull()
     expect(next.byScene[SCENE].etok1).toBeUndefined()
+  })
+
+  const def = (over: Partial<TokenDef>): TokenDef => ({
+    id: 'def', name: 'Ghoul', imageAssetId: 'pic', size: 'large', disposition: 'neutral', sight: null, light: null, kind: 'monster', ...over,
+  })
+  const withLibrary = (...defs: TokenDef[]): TokensState => ({ ...stateWith(), library: Object.fromEntries(defs.map((d) => [d.id, d])) })
+  const ghoul = (over: object = {}) => ({ id: 'etok1', name: 'Ghoul 2', base: 'Ghoul', x: 4, y: 4, size: 'medium', ...over })
+
+  it('a monster whose name is a type’s, in any case, is placed from it and stays the encounter’s', () => {
+    const type = def({
+      name: ' ghoul ', kind: 'npc', hp: { current: 3, max: 22 }, ac: 12, speed: 30, passive: 10, ring: '#aa0000',
+      light: { dim: 4, bright: 2, color: '#ffffff', angle: 360 }, sight: { range: 12, angle: 360, visionMode: 'darkvision' },
+      nameplate: 'always', showHp: 'all', ownerIdentityId: 'p-1', ownerName: 'Borin',
+    })
+    const { error, next } = spawnInternal(withLibrary(type), { sceneId: SCENE, tokens: [ghoul()] })
+    expect(error).toBeNull()
+    const placed = next.byScene[SCENE].etok1
+    expect(placed).toMatchObject({
+      name: 'Ghoul 2', defId: 'def', imageAssetId: 'pic', size: 'large', disposition: 'hostile', kind: 'monster', hidden: true, ownerId: null,
+      // The whole pool, not what is left of the type's.
+      hp: { current: 22, max: 22 },
+      ac: 12, speed: 30, passive: 10, ring: '#aa0000', light: type.light, sight: type.sight, nameplate: 'always', showHp: 'all',
+      // A large token snaps to a crossing.
+      x: 4, y: 4,
+    })
+    expect('ownerIdentityId' in placed || 'ownerName' in placed).toBe(false)
+  })
+
+  it('the key’s own art and HP come before the type’s; the size is the type’s', () => {
+    const { next } = spawnInternal(withLibrary(def({ hp: { current: 22, max: 22 }, packAsset: { packId: 'p', assetId: 'type' } })), {
+      sceneId: SCENE,
+      tokens: [ghoul({ hp: 9, packAsset: { packId: 'p', assetId: 'key' } }), ghoul({ id: 'etok2' })],
+    })
+    expect(next.byScene[SCENE].etok1).toMatchObject({ hp: { current: 9, max: 9 }, packAsset: { packId: 'p', assetId: 'key' }, imageAssetId: null, size: 'large' })
+    expect(next.byScene[SCENE].etok2).toMatchObject({ hp: { current: 22, max: 22 }, packAsset: { packId: 'p', assetId: 'type' }, imageAssetId: 'pic' })
+  })
+
+  it('prefers a monster of the name, never takes a character, and is as before with no match', () => {
+    const pc = def({ id: 'pc', kind: 'pc' })
+    const both = spawnInternal(withLibrary(pc, def({ id: 'npc', kind: 'npc' }), def({ id: 'mon' })), { sceneId: SCENE, tokens: [ghoul()] })
+    expect(both.next.byScene[SCENE].etok1.defId).toBe('mon')
+    const none = spawnInternal(withLibrary(pc, def({ id: 'x', name: 'Ghoul King' })), { sceneId: SCENE, tokens: [ghoul()] })
+    expect(none.next.byScene[SCENE].etok1).toMatchObject({ defId: null, imageAssetId: null, size: 'medium' })
+    expect(none.next.byScene[SCENE].etok1.hp).toBeUndefined()
+  })
+
+  it('reveal shows the marked tokens it names and takes the mark off; the DM’s own Hide or Show takes it off too', () => {
+    const spawned = spawnInternal(stateWith(token({ id: 'lurker', hidden: true })), {
+      sceneId: SCENE,
+      revealOnBegin: true,
+      tokens: [ghoul(), ghoul({ id: 'etok2' }), ghoul({ id: 'etok3' })],
+    }).next
+    expect(spawned.byScene[SCENE].etok1).toMatchObject({ hidden: true, revealOnBegin: true })
+
+    const byHand = run(spawned, DM, 'hide', { id: 'etok3', hidden: true }).next
+    expect('revealOnBegin' in byHand.byScene[SCENE].etok3).toBe(false)
+    const shown = internal(byHand, 'reveal', { ids: ['etok1', 'etok3', 'lurker'] }).next.byScene[SCENE]
+    expect(Object.fromEntries(Object.values(shown).map((t) => [t.id, t.hidden]))).toEqual({ lurker: true, etok1: false, etok2: true, etok3: true })
+    expect('revealOnBegin' in shown.etok1).toBe(false)
+    expect(shown.etok2.revealOnBegin).toBe(true)
+    // Nothing marked: nothing written.
+    expect(internal(byHand, 'reveal', { ids: ['lurker'] }).next).toBe(byHand)
+  })
+})
+
+describe('update: a picture over pack art', () => {
+  it('a picture chosen for a token replaces its pack art; clearing or not naming one leaves it', () => {
+    const state = stateWith(token({ packAsset: { packId: 'p', assetId: 'a' } }))
+    const set = run(state, DM, 'update', { id: 't1', imageAssetId: 'pic' }).next.byScene[SCENE].t1
+    expect(set.imageAssetId).toBe('pic')
+    expect('packAsset' in set).toBe(false)
+    expect(run(state, DM, 'update', { id: 't1', imageAssetId: null, ring: 'none' }).next.byScene[SCENE].t1.packAsset).toEqual({ packId: 'p', assetId: 'a' })
   })
 })
 

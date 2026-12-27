@@ -14,7 +14,7 @@ import { createAdminPass, verifyToken } from './auth'
 import { PROTOCOL_VERSION } from './config'
 import { MAX_THUMBNAIL_BYTES } from './db/stores'
 import { startServer, type RunningServer } from './index'
-import { VIEW_TOKEN_TTL_MS, VIEW_WAIT_MS, createViewDesk } from './view'
+import { CLOSING_PICTURE_MS, VIEW_TOKEN_TTL_MS, VIEW_WAIT_MS, createViewDesk, partyView } from './view'
 import type { ViewPicture } from './ws/SessionManager'
 
 const picture = (sceneId = 's1'): ViewPicture => ({ bytes: Buffer.from('x'), mime: 'image/png', sceneId, at: 1 })
@@ -26,14 +26,14 @@ describe('the view desk', () => {
 
   it('answers null when nobody can be asked, without waiting', async () => {
     const desk = createViewDesk()
-    expect(await desk.ask('sess', () => null)).toBeNull()
+    expect(await desk.ask('sess', 'table', () => null)).toBeNull()
   })
 
   it('answers null after 10 s with no upload, and forgets the request', async () => {
     vi.useFakeTimers()
     const desk = createViewDesk()
     let id = ''
-    const asked = desk.ask('sess', (requestId) => {
+    const asked = desk.ask('sess', 'table', (requestId) => {
       id = requestId
       return { dmIdentityId: 'dm', sceneId: 's1' }
     })
@@ -57,26 +57,85 @@ describe('the view desk', () => {
       id = requestId
       return { dmIdentityId: 'dm', sceneId: 's1' }
     }
-    const first = desk.ask('sess', send)
-    const second = desk.ask('sess', send)
+    const first = desk.ask('sess', 'table', send)
+    const second = desk.ask('sess', 'table', send)
     expect(sends).toBe(1)
     expect(desk.answer(id, picture())).toBe(true)
     expect(await first).toEqual(picture())
     expect(await second).toEqual(picture())
     // Settled: the next ask is a new request.
-    void desk.ask('sess', send)
+    void desk.ask('sess', 'table', send)
     expect(sends).toBe(2)
+  })
+
+  it('never answers an ask for the party with the whole map, or the other way round', async () => {
+    const desk = createViewDesk()
+    const ids: string[] = []
+    const send = (requestId: string) => {
+      ids.push(requestId)
+      return { dmIdentityId: 'dm', sceneId: 's1' }
+    }
+    const table = desk.ask('sess', 'table', send)
+    const party = desk.ask('sess', 'party', send)
+    expect(ids).toHaveLength(2)
+    desk.answer(ids[1]!, picture('party'))
+    desk.answer(ids[0]!, picture('table'))
+    expect((await table)?.sceneId).toBe('table')
+    expect((await party)?.sceneId).toBe('party')
+  })
+
+  it('keeps a closing picture for ten minutes after it was drawn', () => {
+    let now = 1
+    const desk = createViewDesk(VIEW_WAIT_MS, () => now)
+    expect(desk.kept('sess')).toBeNull()
+    desk.keep('sess', picture())
+    now = CLOSING_PICTURE_MS
+    expect(desk.kept('sess')).toEqual(picture())
+    expect(desk.kept('other')).toBeNull()
+    now = CLOSING_PICTURE_MS + 1
+    expect(desk.kept('sess')).toBeNull()
   })
 
   it('holds a pass for its own session and scene until it runs out', () => {
     let now = 1000
     const desk = createViewDesk(VIEW_WAIT_MS, () => now)
-    desk.issue('pass', 'sess', 's1', 2000)
-    expect(desk.pass('pass', 'sess')).toEqual({ sceneId: 's1' })
+    desk.issue('pass', 'sess', 's1', 'party', 2000)
+    expect(desk.pass('pass', 'sess')).toEqual({ sceneId: 's1', kind: 'party' })
     expect(desk.pass('pass', 'other')).toBeNull()
     expect(desk.pass('other-pass', 'sess')).toBeNull()
     now = 2000
     expect(desk.pass('pass', 'sess')).toBeNull()
+  })
+})
+
+describe('partyView', () => {
+  const LEVELS = [{ id: 'top' }, { id: 'mid' }, { id: 'low' }]
+  const at = (x: number, y: number, levelId?: string, over: Partial<Token> = {}): Token =>
+    ({ id: `${x},${y},${levelId}`, kind: 'pc', hidden: false, size: 'medium', x, y, ...(levelId ? { levelId } : {}), ...over }) as Token
+
+  it('frames the characters with four cells on every side', () => {
+    expect(partyView(LEVELS, [at(10.5, 5.5, 'mid'), at(14.5, 8.5, 'mid')], 'low')).toEqual({
+      levelId: 'mid',
+      frame: { x: 6, y: 1, w: 13, h: 12 },
+    })
+    // A bigger token is framed whole.
+    expect(partyView([], [at(10, 10, undefined, { size: 'large' })], '')!.frame).toEqual({ x: 5, y: 5, w: 10, h: 10 })
+  })
+
+  it('takes the level most of them are on, a token naming none being on Level 1', () => {
+    expect(partyView(LEVELS, [at(1.5, 1.5, 'top'), at(2.5, 2.5), at(3.5, 3.5, 'gone')], 'top')).toMatchObject({ levelId: 'low', frame: { x: -2, w: 10 } })
+  })
+
+  it('a tie goes to the level the DM is looking at when it is one of them, else to the lowest', () => {
+    const split = [at(1.5, 1.5, 'mid'), at(2.5, 2.5, 'top')]
+    expect(partyView(LEVELS, split, 'top')!.levelId).toBe('top')
+    expect(partyView(LEVELS, split, 'low')!.levelId).toBe('mid')
+  })
+
+  it('counts neither monsters nor hidden characters, and is null with no character', () => {
+    const others = [at(1.5, 1.5, 'top', { kind: 'monster' }), at(2.5, 2.5, 'top', { hidden: true }), at(3.5, 3.5, 'top', { kind: 'npc', ownerId: 'p' })]
+    expect(partyView(LEVELS, others, 'top')).toBeNull()
+    expect(partyView(LEVELS, [...others, at(4.5, 4.5, 'low')], 'top')!.levelId).toBe('low')
   })
 })
 
@@ -180,15 +239,16 @@ interface Table {
 async function withTable(
   body: (t: Table) => Promise<void>,
   beforeBot?: (t: { server: RunningServer; base: string; campaignId: string; inviteCode: string }) => Promise<void>,
+  { map = MAP, ...options }: { map?: SerializedMapData; viewWaitMs?: number } = {},
 ) {
-  const server = await startServer({ port: 0, trustedPort: 0, heartbeatMs: 60_000, dbPath: ':memory:' })
+  const server = await startServer({ port: 0, trustedPort: 0, heartbeatMs: 60_000, dbPath: ':memory:', ...options })
   try {
     const base = `http://127.0.0.1:${server.port}`
     const adminPass = createAdminPass(server.stores.passes)
     const campaign = await api(base, 'POST', '/api/campaigns', adminPass, {})
     const campaignId = campaign.body.campaignId as string
     const dmToken = campaign.body.token as string
-    const sceneId = (await api(base, 'POST', `/api/campaigns/${campaignId}/maps`, dmToken, MAP)).body.sceneId as string
+    const sceneId = (await api(base, 'POST', `/api/campaigns/${campaignId}/maps`, dmToken, map)).body.sceneId as string
     const opened = await api(base, 'POST', '/api/sessions', dmToken, { campaignId, sceneId })
     const joined = await api(base, 'POST', '/api/join', undefined, { code: opened.body.inviteCode, name: 'Pim' })
     await beforeBot?.({ server, base, campaignId, inviteCode: opened.body.inviteCode as string })
@@ -441,6 +501,160 @@ describe('PUT /api/sessions/:id/view/:requestId', () => {
       expect((await api(t.base, 'PUT', path, t.dmToken, PNG)).status).toBe(404)
       dm.socket.close()
       bot.socket.close()
+    })
+  })
+})
+
+describe('the closing picture', () => {
+  const UP = 'floor-up'
+  /** The crypt with a second floor over it: the same floor, nothing on it. */
+  const HOUSE: SerializedMapData = {
+    ...MAP,
+    levels: [{ id: UP, name: 'Upper floor' }, { id: cryptLayer.levelId, name: 'Level 1' }],
+    layers: [...MAP.layers, { ...cryptLayer, id: 'upper', levelId: UP, children: [], rooms: [], standaloneWalls: [] } as DungeonLayer],
+  }
+  const close = (t: Table, path = '/end') => api(t.base, 'POST', `/api/sessions/${t.sessionId}${path}`, t.dmToken)
+  const closing = (t: Table, token = t.botToken, sessionId = t.sessionId) =>
+    api(t.base, 'GET', `/api/sessions/${sessionId}/closing-picture`, token)
+  const active = (t: Table) => t.server.stores.sessions.get(t.sessionId)?.active
+  type Dm = Awaited<ReturnType<typeof seat>>
+  const requests = (dm: Dm) => dm.frames.filter((m) => m.type === 'view-request') as { requestId: string; viewToken: string }[]
+  const request = async (dm: Dm, n = 1) => {
+    await dm.until(() => requests(dm).length >= n)
+    return requests(dm)[n - 1]!
+  }
+  const upload = (t: Table, requestId: string, bytes = PNG) => api(t.base, 'PUT', `/api/sessions/${t.sessionId}/view/${requestId}`, t.dmToken, bytes)
+
+  for (const path of ['/end', '/reset']) {
+    it(`${path}: the party's floor and cells are drawn before the table ends, and the bot fetches it after`, async () => {
+      await withTable(
+        async (t) => {
+          const { dm, bot } = await startedTable(t)
+          dm.command('tokens', 'place', { name: 'Marra', kind: 'pc', ...ROOM_A!, levelId: UP })
+          dm.command('tokens', 'place', { name: 'Tomen', kind: 'pc', ...ROOM_B!, levelId: UP })
+          dm.command('tokens', 'place', { name: 'Straggler', kind: 'pc', ...ROOM_A! })
+          await dm.until(() => tokensOf(t.server, t.campaignId, t.sceneId).length === 5)
+
+          const closed = close(t, path)
+          const asked = await request(dm)
+          expect(active(t)).toBe(1)
+          const seen = await api(t.base, 'GET', `/api/sessions/${t.sessionId}/view-state`, asked.viewToken)
+          const [x, y] = [Math.min(ROOM_A!.x, ROOM_B!.x) - 4.5, Math.min(ROOM_A!.y, ROOM_B!.y) - 4.5]
+          expect(seen.body.view).toEqual({
+            levelId: UP,
+            frame: { x, y, w: Math.abs(ROOM_A!.x - ROOM_B!.x) + 9, h: Math.abs(ROOM_A!.y - ROOM_B!.y) + 9 },
+          })
+          // The tokens of that floor, as a player on it is sent them.
+          const drawn = (seen.body.state as { modules: { tokens: TokensState } }).modules.tokens.byScene[t.sceneId]!
+          expect(Object.values(drawn).map((token) => token.name).sort()).toEqual(['Marra', 'Tomen'])
+
+          expect((await upload(t, asked.requestId)).status).toBe(204)
+          const answer = await closed
+          expect(answer.status).toBe(200)
+          expect(active(t)).toBe(0)
+          await bot.until((m) => m.type === 'session-ended')
+          const got = await closing(t)
+          expect(got.status).toBe(200)
+          expect(got.bytes.equals(PNG)).toBe(true)
+          expect(got.headers.get('content-type')).toBe('image/png')
+          expect(got.headers.get('x-scene-id')).toBe(t.sceneId)
+          // The session a reset opened has none of its own.
+          if (path === '/reset') expect((await closing(t, t.botToken, answer.body.sessionId as string)).status).toBe(404)
+          expect((await closing(t, t.botPlayerToken)).status).toBe(403)
+          expect((await closing(t, '')).status).toBe(401)
+        },
+        undefined,
+        { map: HOUSE },
+      )
+    })
+  }
+
+  it('an ask for the whole map at the same time is its own drawing, with no party view', async () => {
+    await withTable(async (t) => {
+      const { dm } = await startedTable(t)
+      dm.command('tokens', 'place', { name: 'Marra', kind: 'pc', ...ROOM_A! })
+      await dm.until(() => tokensOf(t.server, t.campaignId, t.sceneId).length === 3)
+      const { answer: board, request: whole } = await ask(t, dm)
+      const closed = close(t)
+      const party = await request(dm, 2)
+      const state = (token: string) => api(t.base, 'GET', `/api/sessions/${t.sessionId}/view-state`, token)
+      expect((await state(whole.viewToken)).body.view).toBeUndefined()
+      expect((await state(party.viewToken)).body.view).toBeDefined()
+      const other = Buffer.concat([PNG, Buffer.from('board')])
+      await upload(t, whole.requestId, other)
+      await upload(t, party.requestId)
+      expect((await board).bytes.equals(other)).toBe(true)
+      await closed
+      expect((await closing(t)).bytes.equals(PNG)).toBe(true)
+    })
+  })
+
+  it('with no character on the map it is the whole map', async () => {
+    await withTable(async (t) => {
+      const { dm } = await startedTable(t)
+      const closed = close(t)
+      const asked = await request(dm)
+      const seen = await api(t.base, 'GET', `/api/sessions/${t.sessionId}/view-state`, asked.viewToken)
+      expect(seen.status).toBe(200)
+      expect(seen.body.view).toBeUndefined()
+      await upload(t, asked.requestId)
+      expect((await closed).status).toBe(200)
+    })
+  })
+
+  it('a tab that never answers holds the close for the wait and no longer', async () => {
+    await withTable(
+      async (t) => {
+        const { dm } = await startedTable(t)
+        const closed = close(t)
+        await request(dm)
+        expect(active(t)).toBe(1)
+        expect((await closed).status).toBe(200)
+        expect(active(t)).toBe(0)
+        expect((await closing(t)).status).toBe(404)
+      },
+      undefined,
+      { viewWaitMs: 200 },
+    )
+  })
+
+  it('closes at once in the lobby and with no DM tab open', async () => {
+    await withTable(async (t) => {
+      const dm = await seat(t.server.port, t.dmToken)
+      expect((await close(t)).status).toBe(200)
+      expect(requests(dm)).toEqual([])
+      expect((await closing(t)).status).toBe(404)
+    })
+    await withTable(async (t) => {
+      const { dm, bot } = await startedTable(t)
+      dm.socket.close()
+      await bot.until((m) => m.type === 'player-left')
+      const started = Date.now()
+      expect((await close(t)).status).toBe(200)
+      expect(Date.now() - started).toBeLessThan(2000)
+      expect((await closing(t)).status).toBe(404)
+    })
+  })
+
+  it('two closes at once share one drawing, and a reset that finds the table closed is refused', async () => {
+    await withTable(async (t) => {
+      const { dm, bot } = await startedTable(t)
+      const first = close(t)
+      const second = close(t)
+      const reset = close(t, '/reset')
+      const asked = await request(dm)
+      await new Promise((r) => setTimeout(r, 100))
+      expect(requests(dm)).toHaveLength(1)
+      await upload(t, asked.requestId)
+      const [a, b, c] = await Promise.all([first, second, reset])
+      // Whichever came back first ended it, once.
+      expect(active(t)).toBe(0)
+      expect([a.status, b.status]).toEqual([200, 200])
+      const live = t.server.stores.sessions.getActiveByCampaign(t.campaignId)
+      expect(c.status).toBe(live ? 200 : 404)
+      await bot.until((m) => m.type === 'session-ended')
+      await new Promise((r) => setTimeout(r, 50))
+      expect(bot.frames.filter((m) => m.type === 'session-ended')).toHaveLength(1)
     })
   })
 })

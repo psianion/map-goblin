@@ -101,6 +101,8 @@ export interface StartOptions extends SessionManagerOptions {
   sheetFetch?: FetchLike
   /** Stands in for the host lookup on the sheet portrait copy; tests pass a fake so nothing reaches DNS. */
   sheetLookup?: LookupLike
+  /** Overrides how long an ask for the players' view waits for the DM's tab; tests pass a short one. */
+  viewWaitMs?: number
 }
 
 export interface RunningServer {
@@ -208,6 +210,10 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
           for (const id of Object.keys(shown)) unseen.delete(id)
         }
         return unseen
+      },
+      onBegin: (ids, ctx) => {
+        const error = modules.dispatchInternal('tokens', 'reveal', { ids }, ctx)
+        if (error) console.warn(`[initiative] reveal at begin refused: ${error.message}`)
       },
     }),
   )
@@ -327,6 +333,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       : null,
     ...(options.sheetFetch ? { sheetFetch: options.sheetFetch } : {}),
     ...(options.sheetLookup ? { sheetLookup: options.sheetLookup } : {}),
+    ...(options.viewWaitMs === undefined ? {} : { viewWaitMs: options.viewWaitMs }),
   })
   const http = createServer(handler)
   const trustedPort = options.trustedPort ?? config.trustedPort

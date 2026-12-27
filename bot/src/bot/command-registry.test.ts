@@ -186,6 +186,7 @@ const stubGoblin = (): Deps['goblin'] => ({
   linkDiscord: unused,
   dmLink: unused,
   requestView: unused,
+  closingPicture: unused,
   getCover: unused,
   setCover: unused,
   baseUrl: 'http://goblin.test',

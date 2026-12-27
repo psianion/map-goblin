@@ -555,6 +555,18 @@ describe('createSessionLog — the line grammar: time, mark, who, what, result, 
     expect(say({ status: 'running', round: 2, turn: 1, entries: [nettle, shown] })).toEqual([])
   })
 
+  it('monsters shown as the fight begins are in its order, not joining it', () => {
+    const log = seated()
+    const nettle = { key: 'e1', name: 'Nettle', kind: 'pc' as const, identityId: 'id-aino', initiative: 19 }
+    const goblin = { key: 'e2', name: 'Goblin 1', kind: 'npc' as const, initiative: 12 }
+    const say = (state: object) => text(log.apply({ type: 'initiative', state }))
+    expect(say({ status: 'gathering', round: 0, turn: 0, entries: [nettle, { ...goblin, unseen: true as const }] })).toEqual([])
+    // As the server sends them: shown first, then the running order.
+    expect(say({ status: 'gathering', round: 0, turn: 0, entries: [nettle, goblin] })).toEqual([])
+    expect(say({ status: 'running', round: 1, turn: 0, entries: [nettle, goblin] })).toEqual([`${at} **Fight started.** Nettle 19 · Goblin 1 12`])
+    expect(say({ status: 'running', round: 1, turn: 1, entries: [nettle, goblin] })).toEqual([])
+  })
+
   it('does not announce a fight that was already running when the bot sat down', () => {
     vi.useFakeTimers({ now: T })
     const log = createSessionLog(noNames)

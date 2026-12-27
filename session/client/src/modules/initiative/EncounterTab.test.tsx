@@ -257,6 +257,8 @@ describe('Encounter tab', () => {
     prep.answer = () => Promise.resolve({ prep: { triggers: [], notes: [], rooms: [{ roomId: 'r1', encounter }] }, resolved: [], resolvedRooms: [{ roomId: 'r1' }] });
     fireEvent.click(await screen.findByTestId('prepped-retry'));
     fireEvent.click(await screen.findByTestId('encounter-prepped-spawn'));
+    // The room is not on the loaded map: no place is made up for it.
+    expect(screen.queryByTestId('encounter-prepped-place')).toBeNull();
     expect(sent(spy)).toEqual([['triggers', 'spawn-encounter', { sceneId: 'scene-1', roomId: 'r1' }]]);
   });
 

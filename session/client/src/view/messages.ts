@@ -2,7 +2,7 @@
 // The table hands the page four strings and gets a picture or a reason back; nothing else of the
 // DM's tab crosses, both ways checked against this origin and the one frame.
 
-/** The picture's size: the whole map fitted into it, letterboxed on the desk. */
+/** The picture's size: the whole map, or the party's part of it, fitted into it. */
 export const VIEW_WIDTH = 1280;
 export const VIEW_HEIGHT = 720;
 

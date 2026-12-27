@@ -1345,6 +1345,7 @@ describe('room keys (prep v3)', () => {
       const e = calls[0]
       expect(e.name).toBe('Hall guards')
       expect(e.spawn.map((s) => s.name)).toEqual(['Goblin 1', 'Goblin 2'])
+      expect(e.spawn.map((s) => s.base)).toEqual(['Goblin', 'Goblin'])
       expect(e.spawn[0]).toMatchObject({ x: 10.5, y: 11.5 })
       for (const s of e.spawn) {
         expect(s.x).toBeGreaterThan(10)

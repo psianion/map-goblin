@@ -54,7 +54,7 @@ export const NOT_ANSWERING = 'The game server is not answering right now.'
 export const isNoAnswer = (error: unknown): boolean =>
   error instanceof BotError && error.code === 'internal' && error.userMessage === NOT_ANSWERING
 
-/** How long a cover may take: it only decorates a card, and the card waits for it. */
+/** How long a cover, or a closing picture, may take: it only decorates a card, and the card waits for it. */
 const COVER_TIMEOUT_MS = 5_000
 
 /** One row of the admin pass's campaign list. */
@@ -112,6 +112,8 @@ export interface GoblinRest {
   /** DM seat: the table as players see it right now, or 'not-available' when there is no open
    * DM tab, no live scene or the table is not started. Any other failure throws. */
   requestView: (token: string, sessionId: string) => Promise<GoblinView | 'not-available'>
+  /** DM seat: the picture a table closed with, or null when it closed without one. */
+  closingPicture: (token: string, sessionId: string) => Promise<GoblinView | null>
   /** Any seat of the campaign: its cover picture, or null when it has none. */
   getCover: (token: string, campaignId: string) => Promise<GoblinAsset | null>
   /** DM seat: the campaign's new cover, replacing the one it had. The server reads the type off
@@ -207,11 +209,23 @@ export function createGoblinRest(options: GoblinRestOptions): GoblinRest {
       }
       if (response.status === 503) return 'not-available'
       if (!response.ok) throw await toBotError(response)
-      return {
-        bytes: Buffer.from(await response.arrayBuffer()),
-        mime: response.headers.get('content-type') ?? 'image/webp',
-        sceneId: response.headers.get('x-scene-id'),
+      return viewOf(response)
+    },
+
+    closingPicture: async (token, sessionId) => {
+      let response: Response
+      try {
+        response = await doFetch(`${base}/api/sessions/${enc(sessionId)}/closing-picture`, {
+          method: 'GET',
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(COVER_TIMEOUT_MS),
+        })
+      } catch {
+        throw internal(NOT_ANSWERING)
       }
+      if (response.status === 404) return null
+      if (!response.ok) throw await toBotError(response)
+      return viewOf(response)
     },
 
     baseUrl: base,
@@ -275,6 +289,14 @@ export function createGoblinRest(options: GoblinRestOptions): GoblinRest {
 }
 
 const enc = encodeURIComponent
+
+async function viewOf(response: Response): Promise<GoblinView> {
+  return {
+    bytes: Buffer.from(await response.arrayBuffer()),
+    mime: response.headers.get('content-type') ?? 'image/webp',
+    sceneId: response.headers.get('x-scene-id'),
+  }
+}
 
 /**
  * Server `{error}` → the bot's taxonomy. 401/403 are deliberately *not* passed through:

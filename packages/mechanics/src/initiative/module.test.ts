@@ -63,6 +63,28 @@ const keyOf = (state: InitiativeState, name: string): string =>
 
 const names = (state: InitiativeState): string[] => state.entries.map((e) => e.name)
 
+describe('initiative — onBegin', () => {
+  it('is told the tokens in the fight before the running state is written, and not when begin is refused', () => {
+    const said: string[] = []
+    const module = createInitiativeModule({ onBegin: (ids) => void said.push(`begin ${[...ids].sort().join(' ')}`) })
+    const begin = (state: InitiativeState) =>
+      module.handler('begin', {}, {
+        campaignId: 'c-1',
+        sessionId: 's-1',
+        activeSceneId: SCENE,
+        sender: { identityId: DM.identityId, role: 'dm' },
+        players: ROSTER,
+        state,
+        setState: (s) => void said.push(s.status),
+        broadcast: () => {},
+      })
+    expect(begin(INITIAL_STATE)).toMatchObject({ code: 'invalid-command' })
+    expect(said).toEqual([])
+    begin(gathering())
+    expect(said).toEqual(['begin t-gob t-marra t-tomen', 'running'])
+  })
+})
+
 describe('initiative — starting', () => {
   it('seeds the roster from the DM and gathers, keying to the active scene', () => {
     const state = gathering()
