@@ -242,4 +242,10 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE campaigns ADD COLUMN cover_asset_id TEXT;
   `,
+
+  // 016 — speed limit: the DM's switch that holds players, in a fight, to their own turn and
+  // their speed. Beside the pause and the movement lock (006), and off for every session.
+  `
+  ALTER TABLE sessions ADD COLUMN speed_limit INTEGER NOT NULL DEFAULT 0;
+  `,
 ]

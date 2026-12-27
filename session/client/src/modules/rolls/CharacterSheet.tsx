@@ -5,7 +5,7 @@
 import { useMemo } from 'react';
 import { Caption, PrimaryButton, SecondaryButton, StatusChip, cn } from '@dnd/ui';
 import { LocateFixed } from '@dnd/ui/icons';
-import type { TokensState } from '@dnd/mechanics/tokens';
+import { speedOf, type TokensState } from '@dnd/mechanics/tokens';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { findMyToken } from '../../shell/findMyToken';
@@ -90,7 +90,7 @@ export function CharacterSheet() {
           )}
           <div className="flex gap-1.5">
             <Stat label="AC" value={token.ac !== undefined ? String(token.ac) : '—'} />
-            <Stat label="Speed" value={token.speed !== undefined ? `${token.speed} ft` : '—'} />
+            <Stat label="Speed" value={`${speedOf(token)} ft`} />
             <Stat label="Passive" value={token.passive !== undefined ? String(token.passive) : '—'} />
           </div>
           <div className="flex flex-col gap-1">

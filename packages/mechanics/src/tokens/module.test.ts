@@ -18,8 +18,9 @@ import { groundLevelId, onLevel } from '@dnd/core/src/shared/visionGate'
 import type { Viewer } from '../contract'
 import { viewedLevel, type SceneTriggers } from '../triggers/types'
 import { tokensModule as buildTokens } from './module'
-import { LEVEL_SPOT_FULL, NO_LEVEL_SPOT, SOLID_GROUND } from './types'
-import type { SceneVision, Token, TokenDef, TokensState } from './types'
+import { LEVEL_SPOT_FULL, NOT_YOUR_TURN, NO_LEVEL_SPOT, SOLID_GROUND, TOO_FAR } from './types'
+import type { SceneVision, TableFlags, Token, TokenDef, TokensState } from './types'
+import { buildWalkGrid, type WalkBlocker } from './walk'
 
 const DM: Viewer = { role: 'dm', identityId: 'dm-1' }
 const P1: Viewer = { role: 'player', identityId: 'p-1' }
@@ -1310,5 +1311,120 @@ describe('redact on known ground (fog rework)', () => {
 
   it('sends a token on known ground of its own level, and a seat’s own token anywhere', () => {
     expect(Object.keys(redact(state, P1).byScene[SCENE]).sort()).toEqual(['cleared', 'mine', 'upstairs'])
+  })
+})
+
+describe('the speed limit', () => {
+  // Speed 10 at 5 ft a cell: two cells, four with a Dash. The scene is one open field.
+  const mine = token({ id: 'mine', name: 'Bram', ownerId: 'p-1', x: 5.5, y: 5.5, speed: 10 })
+  const ogre = token({ id: 'ogre', name: 'Ogre', x: 9.5, y: 9.5 })
+  const begun = (over: Partial<Token> = {}): TokensState => ({
+    ...stateWith({ ...mine, ...over }, ogre),
+    turnStart: { [SCENE]: { tokenId: 'mine', x: 5.5, y: 5.5, spent: 0 } },
+  })
+
+  function limited({ on = true, turn = 'mine' as string | null, fight = true, order = ['mine', 'ogre'], blockers = [] as WalkBlocker[], known = (_i: number): boolean => true, walk = true } = {}) {
+    const flags: TableFlags = { paused: false, movementLocked: false, started: true, playersMakePcs: true, lobbyShowsScene: false, speedLimit: on }
+    const grid = buildWalkGrid({ minX: 0, minY: 0, maxX: 20, maxY: 20 }, () => true, blockers)
+    const scene: SceneVision = {
+      roomAt: () => null,
+      known: () => true,
+      ...(walk ? { walkGround: () => ({ grid, known, knownKey: 'k', cellFeet: 5 }) } : {}),
+    }
+    const module = buildTokens(() => scene, undefined, undefined, () => flags, () => (fight ? { turnTokenId: turn, tokenIds: new Set(order) } : null))
+    const go = (state: TokensState, sender: Viewer, action: string, payload: unknown) => {
+      let next = state
+      const error = module.handler(action, payload, {
+        campaignId: 'c-1', sessionId: 's-1', activeSceneId: SCENE, sender, players: ROSTER, state, broadcast: () => {},
+        setState: (s) => void (next = s),
+      })
+      return { message: error?.message ?? null, next }
+    }
+    const step = (state: TokensState, x: number, y = 5.5, sender: Viewer = P1) => go(state, sender, 'move', { id: 'mine', x, y })
+    return { go, step, redact: (state: TokensState, viewer: Viewer) => module.redact!(state, viewer) }
+  }
+
+  it('refuses a move off the token’s turn, and one past a Dash counted from the turn’s start', () => {
+    expect(limited({ turn: 'ogre' }).step(begun(), 6.5).message).toBe(`${NOT_YOUR_TURN}: It is not Bram's turn.`)
+    const t = limited()
+    const four = t.step(begun(), 9.5)
+    expect(four.message).toBeNull()
+    expect(t.step(four.next, 10.5).message).toBe(`${TOO_FAR}: That is farther than Bram can move this turn.`)
+    // Back past the start and out the other way: the steps already walked are not held against it.
+    expect(t.step(four.next, 1.5).message).toBeNull()
+    expect(t.step(begun({ speedOverride: 5 }), 8.5).message).toContain(TOO_FAR)
+  })
+
+  it('lets a player go outside a fight, off the turn order, with the switch off, and where there is no walk grid', () => {
+    for (const t of [limited({ fight: false }), limited({ order: ['ogre'], turn: 'ogre' }), limited({ on: false, turn: 'ogre' }), limited({ turn: 'ogre', walk: false })]) {
+      expect(t.step(begun(), 19.5).message).toBeNull()
+    }
+  })
+
+  it('never refuses the DM', () => {
+    expect(limited({ turn: 'ogre' }).step(begun(), 19.5, 5.5, DM).message).toBeNull()
+    expect(limited().step(begun(), 19.5, 5.5, DM).message).toBeNull()
+  })
+
+  it('a DM’s drag in the middle of a turn neither uses the movement nor gives any back', () => {
+    const t = limited()
+    const walked = t.step(begun(), 8.5).next // three of four spent
+    // The drag arrives in steps, as a real one does.
+    const dragged = t.step(t.step(walked, 12.5, 12.5, DM).next, 15.5, 15.5, DM).next
+    expect(dragged.turnStart).toEqual({ [SCENE]: { tokenId: 'mine', x: 15.5, y: 15.5, spent: 3 } })
+    expect(t.step(dragged, 16.5, 15.5).message).toBeNull()
+    expect(t.step(dragged, 17.5, 15.5).message).toContain(TOO_FAR)
+    // Another token's drag, and one that lands where it stood, leave the count alone.
+    expect(t.go(walked, DM, 'move', { id: 'ogre', x: 1.5, y: 1.5 }).next.turnStart).toEqual(walked.turnStart)
+    expect(t.go(walked, DM, 'gather', { targets: ['mine'], x: 12.5, y: 12.5 }).next.turnStart![SCENE].spent).toBe(3)
+  })
+
+  it('counts on from where the token stands when a door shuts behind it', () => {
+    const wall: WalkBlocker[] = [
+      { x1: 7, y1: 0, x2: 7, y2: 5, reach: 0.25 },
+      { x1: 7, y1: 5, x2: 7, y2: 6, doorId: 'd1' },
+      { x1: 7, y1: 6, x2: 7, y2: 20, reach: 0.25 },
+    ]
+    const t = limited({ blockers: wall })
+    const through = begun({ x: 7.5 }) // two steps from its start, past the shut door
+    expect(t.step(through, 9.5).message).toBeNull()
+    expect(t.step(through, 10.5).message).toContain(TOO_FAR)
+    expect(t.redact(through, P1).reach!.mine.near).toEqual([7, 5])
+  })
+
+  it('sends a player the reach of its own token and the DM that of the token whose turn it is', () => {
+    const cells = (list: number[]) => list.length / 2
+    const t = limited()
+    const own = t.redact(begun(), P1)
+    // Two steps each way is 5 by 5, a Dash 9 by 9 without them; the start is in the near zone.
+    expect([cells(own.reach!.mine.near), cells(own.reach!.mine.far)]).toEqual([25, 81 - 25])
+    expect(own.turnStart).toBeUndefined()
+    expect(t.redact(begun(), P2).reach).toBeUndefined()
+    expect(Object.keys(t.redact(begun(), DM).reach!)).toEqual(['mine'])
+
+    // What is left shrinks only with a drag's `spent`; a walk keeps the same zones, the very same lists.
+    const walked = t.redact(t.step(begun(), 7.5).next, P1).reach!.mine
+    expect(walked.near).toBe(own.reach!.mine.near)
+
+    // Off turn a look ahead from where it stands; the DM has the ogre's, which has no start kept.
+    const off = limited({ turn: 'ogre' })
+    expect(cells(off.redact(begun({ x: 6.5 }), P1).reach!.mine.near)).toBe(25)
+    expect(off.redact(begun(), DM).reach).toBeUndefined()
+    for (const none of [limited({ fight: false }), limited({ order: ['ogre'] }), limited({ walk: false })]) {
+      expect(none.redact(begun(), P1).reach).toBeUndefined()
+    }
+  })
+
+  it('keeps a player’s reach to ground the party has, and the DM’s to none of it', () => {
+    const t = limited({ known: (i) => i % 20 < 7 })
+    const xs = (list: number[]) => list.filter((_, i) => i % 2 === 0)
+    expect(Math.max(...xs(t.redact(begun(), P1).reach!.mine.far), ...xs(t.redact(begun(), P1).reach!.mine.near))).toBe(6)
+    expect(Math.max(...xs(t.redact(begun(), DM).reach!.mine.far))).toBe(9)
+  })
+
+  it('a reset or a deleted scene takes the turn’s start with it', () => {
+    const module = buildTokens()
+    expect(module.resetScene!(begun(), SCENE).turnStart).toEqual({})
+    expect(module.forgetScene!(begun(), SCENE).turnStart).toEqual({})
   })
 })

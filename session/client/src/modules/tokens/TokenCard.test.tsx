@@ -215,6 +215,31 @@ describe('group card', () => {
     info.mockRestore();
   });
 
+  it('sets a table speed in place, shows the sheet’s beside it, and hands it back', () => {
+    const linked = { ...ogre, speed: 40, sheet: { name: 'Ogre' } };
+    const spy = seat({ tokens: tokensState([linked]) });
+    useTokenInteraction.getState().openCard('ogre');
+    render(<TokenCards />);
+    const input = screen.getByTestId('token-card-speed-input') as HTMLInputElement;
+    expect(input.value).toBe('40');
+    expect(screen.queryByTestId('token-card-speed-clear')).toBeNull();
+    fireEvent.change(input, { target: { value: 'fast' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByTestId('token-card-speed').textContent).toContain('Whole number, 0 to 999');
+    fireEvent.change(input, { target: { value: '15' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.blur(input);
+    expect(sent(spy)).toEqual([['tokens', 'update', { id: 'ogre', speedOverride: 15 }]]);
+
+    let next!: ReturnType<typeof seat>;
+    act(() => void (next = seat({ tokens: tokensState([{ ...linked, speedOverride: 15 }]) })));
+    expect(input.value).toBe('15');
+    expect(screen.getByTestId('token-card-speed-own').textContent).toBe('Sheet 40 ft');
+    expect(screen.getByTestId('token-card-speed-clear').textContent).toBe('Use sheet speed');
+    fireEvent.click(screen.getByTestId('token-card-speed-clear'));
+    expect(sent(next)).toEqual([['tokens', 'update', { id: 'ogre', speedOverride: null }]]);
+  });
+
   it('Shift+click selection toggles members in and out', () => {
     useTokenInteraction.getState().select('a');
     useTokenInteraction.getState().toggleSelected('b');

@@ -29,6 +29,7 @@ import type { FetchLike, LookupLike } from './sheetPicture'
 import { createMirror, mirrorRootFor } from './mirror'
 import { ensurePartyStart, partyPlacement, partyStartOnSwitch } from './party'
 import { afterWrites, effectsClear, effectsTick, hiddenCombatants } from './modules/effectsTick'
+import { runningFight, turnStarts } from './modules/speedLimit'
 import { Journal } from './modules/journal'
 import { pingModule } from './modules/ping'
 import { ModuleRegistry } from './modules/registry'
@@ -157,6 +158,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       autoExplore(vision),
       effectsTick,
       effectsClear,
+      turnStarts,
       hiddenCombatants,
       partyPlacement(vision, table.flagsOf),
       partyStartOnSwitch(vision, table.flagsOf),
@@ -178,7 +180,13 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     (campaignId) => stores.moduleState.get(campaignId, 'crossings') as CrossingsState | undefined,
   )
   // Built before initiative, which reads its redaction (S1); registered below in its old place.
-  const tokens = tokensModule(vision.visionOf, vision.levelFilterOf, terrainOf, table.tableOf)
+  const tokens = tokensModule(
+    vision.visionOf,
+    vision.levelFilterOf,
+    terrainOf,
+    table.tableOf,
+    runningFight(stores.moduleState, (sceneId) => vision.sceneMapOf(sceneId)?.campaignId),
+  )
   // End turn belongs to whoever holds the combatant's token now (a PC claimed after it joined).
   modules.register(
     createInitiativeModule({

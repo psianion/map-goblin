@@ -287,9 +287,11 @@ describe('SessionMenu', () => {
     fireEvent.click(screen.getByTestId('session-menu'));
     fireEvent.click(await screen.findByRole('switch', { name: 'Pause the table' }));
     fireEvent.click(screen.getByRole('switch', { name: 'Lock token movement' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Limit movement to speed' }));
     expect(sent).toEqual([
       expect.objectContaining({ module: 'table', action: 'pause', payload: { on: true } }),
       expect.objectContaining({ module: 'table', action: 'lock-movement', payload: { on: true } }),
+      expect.objectContaining({ module: 'table', action: 'limit-speed', payload: { on: true } }),
     ]);
     expect(screen.getByTestId('session-invite-code').textContent).toBe('ABCD12');
     expect(screen.getByTestId('export-campaign')).toBeTruthy();

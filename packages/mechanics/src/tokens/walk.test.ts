@@ -9,6 +9,7 @@ import {
   cellAt,
   firstDoorOn,
   floodPath,
+  floodReach,
   walkAreas,
   walkRefusal,
   type WalkBlocker,
@@ -272,5 +273,50 @@ describe('a square at least half clear of the walls', () => {
     })
     expect(asked).toBe(30)
     expect(grid.offCentre.every((v) => v === 0)).toBe(true)
+  })
+})
+
+describe('floodReach (the speed limit)', () => {
+  // A room 6 wide with a wall down x = 3, a shut door in it at y 2..3.
+  const room: WalkBlocker[] = [
+    { x1: 3, y1: 0, x2: 3, y2: 2, reach: 0.25 },
+    { x1: 3, y1: 2, x2: 3, y2: 3, doorId: 'd1' },
+    { x1: 3, y1: 3, x2: 3, y2: 5, reach: 0.25 },
+  ]
+
+  it('gives every cell floodPath reaches within the steps, at the same count', () => {
+    const { grid, known } = view([{ x1: 4, y1: 0, x2: 4, y2: 7, reach: 0.25 }], 9, 9)
+    const start = cellAt(grid, 2.5, 2.5)
+    const reach = floodReach(grid, start, 6, known)
+    for (let i = 0; i < grid.cell.length; i++) {
+      const steps = floodPath(grid, start, i, known)?.length
+      expect(reach.get(i)).toBe(steps !== undefined && steps <= 6 ? steps : undefined)
+    }
+    expect(reach.get(cellAt(grid, 3.5, 3.5))).toBe(1)
+    expect(reach.size).toBeLessThan(81)
+  })
+
+  it('stops at a wall and a shut door, and goes through an open one', () => {
+    const { grid, known } = view(room, 6, 5)
+    const start = cellAt(grid, 1.5, 2.5)
+    const past = cellAt(grid, 4.5, 2.5)
+    expect(floodReach(grid, start, 20, known).has(past)).toBe(false)
+    expect(floodReach(grid, start, 20, known, { doors: true }).get(past)).toBe(3)
+  })
+
+  it('stops at ground the players do not have', () => {
+    const { grid } = view([], 8, 1)
+    const reach = floodReach(grid, 0, 7, (i) => i < 4)
+    expect([...reach.keys()]).toEqual([0, 1, 2, 3])
+  })
+
+  it('leaves out a cell the token’s own width does not fit', () => {
+    // A corridor two wide that narrows to one from x = 4.
+    const { grid, known } = view([], 8, 2, (x, y) => x < 4 || y < 1)
+    const start = cellAt(grid, 0.5, 0.5)
+    const large = floodReach(grid, start, 7, known, { cells: 2 })
+    expect(large.has(cellAt(grid, 2.5, 0.5))).toBe(true)
+    expect(large.has(cellAt(grid, 3.5, 0.5))).toBe(false)
+    expect(floodReach(grid, start, 7, known).get(cellAt(grid, 6.5, 0.5))).toBe(6)
   })
 })

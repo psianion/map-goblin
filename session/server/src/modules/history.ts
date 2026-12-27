@@ -25,8 +25,21 @@ export const RECORDED_MODULES: ReadonlySet<string> = new Set([
   'sound',
 ])
 
+/**
+ * Where a turn began (`turnStart`, one leaf per scene) is put back only over the turn the step
+ * left there. A player's End turn is not a step, so by now it may be another token's turn, whose
+ * start an older step must not overwrite.
+ */
+const tokensHistory: MergeRule = {
+  at: (path) => (path[0] !== 'turnStart' ? undefined : path.length === 1 ? 'through' : 'leaf'),
+  apply: (current, change, side) => {
+    const tokenOf = (start: unknown) => (start as { tokenId?: string } | undefined)?.tokenId
+    return tokenOf(current) === tokenOf(side === 'before' ? change.after : change.before) ? change[side] : current
+  },
+}
+
 /** The modules that put a leaf back their own way. */
-export const MERGE_RULES: Readonly<Record<string, MergeRule>> = { fog: fogHistory }
+export const MERGE_RULES: Readonly<Record<string, MergeRule>> = { fog: fogHistory, tokens: tokensHistory }
 
 /** One changed leaf. `undefined` on either side is "absent". */
 export interface Change {

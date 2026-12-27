@@ -93,6 +93,19 @@ export const INITIAL_STATE: InitiativeState = {
   log: [],
 }
 
+/**
+ * Whether a new turn began between two states of the fight, and on which scene and token (null for
+ * a combatant with none, and for a fight that ended). Null when the same turn goes on: a combatant
+ * added or dropped around it moves the index, not the turn.
+ */
+export function turnChange(was: InitiativeState, now: InitiativeState): { sceneId: string; tokenId: string | null } | null {
+  const turnOf = (s: InitiativeState) => (s.status === 'running' ? s.entries[s.turn] : undefined)
+  const [had, has] = [turnOf(was), turnOf(now)]
+  if (had?.key === has?.key && (!has || was.round === now.round)) return null
+  const sceneId = now.sceneId ?? was.sceneId
+  return sceneId ? { sceneId, tokenId: has?.tokenId ?? null } : null
+}
+
 /** D5, as for rolls and the table log: a recent window, not the campaign's history. */
 export const MAX_LOG = 100
 

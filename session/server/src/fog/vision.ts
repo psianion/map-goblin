@@ -45,6 +45,7 @@ import {
   type Token,
   type TokensState,
   type WalkGrid,
+  type WalkGround,
 } from '@dnd/mechanics/tokens'
 import type { CrossingsState } from '@dnd/mechanics/crossings'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the Lighting pass's level rules, pure
@@ -155,6 +156,8 @@ interface Computed {
    * Decoded once per level and revision.
    */
   clearedAt(levelId: string): (x: number, y: number) => boolean
+  /** Speed limit — a level's walk grid as the players have it, read once per level and revision. */
+  walkGround(levelId: string): WalkGround | null
   /** The scene's triggers state, for the viewed-level rule. */
   triggers: SceneTriggers
   tokens: Record<string, Token>
@@ -228,6 +231,22 @@ export function createVision(stores: Stores): Vision {
       return own
     }
 
+    const grounds = new Map<string, WalkGround | null>()
+    const walkGround = (levelId: string): WalkGround | null => {
+      let own = grounds.get(levelId)
+      if (own === undefined) {
+        const grid = gridOn(levelId)
+        own = grid && {
+          grid,
+          known: knownCells(grid, clearedAt(levelId)),
+          knownKey: on ? JSON.stringify(clearedOn(fog, levelId) ?? null) : 'all',
+          cellFeet: cellFeet(map.data.mapSettings?.cellScale),
+        }
+        grounds.set(levelId, own)
+      }
+      return own
+    }
+
     const explored = heldRooms(map, fog)
     // The DM's live room places: a stand-in carries its room's (it has lost the real id the
     // table's override is keyed by), and a moved place re-sends the stand-ins a seat holds.
@@ -279,6 +298,7 @@ export function createVision(stores: Stores): Vision {
       eyeLevels,
       clearSightOn,
       clearedAt,
+      walkGround,
       triggers,
       tokens,
       locks: exploreLocks(map.zones),
@@ -363,6 +383,7 @@ export function createVision(stores: Stores): Vision {
               )
             }
           : undefined,
+        walkGround: map.frame ? (token) => computed.walkGround(levelOfToken(map, token)) : undefined,
       }
     },
 
@@ -547,6 +568,12 @@ function levelOfToken(map: SceneMap, token: Pick<Token, 'levelId'>): string {
 /** Every level id of the map, in order; the first level's alone on a map with none. */
 function levelIdsOf(map: SceneMap): string[] {
   return map.data.levels?.length ? map.data.levels.map((l) => l.id) : [firstLevelId(map.data)]
+}
+
+/** A cell's width in feet, which speeds are in: 1.5 m is 5 ft, and a map with no scale has 5 ft cells. */
+function cellFeet(scale: { value: number; unit: string } | undefined): number {
+  if (!scale || !(scale.value > 0)) return 5
+  return scale.unit === 'm' ? (scale.value / 1.5) * 5 : scale.value
 }
 
 /** Fog rework — a walk grid's cells the players have, as `walkRefusal`'s `known`, memoised. */

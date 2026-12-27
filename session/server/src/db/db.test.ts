@@ -113,7 +113,6 @@ describe('campaign cover migration (015)', () => {
     const raw = new Sqlite(':memory:')
     raw.pragma('foreign_keys = ON')
     // A 014 file: every migration before this one applied and recorded, as `migrate` does it.
-    expect(MIGRATIONS.length).toBe(15)
     raw.exec('CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)')
     MIGRATIONS.slice(0, 14).forEach((sql, index) => {
       raw.exec(sql)
@@ -123,7 +122,7 @@ describe('campaign cover migration (015)', () => {
       .prepare('INSERT INTO campaigns (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)')
       .run('old', 'Old Keep', 1, 2)
 
-    expect(migrate(raw)).toBe(1)
+    expect(migrate(raw)).toBe(MIGRATIONS.length - 14)
 
     const campaigns = new CampaignStore(raw)
     expect(campaigns.get('old')).toEqual({ id: 'old', name: 'Old Keep', created_at: 1, updated_at: 2, cover_asset_id: null })

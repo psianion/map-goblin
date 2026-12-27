@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Viewer } from '../contract'
 import { tokensModule as buildTokens } from './module'
 import { levelSpotOf } from './party'
+import { speedOf } from './speed'
 import {
   NO_OWN_PC,
   NO_PC_SPOT,
@@ -42,7 +43,7 @@ const pc = (id: string, over: Partial<TokenDef> = {}): TokenDef => ({
 const placed = (def: TokenDef, id: string): Token => ({ ...def, id, defId: def.id, x: 1.5, y: 1.5, elevation: 0, z: 0, hidden: false, ownerId: null })
 
 function harness(playersMakePcs = true) {
-  const table: TableFlags = { paused: false, movementLocked: false, started: false, playersMakePcs, lobbyShowsScene: false }
+  const table: TableFlags = { paused: false, movementLocked: false, started: false, playersMakePcs, lobbyShowsScene: false, speedLimit: false }
   const module = buildTokens(undefined, undefined, undefined, () => table)
   const run = (state: TokensState, sender: Viewer, action: string, payload: unknown = {}) => {
     const roles = module.commands[action]
@@ -323,6 +324,27 @@ describe('the D&D Beyond sheet link (pc-link-sheet, pc-sync-sheet, pc-unlink-she
     for (const action of ['pc-link-sheet', 'pc-sync-sheet', 'pc-unlink-sheet']) {
       expect(run(start, DM, action, { sheet: SHEET, sheetId: SHEET.id }).error).toMatchObject({ code: 'unauthorized' })
     }
+  })
+
+  it('a sync moves the speed and leaves the DM’s table speed alone, and only the DM sets or clears that', () => {
+    const { run } = harness()
+    const slowed = run(linked(), DM, 'update', { id: 't1', speedOverride: 15 }).next
+    const { error, next } = run(slowed, P1, 'pc-sync-sheet', { sheetId: SHEET.id, speed: 35 })
+    expect(error).toBeUndefined()
+    expect(next.library.bram).toMatchObject({ speed: 35 })
+    expect(next.library.bram).not.toHaveProperty('speedOverride')
+    expect(next.byScene[SCENE]!.t1).toMatchObject({ speed: 35, speedOverride: 15 })
+    expect(speedOf(next.byScene[SCENE]!.t1!)).toBe(15)
+    // An edit of the type does not reach it either.
+    expect(run(next, DM, 'library-upsert', { id: 'bram', speed: 40 }).next.byScene[SCENE]!.t1).toMatchObject({ speed: 40, speedOverride: 15 })
+
+    const mine: TokensState = { ...next, byScene: { [SCENE]: { t1: { ...next.byScene[SCENE]!.t1!, ownerId: 'p-1' } } } }
+    expect(run(mine, P1, 'update', { id: 't1', speedOverride: 90 }).error).toMatchObject({ code: 'unauthorized' })
+    expect(run(mine, DM, 'update', { id: 't1', speedOverride: -5 }).error).toBeDefined()
+    const cleared = run(mine, DM, 'update', { id: 't1', speedOverride: null }).next.byScene[SCENE]!.t1!
+    expect(cleared).not.toHaveProperty('speedOverride')
+    expect(speedOf(cleared)).toBe(35)
+    expect(speedOf({})).toBe(30)
   })
 
   it('syncs only the sheet the character follows, and only the seat’s own character', () => {
@@ -684,7 +706,7 @@ describe('the D&D Beyond sheet link (pc-link-sheet, pc-sync-sheet, pc-unlink-she
 describe('putting a character on the map (finishing pass 12.1)', () => {
   /** A started table whose map is rock everywhere but `ground`; state is read back as written, as the registry does. */
   function live(ground: (x: number, y: number) => boolean = () => true, started = true) {
-    const table: TableFlags = { paused: false, movementLocked: false, started, playersMakePcs: true, lobbyShowsScene: false }
+    const table: TableFlags = { paused: false, movementLocked: false, started, playersMakePcs: true, lobbyShowsScene: false, speedLimit: false }
     const scene: SceneVision = {
       roomAt: () => null,
       known: () => true,

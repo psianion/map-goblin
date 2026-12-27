@@ -11,7 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger, cn } from '@dnd/ui';
 import { Check, Crown, Dice5, ExternalLink, EyeOff, LocateFixed, MapPinPlus, SlidersHorizontal, UserRoundPlus } from '@dnd/ui/icons';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { RollsState } from '@dnd/mechanics/rolls';
-import type { Token, TokensState } from '@dnd/mechanics/tokens';
+import { speedOf, type Token, type TokensState } from '@dnd/mechanics/tokens';
 import { frameWorldPoint } from '../../renderer/camera';
 import { useModuleState, useRole, useSessionStore } from '../../session/store';
 import { liveSceneKey, useRoster, useTable } from '../../shell/lobby/lobbyState';
@@ -25,7 +25,7 @@ import { useSeatPill, type Pill, type PillSeat } from '../rolls/rollPills';
 import { prefersReducedMotion } from '../../session/motion';
 import { useTableShell } from '../../shell/tableShell';
 import { BADGE_ICON } from './badgeIcons';
-import { CardAction, ConditionsSection, HeadText, HpShort, HpSection, LightSection, Sec } from './cardParts';
+import { CardAction, ConditionsSection, HeadText, HpShort, HpSection, LightSection, Sec, SpeedSection } from './cardParts';
 import { useTokenInteraction } from './drag';
 import { pickCombatant } from './opener';
 import {
@@ -242,7 +242,7 @@ function RailCardBody({ entry }: { entry: RailEntry }) {
       <Sec testId="rail-card-numbers">
         <div className="grid grid-cols-[repeat(auto-fit,minmax(44px,1fr))] gap-[5px]">
           {t.ac !== undefined && <Tile value={t.ac} label="AC" />}
-          {t.speed !== undefined && <Tile value={t.speed} label="Speed" />}
+          {(t.speed !== undefined || token?.speedOverride !== undefined) && <Tile value={speedOf(token ?? t)} label="Speed" />}
           {t.passive !== undefined && <Tile value={t.passive} label="Passive" />}
           {stats?.proficiency !== undefined && <Tile value={signedText(stats.proficiency)} label="Prof" />}
           {casting.map((c) => (
@@ -298,6 +298,7 @@ function RailCardBody({ entry }: { entry: RailEntry }) {
           )}
         </Sec>
       )}
+      {token && <SpeedSection token={token} testId="rail-card" />}
       <LightSection on={!!t.light} onChange={(on) => setCarriedLight(entry, defId, on)} testId="rail-card" />
       <Sec>
         <div className="grid grid-cols-2 gap-1.5">

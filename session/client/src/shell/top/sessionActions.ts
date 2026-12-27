@@ -6,10 +6,11 @@ import { useSessionStore } from '../../session/store';
 export interface TableSwitches {
   paused?: boolean;
   movementLocked?: boolean;
+  speedLimit?: boolean;
 }
 
-/** Pause the table or lock token movement (4.3): DM commands on the `table` module. */
-export function setTableSwitch(action: 'pause' | 'lock-movement', on: boolean): void {
+/** Pause the table, lock token movement (4.3) or limit it to speed: DM commands on the `table` module. */
+export function setTableSwitch(action: 'pause' | 'lock-movement' | 'limit-speed', on: boolean): void {
   useSessionStore.getState().sendCommand('table', action, { on });
 }
 

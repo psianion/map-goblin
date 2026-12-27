@@ -65,6 +65,8 @@ export interface SessionRow {
   players_make_pcs: number
   /** SQLite boolean (migration 009): the lobby shows the scene's name and picture. */
   lobby_shows_scene: number
+  /** SQLite boolean (migration 016): in a fight, players move on their turn, up to a Dash. */
+  speed_limit: number
 }
 
 export interface Identity {
@@ -387,6 +389,7 @@ export class SessionStore {
       started: 0,
       players_make_pcs: 1,
       lobby_shows_scene: 1,
+      speed_limit: 0,
     }
     this.#db.transaction(() => {
       this.#endCampaign.run(campaignId)
@@ -419,13 +422,13 @@ export class SessionStore {
   }
 
   /**
-   * Table v2 — the DM's pause and movement lock (migration 006), and the lobby's three flags
-   * (009), written by the `table` module.
+   * Table v2 — the DM's pause and movement lock (migration 006), the lobby's three flags (009)
+   * and the speed limit (016), written by the `table` module.
    */
   setTableFlags(sessionId: string, flags: TableFlags): void {
     this.#db
-      .prepare<[number, number, number, number, number, string]>(
-        'UPDATE sessions SET paused = ?, movement_locked = ?, started = ?, players_make_pcs = ?, lobby_shows_scene = ? WHERE id = ?',
+      .prepare<[number, number, number, number, number, number, string]>(
+        'UPDATE sessions SET paused = ?, movement_locked = ?, started = ?, players_make_pcs = ?, lobby_shows_scene = ?, speed_limit = ? WHERE id = ?',
       )
       .run(
         flags.paused ? 1 : 0,
@@ -433,6 +436,7 @@ export class SessionStore {
         flags.started ? 1 : 0,
         flags.playersMakePcs ? 1 : 0,
         flags.lobbyShowsScene ? 1 : 0,
+        flags.speedLimit ? 1 : 0,
         sessionId,
       )
   }

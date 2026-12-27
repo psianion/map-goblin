@@ -13,19 +13,23 @@ import { create } from 'zustand';
 import {
   MOVE_BLOCKED,
   MOVEMENT_LOCKED,
+  NOT_YOUR_TURN,
   OUTSIDE_MAP,
   ROOM_UNEXPLORED,
   SIZE_CELLS,
   SOLID_GROUND,
   TABLE_PAUSED,
+  TOO_FAR,
+  notYourTurn,
   snap,
   type Token,
   type TokenSize,
   type TokensState,
 } from '@dnd/mechanics/tokens';
 import { CROSSING_BLOCKED } from '@dnd/mechanics/crossings';
+import type { InitiativeState } from '@dnd/mechanics/initiative';
 import type { TableState } from '@dnd/mechanics/table';
-import type { PlayerInfo, Role } from '@dnd/core/src/shared/protocol';
+import type { PlayerInfo, Role, SessionState } from '@dnd/core/src/shared/protocol';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import { useSessionStore } from '../../session/store';
 import { showToast } from '../../session/toasts';
@@ -203,6 +207,8 @@ const TABLE_SENTENCES: Record<string, string> = {
 export function tokenRefusal(message: string, doors: readonly LiveDoor[] = []): string | null {
   const head = message.slice(0, Math.max(0, message.indexOf(':'))).split(' ')[0];
   if (TABLE_SENTENCES[head]) return TABLE_SENTENCES[head];
+  // The speed limit's two name the token, so the server's own sentence is the one shown.
+  if (head === NOT_YOUR_TURN || head === TOO_FAR) return message.slice(message.indexOf(':') + 1).trim();
   // `CROSSING_BLOCKED <kindId>: <name>[ — <note>]` — the kind's name, and the DM's note if any.
   if (head === CROSSING_BLOCKED) {
     const [name, ...note] = message.slice(message.indexOf(':') + 1).trim().split(' — ');
@@ -241,6 +247,16 @@ export function tableRefusal(role: Role | undefined, table: TableState | undefin
   if (table?.paused) return TABLE_SENTENCES[TABLE_PAUSED];
   if (table?.movementLocked) return TABLE_SENTENCES[MOVEMENT_LOCKED];
   return null;
+}
+
+/**
+ * The speed limit: a player's drag off that token's turn, refused before it starts, or null. The
+ * seat is sent a reach for exactly the tokens the rule holds: its own, in a running fight's order.
+ */
+export function offTurnRefusal(token: Token, role: Role | undefined, session: SessionState | null): string | null {
+  const { table, tokens, initiative } = (session?.modules ?? {}) as { table?: TableState; tokens?: TokensState; initiative?: InitiativeState };
+  if (role === 'dm' || !table?.speedLimit || !tokens?.reach?.[token.id]) return null;
+  return initiative?.entries[initiative.turn]?.tokenId === token.id ? null : notYourTurn(token.name);
 }
 
 /** D10 client-side gate. The server enforces this too — this only saves a round trip. */
@@ -427,7 +443,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
       showToast({ message: dragRefusal(token, session?.players ?? []) });
       return;
     }
-    const held = tableRefusal(you?.role, session?.modules?.table as TableState | undefined);
+    const held = tableRefusal(you?.role, session?.modules?.table as TableState | undefined) ?? offTurnRefusal(token, you?.role, session);
     if (held) {
       showToast({ message: held });
       return;

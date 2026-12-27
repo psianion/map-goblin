@@ -4,6 +4,7 @@
 // token that is already on the table.
 
 import type { Viewer } from '../contract'
+import type { WalkGrid } from './walk'
 
 export type TokenSize = 'tiny' | 'small' | 'medium' | 'large' | 'huge' | 'gargantuan'
 
@@ -172,6 +173,29 @@ export interface Token extends TokenDef {
    * A seat sees the level its token stands on, and only the tokens on that level.
    */
   levelId?: string
+  /**
+   * The DM's table speed in feet. It wins over `speed` until cleared (`speedOf`), and no sheet
+   * sync or type edit touches it.
+   */
+  speedOverride?: number
+}
+
+/** Where the turn of the token whose turn it is began: what the speed limit counts from. */
+export interface TurnStart {
+  tokenId: string
+  x: number
+  y: number
+  /** Cells walked before (x, y): the DM moved the token in the middle of its turn. */
+  spent: number
+}
+
+/** The cells a token can reach this turn, each as its low corner, x and y in turn. */
+export interface TokenReach {
+  tokenId: string
+  /** Within its speed. */
+  near: number[]
+  /** Past that, within a Dash. */
+  far: number[]
 }
 
 /** Where the party appears when the table starts: a rectangle of cells, corners inclusive. */
@@ -194,6 +218,13 @@ export interface TokensState {
    * on rows written before it; never sent to players.
    */
   levelSpots?: Record<string, Record<string, PartyStartArea>>
+  /** Per scene with a fight running (`turn-start`). Never sent to players. */
+  turnStart?: Record<string, TurnStart>
+  /**
+   * Never stored, only in a seat's copy while a fight runs, by token id: a player's own tokens in
+   * the turn order, and for the DM the token whose turn it is.
+   */
+  reach?: Record<string, TokenReach>
 }
 
 /** Why a player's character command was refused, at the head of the message. */
@@ -236,7 +267,28 @@ export interface SceneVision {
   known(levelId: string | undefined, x: number, y: number): boolean
   /** The level a token's `levelId` puts it on: its own when the map has it, else Level 1. */
   levelOf?(levelId: string | undefined): string
+  /** What a token walks on, for counting its steps. Absent or null where `walkRefusal` is absent. */
+  walkGround?(token: Token): WalkGround | null
 }
+
+/** One level's walk grid as the players have it. */
+export interface WalkGround {
+  grid: WalkGrid
+  /** Whether the players have the ground of a cell. */
+  known(i: number): boolean
+  /** Differs whenever `known` could answer differently. */
+  knownKey: string
+  /** Feet across one cell. */
+  cellFeet: number
+}
+
+/** The fight running on a scene: whose turn it is, and every token in the turn order. */
+export interface Fight {
+  turnTokenId: string | null
+  tokenIds: ReadonlySet<string>
+}
+/** Null when no fight is running on the scene; one still rolling initiative is not running. */
+export type FightOf = (sceneId: string) => Fight | null
 
 /**
  * Why a space refused a token, as a stable prefix on the refusal message.
@@ -252,6 +304,9 @@ export const ROOM_UNEXPLORED = 'room-unexplored'
 export const OUTSIDE_MAP = 'outside-map'
 /** The spot is ground, but rock or a wall fills the cell. */
 export const SOLID_GROUND = 'solid-ground'
+/** The speed limit: a player's move off turn, and one past a Dash. The sentence after is shown as it is. */
+export const NOT_YOUR_TURN = 'not-your-turn'
+export const TOO_FAR = 'too-far'
 
 /** Internal: the server clears every effect timer on a scene when its encounter ends. */
 export const CLEAR_EFFECTS = 'clear-effects'
@@ -297,5 +352,7 @@ export interface TableFlags {
   started: boolean
   playersMakePcs: boolean
   lobbyShowsScene: boolean
+  /** In a fight, players move on their own turn and no farther than a Dash. */
+  speedLimit: boolean
 }
 export type TableOf = (scope: { campaignId: string; sessionId: string }) => TableFlags | null
