@@ -7,7 +7,7 @@
 
 import { dropScene, type GameModule, type ModuleContext } from '../contract'
 import { FOG_LAYER_TYPES, FOG_LOOK_RANGES, type FogLayer, type FogLook } from '@dnd/core/src/shared/fogLook.ts'
-import { actorOf, logged, type LogEntry } from '../log'
+import { actorOf, logged, sentLog, shareLine, type LogEntry } from '../log'
 import { ID_MAX, Reject, bad, bool, num, obj, oneOf, str } from '../tokens/validate'
 import {
   clearCells,
@@ -62,6 +62,7 @@ export function fogModule(
       'set-auto-explore': ['dm'],
       'set-fog-look': ['dm'],
       'region-set': ['dm'],
+      'share-line': ['dm'],
       // `auto-explore` is deliberately absent: it is the server's own write (the sweep a
       // token move earned), reachable only through `dispatchInternal`, exactly the way
       // `triggers.event` is. Leaving it out of this map *is* its access control.
@@ -82,6 +83,12 @@ export function fogModule(
         if (err instanceof Reject) return { code: err.code, message: err.message }
         throw err
       }
+    },
+
+    // The fog itself is what every seat draws from; only the log is the DM's until a line is sent.
+    redact(state, viewer) {
+      if (viewer.role === 'dm' || !state.log) return state
+      return { ...state, log: sentLog(state.log) }
     },
   }
 }
@@ -191,6 +198,8 @@ function run(action: string, p: Payload, ctx: Ctx, cells: CellLookups): void {
       const look = parseFogLook(p.look)
       return setScene(ctx, sceneId, { ...scene, look: look ? { ...scene.look, ...look } : undefined })
     }
+    case 'share-line':
+      return ctx.setState({ ...ctx.state, log: shareLine(ctx.state.log, str(p.lineId, 'lineId', ID_MAX)) })
     default:
       bad(`fog has no action '${action}'`)
   }

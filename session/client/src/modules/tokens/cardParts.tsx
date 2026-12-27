@@ -2,9 +2,9 @@
 // `headText`, `hpSec`, `condSec`): the pill's name and short numbers, the hit points section,
 // the conditions section, and the frame each body section sits in.
 
-import type { ReactNode } from 'react';
-import { Button, Caption, cn } from '@dnd/ui';
-import { EyeOff, type LucideIcon } from '@dnd/ui/icons';
+import { useId, type ReactNode } from 'react';
+import { Button, Caption, SettingRow, Switch, cn } from '@dnd/ui';
+import { EyeOff, Lightbulb, type LucideIcon } from '@dnd/ui/icons';
 import type { Token, TokenDef } from '@dnd/mechanics/tokens';
 import { clearConcentration } from '../rolls/sheetLink';
 import { classLine } from './railData';
@@ -143,6 +143,27 @@ export function ConditionsSection({
           <ConcentrationRow testId={`${testId}-concentration`} concentration={token.concentration} endLabel="End" onEnd={() => clearConcentration(defId)} />
         </div>
       )}
+    </Sec>
+  );
+}
+
+/** "Carries a light" (the DM's): the default torch on or off; its radius and colour are the type editor's. */
+export function LightSection({ on, onChange, testId }: { on: boolean; onChange: (on: boolean) => void; testId: string }) {
+  const id = useId();
+  return (
+    <Sec>
+      <SettingRow
+        className="w-full"
+        labelId={id}
+        label={
+          <span className="inline-flex items-center gap-1.5">
+            <Lightbulb aria-hidden strokeWidth={1.75} className="size-3.5" />
+            Carries a light
+          </span>
+        }
+      >
+        <Switch aria-labelledby={id} data-testid={`${testId}-light`} checked={on} onCheckedChange={(next: boolean) => onChange(next)} />
+      </SettingRow>
     </Sec>
   );
 }

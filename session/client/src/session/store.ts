@@ -224,11 +224,12 @@ function clearSeat(): void {
 
 /**
  * 4.3 Republish notice: the live scene stayed the same and its map changed under it, so the
- * canvas published over it. Said once per (scene, map), whichever message carries it first.
+ * canvas published over it. Said to the DM alone, once per (scene, map), whichever message
+ * carries it first.
  */
 let announcedMap: string | null = null;
 function announceRepublish(prev: SessionState | null, sceneId: string, mapId: string): void {
-  if (!prev || prev.activeSceneId !== sceneId) return;
+  if (!prev || prev.activeSceneId !== sceneId || useSessionStore.getState().you?.role !== 'dm') return;
   const before = prev.scenes.find((s) => s.id === sceneId)?.mapId;
   if (!before || before === mapId || announcedMap === `${sceneId}:${mapId}`) return;
   announcedMap = `${sceneId}:${mapId}`;

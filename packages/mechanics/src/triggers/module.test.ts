@@ -551,13 +551,27 @@ describe('redact', () => {
   it('gives a player only their own prompts and log lines, keeping shared world state', () => {
     const seen = redact(state, P1).byScene[SCENE]
     expect(seen.prompts.map((p) => p.id)).toEqual(['pr1'])
-    expect(seen.log.map((l) => l.id)).toEqual(['l1', 'l2'])
+    // The time-of-day line, stored before lines could be sent, is held.
+    expect(seen.log.map((l) => l.id)).toEqual(['l2'])
     expect(seen.fired).toEqual({})
     expect(seen.armed).toEqual({})
     expect(seen.disabled).toEqual({})
     expect(seen.lightOverrides).toEqual({ l1: true })
     expect(seen.lightEdits).toEqual({ l1: { visible: true } })
     expect(seen.darkness).toBe(0.4)
+  })
+
+  it('gives the players a held line once the DM sends it, at the time it was sent', () => {
+    expect(run(mod, state, P1, 'share-line', { lineId: 'l1' }).error?.code).toBe('unauthorized')
+    expect(run(mod, state, DM, 'share-line', { lineId: 'nope' }).error?.code).toBe('invalid-command')
+    // Any other line goes to whom it is for as it is written: there is nothing to send.
+    expect(run(mod, state, DM, 'share-line', { lineId: 'l3' }).error?.code).toBe('invalid-command')
+    const { next } = run(mod, state, DM, 'share-line', { sceneId: SCENE, lineId: 'l1' })
+    const at = sceneOf(next).log[0].sharedAt!
+    expect(sceneOf(next).log[0]).toMatchObject({ id: 'l1', at: 1 })
+    const seen = redact(next, P1)
+    expect(seen.byScene[SCENE].log.map((l) => [l.id, l.at])).toEqual([['l1', at], ['l2', 2]])
+    expect(redact(seen, P1)).toEqual(seen)
   })
 
   it('is idempotent', () => {

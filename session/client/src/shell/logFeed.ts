@@ -10,7 +10,7 @@ import type { FogState } from '@dnd/mechanics/fog';
 import type { InitiativeState } from '@dnd/mechanics/initiative';
 import type { RollEvent } from '@dnd/mechanics/rolls';
 import type { TriggersState } from '@dnd/mechanics/triggers';
-import { sceneTriggersOf } from '@dnd/mechanics/triggers';
+import { isHeldLine, sceneTriggersOf } from '@dnd/mechanics/triggers';
 import { readSheetRoll, type SheetRoll } from '../modules/rolls/rollKinds';
 import { useReplaySince } from '../replay/replaying';
 import { captureFromRoll } from '../session/initiativeView';
@@ -38,6 +38,8 @@ export interface Entry {
   presence: boolean;
   /** What kind of line this is — the drawer's filter chips key off it. */
   kind: 'roll' | 'presence' | 'table' | 'trigger' | 'combat';
+  /** A line the players get only when the DM sends it: where to send it (`share-line`), and whether it is sent. */
+  held?: { module: 'doors' | 'fog' | 'triggers'; sceneId: string; sent: boolean };
 }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
@@ -103,11 +105,12 @@ export function useLogEntries(): Entry[] {
       kind: 'presence',
     }));
     // Same quiet register as a join line: what the table did, not what it rolled.
-    const tableEntries: Entry[] = tableLogLines(doors, fog, mapData, sceneId).map((line) => ({
+    const tableEntries: Entry[] = tableLogLines(doors, fog, mapData, sceneId).map(({ module, sent, ...line }) => ({
       ...line,
       whisper: false,
       presence: true,
       kind: 'table',
+      held: { module, sceneId: sceneId!, sent },
     }));
     // Room narration and trap/check outcomes read the same quiet register as a door or fog
     // line — what the table did, not a roll anyone made.
@@ -122,6 +125,7 @@ export function useLogEntries(): Entry[] {
       whisper: false,
       presence: true,
       kind: 'trigger',
+      ...(isHeldLine(e) ? { held: { module: 'triggers', sceneId: sceneId!, sent: e.sharedAt !== undefined } } : {}),
     }));
     const initiativeEntries: Entry[] = (Array.isArray(initiative?.log) ? initiative.log : []).map(
       (e) => ({

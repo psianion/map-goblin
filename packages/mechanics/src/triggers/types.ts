@@ -117,14 +117,19 @@ export interface TriggerLogEntry {
   triggerId?: string
   kind: string
   text: string
-  /** Players see only `toPlayers` entries… */
+  /** Players see only `toPlayers` entries, a held one (`isHeldLine`) once it is sent… */
   toPlayers: boolean
   /** …plus entries addressed to them (their own roll outcomes). */
   forIdentityId?: string
   detail?: Record<string, unknown>
   /** A `sound` action's one-shot, played once by each browser that sees the line. */
   sound?: SoundCue
+  /** When the DM sent a held line to the players, server time. Absent: not sent. */
+  sharedAt?: number
 }
+
+/** The time of day and the darkness narrate to the DM; the players get the line when it is sent. */
+export const isHeldLine = (e: Pick<TriggerLogEntry, 'kind'>): boolean => e.kind === 'environment'
 
 /**
  * A DM's live edit to one light (M2) — every field it can touch, all optional: a patch merges

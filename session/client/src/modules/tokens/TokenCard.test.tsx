@@ -4,6 +4,7 @@ import { notify } from '@dnd/ui/toast';
 import { useTableShell } from '../../shell/tableShell';
 import { useTokenInteraction } from './drag';
 import { TokenCards } from './TokenCard';
+import { DEFAULT_LIGHT } from './sight';
 import { useTokensTab } from './tokensTabState';
 import { BRAM, DM, YARA, seat, sent, token, tokensState } from './playTestSeat';
 
@@ -57,6 +58,23 @@ describe('token card', () => {
       ['tokens', 'delete', { id: 'ogre' }],
     ]);
     expect(useTokenInteraction.getState().selectedId).toBeNull();
+  });
+
+  it('turns the light a monster carries on and off, on the token itself', () => {
+    const spy = seat({ tokens: tokensState([ogre]) });
+    useTokenInteraction.getState().openCard('ogre');
+    render(<TokenCards />);
+    const light = () => screen.getByTestId('token-card-light');
+    expect(document.getElementById(light().getAttribute('aria-labelledby')!)?.textContent).toBe('Carries a light');
+    expect(light().getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(light());
+    act(() => void seat({ tokens: tokensState([{ ...ogre, light: DEFAULT_LIGHT }]) }).mockImplementation(spy));
+    expect(light().getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(light());
+    expect(sent(spy)).toEqual([
+      ['tokens', 'update', { id: 'ogre', light: DEFAULT_LIGHT }],
+      ['tokens', 'update', { id: 'ogre', light: null }],
+    ]);
   });
 
   it('keeps play actions only: no Owner, Nameplate, HP bar, Level or Frame', () => {

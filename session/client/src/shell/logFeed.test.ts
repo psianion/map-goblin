@@ -107,6 +107,33 @@ describe('useLogEntries', () => {
     expect(result.current.map((e) => e.key)).toEqual(['t1']);
   });
 
+  it('says which lines wait for the DM, where to send them, and which are sent', () => {
+    useSessionStore.setState({
+      session: session({
+        doors: { log: [{ id: 'd1', at: 1, sceneId: 'sc-1', actor: 'Ayla', action: 'opened' }] },
+        fog: { log: [{ id: 'f1', at: 2, sceneId: 'sc-1', actor: 'Ayla', action: 'turned-fog-on', sharedAt: 9 }] },
+        triggers: {
+          byScene: {
+            'sc-1': {
+              fired: {}, armed: {}, disabled: {}, lightOverrides: {}, lightEdits: {}, prompts: [],
+              log: [
+                { id: 't1', at: 3, kind: 'environment', text: 'Night falls.', toPlayers: true },
+                { id: 't2', at: 4, kind: 'show-text', text: 'The floor cracks.', toPlayers: true },
+              ],
+            },
+          },
+        },
+      }),
+    });
+    const { result } = renderHook(() => useLogEntries());
+    expect(result.current.map((e) => [e.key, e.held])).toEqual([
+      ['d1', { module: 'doors', sceneId: 'sc-1', sent: false }],
+      ['f1', { module: 'fog', sceneId: 'sc-1', sent: true }],
+      ['t1', { module: 'triggers', sceneId: 'sc-1', sent: false }],
+      ['t2', undefined],
+    ]);
+  });
+
   it('reads empty before the join snapshot lands', () => {
     const { result } = renderHook(() => useLogEntries());
     expect(result.current).toEqual([]);

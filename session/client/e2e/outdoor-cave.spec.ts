@@ -90,9 +90,16 @@ test.describe('@cave outdoor ground, walls and a cave mouth', () => {
     await expect.poll(() => tokenAt(player, 'Bram')).toEqual(CAVE.inHall);
     expect(await player.evaluate(() => (window as unknown as { __fogProbe?: { visible(): boolean } }).__fogProbe?.visible() ?? false)).toBe(false);
 
-    // 6. The DM republishes and the player gets the toast.
+    // 6. The DM republishes: the player's scene moves to the new map, and the notice is the DM's alone.
+    const sceneMap = () =>
+      player.evaluate(() => {
+        const s = (window as unknown as { __sessionStore?: { getState(): { session: { activeSceneId: string; scenes: { id: string; mapId: string }[] } | null } } }).__sessionStore?.getState().session;
+        return s?.scenes.find((x) => x.id === s.activeSceneId)?.mapId;
+      });
+    const before = await sceneMap();
     await republish(table, table.sceneId);
-    await expect(player.getByText('Map updated from the canvas')).toBeVisible({ timeout: 15_000 });
+    await expect.poll(sceneMap, { timeout: 15_000 }).not.toBe(before);
+    await expect(player.getByText('Map updated from the canvas')).toHaveCount(0);
 
     // 7. "Open the table" again: same session, same invite code.
     const again = await mintHandoff(table, table.sceneId);

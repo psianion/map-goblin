@@ -480,15 +480,19 @@ const DEF_FIELDS = [
   'speed',
   'passive',
   'ring',
+  'ownerIdentityId',
+  'ownerName',
 ] as const
 
 /** Carry an edit from `was` to `def` onto every instance placed from it: the def-owned fields whose
- *  value changed, so what was set on one token stays set. The pool and the owner follow the def on
- *  every edit; instance-only fields (position, elevation, z, hidden, sharesSightWith, sheet) stay. */
+ *  value changed, so what was set on one token stays set: the pool and who holds the token too.
+ *  Instance-only fields (position, elevation, z, hidden, sharesSightWith, sheet) stay. */
 function propagateDefEdit(byScene: TokensState['byScene'], def: TokenDef, was: TokenDef): TokensState['byScene'] {
   // A row from before table v2 lacks fields the edit fills with their defaults: no change.
   const before = normalizeTokenDef(was)
-  const carried = [...DEF_FIELDS.filter((key) => !sameValue(before[key], def[key])), 'ownerIdentityId', 'ownerName'] as const
+  const carried = DEF_FIELDS.filter((key) => !sameValue(before[key], def[key]))
+  const poolChanged = before.hp?.max !== def.hp?.max
+  const ownerChanged = before.ownerIdentityId !== def.ownerIdentityId
   const out: TokensState['byScene'] = {}
   for (const [sceneId, tokens] of Object.entries(byScene)) {
     const nextTokens: Record<string, Token> = {}
@@ -504,8 +508,8 @@ function propagateDefEdit(byScene: TokensState['byScene'], def: TokenDef, was: T
         else (next as Record<string, unknown>)[key] = def[key]
       }
       // A new pool size reaches the placed copy; the damage it has taken does not heal.
-      if (!def.hp) delete next.hp
-      else if (next.hp?.max !== def.hp.max) {
+      if (poolChanged && !def.hp) delete next.hp
+      else if (poolChanged && def.hp && next.hp?.max !== def.hp.max) {
         const taken = next.hp ? next.hp.max - next.hp.current : 0
         const temp = next.hp?.temp
         next.hp = { max: def.hp.max, current: Math.max(0, def.hp.max - taken), ...(temp ? { temp } : {}) }
@@ -513,9 +517,9 @@ function propagateDefEdit(byScene: TokensState['byScene'], def: TokenDef, was: T
         if (next.hp.current > 0) delete next.deathSaves
       }
       // A PC def handed to a player hands its placed tokens over too.
-      if (def.ownerIdentityId) next.ownerId = def.ownerIdentityId
+      if (ownerChanged && def.ownerIdentityId) next.ownerId = def.ownerIdentityId
       // A PC taken back takes back the tokens its old seat held.
-      else if (was.ownerIdentityId && next.ownerId === was.ownerIdentityId) next.ownerId = null
+      else if (ownerChanged && was.ownerIdentityId && next.ownerId === was.ownerIdentityId) next.ownerId = null
       nextTokens[tokenId] = next
     }
     out[sceneId] = nextTokens

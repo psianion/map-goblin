@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Chip, cn } from '@dnd/ui';
-import { Lock } from '@dnd/ui/icons';
+import { Chip, IconKeyButton, cn } from '@dnd/ui';
+import { Lock, Send } from '@dnd/ui/icons';
 import { markLogSeen, useLogEntries, type Entry } from '../logFeed';
 import { useReplayJump } from '../../replay/replaying';
+import { Tip } from '../../replay/Tip';
 import { useSessionStore } from '../../session/store';
 import { DamagePanel } from './DamagePanel';
 import { jumpClass, jumpProps, type Jump } from './jumpLine';
@@ -21,6 +22,30 @@ const FILTERS: { id: Filter; label: string }[] = [
 ];
 
 const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+
+/** The DM's end of a held line: the button that sends it to the players, then the mark that it is sent. */
+function SendLine({ lineId, held, canSend }: { lineId: string; held: NonNullable<Entry['held']>; canSend: boolean }) {
+  if (held.sent) {
+    return (
+      <span className="ml-auto shrink-0 text-[11px] text-text-3 not-italic" data-testid="log-sent">
+        sent
+      </span>
+    );
+  }
+  if (!canSend) return null;
+  return (
+    <Tip words="Send to players">
+      <IconKeyButton
+        size={26}
+        icon={Send}
+        className="-my-1 ml-auto size-6"
+        label="Send to players"
+        data-testid="log-send"
+        onClick={() => useSessionStore.getState().sendCommand(held.module, 'share-line', { sceneId: held.sceneId, lineId })}
+      />
+    </Tip>
+  );
+}
 
 function Line({ e, dm, onApply, onJump }: { e: Entry; dm: boolean; onApply: (e: Entry) => void; onJump: Jump }) {
   // A roll with a kind reads by its kind; every other line reads as it always did.
@@ -52,6 +77,7 @@ function Line({ e, dm, onApply, onJump }: { e: Entry; dm: boolean; onApply: (e: 
         )}
         {e.description && <span className="mt-0.5 block whitespace-pre-wrap text-text-3">{e.description}</span>}
       </span>
+      {dm && e.held && <SendLine lineId={e.key} held={e.held} canSend={!onJump} />}
     </li>
   );
 }
@@ -65,11 +91,13 @@ export function LogSheet() {
   const [applying, setApplying] = useState<Entry | null>(null);
   const feed = useRef<HTMLOListElement>(null);
 
+  const newest = entries.at(-1)?.key;
+  useEffect(() => markLogSeen(), [entries]);
+  // A new line brings the list to its end; a line sent from further up leaves it where it is.
   useEffect(() => {
-    markLogSeen();
     const el = feed.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [entries]);
+  }, [newest]);
 
   const shown = filter === 'all' ? entries : entries.filter((e) => e.kind === filter);
   return (

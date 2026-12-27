@@ -18,8 +18,9 @@ import { CATALOGUE, conditionLabel, conditionsOn, parseWhole, sceneTokens, sendT
 import { countOf } from '../../shell/dock/count';
 import { seatColour } from '../../shell/seatColour';
 import { BADGE_ICON } from './badgeIcons';
-import { CardAction, ConditionsSection, HeadText, HpSection, Sec } from './cardParts';
+import { CardAction, ConditionsSection, HeadText, HpSection, LightSection, Sec } from './cardParts';
 import { classLine } from './railData';
+import { DEFAULT_LIGHT } from './sight';
 import type { BadgeKey } from './tokenMarks';
 import { TokenArtEditor } from './TokenArtEditor';
 import { TokenPortrait } from './TokenPortrait';
@@ -211,6 +212,7 @@ export function TokenCard({ token }: { token: Token }) {
       <Body>
         <HpSection token={token} targets={[token]} testId="token-card" />
         <ConditionsSection token={token} targets={[token]} defId={token.defId} testId="token-card" />
+        <LightSection on={!!token.light} onChange={(on) => sendTokens('update', { id: token.id, light: on ? DEFAULT_LIGHT : null })} testId="token-card" />
         <Sec>
           <div className="grid grid-cols-2 gap-1.5">
             <CardAction icon={token.hidden ? Eye : EyeOff} data-testid="token-card-hide" onClick={() => sendTokens('hide', { id: token.id, hidden: !token.hidden })}>
