@@ -33,6 +33,7 @@ function Who({ label, list }: { label: string; list: readonly Tally[] }) {
 
 export function EndCard() {
   const beats = usePlayer((s) => s.beats);
+  const title = usePlayer((s) => s.edits.title);
   const startedAt = usePlayer((s) => s.timeline!.rows[s.timeline!.first]!.at);
   const campaignId = usePlayer((s) => s.session?.campaignId);
   const { seek, play } = usePlayer.getState();
@@ -61,7 +62,7 @@ export function EndCard() {
     >
       <div className="flex items-center gap-2 px-4 pt-3.5 pb-3 max-sm:px-3 max-sm:py-2">
         <div className="min-w-0 flex-1">
-          <h2 className="text-xl leading-tight font-medium max-sm:text-base">{scene?.name || 'Unnamed scene'}</h2>
+          <h2 className="text-xl leading-tight font-medium max-sm:text-base">{title || scene?.name || 'Unnamed scene'}</h2>
           <p className="mt-0.5 text-xs text-text-2">
             {where}
             <span className="max-sm:hidden">{date('long')}</span>

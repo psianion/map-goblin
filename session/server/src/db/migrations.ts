@@ -248,4 +248,16 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE sessions ADD COLUMN speed_limit INTEGER NOT NULL DEFAULT 0;
   `,
+
+  // 017 — replay editor: the DM's edits of one sitting of a session's record, laid over it when
+  // it is replayed. Beside the record, which never changes; `body` is JSON (@dnd/mechanics/record/edits).
+  `
+  CREATE TABLE session_edits (
+    session_id        TEXT    NOT NULL,
+    sitting_first_seq INTEGER NOT NULL,
+    body              TEXT    NOT NULL,
+    updated_at        INTEGER NOT NULL,
+    PRIMARY KEY (session_id, sitting_first_seq)
+  ) WITHOUT ROWID;
+  `,
 ]

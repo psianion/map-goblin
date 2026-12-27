@@ -4,6 +4,16 @@ import type { Beat } from '@dnd/mechanics/record/beats';
 import { sittingDate } from './sittings';
 import type { Timeline } from './timeline';
 
+/** The area codes a moment is about, for rooms the map only numbers. */
+export const codesOf = (beat: Beat): string[] => {
+  const facts = beat.facts as { rooms?: { code?: string }[]; room?: { code?: string } };
+  const rooms = facts.rooms ?? (facts.room ? [facts.room] : []);
+  return rooms.flatMap((r) => (r.code ? [r.code] : []));
+};
+
+/** What a moment says, a sitting its date until the DM writes something else. */
+export const wordsOf = (beat: Beat): string => (beat.kind === 'sitting' && !beat.text ? sittingDate(beat.at[0]) : beat.text);
+
 export interface Moment {
   beat: Beat;
   /** Where a click lands, playback ms. */
@@ -15,7 +25,7 @@ export interface Moment {
 export const momentsOf = (timeline: Timeline): Moment[] =>
   timeline.spans
     .filter(({ beat }) => beat.weight > 1)
-    .map(({ beat, land }) => ({ beat, t: land, text: beat.kind === 'sitting' ? sittingDate(beat.at[0]) : beat.text }))
+    .map(({ beat, land }) => ({ beat, t: land, text: beat.chapter ?? wordsOf(beat) }))
     .sort((a, b) => a.t - b.t);
 
 /** The moment playback time `t` belongs to: the last one reached. */

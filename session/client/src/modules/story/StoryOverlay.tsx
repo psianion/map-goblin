@@ -3,7 +3,7 @@ import type { Handout, StoryState } from '@dnd/mechanics/story';
 import { Button, FloatBox, cn } from '@dnd/ui';
 import { useSheet } from '../../shell/sheets/registry';
 import { useModuleState, useRole, useSessionStore } from '../../session/store';
-import { useReplaying, useReplaySince } from '../../replay/replaying';
+import { useReplayCards, useReplaying, useReplaySince } from '../../replay/replaying';
 import { HandoutPicture, HandoutReader, HandoutView, HandoutWords } from './HandoutReader';
 import { WORDS_UNDER, hasWords, useSides } from './sides';
 
@@ -90,8 +90,10 @@ export function StoryOverlay() {
   const replaying = useReplaying();
   // A card shown before the recording began is not part of the night being watched.
   const since = useReplaySince();
+  // What the DM's edits of the replay did to a card: new words for a title, null for one hidden. Empty at a live table.
+  const cards = useReplayCards();
   if ((role !== 'player' && !replaying) || !story) return null;
-  const title = since !== null && story.titleCard && story.titleCard.shownAt < since ? null : story.titleCard;
+  const title = story.titleCard && ((since !== null && story.titleCard.shownAt < since) || cards.get(story.titleCard.shownAt) === null) ? null : story.titleCard;
   const dismiss = (what: 'handout' | 'title', shownAt: number) => {
     setHidden((h) => ({ ...h, [what]: shownAt }));
     useSessionStore.getState().sendCommand('story', 'dismiss', { what, shownAt });
@@ -99,7 +101,7 @@ export function StoryOverlay() {
 
   return (
     <>
-      {handout && shown && hidden.handout !== shown.shownAt && (since === null || shown.shownAt >= since) && (
+      {handout && shown && cards.get(shown.shownAt) !== null && hidden.handout !== shown.shownAt && (since === null || shown.shownAt >= since) && (
         // Keyed by the showing: the next one starts on its front, with no reader left open.
         <Shown key={shown.shownAt} handout={handout} mode={shown.mode} onHide={replaying ? undefined : () => dismiss('handout', shown.shownAt)} />
       )}
@@ -110,7 +112,7 @@ export function StoryOverlay() {
           data-mode={title.mode}
         >
           <div className="flex flex-col items-center gap-3">
-            <h2 className="text-center text-3xl font-medium text-text">{title.text}</h2>
+            <h2 className="text-center text-3xl font-medium text-text">{cards.get(title.shownAt) ?? title.text}</h2>
             {!replaying && (
               <Button variant="ghost" size="sm" data-testid="story-title-hide-for-me" onClick={() => dismiss('title', title.shownAt)}>
                 Hide for me

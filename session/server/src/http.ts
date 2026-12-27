@@ -60,6 +60,7 @@ import { journalOf, normalizePrep, roomKeysOf, sceneTriggersOf, viewedLevel, typ
 import { reauthoredDoors, type DoorsState } from '@dnd/mechanics/doors'
 import { carryDismissals, type Handout, type StoryState } from '@dnd/mechanics/story'
 import type { TokensState } from '@dnd/mechanics/tokens'
+import { parseEdits } from '@dnd/mechanics/record/edits'
 import type { DoorChild } from '@dnd/core/src/shared/types'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the Lighting pass's level rules, pure
 import { groundLevelId } from '@dnd/core/src/shared/visionGate'
@@ -236,6 +237,8 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
     return getRecordMap(deps, req, res, id, sub3)
   if (method === 'GET' && resource === 'sessions' && id && sub === 'record' && sub2 === 'maps' && sub3 && sub4 === 'images' && sub5)
     return getRecordMapImage(deps, req, res, id, sub3, sub5)
+  if (method === 'PUT' && resource === 'sessions' && id && sub === 'record' && sub2 === 'edits' && sub3 && !sub4)
+    return putRecordEdits(deps, req, res, id, sub3)
   if (method === 'POST' && resource === 'sessions' && id && sub === 'view' && !sub2) return askView(deps, req, res, id)
   if (method === 'PUT' && resource === 'sessions' && id && sub === 'view' && sub2 && !sub3)
     return putView(deps, req, res, id, sub2)
@@ -2338,8 +2341,9 @@ function recordSession(deps: HttpDeps, req: IncomingMessage, res: ServerResponse
 
 /**
  * GET /api/sessions/:id/record — DM only. The whole record in `seq` order, bodies parsed, with
- * the moments read out of it (`beats`) and its evenings (`sittings`). The rows still waiting to
- * be saved are saved first, so a live session's last moments are in it.
+ * the moments read out of it (`beats`), its evenings (`sittings`) and the DM's edits of them, by
+ * an evening's first seq (`edits`). The rows still waiting to be saved are saved first, so a live
+ * session's last moments are in it.
  */
 function getRecord(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): void {
   const session = recordSession(deps, req, res, sessionId)
@@ -2353,7 +2357,28 @@ function getRecord(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, se
     rows,
     beats: recordBeats(deps.stores, sessionId, rows),
     sittings: sittingsOf(stored),
+    edits: deps.stores.sessionEdits.of(sessionId),
   })
+}
+
+/** Room for a caption on every moment of a long night. */
+const EDITS_BODY_LIMIT = 1024 * 1024
+
+/**
+ * PUT /api/sessions/:id/record/edits/:sitting — DM only. All the edits of one evening, by its
+ * number, in place of the ones it had. The record itself is not written.
+ */
+async function putRecordEdits(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, sessionId: string, n: string): Promise<void> {
+  if (!recordSession(deps, req, res, sessionId)) return
+  const body = await readJson(req, res, EDITS_BODY_LIMIT)
+  if (!body) return
+  const edits = parseEdits(body)
+  if (!edits) return json(res, 400, { error: 'those are not edits of a replay' })
+  deps.journal.flush()
+  const sitting = sittingsOf(deps.stores.journal.rows(sessionId)).find((s) => String(s.n) === n)
+  if (!sitting) return json(res, 404, { error: 'no such sitting' })
+  deps.stores.sessionEdits.put(sessionId, sitting.firstSeq, edits)
+  json(res, 200, { saved: true })
 }
 
 /** The map row a replay may read: one the session's record names, else null (and a 404 sent). */
@@ -2730,8 +2755,9 @@ function failBody(req: IncomingMessage, res: ServerResponse, body: Extract<Body,
 async function readJson(
   req: IncomingMessage,
   res: ServerResponse,
+  limit = JSON_BODY_LIMIT,
 ): Promise<Record<string, unknown> | null> {
-  const body = await readBody(req, JSON_BODY_LIMIT)
+  const body = await readBody(req, limit)
   if (!body.ok) {
     failBody(req, res, body)
     return null

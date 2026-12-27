@@ -155,8 +155,9 @@ function DateChip() {
   );
 }
 
-/** Top left: the scene on screen and the night it was played. */
+/** Top left: the night's own name, else the scene on screen, and the night it was played. */
 function ReplayTitle() {
+  const title = usePlayer((s) => s.edits.title);
   const name = useSessionStore((s) => {
     const session = s.session;
     return session?.scenes.find((sc) => sc.id === session.activeSceneId)?.name ?? null;
@@ -164,7 +165,7 @@ function ReplayTitle() {
   return (
     <FloatBox className={cn('absolute top-3 left-3 flex h-11 max-w-[calc(100%-1.5rem)] items-center gap-2 py-0 pr-2 pl-3 sm:max-w-md', CONTROLS)} data-chrome data-testid="replay-title">
       <span className="min-w-0 truncate text-sm font-medium text-text" data-testid="replay-scene">
-        {name || 'Unnamed scene'}
+        {title || name || 'Unnamed scene'}
       </span>
       <DateChip />
     </FloatBox>

@@ -196,6 +196,141 @@ describe('the evening as chapters', () => {
   });
 });
 
+describe('Edit', () => {
+  const row = (seq: number, changes: object = {}) => ({ seq, at: 1_000 + seq * 1_000, kind: 'write', seat: null, sceneId: 's1', body: { module: 'tokens', action: 'x', role: 'dm', changes } });
+  const token = (name: string) => ({ id: name, name, ownerId: 'p1', x: 1, y: 1, size: 'medium', kind: 'pc' });
+  const first = RECORD.rows[0]!;
+  const night = {
+    ...RECORD,
+    rows: [
+      { ...first, body: { ...first.body, modules: { tokens: { library: {}, byScene: { s1: { t: token('Thistle') } } }, story: { handouts: [], shown: null, titleCard: null, journal: [] } } } },
+      row(1, { story: [{ path: ['titleCard'], after: { text: 'The house on the hill', mode: 'over', shownAt: 5_000, dismissed: [] } }] }),
+      ...[2, 3, 4, 5, 6].map((seq) => row(seq)),
+    ],
+    beats: [
+      beatAt('sitting', 0, 3, { text: '', at: [1_000, 1_000] }),
+      beatAt('title', 1, 3, { text: 'The house on the hill' }),
+      beatAt('door', 2, 3, { text: 'Fenwick opened a door.', facts: { rooms: [{ id: 'r', code: '2A' }] } }),
+      beatAt('walk', 3, 1, { text: '', tokens: ['t'] }),
+      beatAt('walk', 4, 1, { text: '', tokens: ['t'] }),
+      beatAt('roll', 5, 2, { text: 'The DM rolled behind the screen: 23.', secret: true }),
+      beatAt('round', 6, 2, { text: 'Round 2.' }),
+    ],
+    sittings: [{ n: 1, firstSeq: 0, lastSeq: 6, firstAt: 1_000, lastAt: 7_000, playedMs: 6_000 }],
+  };
+  const open = async (edits?: object) => {
+    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, dmPass);
+    vi.stubGlobal('fetch', answer({ ...night, ...(edits ? { edits: { 0: edits } } : {}) }));
+    render(<Replay sessionId="sess" />);
+    await screen.findByTestId('replay-scene');
+    fireEvent.click(screen.getByTestId('replay-chapters'));
+    fireEvent.click(screen.getByTestId('edit-switch'));
+  };
+  const lines = () => screen.getAllByTestId('edit-line').map((l) => l.textContent);
+  const pick = (words: string) => fireEvent.click(screen.getAllByTestId('edit-pick').find((l) => l.textContent!.includes(words))!);
+  const type = (id: string, words: string) => fireEvent.change(screen.getByTestId(id), { target: { value: words } });
+  const edits = () => usePlayer.getState().edits;
+  const foot = () => screen.getByTestId('edit-foot').textContent;
+
+  it('turns the sheet into every moment of the sitting, in place, and back', async () => {
+    await open();
+    expect(lines()).toHaveLength(6);
+    expect(lines().filter((l) => l!.includes('Thistle walks'))).toHaveLength(2);
+    expect(lines()[4]).toContain('DM only');
+    expect(screen.getByTestId('edit-open')).toBeTruthy();
+    expect(foot()).toContain('0 edits to this night');
+    fireEvent.click(screen.getByTestId('edit-switch'));
+    expect(screen.queryByTestId('edit-line')).toBeNull();
+    expect(screen.getAllByTestId('chapter').length).toBeGreaterThan(0);
+  });
+
+  it('names the night, and a moment picked is rewritten on the map as it is typed, named and restored', async () => {
+    await open();
+    type('edit-title', 'Into the Durst house');
+    expect(screen.getByTestId('replay-scene').textContent).toBe('Into the Durst house');
+    pick('Fenwick opened');
+    expect(usePlayer.getState().index).toBe(2);
+    type('edit-words', 'Fenwick shoulders the doors open.');
+    expect(screen.getByTestId('replay-caption').textContent).toBe('Fenwick shoulders the doors open.');
+    type('edit-chapter', 'The great hall');
+    expect(screen.getAllByTestId('replay-mark').some((m) => m.getAttribute('aria-label')!.startsWith('The great hall'))).toBe(true);
+    expect(foot()).toContain('3 edits to this night');
+    fireEvent.click(screen.getByTestId('edit-restore'));
+    expect((screen.getByTestId('edit-words') as HTMLTextAreaElement).value).toBe('Fenwick opened a door.');
+    expect(edits()).toEqual({ title: 'Into the Durst house', beats: { '2': { chapter: 'The great hall' } }, cards: [] });
+    // Emptied, the caption is the record's again.
+    type('edit-words', '');
+    expect(edits().beats['2']).toEqual({ chapter: 'The great hall' });
+  });
+
+  it('hides a moment, and with Shift every one up to it', async () => {
+    await open();
+    const eyes = () => screen.getAllByTestId('edit-hide');
+    // The open line is the first; the others follow in the night's order.
+    fireEvent.click(eyes()[3]!);
+    expect(edits().beats).toEqual({ '3': { hidden: true } });
+    fireEvent.click(eyes()[5]!, { shiftKey: true });
+    expect(Object.keys(edits().beats)).toEqual(['3', '4', '5']);
+    expect(eyes()[4]!.getAttribute('aria-label')).toBe('Show this moment');
+    fireEvent.click(eyes()[3]!, { shiftKey: true });
+    expect(edits().beats).toEqual({});
+  });
+
+  it('adds a card under the picked line and drops one nobody wrote on', async () => {
+    await open();
+    pick('Fenwick opened');
+    fireEvent.click(screen.getByTestId('edit-add'));
+    expect(document.activeElement).toBe(screen.getByTestId('edit-words'));
+    type('edit-words', 'Nobody has lived here for years. The fire is still warm.');
+    expect(screen.getByTestId('edit-hold').textContent).toBe('6 s on screen');
+    expect(screen.getByTestId('replay-caption').textContent).toContain('Nobody has lived here');
+    expect(edits().cards).toMatchObject([{ afterSeq: 2, after: '2' }]);
+    fireEvent.click(screen.getByTestId('edit-add'));
+    expect(edits().cards).toHaveLength(2);
+    pick('Round 2');
+    expect(edits().cards).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('edit-remove-card'));
+    expect(edits().cards).toHaveLength(0);
+  });
+
+  it('cuts the ends off and says where, and takes the cut back', async () => {
+    await open();
+    pick('Fenwick opened');
+    fireEvent.click(screen.getByTestId('edit-start'));
+    expect(screen.getByTestId('edit-cut').textContent).toBe('The night starts here');
+    expect(screen.getAllByTestId('edit-line').filter((l) => l.dataset.cut).map((l) => l.textContent)).toEqual(['0:00The house on the hill']);
+    expect(screen.getByTestId('edit-start').getAttribute('aria-pressed')).toBe('true');
+    pick('Round 2');
+    fireEvent.click(screen.getByTestId('edit-end'));
+    expect(edits().trim).toEqual({ firstSeq: 2, lastSeq: 6 });
+    fireEvent.click(screen.getByTestId('edit-end'));
+    expect(edits().trim).toEqual({ firstSeq: 2 });
+  });
+
+  it('keeps an edit whose moment is gone in sight, and Reset all asks once', async () => {
+    await open({ beats: { '9': { text: 'Orla listens at the nursery door.', chapter: 'The locked room' } }, cards: [] });
+    const gone = screen.getByTestId('edit-orphans');
+    expect(gone.textContent).toContain('No longer matches, 2');
+    expect(gone.textContent).toContain('Orla listens at the nursery door.');
+    expect(foot()).toContain('2 edits');
+    fireEvent.click(screen.getByTestId('edit-reset'));
+    expect(edits().beats).not.toEqual({});
+    fireEvent.click(screen.getByTestId('edit-reset'));
+    expect(edits()).toEqual({ beats: {}, cards: [] });
+    expect(screen.queryByTestId('edit-orphans')).toBeNull();
+  });
+
+  it("a hidden title keeps the table's own card off the screen, and a rewritten one changes it", async () => {
+    await open();
+    pick('The house on the hill');
+    expect(screen.getByTestId('story-title-card').textContent).toBe('The house on the hill');
+    type('edit-words', 'Death House');
+    expect(screen.getByTestId('story-title-card').textContent).toBe('Death House');
+    fireEvent.click(screen.getAllByTestId('edit-hide')[1]!);
+    expect(screen.queryByTestId('story-title-card')).toBeNull();
+  });
+});
+
 describe('the story', () => {
   const token = (name: string, ownerId: string | null) => ({ id: name, name, ownerId, x: 1, y: 1, size: 'medium', kind: 'pc' });
   const first = RECORD.rows[0]!;

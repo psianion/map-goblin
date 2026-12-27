@@ -55,6 +55,7 @@ describe('migrations', () => {
       'module_state',
       'passes',
       'scenes',
+      'session_edits',
       'session_journal',
       'session_maps',
       'session_start_state',

@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto'
 import type { Role } from '@dnd/core/src/shared/protocol'
+import { countEdits, type SittingEdits } from '@dnd/mechanics/record/edits'
 import type { TableFlags } from '@dnd/mechanics/tokens'
 import type { Statement } from 'better-sqlite3'
 import type { Database } from './db'
@@ -1016,6 +1017,35 @@ export class SessionStartStore {
   }
 }
 
+/** Migration 017 — the DM's edits of a record's sittings, one row per sitting that has any. */
+export class SessionEditsStore {
+  readonly #list
+  readonly #put
+  readonly #drop
+
+  constructor(db: Database) {
+    this.#list = db.prepare<[string], { sitting_first_seq: number; body: string }>(
+      'SELECT sitting_first_seq, body FROM session_edits WHERE session_id = ?',
+    )
+    this.#put = db.prepare<[string, number, string, number]>(
+      `INSERT INTO session_edits (session_id, sitting_first_seq, body, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (session_id, sitting_first_seq) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`,
+    )
+    this.#drop = db.prepare<[string, number]>('DELETE FROM session_edits WHERE session_id = ? AND sitting_first_seq = ?')
+  }
+
+  /** By the first seq of the sitting. */
+  of(sessionId: string): Record<number, SittingEdits> {
+    return Object.fromEntries(this.#list.all(sessionId).map((r) => [r.sitting_first_seq, JSON.parse(r.body) as SittingEdits]))
+  }
+
+  /** A sitting with no edits left keeps no row. */
+  put(sessionId: string, firstSeq: number, edits: SittingEdits): void {
+    if (countEdits(edits) === 0) this.#drop.run(sessionId, firstSeq)
+    else this.#put.run(sessionId, firstSeq, JSON.stringify(edits), Date.now())
+  }
+}
+
 export interface Stores {
   campaigns: CampaignStore
   maps: MapStore
@@ -1030,6 +1060,7 @@ export interface Stores {
   journal: JournalStore
   campaignDiscord: CampaignDiscordStore
   sessionStart: SessionStartStore
+  sessionEdits: SessionEditsStore
   /** `fn` in one database transaction: every write in it lands, or none does. */
   transaction<T>(fn: () => T): T
 }
@@ -1050,6 +1081,7 @@ export function createStores(db: Database): Stores {
     journal: new JournalStore(db),
     campaignDiscord: new CampaignDiscordStore(db),
     sessionStart: new SessionStartStore(db),
+    sessionEdits: new SessionEditsStore(db),
     transaction: (fn) => db.transaction(fn)(),
   }
 }

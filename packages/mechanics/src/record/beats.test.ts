@@ -257,6 +257,8 @@ describe('a fight', () => {
     expect(beats[5]!.id).toBe('5.2')
     const one = { name: 'Nettle', token: 'nettle', count: 1 }
     expect(nightStats(beats)).toMatchObject({ fights: 1, rounds: 2, down: [one], healed: [one], died: [{ name: 'Haunted Broom', token: 'broom', count: 1 }] })
+    // A card is the DM's own words: nothing of the night to count.
+    expect(nightStats([...beats, { ...beats[0]!, id: 'card-a', kind: 'card', facts: {} }])).toEqual(nightStats(beats))
   })
 })
 

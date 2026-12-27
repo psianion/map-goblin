@@ -148,6 +148,44 @@ describe('the beats and the sittings of a record', () => {
   })
 })
 
+describe("the DM's edits of a sitting", () => {
+  const put = (server: RunningServer, path: string, token: string | null, body: unknown) =>
+    fetch(`http://127.0.0.1:${server.port}${path}`, { method: 'PUT', headers: token ? { authorization: `Bearer ${token}` } : {}, body: JSON.stringify(body) })
+
+  it("are kept beside the record and come with it, for the campaign's DM alone", async () => {
+    const server = await boot('edits.db')
+    let t: Table | undefined
+    try {
+      t = await startTable(server)
+      await firstHalf(server, t)
+      const path = `/api/sessions/${t.sessionId}/record/edits/1`
+      const record = async () => (await (await get(server, `/api/sessions/${t!.sessionId}/record`, t!.dmToken)).json()) as RecordAnswer & { edits: Record<string, unknown> }
+      const before = await record()
+      expect(before.edits).toEqual({})
+      const edits = { title: 'Into the Durst house', beats: { '3': { hidden: true } }, cards: [{ id: 'card-a', afterSeq: 3, text: 'Dust.' }] }
+
+      expect((await put(server, path, null, edits)).status).toBe(401)
+      expect((await put(server, path, t.playerToken, edits)).status).toBe(403)
+      const other = otherCampaign(server)
+      expect((await put(server, path, other.token, edits)).status).toBe(404)
+      expect((await put(server, path.replace(/1$/, '9'), t.dmToken, edits)).status).toBe(404)
+      expect((await put(server, path, t.dmToken, { title: 'x' })).status).toBe(400)
+      expect((await record()).edits).toEqual({})
+
+      expect((await put(server, path, t.dmToken, edits)).status).toBe(200)
+      const after = await record()
+      expect(after.edits).toEqual({ [before.sittings[0]!.firstSeq]: edits })
+      expect(after.rows).toEqual(before.rows)
+      expect((await put(server, path, t.dmToken, { beats: {}, cards: [] })).status).toBe(200)
+      expect((await record()).edits).toEqual({})
+    } finally {
+      await t?.dm.close()
+      await t?.player.close()
+      await server.close()
+    }
+  }, 60_000)
+})
+
 describe('the record map routes (§4.2)', () => {
   it('serves the map the record saw after a republish replaced it, with the keys a live fetch has', async () => {
     const server = await boot('record-maps.db')

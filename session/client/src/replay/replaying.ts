@@ -13,6 +13,8 @@ interface ReplayFlag {
   on: boolean;
   since: number | null;
   jump: ((at: number) => void) | null;
+  /** Handouts and title cards the DM's edits changed, by `shownAt`: the title's new words, or null for one that is hidden. */
+  cards: ReadonlyMap<number, string | null>;
   /** The replay stands still: its sound is out. */
   paused: boolean;
   /** One-off sounds may play: rows are being played forward at 1× or 2×. */
@@ -20,7 +22,7 @@ interface ReplayFlag {
   /** Bumped after every jump, once the table is where the jump landed. */
   seeks: number;
 }
-const LIVE: ReplayFlag = { on: false, since: null, jump: null, paused: true, cues: false, seeks: 0 };
+const LIVE: ReplayFlag = { on: false, since: null, jump: null, cards: new Map(), paused: true, cues: false, seeks: 0 };
 const useReplayFlag = create<ReplayFlag>()(() => LIVE);
 
 /** True while this tab plays a recorded session. */
@@ -34,6 +36,12 @@ export const isReplaying = (): boolean => useReplayFlag.getState().on;
 
 export const setReplaying = (on: boolean, since: number | null = null, jump: ((at: number) => void) | null = null): void =>
   useReplayFlag.setState(on ? { ...LIVE, on, since, jump } : LIVE);
+
+/** What the DM's edits did to the cards the table showed; empty at a live table. */
+export const useReplayCards = (): ReadonlyMap<number, string | null> => useReplayFlag((s) => s.cards);
+
+/** The player's word on the evening as it is now edited: where it starts, and its cards. */
+export const setReplayEdits = (edits: Pick<ReplayFlag, 'since' | 'cards'>): void => useReplayFlag.setState(edits);
 
 /** What the sound director needs of a replay; the player says it, always before the rows it is about. */
 export const replaySound = (): Pick<ReplayFlag, 'on' | 'paused' | 'cues' | 'seeks'> => useReplayFlag.getState();

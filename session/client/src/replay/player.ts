@@ -6,6 +6,8 @@ import { create } from 'zustand';
 import type { ServerMessage } from '@dnd/core/src/shared/protocol';
 import type { SeatBody } from '@dnd/mechanics/record';
 import type { Beat } from '@dnd/mechanics/record/beats';
+import { NO_EDITS, applyEdits, type SittingEdits } from '@dnd/mechanics/record/edits';
+import type { StoryState } from '@dnd/mechanics/story';
 import { endpoints, setServerUrl } from '../endpoints';
 import { useAsPlayers } from '../modules/fog/asPlayers';
 import { freshDmToken, storedCampaigns } from '../session/dmTokens';
@@ -14,8 +16,10 @@ import { mixer } from '../modules/sound/mixer';
 import { useCurtain } from '../renderer/curtain/controller';
 import { useSessionStore, type PresenceEvent } from '../session/store';
 import { useMarks } from '../shell/marks/marks';
-import { replaySound, setReplaySound, setReplaying } from './replaying';
+import { replaySound, setReplayEdits, setReplaySound, setReplaying } from './replaying';
+import { leaveEdits, saveSoon } from './saveEdits';
 import type { Sitting } from './sittings';
+import { cueAt } from './storyTime';
 import { buildTimeline, type RecordRow, type Timeline } from './timeline';
 
 export type ReplaySpeed = 1 | 2 | 4;
@@ -29,6 +33,8 @@ interface RecordAnswer {
   /** Both absent from an older server. */
   beats?: Beat[];
   sittings?: Sitting[];
+  /** The DM's edits, by the first seq of the sitting. */
+  edits?: Record<number, SittingEdits>;
 }
 
 /** What the record route says to a DM of the right campaign when the session has no rows. */
@@ -38,8 +44,11 @@ interface PlayerStore {
   status: ReplayStatus;
   session: RecordAnswer['session'] | null;
   timeline: Timeline | null;
-  /** The moments of the sitting being played. */
+  /** The moments of the sitting being played, with the DM's edits on them. */
   beats: readonly Beat[];
+  /** The same as the record has them. */
+  recorded: readonly Beat[];
+  edits: SittingEdits;
   sittings: readonly Sitting[];
   /** The sitting being played; null when the record names none. */
   sitting: Sitting | null;
@@ -57,6 +66,8 @@ interface PlayerStore {
   pause: () => void;
   setSpeed: (speed: ReplaySpeed) => void;
   seek: (t: number) => void;
+  /** The sitting's edits, all of them: told at once, saved a moment later. */
+  edit: (edits: SittingEdits) => void;
   /** Leaving the page: the store, the map source and the switches go back to the live table's. */
   unload: () => void;
 }
@@ -129,9 +140,52 @@ function presenceAt(timeline: Timeline, index: number): PresenceEvent[] {
   return out.slice(-100);
 }
 
-const NOTHING = { session: null, timeline: null, beats: [], sittings: [], sitting: null, index: 0, t: 0, playing: false, ended: false };
+/**
+ * What the edits do beyond the telling: the cards the table showed (`useReplayCards`), the rows
+ * whose hidden line would still sound, and those of a hidden ping, which is nothing but its mark.
+ */
+function onTable(timeline: Timeline, recorded: readonly Beat[], edits: SittingEdits): { cards: Map<number, string | null>; hushed: Set<number>; skipped: Set<number> } {
+  const out = { cards: new Map<number, string | null>(), hushed: new Set<number>(), skipped: new Set<number>() };
+  for (const beat of recorded) {
+    const edit = edits.beats[beat.id];
+    if (!edit) continue;
+    if (beat.kind === 'handout' || beat.kind === 'title') {
+      const story = timeline.frames[timeline.rows.findIndex((r) => r.seq === beat.seq[0])]?.modules.story as StoryState | undefined;
+      const card = beat.kind === 'title' ? story?.titleCard : story?.shown;
+      if (card && edit.hidden) out.cards.set(card.shownAt, null);
+      else if (card && beat.kind === 'title' && edit.text !== undefined) out.cards.set(card.shownAt, edit.text);
+    } else if (edit.hidden && beat.kind === 'trigger') out.hushed.add(beat.seq[0]);
+    else if (edit.hidden && beat.kind === 'ping') out.skipped.add(beat.seq[0]);
+  }
+  return out;
+}
+
+const NOTHING = { session: null, timeline: null, beats: [], recorded: [], edits: NO_EDITS, sittings: [], sitting: null, index: 0, t: 0, playing: false, ended: false };
 
 export const usePlayer = create<PlayerStore>()((set, get) => {
+  /** Every row of the record, for a sitting cut to another length. */
+  let rows: readonly RecordRow[] = [];
+  let quiet = { hushed: new Set<number>(), skipped: new Set<number>() };
+
+  const seenNow = (beats: readonly Beat[]) => (useAsPlayers.getState().on ? beats.filter((b) => !b.secret) : beats);
+
+  /** The sitting between the ends the edits leave it. */
+  const build = (session: RecordAnswer['session'], sitting: Sitting | null, beats: readonly Beat[], { trim }: SittingEdits): Timeline =>
+    buildTimeline(
+      session.id,
+      session.campaignId,
+      rows,
+      seenNow(beats),
+      sitting ? { firstSeq: Math.max(sitting.firstSeq, trim?.firstSeq ?? 0), lastSeq: Math.min(sitting.lastSeq, trim?.lastSeq ?? Infinity) } : undefined,
+    );
+
+  /** Tells the page's other parts where the evening starts and what became of its cards. */
+  const spread = (timeline: Timeline, recorded: readonly Beat[], edits: SittingEdits) => {
+    const { cards, ...rest } = onTable(timeline, recorded, edits);
+    quiet = rest;
+    setReplayEdits({ since: timeline.rows[timeline.first]?.at ?? null, cards });
+  };
+
   const stop = () => {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
@@ -155,8 +209,11 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
     let seated = false;
     while (!clouded() && i + 1 < timeline.frames.length && timeline.frames[i + 1]!.t <= at) {
       i++;
-      apply(timeline.step(i));
       const row = timeline.rows[i]!;
+      const hush = quiet.hushed.has(row.seq);
+      if (hush) setReplaySound({ cues: false });
+      if (!quiet.skipped.has(row.seq)) apply(timeline.step(i));
+      if (hush) sound();
       if (row.kind === 'seat') seated = true;
       if (replaySound().cues && rolledOn(timeline, row.seq)) mixer.dice('rattle', true);
       if (clouded()) at = timeline.frames[i]!.t;
@@ -199,6 +256,9 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
       stop();
       setReplaying(true);
       set({ status: 'loading', ...NOTHING });
+      // Edits still on their way to the server are in the record it answers with.
+      await leaveEdits();
+      if (gen !== generation) return;
       const found = await findRecord(sessionId);
       if (gen !== generation) return;
       if (typeof found === 'string') return set({ status: found });
@@ -215,18 +275,21 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
       const sitting = sittings.find((s) => s.n === wanted) ?? sittings.at(-1) ?? null;
       const all = (answer.beats ?? []).filter((b) => !sitting || (b.seq[0] >= sitting.firstSeq && b.seq[0] <= sitting.lastSeq));
       // A sitting that only began has nothing to tell.
-      const beats = all.some((b) => b.kind !== 'sitting') ? all : [];
-      const seenBy = (asPlayers: boolean) => (asPlayers ? beats.filter((b) => !b.secret) : beats);
-      const timeline = buildTimeline(answer.session.id, answer.session.campaignId, answer.rows, seenBy(true), sitting ?? undefined);
-      setReplaying(true, timeline.rows[timeline.first]?.at ?? null, jump);
-      setSceneUrls(recordUrls(answer.session.id));
+      const recorded = all.some((b) => b.kind !== 'sitting') ? all : [];
+      const edits = (sitting && answer.edits?.[sitting.firstSeq]) || NO_EDITS;
+      const { beats } = applyEdits(recorded, edits);
+      rows = answer.rows;
       useAsPlayers.getState().set(true);
+      const timeline = build(answer.session, sitting, beats, edits);
+      setReplaying(true, null, jump);
+      spread(timeline, recorded, edits);
+      setSceneUrls(recordUrls(answer.session.id));
       // Other eyes see other moments: the times are told again, from the row on screen.
       forgetEyes();
       forgetEyes = useAsPlayers.subscribe((now, was) => {
         const told = get().timeline;
         if (!told || now.on === was.on) return;
-        const next = told.retold(seenBy(now.on));
+        const next = told.retold(seenNow(get().beats));
         set({ timeline: next, t: get().ended ? next.duration : next.frames[get().index]!.t });
       });
       useSessionStore.setState({ token });
@@ -235,7 +298,7 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
       const start = timeline.indexAt(0);
       apply([timeline.snapshot(start), ...timeline.standing(start)]);
       useSessionStore.setState({ presence: presenceAt(timeline, start) });
-      set({ session: answer.session, timeline, beats, sittings, sitting, index: start });
+      set({ session: answer.session, timeline, beats, recorded, edits, sittings, sitting, index: start });
       const first = timeline.frames[start]!;
       const scene = first.scenes.find((s) => s.id === first.activeSceneId);
       try {
@@ -276,9 +339,35 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
       land(timeline, timeline.indexAt(t), t);
     },
 
+    edit: (edits) => {
+      const { session, sitting, timeline: was, recorded, edits: before, index, t, ended } = get();
+      if (!session || !sitting || !was) return;
+      const { beats } = applyEdits(recorded, edits);
+      const cut = edits.trim?.firstSeq !== before.trim?.firstSeq || edits.trim?.lastSeq !== before.trim?.lastSeq;
+      const timeline = cut ? build(session, sitting, beats, edits) : was.retold(seenNow(beats));
+      spread(timeline, recorded, edits);
+      // The moment on screen stays on screen, wherever it now stands.
+      const cue = cueAt(was.cues, t);
+      const same = cue && timeline.cues.find((c) => c.beat.id === cue.beat.id && c.seq === cue.seq);
+      const at = ended
+        ? timeline.duration
+        : same
+          ? Math.max(same.at, Math.min(same.at + t - cue.at, same.until - 1))
+          : timeline.frames[Math.min(index, timeline.frames.length - 1)]!.t;
+      const row = timeline.indexAt(at);
+      if (row === index) set({ edits, beats, timeline, t: at });
+      else {
+        set({ edits, beats, timeline });
+        land(timeline, row, at);
+      }
+      saveSoon(session.id, sitting.n, edits);
+    },
+
     unload: () => {
       generation++;
       stop();
+      void leaveEdits();
+      rows = [];
       forgetEyes();
       setReplaying(false);
       setSceneUrls(null);

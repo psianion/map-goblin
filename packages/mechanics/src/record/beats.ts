@@ -109,6 +109,8 @@ export interface BeatFacts {
   up: { name: string }
   level: { name?: string }
   ping: Record<string, never>
+  /** The DM's own words, added to the replay afterwards (`edits.ts`); no row says it. */
+  card: Record<string, never>
 }
 
 export type BeatKind = keyof BeatFacts
@@ -135,6 +137,10 @@ interface BeatBase {
   secret?: true
   /** One sentence, third person, past tense; '' when it has none. */
   text: string
+  /** The DM's name for the chapter that begins here (`edits.ts`). */
+  chapter?: string
+  /** `text` is the DM's, not the record's (`edits.ts`). */
+  written?: true
 }
 
 export type BeatOf<K extends BeatKind> = BeatBase & { kind: K; facts: BeatFacts[K] }
