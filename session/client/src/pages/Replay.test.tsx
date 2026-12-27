@@ -11,6 +11,7 @@ import { useSessionStore } from '../session/store';
 import { usePlayer } from '../replay/player';
 import { useReplayJump } from '../replay/replaying';
 import { openSheetNow } from '../shell/sheets/registry';
+import { matchRoute } from '../router';
 import Replay from './Replay';
 
 // The renderer is the one part a DOM without WebGL cannot mount; the chrome around it is the test.
@@ -18,6 +19,7 @@ vi.mock('../renderer/GameRenderer', () => ({ GameRenderer: () => null }));
 vi.mock('../session/loadSceneMap', async (original) => ({
   ...(await original<typeof import('../session/loadSceneMap')>()),
   prefetchSceneMap: vi.fn(),
+  swapSceneMap: vi.fn().mockResolvedValue(undefined),
 }));
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -328,6 +330,117 @@ describe('Edit', () => {
     expect(screen.getByTestId('story-title-card').textContent).toBe('Death House');
     fireEvent.click(screen.getAllByTestId('edit-hide')[1]!);
     expect(screen.queryByTestId('story-title-card')).toBeNull();
+  });
+});
+
+describe('Share', () => {
+  const night = { ...RECORD, sittings: [{ n: 1, firstSeq: 0, lastSeq: 1, firstAt: 1_000, lastAt: 61_000, playedMs: 60_000 }] };
+  const share = { key: 'k7Qm2xVt9bPz', url: 'https://table.example/watch/k7Qm2xVt9bPz', createdAt: 1, updatedAt: 1, edits: { beats: {}, cards: [] }, unmatched: 0, lastSeq: 1 };
+  const cut = { replay: { campaign: 'Keep', title: 'Their night', rows: RECORD.rows, beats: [beatAt('door', 0, 3, { text: 'What they saw.' })] }, maps: { m1: { layers: [] } } };
+  const calls: string[] = [];
+  const open = async (more: object = {}) => {
+    calls.length = 0;
+    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, dmPass);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET';
+        if (!url.includes('/record/share/')) return new Response(JSON.stringify({ ...night, ...more }));
+        calls.push(`${method} ${new URL(url).pathname}`);
+        return new Response(JSON.stringify(method === 'GET' ? cut : { ...share, updatedAt: method === 'PUT' ? 5 : 1, edits: usePlayer.getState().edits }), { status: method === 'POST' ? 201 : 200 });
+      }),
+    );
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:map', revokeObjectURL: () => {} }));
+    render(<Replay sessionId="sess" />);
+    await screen.findByTestId('replay-scene');
+    fireEvent.click(screen.getByTestId('replay-share'));
+  };
+
+  it('says what players will and will not see, makes the link, and stops it once asked twice', async () => {
+    await open();
+    const panel = screen.getByTestId('share-sheet');
+    expect(panel.textContent).toContain('Anyone who has it can watch, without signing in.');
+    expect(panel.textContent).toContain('Hit points and armour class the table never showed');
+    fireEvent.click(screen.getByTestId('share-night'));
+    expect(((await screen.findByTestId('share-link')) as HTMLInputElement).value).toBe('table.example/watch/k7Qm2xVt9bPz');
+    expect(calls).toEqual(['POST /api/sessions/sess/record/share/1']);
+    expect(screen.queryByTestId('share-update')).toBeNull();
+    fireEvent.click(screen.getByTestId('share-stop'));
+    expect(calls).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('share-stop'));
+    await screen.findByTestId('share-night');
+    expect(calls.at(-1)).toBe('DELETE /api/sessions/sess/record/share/1');
+  });
+
+  it('counts the edits made since, and what the cut has no moment for, and updates the link', async () => {
+    await open({ shares: { 0: { ...share, unmatched: 2 } } });
+    expect(screen.getByTestId('share-unmatched').textContent).toContain("2 edits do not apply to the players' cut");
+    act(() => usePlayer.getState().edit({ title: 'New', beats: { '0': { hidden: true } }, cards: [] }));
+    expect(screen.getByTestId('share-changed').textContent).toBe('2 edits since you shared');
+    fireEvent.click(screen.getByTestId('share-update'));
+    await waitFor(() => expect(screen.queryByTestId('share-update')).toBeNull());
+    expect(calls).toContain('PUT /api/sessions/sess/record/share/1');
+    expect(screen.getByTestId('share-sheet').textContent).toContain('Updated');
+  });
+
+  it("plays the players' cut on the page and the night again, with the view switch out of use meanwhile", async () => {
+    await open();
+    fireEvent.click(screen.getByTestId('share-cut'));
+    await waitFor(() => expect(usePlayer.getState().cut).toBe('on'));
+    expect(screen.getByTestId('replay-caption').textContent).toBe('What they saw.');
+    expect((screen.getByTestId('replay-view-dm') as HTMLButtonElement).disabled).toBe(true);
+    expect(useAsPlayers.getState().on).toBe(true);
+    fireEvent.click(screen.getByTestId('replay-chapters'));
+    expect(screen.queryByTestId('edit-switch')).toBeNull();
+    fireEvent.click(screen.getByTestId('replay-share'));
+    fireEvent.click(screen.getByTestId('share-cut'));
+    expect(screen.getByTestId('replay-caption').textContent).toBe('door 0');
+    expect((screen.getByTestId('replay-view-dm') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('says so when the cut could not be made', async () => {
+    await open();
+    vi.stubGlobal('fetch', answer({ error: 'x' }, 500));
+    fireEvent.click(screen.getByTestId('share-cut'));
+    await waitFor(() => expect(screen.getByTestId('share-cut-words').textContent).toContain('Try again'));
+    expect(usePlayer.getState().cut).toBe('failed');
+  });
+});
+
+describe('a shared night', () => {
+  const night = { campaign: 'Testing 02', title: 'Into the Durst house', rows: RECORD.rows, beats: RECORD.beats };
+
+  it("opens with no pass and has none of the DM's controls", async () => {
+    // Another campaign this browser hosts: nothing of it is asked for or named.
+    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, dmPass);
+    const fetched = answer(night);
+    vi.stubGlobal('fetch', fetched);
+    render(<Replay shareKey="k7Qm2xVt9bPz" />);
+    expect((await screen.findByTestId('replay-scene')).textContent).toBe('Into the Durst house');
+    expect((fetched.mock.calls as unknown[][]).map(([url]) => new URL(url as string).pathname)).toEqual(['/api/watch/k7Qm2xVt9bPz']);
+    expect(prefetchSceneMap).toHaveBeenCalledWith('s1', 'm1', 'watch.k7Qm2xVt9bPz');
+    for (const id of ['replay-view-players', 'replay-log', 'replay-share']) expect(screen.queryByTestId(id)).toBeNull();
+    fireEvent.click(screen.getByTestId('replay-chapters'));
+    expect(screen.getAllByTestId('chapter')).toHaveLength(1);
+    expect(screen.queryByTestId('edit-switch')).toBeNull();
+    act(() => usePlayer.setState({ ended: true }));
+    const end = screen.getByTestId('replay-end');
+    expect(end.textContent).toContain('Into the Durst house');
+    expect(end.textContent).toContain('Testing 02');
+    expect(end.textContent).not.toContain('Host page');
+  });
+
+  it('says when the link opens nothing, and offers no way to the host page', async () => {
+    vi.stubGlobal('fetch', answer({ error: 'no such link' }, 404));
+    render(<Replay shareKey="gone" />);
+    const state = await screen.findByTestId('replay-state');
+    expect(state.getAttribute('data-state')).toBe('gone');
+    expect(state.textContent).toContain('Ask your DM for a new one.');
+    expect(state.textContent).not.toContain('Host page');
+  });
+
+  it('is at /watch/<key>', () => {
+    expect(matchRoute('/watch/k7Qm2xVt9bPz')).toEqual({ name: 'watch', shareKey: 'k7Qm2xVt9bPz' });
   });
 });
 

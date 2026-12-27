@@ -11,20 +11,23 @@ import type { StoryState } from '@dnd/mechanics/story';
 import { endpoints, setServerUrl } from '../endpoints';
 import { useAsPlayers } from '../modules/fog/asPlayers';
 import { freshDmToken, storedCampaigns } from '../session/dmTokens';
-import { prefetchSceneMap, setSceneUrls, type SceneUrls } from '../session/loadSceneMap';
+import type { SerializedMapData } from '@dnd/core/src/store/types';
+import { prefetchSceneMap, setSceneUrls, swapSceneMap, type SceneUrls } from '../session/loadSceneMap';
 import { mixer } from '../modules/sound/mixer';
 import { useCurtain } from '../renderer/curtain/controller';
 import { useSessionStore, type PresenceEvent } from '../session/store';
 import { useMarks } from '../shell/marks/marks';
 import { replaySound, setReplayEdits, setReplaySound, setReplaying } from './replaying';
-import { leaveEdits, saveSoon } from './saveEdits';
+import { leaveEdits, saveNow, saveSoon } from './saveEdits';
+import type { ShareInfo } from './share';
 import type { Sitting } from './sittings';
 import { cueAt } from './storyTime';
 import { buildTimeline, type RecordRow, type Timeline } from './timeline';
 
 export type ReplaySpeed = 1 | 2 | 4;
 
-export type ReplayStatus = 'idle' | 'loading' | 'ready' | 'no-record' | 'not-yours' | 'unreachable' | 'map-failed';
+/** `gone`: a shared link that opens nothing, or no longer does. */
+export type ReplayStatus = 'idle' | 'loading' | 'ready' | 'no-record' | 'not-yours' | 'unreachable' | 'map-failed' | 'gone';
 
 /** `GET /api/sessions/:id/record`. */
 interface RecordAnswer {
@@ -35,6 +38,16 @@ interface RecordAnswer {
   sittings?: Sitting[];
   /** The DM's edits, by the first seq of the sitting. */
   edits?: Record<number, SittingEdits>;
+  /** The live links, the same way. */
+  shares?: Record<number, ShareInfo>;
+}
+
+/** The players' cut, as `GET /api/watch/:key` answers it and the DM's preview holds it. */
+interface CutAnswer {
+  campaign: string;
+  title?: string;
+  rows: RecordRow[];
+  beats: Beat[];
 }
 
 /** What the record route says to a DM of the right campaign when the session has no rows. */
@@ -49,6 +62,12 @@ interface PlayerStore {
   /** The same as the record has them. */
   recorded: readonly Beat[];
   edits: SittingEdits;
+  /** The sitting's live link; null while it is not shared. */
+  share: ShareInfo | null;
+  /** The DM's page playing the players' cut in place of the night. */
+  cut: 'off' | 'loading' | 'on' | 'failed';
+  /** This is a shared night, opened by its link: what it says of itself. */
+  shared: { campaign: string } | null;
   sittings: readonly Sitting[];
   /** The sitting being played; null when the record names none. */
   sitting: Sitting | null;
@@ -62,6 +81,10 @@ interface PlayerStore {
   speed: ReplaySpeed;
   /** Without a sitting, the latest. */
   load: (sessionId: string, sitting?: number) => Promise<void>;
+  /** A night by its link. */
+  loadShared: (key: string) => Promise<void>;
+  /** Play the players' cut here, or the night again; the moment on screen stays where it can. */
+  showCut: (on: boolean) => Promise<void>;
   play: () => void;
   pause: () => void;
   setSpeed: (speed: ReplaySpeed) => void;
@@ -71,6 +94,17 @@ interface PlayerStore {
   /** Leaving the page: the store, the map source and the switches go back to the live table's. */
   unload: () => void;
 }
+
+/** Whether what plays is what players get: a shared night, or the DM looking at their cut. */
+export const theirs = (s: Pick<PlayerStore, 'shared' | 'cut'>): boolean => s.shared !== null || s.cut === 'on';
+
+/** A shared night's map routes. */
+const watchUrls =
+  (key: string): SceneUrls =>
+  (_sceneId, mapId) => {
+    const base = `${endpoints.httpBase}/api/watch/${encodeURIComponent(key)}/maps/${encodeURIComponent(mapId)}`;
+    return { doc: base, image: (image) => `${base}/images/${encodeURIComponent(image)}` };
+  };
 
 /** The record's own map routes, for the scene a frame names on the map the record saw. */
 const recordUrls =
@@ -160,12 +194,35 @@ function onTable(timeline: Timeline, recorded: readonly Beat[], edits: SittingEd
   return out;
 }
 
-const NOTHING = { session: null, timeline: null, beats: [], recorded: [], edits: NO_EDITS, sittings: [], sitting: null, index: 0, t: 0, playing: false, ended: false };
+const NOTHING = {
+  session: null,
+  timeline: null,
+  beats: [],
+  recorded: [],
+  edits: NO_EDITS,
+  share: null,
+  cut: 'off' as const,
+  shared: null,
+  sittings: [],
+  sitting: null,
+  index: 0,
+  t: 0,
+  playing: false,
+  ended: false,
+};
 
 export const usePlayer = create<PlayerStore>()((set, get) => {
   /** Every row of the record, for a sitting cut to another length. */
   let rows: readonly RecordRow[] = [];
   let quiet = { hushed: new Set<number>(), skipped: new Set<number>() };
+  /** Puts the DM's own night back after the players' cut. */
+  let back: (() => void) | null = null;
+  /** The cut's maps, as addresses of this page's own. */
+  let docs = new Map<string, string>();
+  const dropDocs = () => {
+    for (const url of docs.values()) URL.revokeObjectURL(url);
+    docs = new Map();
+  };
 
   const seenNow = (beats: readonly Beat[]) => (useAsPlayers.getState().on ? beats.filter((b) => !b.secret) : beats);
 
@@ -238,6 +295,69 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
     sound();
   };
 
+  /** Changes the timeline under the playhead: the moment on screen stays on screen, wherever it now stands. */
+  const retell = (timeline: Timeline, more: Partial<PlayerStore>, anew = false) => {
+    const { timeline: was, index, t, ended } = get();
+    const cue = cueAt(was!.cues, t);
+    const same = cue && timeline.cues.find((c) => c.beat.id === cue.beat.id && c.beat.kind === cue.beat.kind && c.seq === cue.seq);
+    const seq = was!.rows[index]!.seq;
+    const near = timeline.rows.reduce((at, r, i) => (r.seq <= seq ? i : at), 0);
+    const at = ended ? timeline.duration : same ? Math.max(same.at, Math.min(same.at + t - cue.at, same.until - 1)) : timeline.frames[near]!.t;
+    const row = timeline.indexAt(at);
+    if (row === index && !anew) return set({ ...more, timeline, t: at });
+    set({ ...more, timeline });
+    land(timeline, row, at);
+  };
+
+  /** Everything is in hand: the table goes up at its start, paused, once its first map is there. */
+  const raise = async (gen: number, token: string, urls: SceneUrls, night: Pick<PlayerStore, 'session' | 'recorded' | 'edits' | 'sittings' | 'sitting'> & Partial<PlayerStore>) => {
+    // A live socket left open in this tab would write over the replay. Its seat stays saved,
+    // so the table page takes it back.
+    const { client } = useSessionStore.getState();
+    if (client) {
+      client.close();
+      useSessionStore.setState({ client: null, connection: 'closed' });
+    }
+    const { recorded, edits, sitting } = night;
+    const { beats } = applyEdits(recorded, edits);
+    useAsPlayers.getState().set(true);
+    const timeline = build(night.session!, sitting, beats, edits);
+    setReplaying(true, null, jump);
+    spread(timeline, recorded, edits);
+    setSceneUrls(urls);
+    // Other eyes see other moments: the times are told again, from the row on screen.
+    forgetEyes();
+    forgetEyes = useAsPlayers.subscribe((now, was) => {
+      const told = get().timeline;
+      if (!told || now.on === was.on) return;
+      const next = told.retold(seenNow(get().beats));
+      set({ timeline: next, t: get().ended ? next.duration : next.frames[get().index]!.t });
+    });
+    useSessionStore.setState({ token });
+    useMarks.setState({ marks: [] });
+    // Time 0 is the table's start: the DM's setup before it is already on the table.
+    const start = timeline.indexAt(0);
+    apply([timeline.snapshot(start), ...timeline.standing(start)]);
+    useSessionStore.setState({ presence: presenceAt(timeline, start) });
+    set({ ...night, timeline, beats, index: start });
+    const first = timeline.frames[start]!;
+    const scene = first.scenes.find((s) => s.id === first.activeSceneId);
+    try {
+      if (scene) await prefetchSceneMap(scene.id, scene.mapId, token);
+    } catch {
+      if (gen === generation) set({ status: 'map-failed' });
+      return;
+    }
+    if (gen === generation) set({ status: 'ready' });
+  };
+
+  /** The map on screen, fetched again from where maps now come from. */
+  const refetchMap = () => {
+    const { session, token } = useSessionStore.getState();
+    const scene = session?.scenes.find((s) => s.id === session.activeSceneId);
+    if (scene && token) void swapSceneMap(scene.id, scene.mapId, token, true).catch((err: unknown) => console.warn('[replay] map fetch failed:', err));
+  };
+
   /** A Log line's moment: the first row of the evening at or after its time. */
   const jump = (at: number) => {
     const { timeline } = get();
@@ -264,50 +384,80 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
       if (typeof found === 'string') return set({ status: found });
 
       const { answer, token } = found;
-      // A live socket left open in this tab would write over the replay. Its seat stays saved,
-      // so the table page takes it back.
-      const { client } = useSessionStore.getState();
-      if (client) {
-        client.close();
-        useSessionStore.setState({ client: null, connection: 'closed' });
-      }
       const sittings = answer.sittings ?? [];
       const sitting = sittings.find((s) => s.n === wanted) ?? sittings.at(-1) ?? null;
       const all = (answer.beats ?? []).filter((b) => !sitting || (b.seq[0] >= sitting.firstSeq && b.seq[0] <= sitting.lastSeq));
       // A sitting that only began has nothing to tell.
       const recorded = all.some((b) => b.kind !== 'sitting') ? all : [];
       const edits = (sitting && answer.edits?.[sitting.firstSeq]) || NO_EDITS;
-      const { beats } = applyEdits(recorded, edits);
+      const share = (sitting && answer.shares?.[sitting.firstSeq]) || null;
       rows = answer.rows;
-      useAsPlayers.getState().set(true);
-      const timeline = build(answer.session, sitting, beats, edits);
-      setReplaying(true, null, jump);
-      spread(timeline, recorded, edits);
-      setSceneUrls(recordUrls(answer.session.id));
-      // Other eyes see other moments: the times are told again, from the row on screen.
-      forgetEyes();
-      forgetEyes = useAsPlayers.subscribe((now, was) => {
-        const told = get().timeline;
-        if (!told || now.on === was.on) return;
-        const next = told.retold(seenNow(get().beats));
-        set({ timeline: next, t: get().ended ? next.duration : next.frames[get().index]!.t });
+      await raise(gen, token, recordUrls(answer.session.id), { session: answer.session, recorded, edits, share, sittings, sitting });
+    },
+
+    loadShared: async (key) => {
+      const gen = ++generation;
+      stop();
+      setReplaying(true);
+      set({ status: 'loading', ...NOTHING });
+      const res = await fetch(`${endpoints.httpBase}/api/watch/${encodeURIComponent(key)}`).catch(() => null);
+      const answer = res?.ok ? ((await res.json().catch(() => null)) as CutAnswer | null) : null;
+      if (gen !== generation) return;
+      if (!answer) return set({ status: res?.status === 404 ? 'gone' : 'unreachable' });
+      rows = answer.rows;
+      await raise(gen, `watch.${key}`, watchUrls(key), {
+        session: { id: key, campaignId: '', createdAt: 0, active: false },
+        recorded: answer.beats,
+        edits: { ...NO_EDITS, ...(answer.title ? { title: answer.title } : {}) },
+        shared: { campaign: answer.campaign },
+        sittings: [],
+        sitting: null,
       });
-      useSessionStore.setState({ token });
-      useMarks.setState({ marks: [] });
-      // Time 0 is the table's start: the DM's setup before it is already on the table.
-      const start = timeline.indexAt(0);
-      apply([timeline.snapshot(start), ...timeline.standing(start)]);
-      useSessionStore.setState({ presence: presenceAt(timeline, start) });
-      set({ session: answer.session, timeline, beats, recorded, edits, sittings, sitting, index: start });
-      const first = timeline.frames[start]!;
-      const scene = first.scenes.find((s) => s.id === first.activeSceneId);
-      try {
-        if (scene) await prefetchSceneMap(scene.id, scene.mapId, token);
-      } catch {
-        if (gen === generation) set({ status: 'map-failed' });
-        return;
+    },
+
+    showCut: async (on) => {
+      const { session, sitting, cut } = get();
+      if (!session || !sitting || on === (cut === 'on' || cut === 'loading')) return;
+      if (!on) {
+        // Turned off before it came: the answer finds nobody waiting.
+        if (!back) return set({ cut: 'off' });
+        return back();
       }
-      if (gen === generation) set({ status: 'ready' });
+      const gen = generation;
+      get().pause();
+      set({ cut: 'loading' });
+      await saveNow();
+      const res = await fetch(`${endpoints.httpBase}/api/sessions/${encodeURIComponent(session.id)}/record/share/${sitting.n}`, {
+        headers: { Authorization: `Bearer ${useSessionStore.getState().token}` },
+      }).catch(() => null);
+      const answer = res?.ok ? ((await res.json().catch(() => null)) as { replay: CutAnswer; maps: Record<string, SerializedMapData> } | null) : null;
+      if (gen !== generation || get().cut !== 'loading') return;
+      if (!answer) return set({ cut: 'failed' });
+
+      get().pause();
+      const eyes = useAsPlayers.getState().on;
+      const own = rows;
+      docs = new Map(Object.entries(answer.maps).map(([id, doc]) => [id, URL.createObjectURL(new Blob([JSON.stringify(doc)], { type: 'application/json' }))]));
+      const pictures = recordUrls(session.id);
+      const play = (from: readonly RecordRow[], urls: SceneUrls, told: readonly Beat[], asPlayers: boolean, range: Sitting | null, more: Partial<PlayerStore>) => {
+        const { recorded, edits } = get();
+        rows = from;
+        setSceneUrls(urls);
+        useAsPlayers.getState().set(asPlayers);
+        const timeline = build(session, range, told, range ? edits : NO_EDITS);
+        spread(timeline, recorded, range ? edits : NO_EDITS);
+        retell(timeline, { ...more, beats: told }, true);
+        refetchMap();
+      };
+      back = () => {
+        back = null;
+        get().pause();
+        const { recorded, edits } = get();
+        play(own, pictures, applyEdits(recorded, edits).beats, eyes, sitting, { cut: 'off' });
+        dropDocs();
+      };
+      // The cut's own maps, with the record's pictures: the DM may see them all.
+      play(answer.replay.rows, (sceneId, mapId) => ({ ...pictures(sceneId, mapId), ...(docs.has(mapId) ? { doc: docs.get(mapId)! } : {}) }), answer.replay.beats, true, null, { cut: 'on' });
     },
 
     play: () => {
@@ -340,26 +490,13 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
     },
 
     edit: (edits) => {
-      const { session, sitting, timeline: was, recorded, edits: before, index, t, ended } = get();
-      if (!session || !sitting || !was) return;
+      const { session, sitting, timeline: was, recorded, edits: before, cut: theirCut } = get();
+      if (!session || !sitting || !was || theirCut === 'on') return;
       const { beats } = applyEdits(recorded, edits);
       const cut = edits.trim?.firstSeq !== before.trim?.firstSeq || edits.trim?.lastSeq !== before.trim?.lastSeq;
       const timeline = cut ? build(session, sitting, beats, edits) : was.retold(seenNow(beats));
       spread(timeline, recorded, edits);
-      // The moment on screen stays on screen, wherever it now stands.
-      const cue = cueAt(was.cues, t);
-      const same = cue && timeline.cues.find((c) => c.beat.id === cue.beat.id && c.seq === cue.seq);
-      const at = ended
-        ? timeline.duration
-        : same
-          ? Math.max(same.at, Math.min(same.at + t - cue.at, same.until - 1))
-          : timeline.frames[Math.min(index, timeline.frames.length - 1)]!.t;
-      const row = timeline.indexAt(at);
-      if (row === index) set({ edits, beats, timeline, t: at });
-      else {
-        set({ edits, beats, timeline });
-        land(timeline, row, at);
-      }
+      retell(timeline, { edits, beats });
       saveSoon(session.id, sitting.n, edits);
     },
 
@@ -368,6 +505,8 @@ export const usePlayer = create<PlayerStore>()((set, get) => {
       stop();
       void leaveEdits();
       rows = [];
+      back = null;
+      dropDocs();
       forgetEyes();
       setReplaying(false);
       setSceneUrls(null);

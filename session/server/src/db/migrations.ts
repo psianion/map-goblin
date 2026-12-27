@@ -260,4 +260,26 @@ export const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (session_id, sitting_first_seq)
   ) WITHOUT ROWID;
   `,
+
+  // 018 — the players' link: a frozen players' cut of one sitting under a random key that opens
+  // it with no sign-in. The key is kept readable, so the DM can copy the link again. `body` is the
+  // cut (JSON), emptied when the DM stops sharing; `edits` are the ones it was made with.
+  `
+  CREATE TABLE session_shares (
+    id                TEXT    PRIMARY KEY,
+    session_id        TEXT    NOT NULL,
+    sitting_first_seq INTEGER NOT NULL,
+    key               TEXT    NOT NULL UNIQUE,
+    edits             TEXT    NOT NULL,
+    unmatched         INTEGER NOT NULL,
+    last_seq          INTEGER NOT NULL,
+    created_at        INTEGER NOT NULL,
+    updated_at        INTEGER NOT NULL,
+    revoked_at        INTEGER,
+    -- Last: it runs to megabytes, and a column after it is only found by reading past it.
+    body              TEXT    NOT NULL
+  );
+  -- One live link per sitting; the stopped ones stay as a trace of their keys.
+  CREATE UNIQUE INDEX idx_session_shares_live ON session_shares(session_id, sitting_first_seq) WHERE revoked_at IS NULL;
+  `,
 ]

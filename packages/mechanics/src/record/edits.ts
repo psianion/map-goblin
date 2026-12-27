@@ -117,6 +117,22 @@ export const countEdits = ({ title, trim, beats, cards }: SittingEdits): number 
   cards.length +
   Object.values(beats).reduce((n, b) => n + Object.keys(b).length, 0)
 
+/** How many edits one set has made, changed or taken back since the other. */
+export function editsBetween(was: SittingEdits, now: SittingEdits): number {
+  const flat = ({ title, trim, beats, cards }: SittingEdits): Map<string, string> =>
+    new Map(
+      [
+        ['title', title] as const,
+        ['start', trim?.firstSeq] as const,
+        ['end', trim?.lastSeq] as const,
+        ...Object.entries(beats).flatMap(([id, edit]) => Object.entries(edit).map(([field, value]) => [`${id} ${field}`, value] as const)),
+        ...cards.map((c) => [c.id, `${c.afterSeq} ${c.after} ${c.chapter} ${c.text}`] as const),
+      ].flatMap(([key, value]) => (value === undefined ? [] : [[key, String(value)]])),
+    )
+  const [a, b] = [flat(was), flat(now)]
+  return [...new Set([...a.keys(), ...b.keys()])].filter((key) => a.get(key) !== b.get(key)).length
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const words = (v: unknown, max: number): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v.trim().slice(0, max) : undefined)
 const seq = (v: unknown): number | undefined => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : undefined)

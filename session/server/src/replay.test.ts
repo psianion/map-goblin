@@ -186,6 +186,87 @@ describe("the DM's edits of a sitting", () => {
   }, 60_000)
 })
 
+describe("the players' link", () => {
+  const send = (server: RunningServer, method: string, path: string, token: string | null, body?: unknown) =>
+    fetch(`http://127.0.0.1:${server.port}${path}`, { method, headers: token ? { authorization: `Bearer ${token}` } : {}, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+  type Share = { key: string; url?: string; unmatched: number; edits: unknown; lastSeq: number }
+
+  it("is the DM's to make, opens a frozen copy for anybody, and dies when it is stopped", async () => {
+    process.env.PUBLIC_TABLE_URL = 'https://table.example/'
+    const server = await boot('share.db')
+    let t: Table | undefined
+    try {
+      t = await startTable(server)
+      await firstHalf(server, t)
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==', 'base64')
+      const [shown, unshown] = ['bram', 'other'].map((name) => server.stores.assets.insert(name, t!.campaignId, 'image/png', png).id)
+      t.dm.command('tokens', 'update', { sceneId: SCENE, id: t.pc, imageAssetId: shown })
+      t.dm.command('tokens', 'move', { sceneId: SCENE, id: t.pc, x: 3.5, y: 5.5 })
+      await t.dm.sync()
+      const path = `/api/sessions/${t.sessionId}/record/share/1`
+      const other = otherCampaign(server)
+
+      for (const method of ['GET', 'POST', 'PUT', 'DELETE']) {
+        expect((await send(server, method, path, null)).status).toBe(401)
+        expect((await send(server, method, path, t.playerToken)).status).toBe(403)
+        expect((await send(server, method, path, other.token)).status).toBe(404)
+      }
+      expect((await send(server, 'GET', path.replace(/1$/, '9'), t.dmToken)).status).toBe(404)
+      expect((await send(server, 'PUT', path, t.dmToken)).status).toBe(404)
+      const preview = (await (await send(server, 'GET', path, t.dmToken)).json()) as { replay: { rows: unknown[] }; maps: object }
+      expect(server.stores.sessionShares.live(t.sessionId)).toEqual([])
+
+      const made = await send(server, 'POST', path, t.dmToken)
+      expect(made.status).toBe(201)
+      const share = (await made.json()) as Share
+      expect(share.key).toMatch(/^[A-Za-z0-9]{12}$/)
+      expect(share.url).toBe(`https://table.example/watch/${share.key}`)
+      expect((await send(server, 'POST', path, t.dmToken)).status).toBe(409)
+      const record = (await (await get(server, `/api/sessions/${t.sessionId}/record`, t.dmToken)).json()) as { shares: Record<string, Share>; sittings: Sitting[] }
+      expect(record.shares[record.sittings[0]!.firstSeq]).toEqual(share)
+
+      // Nobody's browser: no token at all.
+      const watch = `/api/watch/${share.key}`
+      const night = (await (await send(server, 'GET', watch, null)).json()) as { campaign: string; title?: string; rows: unknown[] }
+      expect(night).toEqual(preview.replay)
+      expect(night.campaign).toBe('Record')
+      const [mapId] = Object.keys(preview.maps)
+      expect((await send(server, 'GET', `${watch}/maps/${mapId}`, null)).status).toBe(200)
+      expect((await send(server, 'GET', `${watch}/maps/rec-scene-2`, null)).status).toBe(404)
+      expect((await send(server, 'GET', `${watch}/maps/constructor`, null)).status).toBe(404)
+      expect((await send(server, 'GET', `${watch}/maps/${mapId}/images/pic`, null)).status).toBe(404)
+      const pass = `watch.${share.key}`
+      const picture = await get(server, `/api/assets/${shown}`, pass)
+      expect(Buffer.from(await picture.arrayBuffer())).toEqual(png)
+      expect((await get(server, `/api/assets/${unshown}`, pass)).status).toBe(404)
+      // The key is a pass to nothing else.
+      expect((await get(server, `/api/maps/${SCENE}`, pass)).status).toBe(401)
+      expect((await get(server, `/api/sessions/${t.sessionId}/record`, pass)).status).toBe(401)
+
+      // Later edits reach the link when the DM says so.
+      await send(server, 'PUT', `/api/sessions/${t.sessionId}/record/edits/1`, t.dmToken, { title: 'Into the vault', beats: {}, cards: [] })
+      expect(((await (await send(server, 'GET', watch, null)).json()) as { title?: string }).title).toBeUndefined()
+      const again = (await (await send(server, 'PUT', path, t.dmToken)).json()) as Share
+      expect(again).toMatchObject({ key: share.key, edits: { title: 'Into the vault' } })
+      expect(((await (await send(server, 'GET', watch, null)).json()) as { title?: string }).title).toBe('Into the vault')
+
+      expect((await send(server, 'DELETE', path, t.dmToken)).status).toBe(200)
+      for (const gone of [watch, `${watch}/maps/${mapId}`]) expect((await send(server, 'GET', gone, null)).status).toBe(404)
+      expect((await get(server, `/api/assets/${shown}`, pass)).status).toBe(404)
+      const next = (await (await send(server, 'POST', path, t.dmToken)).json()) as Share
+      expect(next.key).not.toBe(share.key)
+      // Guessing is slow: ten misses a minute, the three above among them, and then a right key waits too.
+      for (let i = 0; i < 7; i++) expect((await send(server, 'GET', '/api/watch/nosuchkey', null)).status).toBe(404)
+      expect((await send(server, 'GET', `/api/watch/${next.key}`, null)).status).toBe(429)
+    } finally {
+      delete process.env.PUBLIC_TABLE_URL
+      await t?.dm.close()
+      await t?.player.close()
+      await server.close()
+    }
+  }, 60_000)
+})
+
 describe('the record map routes (§4.2)', () => {
   it('serves the map the record saw after a republish replaced it, with the keys a live fetch has', async () => {
     const server = await boot('record-maps.db')

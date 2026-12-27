@@ -244,7 +244,7 @@ function simplified(points: readonly Step[]): [number, number][] {
  * the lobby or the pause was always in play, and every row before the first `table.sync` takes
  * the state that write says, since the open row holds what the last session left.
  */
-function playingOf(rows: readonly BeatRow[]): boolean[] {
+export function playingOf(rows: readonly BeatRow[]): boolean[] {
   let table: unknown
   let sync = -1
   const playing = rows.map((row, i) => {

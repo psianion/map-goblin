@@ -58,6 +58,7 @@ describe('migrations', () => {
       'session_edits',
       'session_journal',
       'session_maps',
+      'session_shares',
       'session_start_state',
       'sessions',
       'waitlist',

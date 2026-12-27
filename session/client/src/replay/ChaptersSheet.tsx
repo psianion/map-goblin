@@ -9,7 +9,7 @@ import { closeSheet } from '../shell/sheets/registry';
 import { codesOf, momentAt, type Moment } from './chapters';
 import { clock } from './clock';
 import { EditChapters } from './EditChapters';
-import { usePlayer } from './player';
+import { theirs, usePlayer } from './player';
 import { saveNow, useSaved } from './saveEdits';
 import { Tip } from './Tip';
 import { useMoments } from './useMoments';
@@ -87,8 +87,9 @@ function Reading() {
 
 export function ChaptersSheet() {
   const [editing, setEditing] = useState(false);
-  // An older server names no sittings, and one where nothing happened has nothing to edit.
-  const editable = usePlayer((s) => s.sitting !== null && s.recorded.length > 0);
+  // An older server names no sittings, and one where nothing happened has nothing to edit. The
+  // players' cut is watched, not edited.
+  const editable = usePlayer((s) => s.sitting !== null && s.recorded.length > 0 && !theirs(s));
   return (
     // Its own frame: the live sheets' one makes room for the dock, which a replay has not got.
     <FloatBox
@@ -101,7 +102,7 @@ export function ChaptersSheet() {
     >
       <PanelHeader title="Chapters">
         <div className="flex items-center gap-2">
-          {editing && <Saved />}
+          {editing && editable && <Saved />}
           {editable && (
             <label className="flex items-center gap-1.5 text-[11px] text-text-2">
               Edit
@@ -121,7 +122,7 @@ export function ChaptersSheet() {
           </Tip>
         </div>
       </PanelHeader>
-      {editing ? <EditChapters /> : <Reading />}
+      {editing && editable ? <EditChapters /> : <Reading />}
     </FloatBox>
   );
 }

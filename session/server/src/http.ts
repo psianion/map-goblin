@@ -44,10 +44,12 @@ import {
   MAX_MAP_BYTES,
   MAX_MAP_JSON_BYTES,
   MAX_THUMBNAIL_BYTES,
+  type AssetRow,
   type CampaignDiscordRow,
   type Identity,
   type MapRow,
   type SessionRow,
+  type ShareRow,
   type Stores,
 } from './db/stores'
 import type { TriggerDeps } from '@dnd/mechanics/triggers'
@@ -67,10 +69,12 @@ import { groundLevelId } from '@dnd/core/src/shared/visionGate'
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol'
 import { takeLineage } from './fog/roomLineage'
 import { playedMs, sittingsOf, type Journal } from './modules/journal'
+import type { PlayersCut } from './modules/playersCut'
 import { recordBeats } from './modules/recordBeats'
 import type { ModuleRegistry } from './modules/registry'
 import { scenesNamed, startStates } from './modules/sessionReset'
 import type { SessionManager, ViewPicture } from './ws/SessionManager'
+import { WATCH_PASS, createShares, newShareKey, shareInfo, type Shares } from './watch'
 import { VIEW_TOKEN_TTL_MS, createViewDesk, partyView, type PartyView, type ViewDesk, type ViewKind } from './view'
 
 export interface HttpDeps {
@@ -108,7 +112,7 @@ const JSON_BODY_LIMIT = 64 * 1024
 const MISSES = 10
 const MISS_WINDOW_MS = 60_000
 
-type RouteDeps = HttpDeps & { budgets: Budgets; handoffs: HandoffStore; signIns: SignInStore; views: ViewDesk }
+type RouteDeps = HttpDeps & { budgets: Budgets; handoffs: HandoffStore; signIns: SignInStore; views: ViewDesk; shares: Shares }
 
 export function createRequestHandler(deps: HttpDeps) {
   // Per handler, not per module: the test suite runs several servers in one process and
@@ -119,12 +123,14 @@ export function createRequestHandler(deps: HttpDeps) {
     waitlist: createBudget('waitlist', MISSES, MISS_WINDOW_MS),
     signin: createBudget('signin', MISSES, MISS_WINDOW_MS),
     sheet: createBudget('sheet', MISSES, MISS_WINDOW_MS),
+    watch: createBudget('watch', MISSES, MISS_WINDOW_MS),
   }
   // Per handler for the same reason, and in memory on purpose: a code lives for a minute.
   const handoffs = createHandoffStore()
   const signIns = createSignInStore()
   // Bot step B: the asks waiting for a DM's tab, and the drawing passes. Memory, per handler.
   const views = createViewDesk(deps.viewWaitMs)
+  const shares = createShares(deps.stores)
   // A server makes its handler once, at boot, so this is the startup pass: map rows no
   // scene points at go, then every scene gets its file and no gone scene keeps one.
   const swept = deps.stores.maps.deleteUnreferenced()
@@ -142,7 +148,7 @@ export function createRequestHandler(deps: HttpDeps) {
       res.writeHead(204).end()
       return
     }
-    route({ ...deps, mirror, budgets, handoffs, signIns, views }, req, res).catch((error: unknown) => {
+    route({ ...deps, mirror, budgets, handoffs, signIns, views, shares }, req, res).catch((error: unknown) => {
       console.error('request failed:', error)
       if (!res.headersSent) json(res, 500, { error: 'internal error' })
       else res.end()
@@ -239,6 +245,13 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
     return getRecordMapImage(deps, req, res, id, sub3, sub5)
   if (method === 'PUT' && resource === 'sessions' && id && sub === 'record' && sub2 === 'edits' && sub3 && !sub4)
     return putRecordEdits(deps, req, res, id, sub3)
+  if (resource === 'sessions' && id && sub === 'record' && sub2 === 'share' && sub3 && !sub4) {
+    if (method === 'GET') return previewShare(deps, req, res, id, sub3)
+    if (method === 'POST') return makeShare(deps, req, res, id, sub3, 'new')
+    if (method === 'PUT') return makeShare(deps, req, res, id, sub3, 'again')
+    if (method === 'DELETE') return stopShare(deps, req, res, id, sub3)
+  }
+  if (method === 'GET' && resource === 'watch' && id) return watchShare(deps, req, res, id, [sub, sub2, sub3, sub4])
   if (method === 'POST' && resource === 'sessions' && id && sub === 'view' && !sub2) return askView(deps, req, res, id)
   if (method === 'PUT' && resource === 'sessions' && id && sub === 'view' && sub2 && !sub3)
     return putView(deps, req, res, id, sub2)
@@ -1466,8 +1479,18 @@ async function copySheetPicture(deps: RouteDeps, req: IncomingMessage, res: Serv
   json(res, 201, { id: asset.id })
 }
 
-/** GET /api/assets/:id — any valid token for the campaign that owns it. */
-function getAsset(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, assetId: string): void {
+/**
+ * GET /api/assets/:id — any valid token for the campaign that owns it, or the key of a shared
+ * night (`watch.<key>` where the token goes) for a picture that night shows.
+ */
+function getAsset(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, assetId: string): void {
+  const pass = credential(req)
+  if (pass?.startsWith(WATCH_PASS)) {
+    const cut = openShare(deps, req, res, pass.slice(WATCH_PASS.length))
+    if (!cut) return
+    const shown = cut.assets.includes(assetId) ? deps.stores.assets.get(assetId) : undefined
+    return shown ? sendAsset(res, shown) : json(res, 404, { error: 'no such asset' })
+  }
   const identity = requireSession(deps, req, res)
   if (!identity) return
 
@@ -1475,6 +1498,10 @@ function getAsset(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, ass
   if (!asset || asset.campaign_id !== identity.campaign_id) {
     return json(res, 404, { error: 'no such asset' })
   }
+  sendAsset(res, asset)
+}
+
+function sendAsset(res: ServerResponse, asset: AssetRow): void {
   res.writeHead(200, {
     'content-type': asset.mime,
     'content-length': asset.size,
@@ -2358,6 +2385,7 @@ function getRecord(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, se
     beats: recordBeats(deps.stores, sessionId, rows),
     sittings: sittingsOf(stored),
     edits: deps.stores.sessionEdits.of(sessionId),
+    shares: Object.fromEntries(deps.stores.sessionShares.live(sessionId).map((s) => [s.sitting_first_seq, shareAnswer(s)])),
   })
 }
 
@@ -2379,6 +2407,83 @@ async function putRecordEdits(deps: HttpDeps, req: IncomingMessage, res: ServerR
   if (!sitting) return json(res, 404, { error: 'no such sitting' })
   deps.stores.sessionEdits.put(sessionId, sitting.firstSeq, edits)
   json(res, 200, { saved: true })
+}
+
+/** A share as the DM's page is told it: `url` is the link, absent on a server that does not know its own address. */
+function shareAnswer(row: Omit<ShareRow, 'body'>) {
+  const base = publicTableUrl()
+  return { ...shareInfo(row), ...(base ? { url: `${base}/watch/${row.key}` } : {}) }
+}
+
+/** The sitting's cut for its campaign's DM, made now; null once the request is answered. */
+async function cutFor(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, sessionId: string, n: string) {
+  const session = recordSession(deps, req, res, sessionId)
+  if (!session) return null
+  deps.journal.flush()
+  const made = await deps.shares.make(session, n)
+  if (made?.cut) return { ...made, cut: made.cut }
+  json(res, made ? 409 : 404, { error: made ? 'nothing was played in this night' : 'no such sitting' })
+  return null
+}
+
+/** GET /api/sessions/:id/record/share/:sitting — DM only: the players' cut as a share made now would hold it. Nothing is kept. */
+async function previewShare(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, sessionId: string, n: string): Promise<void> {
+  const made = await cutFor(deps, req, res, sessionId, n)
+  if (made) json(res, 200, { replay: made.cut.replay, maps: made.cut.maps })
+}
+
+/**
+ * POST and PUT /api/sessions/:id/record/share/:sitting — DM only. POST freezes the players' cut
+ * under a new key; PUT freezes it again under the key the sitting has.
+ */
+async function makeShare(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, sessionId: string, n: string, how: 'new' | 'again'): Promise<void> {
+  const made = await cutFor(deps, req, res, sessionId, n)
+  if (!made) return
+  const { sitting, edits, cut } = made
+  const row = { edits: JSON.stringify(edits), unmatched: cut.unmatched, last_seq: sitting.lastSeq, body: JSON.stringify(cut) }
+  const { sessionShares } = deps.stores
+  const shared = () => sessionShares.live(sessionId).find((s) => s.sitting_first_seq === sitting.firstSeq)
+  if (how === 'new') {
+    if (shared()) return json(res, 409, { error: 'this night is shared already' })
+    sessionShares.create(sessionId, sitting.firstSeq, newShareKey(), row)
+  } else if (!sessionShares.update(sessionId, sitting.firstSeq, row)) return json(res, 404, { error: 'this night is not shared' })
+  json(res, how === 'new' ? 201 : 200, shareAnswer(shared()!))
+}
+
+/** DELETE /api/sessions/:id/record/share/:sitting — DM only. The link opens nothing from here on. */
+function stopShare(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, sessionId: string, n: string): void {
+  if (!recordSession(deps, req, res, sessionId)) return
+  const sitting = sittingsOf(deps.stores.journal.rows(sessionId)).find((s) => String(s.n) === n)
+  if (!sitting || !deps.stores.sessionShares.stop(sessionId, sitting.firstSeq)) return json(res, 404, { error: 'this night is not shared' })
+  json(res, 200, { stopped: true })
+}
+
+/** What a key opens, or null once the request is answered. A key that opens nothing is a miss, like a wrong invite code. */
+function openShare(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, key: string): PlayersCut | null {
+  if (overBudget(deps, req, res, deps.budgets.watch, 'watch')) return null
+  const cut = deps.shares.open(key)
+  if (!cut) {
+    miss(deps, req, deps.budgets.watch, 'watch')
+    json(res, 404, { error: 'no such link' })
+  }
+  return cut
+}
+
+/**
+ * GET /api/watch/:key — public: the stored copy, and nothing that is not in it. Its maps are at
+ * `/maps/:mapId` and their pictures at `/maps/:mapId/images/:key`; token and handout pictures come
+ * from `getAsset`, with the key for a pass.
+ */
+function watchShare(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, key: string, rest: (string | undefined)[]): void {
+  const cut = openShare(deps, req, res, key)
+  if (!cut) return
+  const [what, mapId, images, image] = rest
+  if (!what) return json(res, 200, cut.replay)
+  const map = what === 'maps' && mapId && Object.hasOwn(cut.maps, mapId) ? cut.maps[mapId] : undefined
+  if (map && !images) return json(res, 200, map)
+  const row = map && images === 'images' && image && map.imageKeys?.includes(decodeURIComponent(image)) ? deps.stores.maps.get(mapId!) : undefined
+  if (row) return sendMapImage(res, row, image!)
+  json(res, 404, { error: 'not found' })
 }
 
 /** The map row a replay may read: one the session's record names, else null (and a 404 sent). */
@@ -2599,6 +2704,8 @@ interface Budgets {
   signin: Budget
   /** Every call to the sheet portrait copy (`POST .../assets/from-sheet`), per seat. */
   sheet: Budget
+  /** Keys of shared nights that open nothing. */
+  watch: Budget
 }
 
 /**

@@ -1046,6 +1046,82 @@ export class SessionEditsStore {
   }
 }
 
+/** Migration 018 — one shared sitting. */
+export interface ShareRow {
+  session_id: string
+  sitting_first_seq: number
+  key: string
+  /** JSON: the edits the cut was made with. */
+  edits: string
+  unmatched: number
+  last_seq: number
+  /** JSON: the players' cut (modules/playersCut.ts). */
+  body: string
+  created_at: number
+  updated_at: number
+}
+
+/** What a share is made of, each time it is made. */
+export type ShareCut = Pick<ShareRow, 'edits' | 'unmatched' | 'last_seq' | 'body'>
+
+/** Migration 018 — the players' links. Only a live one is ever read: a stopped one is gone to everybody. */
+export class SessionSharesStore {
+  readonly #live
+  readonly #insert
+  readonly #update
+  readonly #stop
+  readonly #updatedAt
+  readonly #body
+
+  constructor(db: Database) {
+    this.#live = db.prepare<[string], Omit<ShareRow, 'body'>>(
+      `SELECT session_id, sitting_first_seq, key, edits, unmatched, last_seq, created_at, updated_at
+       FROM session_shares WHERE session_id = ? AND revoked_at IS NULL`,
+    )
+    this.#insert = db.prepare<[string, string, number, string, string, number, number, string, number, number]>(
+      `INSERT INTO session_shares (id, session_id, sitting_first_seq, key, edits, unmatched, last_seq, body, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    this.#update = db.prepare<[string, number, number, string, number, string, number]>(
+      `UPDATE session_shares SET edits = ?, unmatched = ?, last_seq = ?, body = ?, updated_at = MAX(?, updated_at + 1)
+       WHERE session_id = ? AND sitting_first_seq = ? AND revoked_at IS NULL`,
+    )
+    this.#stop = db.prepare<[number, string, number]>(
+      "UPDATE session_shares SET revoked_at = ?, body = '' WHERE session_id = ? AND sitting_first_seq = ? AND revoked_at IS NULL",
+    )
+    this.#updatedAt = db.prepare<[string], { updated_at: number }>('SELECT updated_at FROM session_shares WHERE key = ? AND revoked_at IS NULL')
+    this.#body = db.prepare<[string], { body: string }>('SELECT body FROM session_shares WHERE key = ? AND revoked_at IS NULL')
+  }
+
+  /** The session's live shares, without their bodies. */
+  live(sessionId: string): Omit<ShareRow, 'body'>[] {
+    return this.#live.all(sessionId)
+  }
+
+  /** The caller has seen that the sitting has no live share. */
+  create(sessionId: string, firstSeq: number, key: string, cut: ShareCut): void {
+    const now = Date.now()
+    this.#insert.run(randomUUID(), sessionId, firstSeq, key, cut.edits, cut.unmatched, cut.last_seq, cut.body, now, now)
+  }
+
+  /** The same link, made again. False when the sitting is not shared. */
+  update(sessionId: string, firstSeq: number, cut: ShareCut): boolean {
+    return this.#update.run(cut.edits, cut.unmatched, cut.last_seq, cut.body, Date.now(), sessionId, firstSeq).changes > 0
+  }
+
+  stop(sessionId: string, firstSeq: number): boolean {
+    return this.#stop.run(Date.now(), sessionId, firstSeq).changes > 0
+  }
+
+  updatedAt(key: string): number | undefined {
+    return this.#updatedAt.get(key)?.updated_at
+  }
+
+  body(key: string): string | undefined {
+    return this.#body.get(key)?.body
+  }
+}
+
 export interface Stores {
   campaigns: CampaignStore
   maps: MapStore
@@ -1061,6 +1137,7 @@ export interface Stores {
   campaignDiscord: CampaignDiscordStore
   sessionStart: SessionStartStore
   sessionEdits: SessionEditsStore
+  sessionShares: SessionSharesStore
   /** `fn` in one database transaction: every write in it lands, or none does. */
   transaction<T>(fn: () => T): T
 }
@@ -1082,6 +1159,7 @@ export function createStores(db: Database): Stores {
     campaignDiscord: new CampaignDiscordStore(db),
     sessionStart: new SessionStartStore(db),
     sessionEdits: new SessionEditsStore(db),
+    sessionShares: new SessionSharesStore(db),
     transaction: (fn) => db.transaction(fn)(),
   }
 }

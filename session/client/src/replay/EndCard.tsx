@@ -7,7 +7,7 @@ import type { TokensState } from '@dnd/mechanics/tokens';
 import { navigate } from '../router';
 import { storedCampaigns } from '../session/dmTokens';
 import { useModuleState, useSessionStore } from '../session/store';
-import { usePlayer } from './player';
+import { theirs, usePlayer } from './player';
 import { Face } from './Story';
 
 const many = (n: number, one: string, more: string): string => (n === 1 ? one : more);
@@ -40,7 +40,10 @@ export function EndCard() {
   const scene = useSessionStore((s) => s.session?.scenes.find((sc) => sc.id === s.session?.activeSceneId));
   const tokens = useModuleState<TokensState>('tokens');
   const stats = useMemo(() => nightStats(beats), [beats]);
-  const campaign = useMemo(() => storedCampaigns().find((c) => c.campaignId === campaignId)?.name, [campaignId]);
+  // A shared night says whose it is; the browser it is watched in has no say.
+  const shared = usePlayer((s) => s.shared);
+  const forPlayers = usePlayer(theirs);
+  const campaign = useMemo(() => (shared ? shared.campaign : storedCampaigns().find((c) => c.campaignId === campaignId)?.name), [campaignId, shared]);
   const party = Object.entries((scene && tokens?.byScene?.[scene.id]) ?? {}).filter(([, t]) => t.ownerId);
   const date = (weekday?: 'long') => new Date(startedAt).toLocaleDateString([], { weekday, day: 'numeric', month: 'long', year: 'numeric' });
   const where = campaign ? `${campaign}, ` : '';
@@ -113,9 +116,11 @@ export function EndCard() {
         >
           Watch again
         </PrimaryButton>
-        <SecondaryButton className="h-7 px-3 text-[12px]" onClick={() => navigate('/host')}>
-          Host page
-        </SecondaryButton>
+        {!forPlayers && (
+          <SecondaryButton className="h-7 px-3 text-[12px]" onClick={() => navigate('/host')}>
+            Host page
+          </SecondaryButton>
+        )}
       </div>
     </FloatBox>
   );

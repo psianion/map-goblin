@@ -2,7 +2,7 @@
 // is gone.
 import { describe, expect, it } from 'vitest'
 import type { Beat, BeatKind } from './beats'
-import { NO_EDITS, applyEdits, countEdits, editedLines, parseEdits, type SittingEdits } from './edits'
+import { NO_EDITS, applyEdits, countEdits, editedLines, editsBetween, parseEdits, type SittingEdits } from './edits'
 
 const beat = (id: string, kind: BeatKind, seq: [number, number], weight: 1 | 2 | 3, text = ''): Beat =>
   ({ id, kind, seq, at: [seq[0] * 1000, seq[1] * 1000], sceneId: 's', tokens: [], weight, text, facts: {} }) as unknown as Beat
@@ -65,6 +65,13 @@ describe('the edits on a sitting', () => {
       countEdits({ title: 'Into the Durst house', trim: { firstSeq: 2 }, beats: { '4': { text: 'a', chapter: 'b' }, '5': { hidden: true } }, cards: [{ id: 'card-a', afterSeq: 1, text: 'c' }] }),
     ).toBe(6)
   })
+})
+
+it('counts what changed between two sets of edits: made, changed and taken back', () => {
+  const card = { id: 'card-a', afterSeq: 1, text: 'c' }
+  const was: SittingEdits = { title: 'One', beats: { '4': { text: 'a' }, '5': { hidden: true } }, cards: [card] }
+  expect(editsBetween(was, structuredClone(was))).toBe(0)
+  expect(editsBetween(was, { trim: { lastSeq: 9 }, title: 'Two', beats: { '4': { text: 'a', chapter: 'b' } }, cards: [{ ...card, text: 'd' }] })).toBe(5)
 })
 
 describe('edits off the wire', () => {

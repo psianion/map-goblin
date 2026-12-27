@@ -47,13 +47,17 @@ export type Route =
   | { name: 'host' }
   | { name: 'join'; code?: string }
   | { name: 'table' }
-  | { name: 'replay'; sessionId: string };
+  | { name: 'replay'; sessionId: string }
+  /** A night the DM shared: the players' cut, for anybody who has the key. */
+  | { name: 'watch'; shareKey: string };
 
 export function matchRoute(pathname: string): Route {
   const join = /^\/join(?:\/([^/]+))?\/?$/.exec(pathname);
   if (join) return { name: 'join', code: join[1] };
   const replay = /^\/replay\/([^/]+)\/?$/.exec(pathname);
   if (replay) return { name: 'replay', sessionId: decodeURIComponent(replay[1]!) };
+  const watch = /^\/watch\/([^/]+)\/?$/.exec(pathname);
+  if (watch) return { name: 'watch', shareKey: decodeURIComponent(watch[1]!) };
   const campaign = /^\/campaign\/([^/]+)\/?$/.exec(pathname);
   if (campaign) return { name: 'campaign', campaignId: decodeURIComponent(campaign[1]!) };
   if (/^\/host\/?$/.test(pathname)) return { name: 'host' };

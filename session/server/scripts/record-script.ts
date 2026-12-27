@@ -57,7 +57,7 @@ export interface Seat {
   close(): Promise<void>
 }
 
-async function connect(port: number, token: string): Promise<Seat> {
+export async function connect(port: number, token: string): Promise<Seat> {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/?token=${token}`)
   const errors: string[] = []
   const waiting = new Map<number, () => void>()
