@@ -240,7 +240,7 @@ Flat panels lifted just off the board. Floating surfaces use the shared float sh
 
 ## Shapes
 
-The shared radii: 4px (`key`) for keycaps and the type chip, 6px (`control`) for buttons, inputs, rows, swatches and segmented controls, 8px (`float`) for panels, cards and the toolbar. Switches and toasts are full pills. Sheets are square-cornered paper. On the card, dividers are clip-path blades (tapering wedge, diamond when centred), and arch pictures have a rounded top (50% / 42%).
+The shared radii: 4px (`key`) for keycaps and the type chip, 6px (`control`) for buttons, inputs, rows, swatches and segmented controls, 8px (`float`) for panels, cards and the toolbar. Switches and toasts are full pills. Sheets are square-cornered paper. On the card, dividers are clip-path blades (tapering wedge, diamond when centred), arch pictures have a rounded top (50% / 42%) and round ones are circles.
 
 ## Components
 
@@ -264,6 +264,7 @@ Every studio control is a `@dnd/ui` component unless the system has none that fi
 - **Colours:** the shared `ColourPicker` (swatch, picker and hex field) in a `SettingRow`, with the hex beside it in mono.
 - **Strength:** `SliderRow`, value in mono.
 - **Text size:** `SliderRow` under the lettering, 70 to 140% in steps of 5, reading "Auto" until moved, with a "Back to automatic" link like the ink's.
+- **Picture size:** `SliderRow` at the top of the inspector while a picture is selected, 30 to 150% in steps of 5, reading "Auto" until moved, with a "Reset" link.
 - **Back side:** `SwitchRow`.
 
 ### Selection
@@ -290,7 +291,7 @@ Every studio control is a `@dnd/ui` component unless the system has none that fi
 - **Styles:** all of it in `src/sheet.css`, scoped under `.sheet`, needing nothing outside it. It pins what a reset or Tailwind's base would change (box sizing, margins, list bullets, heading sizes, image display, font, colour), so the card looks the same on the board, in a thumbnail, in print and in a PNG.
 - **Paper:** one vellum scan (tall, square or wide by aspect, mirrored on the back), tinted by an SVG filter that floods the card tint and multiplies it onto the scan.
 - **Ink:** `--head` and `--body` from the card.
-- **Burnt picture:** images are toned sepia, multiplied onto the paper, and passed through an SVG filter (fractal-noise displaced edge, Singe halo outside, Char band inside). The filter lives inside the sheet so PNG export, which copies only the sheet, keeps it.
+- **Burnt picture:** images are toned sepia, multiplied onto the paper, and passed through an SVG filter (fractal-noise displaced edge, Singe halo outside, Char band inside). The filter lives inside the sheet so PNG export, which copies only the sheet, keeps it. The arch, wide and round frames are burnt; plain has a hairline in heading ink, and no frame and full width have no edge.
 - **Furniture:** blade dividers, a six-cell ability-score band in heading-ink hairlines, wax seal with a Cinzel Decorative sigil rotated -8°.
 
 ## Do's and Don'ts

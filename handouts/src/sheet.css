@@ -39,12 +39,14 @@
 .sheet :where(.ghost) { visibility: hidden; }
 .sheet :where(.unfilled, .optional, .tools, .row-tools, .picture-pick, .empty-side) { display: none; }
 
-.sheet.item { --base: 11.5px; padding: 18px 18px 16px; }
-.sheet.spell { --base: 13px; padding: 24px 26px 22px; }
-.sheet:is(.location, .person, .personStat, .blank) { --base: 14px; padding: 28px 30px; }
-.sheet.monster { --base: 15px; padding: 36px 40px 30px; }
-.sheet.letter { --base: 15px; padding: 54px 56px 44px; }
-.sheet.notice { --base: 15px; padding: 46px 48px 40px; }
+/* --side is the room beside the text, which a full-width picture runs across. */
+.sheet:is(.item, .creature) { --side: 18px; padding: 18px var(--side) 16px; }
+.sheet.item { --base: 11.5px; }
+.sheet.spell { --base: 13px; --side: 26px; padding: 24px var(--side) 22px; }
+.sheet:is(.location, .person, .personStat, .blank) { --base: 14px; --side: 30px; padding: 28px var(--side); }
+.sheet.monster { --base: 15px; --side: 40px; padding: 36px var(--side) 30px; }
+.sheet.letter { --base: 15px; --side: 56px; padding: 54px var(--side) 44px; }
+.sheet.notice { --base: 15px; --side: 48px; padding: 46px var(--side) 40px; }
 .sheet:is(.person, .personStat).front { display: flex; flex-direction: column; justify-content: center; }
 
 /* Cinzel Decorative's small letters are small capitals. It runs wide, so titles are set a size smaller with more leading. */
@@ -88,11 +90,22 @@
 .sheet:not(.canvas *) .unnamed .entry-name { display: none; }
 
 .sheet .picture { position: relative; margin: 0 auto; }
-.sheet .picture.arch { width: 10.3em; height: 12.2em; }
-.sheet .picture.wide { width: 100%; aspect-ratio: 16 / 10; }
-.sheet .burnt { width: 100%; height: 100%; mix-blend-mode: multiply; }
-.sheet .burnt img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; filter: sepia(.85) saturate(.8) contrast(1.15) brightness(1.04); }
-.sheet .arch .burnt img, .sheet .arch .no-picture { border-radius: 50% 50% 0 0 / 42% 42% 0 0; }
+.sheet .picture:is(.arch, .none) { --ratio: 10.3 / 12.2; width: 10.3em; height: 12.2em; }
+.sheet .picture:is(.wide, .plain) { --ratio: 16 / 10; width: 100%; aspect-ratio: 16 / 10; }
+.sheet .picture.round { width: 10.3em; aspect-ratio: 1; }
+/* From one edge of the card to the other, or of the column in the two-column monster. */
+.sheet .picture.full { margin: 0 calc(var(--side) * min(0, var(--cols, 1) - 2)); aspect-ratio: 16 / 10; }
+/* A set size (--size, in percent): the share of the text's width, and past 100 the full width and taller. */
+.sheet .picture.sized { width: calc(min(var(--size), 100) * 1%); height: auto; aspect-ratio: calc(var(--ratio) / max(1, var(--size) / 100)); }
+.sheet .picture.round.sized { aspect-ratio: 1; }
+/* Its width is given, so its size is its height. */
+.sheet .picture.full.sized { width: auto; aspect-ratio: calc(16 / 10 * 100 / var(--size)); }
+.sheet .printed { width: 100%; height: 100%; mix-blend-mode: multiply; }
+.sheet .plain .printed { border: 1px solid var(--head); }
+.sheet .printed img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; filter: sepia(.85) saturate(.8) contrast(1.15) brightness(1.04); }
+.sheet .none .printed img { object-fit: contain; object-position: 50% 50%; }
+.sheet .arch .printed img, .sheet .arch .no-picture { border-radius: 50% 50% 0 0 / 42% 42% 0 0; }
+.sheet .round .printed img, .sheet .round .no-picture { border-radius: 50%; }
 .sheet .no-picture { width: 100%; height: 100%; border: 1.5px dashed color-mix(in srgb, var(--head) 45%, transparent); background: color-mix(in srgb, var(--head) 6%, transparent); }
 
 .sheet .signoff { display: flex; align-items: center; justify-content: space-between; gap: 20px; }

@@ -5,7 +5,7 @@ import {
 } from '@dnd/ui'
 import { GripVertical, X } from '@dnd/ui/icons'
 import {
-  findSection, INK, LETTERING, moveSections, newSection, removeSection, removeSections, SECTION_LABELS, TINTS, TYPES,
+  changeSection, findSection, INK, LETTERING, moveSections, newSection, removeSection, removeSections, SECTION_LABELS, TINTS, TYPES,
   type Card, type Kind, type Lettering, type Section,
 } from './cards.ts'
 import { FLOAT, MONO, Tip } from './controls.tsx'
@@ -54,6 +54,10 @@ export function Panel({ card, update, selected, picked, side: addSide, onSelect,
   const sides: (0 | 1)[] = card.twoSided ? [0, 1] : [0]
   const order = sides.flatMap((n) => card.sides[n].map((s) => s.id))
   const clear = () => onPick([], '')
+  const picture = sides.flatMap((n) => card.sides[n]).find((s) => s.id === selected && s.kind === 'image')
+  const setPictureSize = (size: string) => update(changeSection(card, selected, (s) => ({ ...s, text: { ...s.text, size } })))
+  // A circle can't grow past the text's width.
+  const maxPicture = picture?.text.shape === 'round' ? 100 : 150
 
   /** A plain click picks one row, Shift the run from the selected row, Ctrl or Cmd adds or takes away one. */
   const click = (id: string, e: React.MouseEvent) => {
@@ -92,6 +96,20 @@ export function Panel({ card, update, selected, picked, side: addSide, onSelect,
       <PanelHeader path={['Card']} title={TYPES[card.type].label}><span className={MONO}>{card.twoSided ? '2 sides' : '1 side'}</span></PanelHeader>
       <ScrollArea className="panel-body min-h-0 flex-1">
         <div className="panel-sections">
+          {picture && (
+            <section>
+              <Heading>Picture</Heading>
+              {/* Like the text size: the frame's own size sits at 100% on the track. */}
+              <SliderRow
+                label="Size" className="w-full" min={30} max={maxPicture} step={5} value={Math.min(maxPicture, Number(picture.text.size || 100))}
+                format={(v) => (picture.text.size ? `${v}%` : 'Auto')} onValueChange={(v) => setPictureSize(String(v))}
+              />
+              {picture.text.size && (
+                <Button variant="link" className="h-auto justify-self-start px-0 py-0.5 text-text-2 underline underline-offset-[3px] hover:text-text" onClick={() => setPictureSize('')}>Reset</Button>
+              )}
+            </section>
+          )}
+
           <section>
             <Heading>Paper · vellum</Heading>
             <div className="swatches" role="group" aria-label="Tint">

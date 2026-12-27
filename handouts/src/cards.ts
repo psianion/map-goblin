@@ -43,7 +43,8 @@ export const FIELDS: Record<Kind, Record<string, string[] | null>> = {
   entries: { title: null },
   vitals: { ac: null, acNote: null, hp: null, hpNote: null, speed: null },
   scores: Object.fromEntries(SCORES.map((k) => [k, null])),
-  image: { src: null, shape: ['arch', 'wide'] },
+  // Size in percent, 30 to 150 in steps of 5, and the point kept in view, 0 to 100 each way. '' for the frame's own.
+  image: { src: null, shape: ['arch', 'wide', 'round', 'plain', 'none', 'full'], size: null, focusX: null, focusY: null },
   divider: {},
   signoff: { closing: null, signature: null, wax: ['red', 'green', 'blue', 'black', 'none'], sigil: null },
 }
@@ -131,6 +132,11 @@ const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? St
 const has = <T extends string>(set: Record<T, unknown>, v: unknown): v is T => typeof v === 'string' && Object.hasOwn(set, v)
 const colour = (v: unknown, fallback: string) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : fallback)
 const IMAGE = /^data:image\/(png|jpeg|webp);base64,/
+/** A whole number of steps between `min` and `max`, or '' if it isn't a number. */
+const within = (v: string, min: number, max: number, step = 1) => {
+  const n = v.trim() ? Number(v) : NaN
+  return Number.isFinite(n) ? String(Math.min(max, Math.max(min, Math.round(n / step) * step))) : ''
+}
 const toRows = (v: unknown): Row[] => (Array.isArray(v) ? v : []).filter(isObject).map((e) => ({ name: str(e.name), text: str(e.text) }))
 
 function toSection(raw: unknown): Section | null {
@@ -146,6 +152,8 @@ function toSection(raw: unknown): Section | null {
       const v = str(text[k])
       if (values) return [k, values.includes(v) ? v : values[0]]
       if (k === 'src') return [k, IMAGE.test(v) ? v : '']
+      if (k === 'size') return [k, within(v, 30, 150, 5)]
+      if (k === 'focusX' || k === 'focusY') return [k, within(v, 0, 100)]
       return [k, v || (kind === 'scores' ? '10' : '')]
     })),
   })
@@ -253,6 +261,13 @@ export function moveSections(c: Card, ids: string[], side: 0 | 1, at: number): C
   const i = c.sides[side].slice(0, Math.max(0, at)).filter((s) => !ids.includes(s.id)).length
   return withSides(removeSections(c, ids), (list, n) => (n === side ? list.toSpliced(i, 0, ...moving) : list))
 }
+
+/**
+ * The focus, in percent, once a picture has been slid `px` along one axis of its frame. `spare` is how much of the
+ * picture the frame cuts off along that axis; with nothing cut off there is nothing to slide.
+ */
+export const slideFocus = (from: number, px: number, spare: number) =>
+  spare >= 1 ? Math.min(100, Math.max(0, Math.round(from - (px / spare) * 100))) : from
 
 /** Adds after the section `after`, or at the end of `side`. */
 export function insertSection(c: Card, s: Section, after?: string, side: 0 | 1 = 0): Card {

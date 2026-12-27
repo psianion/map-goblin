@@ -1,11 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, IconKeyButton, Separator, Toggle } from '@dnd/ui'
 import {
-  ALargeSmall, ArrowDown, ArrowRightLeft, ArrowUp, List, Pilcrow, Quote, TextAlignCenter, TextAlignEnd, TextAlignStart, Trash2, X,
+  ALargeSmall, ArrowDown, ArrowRightLeft, ArrowUp, Circle, createLucideIcon, List, MoveHorizontal, Pilcrow, Quote, RectangleHorizontal, Square,
+  SquareDashed, TextAlignCenter, TextAlignEnd, TextAlignStart, Trash2, X,
   type LucideIcon,
 } from '@dnd/ui/icons'
 import {
-  challenge, changeSection, modifier, moveSection, moveSections, removeSection, SCORES, SECTION_LABELS, TYPES,
+  challenge, changeSection, modifier, moveSection, moveSections, removeSection, SCORES, SECTION_LABELS, slideFocus, TYPES,
   type Align, type Card, type CardType, type Row, type Section,
 } from './cards.ts'
 import { Tip } from './controls.tsx'
@@ -94,14 +95,15 @@ function Rows({ s, kind }: { s: Section; kind: 'details' | 'entries' }) {
 }
 
 /**
- * A picture printed into the paper: toned, multiplied onto the paper's grain, with a ragged, scorched edge.
+ * A picture printed into the paper: toned, multiplied onto the paper's grain and, in the burnt frames, with a ragged,
+ * scorched edge.
  * The filter lives inside the sheet so PNG export, which copies only the sheet, still has it.
  */
-function Burnt({ src }: { src: string }) {
+function Printed({ src, burnt, focus }: { src: string; burnt: boolean; focus?: string }) {
   const id = useId()
   return (
-    <div className="burnt" style={{ filter: `url(#${CSS.escape(id)})` }}>
-      <svg className="defs" aria-hidden="true"><filter id={id} x="-15%" y="-15%" width="130%" height="130%">
+    <div className="printed" style={burnt ? { filter: `url(#${CSS.escape(id)})` } : undefined}>
+      {burnt && <svg className="defs" aria-hidden="true"><filter id={id} x="-15%" y="-15%" width="130%" height="130%">
         <feTurbulence type="fractalNoise" baseFrequency=".045" numOctaves="4" seed="9" />
         <feDisplacementMap in="SourceAlpha" scale="22" xChannelSelector="R" yChannelSelector="G" result="edge" />
         {/* Singe on the paper just outside the edge. */}
@@ -117,14 +119,21 @@ function Burnt({ src }: { src: string }) {
         <feComposite in2="band" operator="in" result="char" />
         <feComposite in="SourceGraphic" in2="edge" operator="in" result="picture" />
         <feMerge><feMergeNode in="singe" /><feMergeNode in="picture" /><feMergeNode in="char" /></feMerge>
-      </filter></svg>
-      <img src={src} alt="" />
+      </filter></svg>}
+      <img src={src} alt="" draggable={false} style={{ objectPosition: focus }} />
     </div>
   )
 }
 
+const BURNT = ['arch', 'wide', 'round']
+/** Which way each arrow key slides the picture. */
+const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
+
 function Picture({ s }: { s: Section }) {
-  const { card, update } = useEditing()
+  const { card, update, selected } = useEditing()
+  const { src, shape, size, focusX, focusY } = s.text
+  const frame = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ pointer: number; clientX: number; clientY: number; zoom: number; from: { x: number; y: number }; spare: { x: number; y: number } } | null>(null)
   const [error, setError] = useState(false)
   const choose = async (file?: File) => {
     if (!file) return
@@ -134,12 +143,54 @@ function Picture({ s }: { s: Section }) {
       update!(changeSection(card, s.id, (old) => ({ ...old, text: { ...old.text, src } })))
     } catch { setError(true) }
   }
+  // Without a frame the whole picture shows, so there is nothing to slide.
+  const slides = update && src && shape !== 'none'
+  const focus = { x: Number(focusX || 50), y: Number(focusY || 30) }
+  /** How much of the picture the frame cuts off each way, in the sheet's own pixels. */
+  const spare = () => {
+    const img = frame.current!.querySelector('img')!
+    const k = Math.max(img.offsetWidth / img.naturalWidth, img.offsetHeight / img.naturalHeight)
+    return { x: img.naturalWidth * k - img.offsetWidth, y: img.naturalHeight * k - img.offsetHeight }
+  }
+  const setFocus = (x: number, y: number) => {
+    if (x === focus.x && y === focus.y) return
+    update!(changeSection(card, s.id, (old) => ({ ...old, text: { ...old.text, focusX: String(x), focusY: String(y) } })))
+  }
+  const sliding = slides && {
+    tabIndex: 0, role: 'group', 'aria-label': 'Picture. Drag it or use the arrow keys to choose the part that shows.',
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+      // The first press only selects, so a touch can still scroll the page.
+      if (selected !== s.id || e.button || !e.isPrimary || (e.target as Element).closest('.picture-pick')) return
+      e.currentTarget.setPointerCapture(e.pointerId)
+      drag.current = {
+        pointer: e.pointerId, clientX: e.clientX, clientY: e.clientY, from: focus, spare: spare(),
+        zoom: e.currentTarget.getBoundingClientRect().width / e.currentTarget.offsetWidth,
+      }
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const d = drag.current
+      if (d?.pointer !== e.pointerId) return
+      setFocus(slideFocus(d.from.x, (e.clientX - d.clientX) / d.zoom, d.spare.x), slideFocus(d.from.y, (e.clientY - d.clientY) / d.zoom, d.spare.y))
+    },
+    onLostPointerCapture: () => { drag.current = null },
+    onKeyDown: (e: React.KeyboardEvent) => {
+      const arrow = ARROWS[e.key]
+      if (!arrow || e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return
+      e.preventDefault()
+      const cut = spare(), step = e.shiftKey ? 10 : 2
+      // A step is in percent of what is cut off, so the picture goes the way the arrow points, as a drag does.
+      setFocus(slideFocus(focus.x, arrow[0] * step * cut.x / 100, cut.x), slideFocus(focus.y, arrow[1] * step * cut.y / 100, cut.y))
+    },
+  }
   return (
-    <div className={`picture ${s.text.shape}`} onDragOver={update && ((e) => e.preventDefault())} onDrop={update && ((e) => { e.preventDefault(); choose(e.dataTransfer.files[0]) })}>
-      {s.text.src ? <Burnt src={s.text.src} /> : <div className="no-picture" />}
+    <div
+      ref={frame} className={`picture ${shape} ${size && 'sized'}`} style={size ? { '--size': size } as React.CSSProperties : undefined} {...sliding}
+      onDragOver={update && ((e) => e.preventDefault())} onDrop={update && ((e) => { e.preventDefault(); choose(e.dataTransfer.files[0]) })}
+    >
+      {src ? <Printed src={src} burnt={BURNT.includes(shape)} focus={shape === 'none' ? undefined : `${focus.x}% ${focus.y}%`} /> : <div className="no-picture" />}
       {update && (
         <label className="picture-pick">
-          {error ? 'Not an image. Try a PNG or JPEG.' : s.text.src ? 'Change picture' : 'Add a picture'}
+          {error ? 'Not an image. Try a PNG or JPEG.' : src ? 'Change picture' : 'Add a picture'}
           <input type="file" accept="image/*" onChange={(e) => { choose(e.target.files?.[0]); e.target.value = '' }} />
         </label>
       )}
@@ -237,6 +288,17 @@ const STYLES: [string, string, LucideIcon][] = [
   ['small', 'Small print', ALargeSmall],
 ]
 
+/** Drawn on lucide's grid, which has no arch. */
+const Arch = createLucideIcon('arch', [['path', { d: 'M5 21V10a7 7 0 0 1 14 0v11z', key: 'arch' }]])
+const FRAMES: [string, string, LucideIcon][] = [
+  ['arch', 'Arch', Arch],
+  ['wide', 'Wide', RectangleHorizontal],
+  ['round', 'Round', Circle],
+  ['plain', 'Plain', Square],
+  ['none', 'No frame', SquareDashed],
+  ['full', 'Full width', MoveHorizontal],
+]
+
 /** One icon-only tool, named on hover and on focus. */
 function ToolButton({ label, ...props }: Omit<React.ComponentProps<typeof IconKeyButton>, 'size'>) {
   return <Tip label={label}><IconKeyButton label={label} {...props} /></Tip>
@@ -272,8 +334,7 @@ function Tools({ s, side, i }: { s: Section; side: 0 | 1; i: number }) {
       </>}
       {s.kind === 'image' && <>
         <Sep />
-        <Toggle className="px-2 text-[12px]" pressed={s.text.shape === 'arch'} onPressedChange={() => setText('shape', 'arch')}>Arch</Toggle>
-        <Toggle className="px-2 text-[12px]" pressed={s.text.shape === 'wide'} onPressedChange={() => setText('shape', 'wide')}>Wide</Toggle>
+        {FRAMES.map(([v, label, icon]) => <ToolButton key={v} label={label} icon={icon} active={s.text.shape === v} onClick={() => setText('shape', v)} />)}
         {s.text.src && <Button variant="ghost" className="px-2" onClick={() => setText('src', '')}>Clear</Button>}
       </>}
       {s.kind === 'signoff' && <>
