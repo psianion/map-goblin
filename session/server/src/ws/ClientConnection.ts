@@ -45,6 +45,9 @@ export class ClientConnection {
   behind = false
   /** Bytes of the last snapshot sent, allowed on top of the limit: a big one alone puts no seat behind. */
   snapshotBytes = 0
+  /** When the last message arrived (the upgrade, before any): how long the seat has been silent. */
+  lastMessageAt = Date.now()
+  private fellBehind: () => void = () => {}
   private drained: () => void = () => {}
   /** Runs as each write leaves the process; the last of a backlog finds the socket drained. */
   private readonly written = (err?: Error | null): void => {
@@ -78,8 +81,20 @@ export class ClientConnection {
 
   /** Whether this seat is behind, marking it so when what it has not taken yet passed the limit. */
   fallsBehind(): boolean {
-    if (this.socket.bufferedAmount > BEHIND_BYTES + this.snapshotBytes) this.behind = true
+    if (!this.behind && this.socket.bufferedAmount > BEHIND_BYTES + this.snapshotBytes) {
+      this.behind = true
+      this.fellBehind()
+    }
     return this.behind
+  }
+
+  /** Bytes handed to the socket and not yet written out. */
+  get bufferedAmount(): number {
+    return this.socket.bufferedAmount
+  }
+
+  onBehind(handler: () => void): void {
+    this.fellBehind = handler
   }
 
   /** `handler` sends the snapshot that replaces everything the seat was not sent while behind. */
@@ -93,6 +108,7 @@ export class ClientConnection {
    */
   onMessage(handler: (msg: ClientMessage) => void, onInvalid: (reason: string) => void): void {
     this.socket.on('message', (raw: RawData) => {
+      this.lastMessageAt = Date.now()
       let parsed: unknown
       try {
         parsed = JSON.parse(raw.toString())
@@ -109,7 +125,7 @@ export class ClientConnection {
     })
   }
 
-  onClose(handler: () => void): void {
+  onClose(handler: (code: number) => void): void {
     this.socket.on('close', handler)
   }
 
@@ -145,7 +161,12 @@ function asClientMessage(value: unknown): ClientMessage | null {
     case 'resync':
       return typeof msg.module === 'string' ? (msg as unknown as ClientMessage) : null
     case 'ping':
-      return typeof msg.t === 'number' ? (msg as unknown as ClientMessage) : null
+      return typeof msg.t === 'number' &&
+        (msg.rtt === undefined || typeof msg.rtt === 'number') &&
+        (msg.hidden === undefined || typeof msg.hidden === 'boolean') &&
+        (msg.stall === undefined || typeof msg.stall === 'number')
+        ? (msg as unknown as ClientMessage)
+        : null
     // The mark itself is rebuilt field by field in ws/marks.ts; this only checks the envelope.
     case 'mark':
       return typeof msg.mark === 'object' && msg.mark !== null ? (msg as unknown as ClientMessage) : null

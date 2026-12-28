@@ -12,6 +12,10 @@ import { Broadcaster, buildRedactor, type Redactor } from './Broadcaster'
 import type { ClientConnection } from './ClientConnection'
 import { CommandRouter } from './CommandRouter'
 import { markEvent, parseMark, standing } from './marks'
+import type { NetLog } from './netLog'
+
+/** A round trip or a page standing still this long is a `lag` line in the net log. */
+const LAG_MS = 2000
 
 interface Session {
   id: string
@@ -81,6 +85,8 @@ export interface SessionManagerOptions {
   coverAssetId?: (campaignId: string) => string | null
   /** The session record: seats, marks, scene changes and the end. Without one nothing is recorded. */
   journal?: Pick<Journal, 'seat' | 'mark' | 'scene' | 'close'>
+  /** Where slow, hidden and dropped seats are written down. Without one nothing is. */
+  netLog?: Pick<NetLog, 'write'>
 }
 
 export class SessionManager {
@@ -99,6 +105,9 @@ export class SessionManager {
   private readonly campaignName: NonNullable<SessionManagerOptions['campaignName']>
   private readonly coverAssetId: NonNullable<SessionManagerOptions['coverAssetId']>
   private readonly journal: SessionManagerOptions['journal']
+  private readonly netLog: SessionManagerOptions['netLog']
+  /** The identities whose last ping said the tab was hidden; kept over a reconnect. */
+  private readonly hiddenSeats = new Set<string>()
 
   constructor(
     /** Already populated — boot owns which modules exist (§2.3.8). */
@@ -117,9 +126,11 @@ export class SessionManager {
       campaignName = () => null,
       coverAssetId = () => null,
       journal,
+      netLog,
     }: SessionManagerOptions = {},
   ) {
     this.journal = journal
+    this.netLog = netLog
     this.missedPongLimit = missedPongLimit
     this.scenes = scenes
     this.sessionActive = sessionActive
@@ -146,8 +157,10 @@ export class SessionManager {
       (msg) => this.handleMessage(conn, msg),
       (reason) => this.broadcaster.sendTo(conn, { type: 'error', code: 'invalid-command', message: reason }),
     )
+    conn.onBehind(() => this.note(conn, 'behind'))
     conn.onDrained(() => this.catchUp(conn))
-    conn.onClose(() => {
+    conn.onClose((code) => {
+      this.note(conn, 'drop', { reason: 'closed', code, silentS: silentFor(conn) })
       this.connections.delete(conn)
       this.leave(conn)
     })
@@ -333,6 +346,7 @@ export class SessionManager {
 
     switch (msg.type) {
       case 'ping':
+        this.notePing(conn, msg)
         return this.broadcaster.sendTo(conn, { type: 'pong', t: msg.t })
       case 'command':
         // ponytail: `scenes()` is two prepared statements and runs per command, including
@@ -404,6 +418,8 @@ export class SessionManager {
     }
 
     const session = this.sessionFor(sessionId, campaignId)
+    if (session.clients.has(conn)) this.note(conn, 'catch-up-asked')
+    else this.note(conn, 'join', { started: this.tableFlags(sessionId)?.started ?? null })
     // Read before the supersede below, so a DM opening a second tab is not a *re*connect.
     const dmReturning = role === 'dm' && session.dmSeen && !hasConnectedDm(session)
 
@@ -451,6 +467,31 @@ export class SessionManager {
     const player = session?.players.get(conn.identity.identityId)
     if (!session?.clients.has(conn) || !player) return
     this.broadcaster.sendTo(conn, { type: 'session-state', state: this.snapshot(session, conn.identity), you: player, catchUp: true })
+    this.note(conn, 'caught-up')
+  }
+
+  /** One net log line about a seat: never its name, its token or its address. */
+  private note(conn: ClientConnection, event: string, fields: Record<string, unknown> = {}): void {
+    const { sessionId, role, service, identityId } = conn.identity
+    this.netLog?.write({
+      at: new Date().toISOString(),
+      event,
+      session: sessionId,
+      role: service ? 'service' : role,
+      seat: identityId.slice(0, 8),
+      ...fields,
+      bufferedAmount: conn.bufferedAmount,
+    })
+  }
+
+  private notePing(conn: ClientConnection, { rtt = 0, hidden, stall = 0 }: Extract<ClientMessage, { type: 'ping' }>): void {
+    const { identityId } = conn.identity
+    if (hidden !== undefined && hidden !== this.hiddenSeats.has(identityId)) {
+      if (hidden) this.hiddenSeats.add(identityId)
+      else this.hiddenSeats.delete(identityId)
+      this.note(conn, 'hidden', { hidden })
+    }
+    if (rtt >= LAG_MS || stall >= LAG_MS) this.note(conn, 'lag', { roundTripMs: rtt, hidden, stallMs: stall })
   }
 
   private leave(conn: ClientConnection): void {
@@ -536,8 +577,10 @@ export class SessionManager {
 
   private heartbeat(): void {
     for (const conn of this.connections) {
-      if (conn.missedPongs >= this.missedPongLimit) conn.terminate()
-      else conn.ping()
+      if (conn.missedPongs >= this.missedPongLimit) {
+        this.note(conn, 'drop', { reason: 'missed-pongs', silentS: silentFor(conn) })
+        conn.terminate()
+      } else conn.ping()
     }
   }
 
@@ -595,6 +638,11 @@ export class SessionManager {
       modules: this.modules.snapshotModules(session.campaignId, viewer),
     }
   }
+}
+
+/** Seconds since the seat's last message, to a tenth. */
+function silentFor(conn: ClientConnection): number {
+  return Math.round((Date.now() - conn.lastMessageAt) / 100) / 10
 }
 
 function hasConnectedDm(session: Session): boolean {

@@ -154,7 +154,10 @@ export type ClientMessage =
   // `streamed`: one step of a move still in progress (a drag); the move that ends it is sent
   // without it. The server may hold a streamed step back from its database for a moment.
   | { type: 'command'; module: string; action: string; payload: unknown; seq: number; group?: string; streamed?: true }
-  | { type: 'ping'; t: number }
+  // For the server's net log, all optional (the bot sends none): the last round trip this client
+  // measured (ms), whether its tab is hidden, and the longest its page stood still since the ping
+  // before (ms; left out while hidden).
+  | { type: 'ping'; t: number; rtt?: number; hidden?: boolean; stall?: number }
   // v6 — relayed to the session, never persisted.
   | { type: 'mark'; mark: Mark }
   // v7 — DM only.

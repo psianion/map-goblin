@@ -192,6 +192,72 @@ describe('a command that could not be sent', () => {
   });
 });
 
+describe('what a ping says of the page', () => {
+  let frame: () => void = () => {};
+  let visibility: DocumentVisibilityState = 'visible';
+  const socket = () => FakeSocket.all[0]!;
+  const nextPing = () => {
+    vi.advanceTimersByTime(10_000);
+    const ping = socket().sent.filter((m) => m.type === 'ping').at(-1)!;
+    socket().say({ type: 'pong', t: ping.t! });
+    return ping;
+  };
+  /** The page draws a frame every `every` ms for `ms`. */
+  const draw = (ms: number, every: number) => {
+    for (let at = 0; at < ms; at += every) {
+      vi.advanceTimersByTime(every);
+      frame();
+    }
+  };
+  const turn = (to: DocumentVisibilityState) => {
+    visibility = to;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  beforeEach(() => {
+    visibility = 'visible';
+    vi.stubGlobal('requestAnimationFrame', (next: () => void) => ((frame = next), 1));
+    vi.stubGlobal('cancelAnimationFrame', () => (frame = () => {}));
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('carries the last round trip, once there is one', () => {
+    socket().join();
+    expect(socket().sent.find((m) => m.type === 'ping')).toEqual({ type: 'ping', t: expect.any(Number), hidden: false, stall: 0 });
+    socket().say({ type: 'pong', t: Date.now() - 2300 });
+    expect(nextPing()).toMatchObject({ rtt: 2300, hidden: false });
+  });
+
+  it('carries the widest gap between two frames since the ping before', () => {
+    socket().join();
+    draw(1000, 100);
+    vi.advanceTimersByTime(3000);
+    frame();
+    draw(6000, 100);
+    expect(socket().sent.at(-1)).toMatchObject({ type: 'ping', stall: 3000 });
+    socket().pong();
+    draw(10_000, 100);
+    expect(socket().sent.at(-1)).toMatchObject({ type: 'ping', stall: 100 });
+  });
+
+  it('leaves the stall out while hidden, and counts no time away as one', () => {
+    socket().join();
+    draw(1000, 100);
+    turn('hidden');
+    const away = nextPing();
+    expect(away).toMatchObject({ hidden: true });
+    expect(away).not.toHaveProperty('stall');
+    vi.advanceTimersByTime(5000);
+    turn('visible');
+    frame();
+    draw(6000, 100);
+    expect(socket().sent.filter((m) => m.type === 'ping').at(-1)).toMatchObject({ hidden: false, stall: 100 });
+  });
+});
+
 describe('a seat that runs behind', () => {
   const socket = () => FakeSocket.all[0]!;
   /** The ping of the next ten seconds, answered `ms` after it went out. */

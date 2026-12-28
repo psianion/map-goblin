@@ -53,6 +53,10 @@ export class WebSocketClient {
   /** Runs from something sent to the next word from the server; and whether this socket has said any. */
   #answerTimer: ReturnType<typeof setTimeout> | null = null;
   #spoke = false;
+  /** The page's animation frames: the loop's handle, when the last one ran, and the widest gap since the last ping. */
+  #frame = 0;
+  #framedAt: number | null = null;
+  #stallMs = 0;
   #attempt = 0;
   #stopped = false;
   /** Bumped by `close()` and by every socket that opens, so a late refusal answer can tell it is stale. */
@@ -119,7 +123,46 @@ export class WebSocketClient {
   }
 
   ping(): void {
-    this.send({ type: 'ping', t: Date.now() });
+    this.send({ type: 'ping', t: Date.now(), ...(this.latencyMs === null ? {} : { rtt: this.latencyMs }), ...this.#page() });
+  }
+
+  /** What the ping says of the page itself; nothing where there is no page. */
+  #page(): { hidden?: boolean; stall?: number } {
+    if (typeof document === 'undefined') return {};
+    // The gap still open counts: after a stall this timer may run before the next frame does.
+    this.#sawFrame();
+    const stall = Math.round(this.#stallMs);
+    this.#stallMs = 0;
+    return document.visibilityState === 'hidden' ? { hidden: true } : { hidden: false, stall };
+  }
+
+  #sawFrame(): void {
+    const now = performance.now();
+    if (this.#framedAt !== null) this.#stallMs = Math.max(this.#stallMs, now - this.#framedAt);
+    this.#framedAt = document.visibilityState === 'hidden' ? null : now;
+  }
+
+  /** A hidden tab runs no frames: the time it was away is no stall. */
+  readonly #turned = (): void => {
+    this.#framedAt = null;
+  };
+
+  #watchFrames(): void {
+    if (typeof document === 'undefined') return;
+    document.addEventListener('visibilitychange', this.#turned);
+    this.#framedAt = null;
+    this.#stallMs = 0;
+    const tick = (): void => {
+      this.#sawFrame();
+      this.#frame = requestAnimationFrame(tick);
+    };
+    this.#frame = requestAnimationFrame(tick);
+  }
+
+  #stopFrames(): void {
+    if (typeof document === 'undefined') return;
+    document.removeEventListener('visibilitychange', this.#turned);
+    cancelAnimationFrame(this.#frame);
   }
 
   #url(): string {
@@ -222,6 +265,7 @@ export class WebSocketClient {
     if (period <= 0) return;
     this.#heardAt = Date.now();
     this.#doubted = false;
+    this.#watchFrames();
     this.ping();
     this.#pingTimer = setInterval(() => this.ping(), period);
     this.#silenceTimer = setInterval(() => this.#checkSilence(), SILENCE_CHECK_MS);
@@ -256,6 +300,7 @@ export class WebSocketClient {
     this.#pingTimer = null;
     if (this.#silenceTimer) clearInterval(this.#silenceTimer);
     this.#silenceTimer = null;
+    this.#stopFrames();
     this.#stopExpecting();
   }
 }

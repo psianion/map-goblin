@@ -2,6 +2,7 @@
 
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { Socket } from 'node:net'
+import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { GameModule } from '@dnd/mechanics/contract'
 import { PLAYER_DOOR_REACH, doorsModule } from '@dnd/mechanics/doors'
@@ -38,6 +39,7 @@ import { scenesModule } from './modules/scenes'
 import { backToLobby, sessionTable, startSnapshot } from './modules/table'
 import { createTriggerDeps } from './triggers/prepResolver'
 import { ClientConnection, type Identity } from './ws/ClientConnection'
+import { NetLog } from './ws/netLog'
 import { SessionManager, type SessionManagerOptions } from './ws/SessionManager'
 
 /**
@@ -277,6 +279,9 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
   )
   for (const module of options.modules ?? []) modules.register(module)
 
+  // Beside the database, so it outlives the container; a database in memory has no such place.
+  const dbPath = options.dbPath ?? config.dbPath
+  const netLog = dbPath === ':memory:' ? undefined : new NetLog(resolve(dirname(dbPath), 'net-log.jsonl'))
   const sessions: SessionManager = new SessionManager(modules, {
     vision,
     // Scene metadata is whatever the campaign has published; the active one is session state.
@@ -315,6 +320,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
     campaignName: (campaignId) => stores.campaigns.get(campaignId)?.name ?? null,
     coverAssetId: (campaignId) => stores.campaigns.get(campaignId)?.cover_asset_id ?? null,
     journal,
+    netLog,
     ...options,
   })
   sessionsRef = sessions
@@ -395,6 +401,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       // A drag's last held steps, before the database goes.
       stores.moduleState.flush()
       db.close()
+      await netLog?.flush()
     },
   }
 }
