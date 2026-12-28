@@ -2,11 +2,12 @@
 // there; Edit turns the sheet into the editor in place. The replay page registers it, so the live
 // table never has it.
 
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FloatBox, IconKeyButton, PanelHeader, SecondaryButton, Switch, cn } from '@dnd/ui';
-import { Check, X } from '@dnd/ui/icons';
+import { Check, ChevronRight, X } from '@dnd/ui/icons';
+import { foldRepeats } from '../shell/foldRepeats';
 import { closeSheet } from '../shell/sheets/registry';
-import { codesOf, momentAt, type Moment } from './chapters';
+import { codesOf, momentAt, repeatOf, type Moment } from './chapters';
 import { clock } from './clock';
 import { EditChapters } from './EditChapters';
 import { theirs, usePlayer } from './player';
@@ -15,12 +16,21 @@ import { Tip } from './Tip';
 import { useMoments } from './useMoments';
 
 
-function ChapterLine({ moment, current }: { moment: Moment; current: boolean }) {
-  const { beat, t, text } = moment;
+const LINE =
+  'flex w-full gap-2 rounded-control px-2 py-1 text-left text-xs text-text-2 outline-none hover:bg-panel-2 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-focus';
+
+/** Keeps the line being told in view. */
+function useInView(current: boolean) {
   const line = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (current) line.current?.scrollIntoView?.({ block: 'nearest' });
   }, [current]);
+  return line;
+}
+
+function ChapterLine({ moment, current }: { moment: Moment; current: boolean }) {
+  const { beat, t, text } = moment;
+  const line = useInView(current);
   return (
     <li>
       <button
@@ -28,11 +38,7 @@ function ChapterLine({ moment, current }: { moment: Moment; current: boolean }) 
         type="button"
         aria-current={current || undefined}
         data-testid="chapter"
-        className={cn(
-          'flex w-full gap-2 rounded-control px-2 py-1 text-left text-xs text-text-2 outline-none hover:bg-panel-2 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-focus',
-          beat.weight === 3 && 'font-medium text-text',
-          current && 'bg-panel-3',
-        )}
+        className={cn(LINE, beat.weight === 3 && 'font-medium text-text', current && 'bg-panel-3')}
         onClick={() => usePlayer.getState().seek(t)}
       >
         <time className="w-8 shrink-0 font-mono font-normal text-text-3">{clock(t)}</time>
@@ -46,6 +52,29 @@ function ChapterLine({ moment, current }: { moment: Moment; current: boolean }) 
           </span>
         ))}
       </button>
+    </li>
+  );
+}
+
+/** The same player's repeats of the roll above, on one line; opened, each goes to its own moment. */
+function Repeats({ repeats, current, children }: { repeats: Moment[]; current: Moment | null; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  // Closed, this line stands for the one being told.
+  const here = !open && current !== null && repeats.includes(current);
+  const line = useInView(here);
+  const last = repeats.at(-1)!.beat;
+  if (last.kind !== 'roll') return null;
+  const { who, title, formula, total } = last.facts;
+  return (
+    <li>
+      <button ref={line} type="button" aria-expanded={open} aria-current={here || undefined} data-testid="chapter-repeats" className={cn(LINE, here && 'bg-panel-3')} onClick={() => setOpen(!open)}>
+        <time className="w-8 shrink-0 font-mono text-text-3">{clock(repeats[0]!.t)}</time>
+        <ChevronRight aria-hidden strokeWidth={1.75} className={cn('mt-px size-3.5 shrink-0', open && 'rotate-90')} />
+        <span className="min-w-0 flex-1 break-words">
+          {who} rolled {title ?? formula} <span className="font-mono font-semibold text-text">×{repeats.length}</span>, last {total}
+        </span>
+      </button>
+      {open && <ol className="ml-3 flex flex-col border-l border-line pl-1">{children}</ol>}
     </li>
   );
 }
@@ -75,11 +104,20 @@ function Saved() {
 function Reading() {
   const moments = useMoments();
   const current = usePlayer((s) => momentAt(moments, s.t));
+  const rows = useMemo(() => foldRepeats(moments, repeatOf), [moments]);
+  const line = (m: Moment) => <ChapterLine key={m.beat.id} moment={m} current={m === current} />;
   return (
     <ol className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1 py-1.5">
       {moments.length === 0 && <li className="px-2 py-1 text-xs text-text-3">Nothing happened in this sitting.</li>}
-      {moments.map((m) => (
-        <ChapterLine key={m.beat.id} moment={m} current={m === current} />
+      {rows.map(({ item, repeats }) => (
+        <Fragment key={item.beat.id}>
+          {line(item)}
+          {repeats.length > 0 && (
+            <Repeats repeats={repeats} current={current}>
+              {repeats.map(line)}
+            </Repeats>
+          )}
+        </Fragment>
       ))}
     </ol>
   );

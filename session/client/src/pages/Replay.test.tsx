@@ -198,6 +198,63 @@ describe('the evening as chapters', () => {
   });
 });
 
+describe('a run of repeated rolls in the Chapters list', () => {
+  const T0 = 1_000_000;
+  const night = (rolls: { s: number; title: string; total: number; formula: string; nat?: 20 | 1; more?: object }[]) => ({
+    ...RECORD,
+    rows: [
+      RECORD.rows[0],
+      ...rolls.map(({ s }, i) => ({ seq: i + 1, at: T0 + s * 1000, kind: 'write', seat: null, sceneId: 's1', body: { module: 'rolls', action: 'post', role: 'player', changes: {} } })),
+    ],
+    beats: rolls.map(({ s, title, total, formula, nat, more }, i) =>
+      beatAt('roll', i + 1, nat ? 3 : 2, { at: [T0 + s * 1000, T0 + s * 1000], seat: 'p1', text: `Fern rolled ${title}: ${total}.`, facts: { who: 'Fern', title, total, formula, ...(nat ? { nat } : {}) }, ...more }),
+    ),
+  });
+  const open = async (record: object) => {
+    saveDmToken({ campaignId: 'c1', name: 'Keep', server: 'http://localhost:5620' }, dmPass);
+    vi.stubGlobal('fetch', answer(record));
+    render(<Replay sessionId="sess" />);
+    await screen.findByTestId('replay-scene');
+    fireEvent.click(screen.getByTestId('replay-chapters'));
+  };
+
+  it('30 Hit Dice rolls, some on a lowest or highest face, are the first line and one ×29', async () => {
+    let s = 0;
+    await open(
+      night(
+        Array.from({ length: 30 }, (_, i) => {
+          s += 0.5 + (i % 6) * 0.5;
+          const face = ((i * 5) % 8) + 1;
+          return { s, title: 'Hit Dice', total: face + 2, formula: '1d8 + 2', ...(face === 1 ? { nat: 1 as const } : face === 8 ? { nat: 20 as const } : {}) };
+        }),
+      ),
+    );
+    expect(screen.getAllByTestId('chapter')).toHaveLength(1);
+    const fold = screen.getByTestId('chapter-repeats');
+    expect(fold.textContent).toContain('Fern rolled Hit Dice ×29, last 4');
+    fireEvent.click(fold);
+    const lines = screen.getAllByTestId('chapter');
+    expect(lines).toHaveLength(30);
+    // Opened, each still goes to its own moment.
+    fireEvent.click(lines[7]!);
+    expect(usePlayer.getState().index).toBe(8);
+    expect(screen.getAllByTestId('chapter')[7]!.getAttribute('aria-current')).toBe('true');
+    fireEvent.click(fold);
+    expect(screen.getByTestId('chapter-repeats').getAttribute('aria-current')).toBe('true');
+  });
+
+  it('keeps a natural 20 on a d20 and a line in the DM\'s own words as lines of their own', async () => {
+    const roll = (i: number, over: object = {}) => ({ s: i * 5, title: 'Stealth', total: 10 + i, formula: '1d20 + 4', ...over });
+    await open(night([roll(0), roll(1), roll(2, { nat: 20 }), roll(3, { more: { written: true, text: 'Fern tried again.' } }), roll(4)]));
+    expect(screen.getAllByTestId('chapter').map((l) => l.textContent)).toEqual([
+      expect.stringContaining('Stealth: 10.'),
+      expect.stringContaining('Stealth: 12.'),
+      expect.stringContaining('Fern tried again.'),
+    ]);
+    expect(screen.getByTestId('chapter-repeats').textContent).toContain('×2, last 14');
+  });
+});
+
 describe('Edit', () => {
   const row = (seq: number, changes: object = {}) => ({ seq, at: 1_000 + seq * 1_000, kind: 'write', seat: null, sceneId: 's1', body: { module: 'tokens', action: 'x', role: 'dm', changes } });
   const token = (name: string) => ({ id: name, name, ownerId: 'p1', x: 1, y: 1, size: 'medium', kind: 'pc' });

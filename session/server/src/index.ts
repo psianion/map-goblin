@@ -29,6 +29,7 @@ import type { FetchLike, LookupLike } from './sheetPicture'
 import { createMirror, mirrorRootFor } from './mirror'
 import { ensurePartyStart, partyPlacement, partyStartOnSwitch } from './party'
 import { afterWrites, effectsClear, effectsTick, hiddenCombatants } from './modules/effectsTick'
+import { deathSaves } from './modules/deathSaves'
 import { runningFight, turnStarts } from './modules/speedLimit'
 import { Journal } from './modules/journal'
 import { pingModule } from './modules/ping'
@@ -159,6 +160,7 @@ export async function startServer(options: StartOptions = {}): Promise<RunningSe
       effectsTick,
       effectsClear,
       turnStarts,
+      deathSaves,
       hiddenCombatants,
       partyPlacement(vision, table.flagsOf),
       partyStartOnSwitch(vision, table.flagsOf),

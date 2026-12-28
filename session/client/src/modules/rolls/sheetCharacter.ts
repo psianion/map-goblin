@@ -67,9 +67,10 @@ function classesOf(value: unknown): SheetClass[] | undefined {
 
 const known: readonly string[] = CONDITIONS;
 
-/** "+3", "-1", "3" or 3 → 3; anything else, or outside `min..max`, is undefined. */
+/** "+3", "-1", "3", 3, or a sum like "+5 + 3" (8); anything else, or outside `min..max`, is undefined. */
 export function signed(value: unknown, min: number, max: number): number | undefined {
-  const n = typeof value === 'string' && /^[+-]?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
+  const text = typeof value === 'string' ? value.replace(/\s+/g, '') : '';
+  const n = /^[+-]?\d+([+-]\d+)*$/.test(text) ? text.match(/[+-]?\d+/g)!.reduce((sum, part) => sum + Number(part), 0) : value;
   return typeof n === 'number' && Number.isInteger(n) && n >= min && n <= max ? n : undefined;
 }
 

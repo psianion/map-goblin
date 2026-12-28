@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import type { Viewer } from '../contract'
-import { tokensModule as buildTokens } from './module'
+import { countSave, tokensModule as buildTokens } from './module'
 import { levelSpotOf } from './party'
 import { speedOf } from './speed'
 import {
@@ -633,6 +633,73 @@ describe('the D&D Beyond sheet link (pc-link-sheet, pc-sync-sheet, pc-unlink-she
     expect(run(both, P2, 'pc-update', { name: 'Not Thalia' }).next.library.bram).toBe(both.library.bram)
   })
 
+  describe('death saves', () => {
+    const HP = { current: 0, max: 22 }
+    /** The seat's character at 0 on the table, by the DM's hand: the token alone, as Damage leaves it. */
+    const fallen = () => harness().run(held(), DM, 'update', { id: 't1', hp: HP }).next
+    /** The server's own word after a roll, which no seat can send. */
+    const count = (s: TokensState, total: number, nat?: 20 | 1) => {
+      const { module, run } = harness()
+      expect(run(s, P1, 'count-death-save', { identityId: P1.identityId, total, nat }).error).toMatchObject({ code: 'unauthorized' })
+      let next = s
+      const ctx = { campaignId: 'c-1', sessionId: 's-1', activeSceneId: SCENE, sender: P1, players: ROSTER, state: s, setState: (n: TokensState) => void (next = n), broadcast: () => {} }
+      expect(module.handler('count-death-save', { identityId: P1.identityId, total, nat }, ctx)).toBeUndefined()
+      return next
+    }
+    const saves = (s: TokensState) => s.byScene[SCENE]!.t1!.deathSaves
+
+    it('counts 10 as a pass, 9 as a fail, a natural 1 as two fails, three at most', () => {
+      expect(countSave(undefined, 10, undefined)).toEqual({ passed: 1, failed: 0 })
+      expect(countSave({ passed: 1, failed: 0 }, 9, undefined)).toEqual({ passed: 1, failed: 1 })
+      expect(countSave({ passed: 1, failed: 0 }, 1, 1)).toEqual({ passed: 1, failed: 2 })
+      expect(countSave({ passed: 0, failed: 2 }, 13, 1)).toEqual({ passed: 0, failed: 3 })
+      expect(countSave({ passed: 2, failed: 2 }, 20, 20)).toBeNull()
+    })
+
+    it('goes on the token that is at 0, and stops once stable or dead', () => {
+      let s = count(fallen(), 12)
+      expect(saves(s)).toEqual({ passed: 1, failed: 0 })
+      s = count(count(s, 1, 1), 4)
+      expect(saves(s)).toEqual({ passed: 1, failed: 3 })
+      expect(count(s, 15)).toBe(s)
+      const up = held()
+      expect(count(up, 12)).toBe(up)
+    })
+
+    it('a natural 20 is back up at 1, but a linked sheet owns its hit points', () => {
+      const up = count(count(fallen(), 4), 20, 20)
+      expect(up.byScene[SCENE]!.t1!.hp).toEqual({ current: 1, max: 22 })
+      expect(saves(up)).toBeUndefined()
+      const linked = harness().run(harness().run(held(), P1, 'pc-link-sheet', { sheet: SHEET, hp: HP }).next, P1, 'pc-sync-sheet', { sheetId: SHEET.id, deathSaves: { passed: 1, failed: 2 } }).next
+      const told = count(linked, 20, 20)
+      expect(told.byScene[SCENE]!.t1).toMatchObject({ hp: HP, deathSaves: { passed: 0, failed: 0 } })
+      expect(told.library.bram).toMatchObject({ hp: HP, deathSaves: { passed: 0, failed: 0 } })
+    })
+
+    it('are set by the DM or the character’s own player, at 0 hit points only, and cleared by healing', () => {
+      const { run } = harness()
+      const s = fallen()
+      const dots = { id: 't1', passed: 2, failed: 1 }
+      for (const who of [DM, P1]) expect(saves(run(s, who, 'set-death-saves', dots).next)).toEqual({ passed: 2, failed: 1 })
+      expect(run(s, P2, 'set-death-saves', dots).error).toMatchObject({ code: 'unauthorized' })
+      expect(run(s, DM, 'set-death-saves', { ...dots, passed: 4 }).error).toBeDefined()
+      expect(run(held(), DM, 'set-death-saves', dots).error).toBeDefined()
+      const healed = run(run(s, P1, 'set-death-saves', dots).next, DM, 'heal', { targets: ['t1'], amount: 3 }).next
+      expect(saves(healed)).toBeUndefined()
+    })
+
+    it('two monsters of one row are counted apart', () => {
+      const { run } = harness()
+      const goblin = { ...fallen().byScene[SCENE]!.t1!, kind: 'monster' as const, ownerId: null, defId: 'gob' }
+      const row = { ...goblin, id: 'gob', ownerIdentityId: undefined } as unknown as TokenDef
+      const s: TokensState = { library: { gob: row }, byScene: { [SCENE]: { g1: { ...goblin, id: 'g1' }, g2: { ...goblin, id: 'g2' } } } }
+      const next = run(s, DM, 'set-death-saves', { id: 'g1', passed: 0, failed: 2 }).next
+      expect(next.byScene[SCENE]!.g1!.deathSaves).toEqual({ passed: 0, failed: 2 })
+      expect(next.byScene[SCENE]!.g2!.deathSaves).toBeUndefined()
+      expect(next.library.gob!.deathSaves).toBeUndefined()
+    })
+  })
+
   describe('the sheet’s numbers (stats) and the bonuses seen in rolls', () => {
     const STATS = {
       abilities: { str: { score: 10, mod: 0 }, dex: { score: 18, mod: 4 } },
@@ -686,6 +753,60 @@ describe('the D&D Beyond sheet link (pc-link-sheet, pc-sync-sheet, pc-unlink-she
       let s = withStats()
       for (let i = 0; i < 31; i++) s = run(s, P1, 'pc-sync-sheet', { sheetId: SHEET.id, seen: { skill: { name: `skill ${i}`, bonus: 1 } } }).next
       expect(Object.keys(s.library.bram!.sheet!.stats!.seen!.skills!)).toHaveLength(30)
+    })
+
+    it('remembers an ability check and a skill’s proficiency word, a bad word dropped on its own', () => {
+      const { run } = harness()
+      const sync = (s: TokensState, seen: unknown) => run(s, P1, 'pc-sync-sheet', { sheetId: SHEET.id, seen }).next
+      let s = sync(withStats(), { check: { ability: 'dex', bonus: 5 } })
+      s = sync(s, { skill: { name: 'Stealth', bonus: 10, proficiency: 'Expertise' } })
+      s = sync(s, { skill: { name: 'Arcana', bonus: 2, proficiency: 7 } })
+      expect(s.library.bram!.sheet!.stats!.seen).toEqual({ checks: { dex: 5 }, skills: { stealth: 10, arcana: 2 }, proficiencies: { stealth: 'Expertise' } })
+      expect(sync(s, { check: { ability: 'luck', bonus: 1 } })).toBe(s)
+    })
+
+    describe('a bonus the player typed (pc-set-bonus)', () => {
+      it('is kept on the character, sheet or none, until a roll from the sheet shows the same one', () => {
+        const { run } = harness()
+        const bare = run(held(), P1, 'pc-set-bonus', { key: 'skill:sleightofhand', bonus: 4 }).next
+        expect(bare.library.bram!.bonuses).toEqual({ 'skill:sleightofhand': 4 })
+        expect(bare.byScene[SCENE]!.t1!.bonuses).toEqual({ 'skill:sleightofhand': 4 })
+
+        let s = run(withStats(), P1, 'pc-set-bonus', { key: 'skill:sleightofhand', bonus: 4 }).next
+        s = run(s, P1, 'pc-set-bonus', { key: 'save:dex', bonus: -1 }).next
+        expect(run(s, P1, 'pc-set-bonus', { key: 'save:dex', bonus: -1 }).next).toBe(s)
+        s = run(s, P1, 'pc-sync-sheet', { sheetId: SHEET.id, seen: { skill: { name: 'Stealth', bonus: 7 } } }).next
+        expect(Object.keys(s.library.bram!.bonuses!)).toHaveLength(2)
+        s = run(s, P1, 'pc-sync-sheet', { sheetId: SHEET.id, seen: { skill: { name: 'Sleight of Hand', bonus: 7 } } }).next
+        expect(s.library.bram!.bonuses).toEqual({ 'save:dex': -1 })
+        // Typed again after the roll, it is the newer one; the same roll again takes it back.
+        s = run(s, P1, 'pc-set-bonus', { key: 'skill:sleightofhand', bonus: 9 }).next
+        s = run(s, P1, 'pc-sync-sheet', { sheetId: SHEET.id, seen: { skill: { name: 'Sleight of Hand', bonus: 7 } } }).next
+        s = run(s, P1, 'pc-sync-sheet', { sheetId: SHEET.id, seen: { save: { ability: 'dex', bonus: 6 } } }).next
+        expect(s.library.bram!.bonuses).toBeUndefined()
+      })
+
+      it('is a check, a skill, a save or initiative in -40..40, and the seat’s own character’s', () => {
+        const { run } = harness()
+        const s = held()
+        for (const bad of [{ key: 'luck', bonus: 1 }, { key: 'save:luck', bonus: 1 }, { key: 'skill:', bonus: 1 }, { key: 'skill:__proto__', bonus: 1 }, { key: 'initiative', bonus: 41 }, { key: 'initiative' }]) {
+          expect(run(s, P1, 'pc-set-bonus', bad).error, JSON.stringify(bad)).toBeDefined()
+        }
+        expect(run(s, P1, 'pc-set-bonus', { key: 'initiative', bonus: 3 }).error).toBeUndefined()
+        expect(run(s, P2, 'pc-set-bonus', { key: 'initiative', bonus: 3 }).error).toBeDefined()
+      })
+
+      it('goes to the DM and the character’s own seat only, and survives a DM’s library edit', () => {
+        const { run, module } = harness()
+        let s = run(held(), P1, 'pc-set-bonus', { key: 'check:str', bonus: 2 }).next
+        s = run(s, DM, 'library-upsert', { id: 'bram', ring: '#ff0000' }).next
+        for (const viewer of [DM, P1]) {
+          expect(module.redact!(s, viewer).library.bram!.bonuses).toEqual({ 'check:str': 2 })
+          expect(module.redact!(s, viewer).byScene[SCENE]!.t1!.bonuses).toEqual({ 'check:str': 2 })
+        }
+        expect(module.redact!(s, P2).library.bram!.bonuses).toBeUndefined()
+        expect(module.redact!(s, P2).byScene[SCENE]!.t1!.bonuses).toBeUndefined()
+      })
     })
 
     it('sends the numbers to the DM and the character’s own seat only', () => {

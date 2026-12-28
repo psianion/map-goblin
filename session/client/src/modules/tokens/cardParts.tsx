@@ -9,8 +9,9 @@ import { speedOf, type Token, type TokenDef } from '@dnd/mechanics/tokens';
 import { clearConcentration } from '../rolls/sheetLink';
 import { classLine } from './railData';
 import { SPEED_MAX, hpDanger, hpFraction, parseWhole, sendTokens, wholeProblem } from './play';
-import { ConcentrationRow, ConditionMarks, DeathDots, LinkMark, Mark } from './SheetMarks';
-import { deathSavesOf, isDown } from './tokenMarks';
+import { DeathSaves } from './DeathSaves';
+import { ConcentrationRow, ConditionMarks, LinkMark, Mark } from './SheetMarks';
+import { isDown } from './tokenMarks';
 import { ConditionChips, HpControls } from './TokenCard';
 
 type Shown = TokenDef & Partial<Pick<Token, 'hidden'>>;
@@ -79,7 +80,6 @@ export function Sec({ title, children, testId }: { title?: string; children: Rea
 export function HpSection({ token, targets, testId }: { token: TokenDef; targets: Token[]; testId: string }) {
   const f = hpFraction(token);
   const danger = hpDanger(token);
-  const saves = deathSavesOf(token);
   return (
     <Sec title="Hit points">
       {token.hp ? (
@@ -104,12 +104,9 @@ export function HpSection({ token, targets, testId }: { token: TokenDef; targets
       ) : (
         <p className="text-xs text-text-3">No hit points set.</p>
       )}
-      {saves && (
-        <div className="mt-2.5 flex items-center gap-2 text-xs text-text-2">
-          Death saves
-          <DeathDots token={token} />
-        </div>
-      )}
+      <div className="mt-2.5 empty:hidden">
+        <DeathSaves token={token} />
+      </div>
     </Sec>
   );
 }

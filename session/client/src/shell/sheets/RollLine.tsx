@@ -203,7 +203,7 @@ export function RollLine({
         return e.total === undefined ? null : (
           <>
             {' '}
-            <Total value={e.total} nat={r.nat} /> {Number(e.total) >= 10 ? 'passed' : 'failed'}
+            <Total value={e.total} nat={r.nat} /> {r.nat === 20 ? 'back up at 1 HP' : r.nat === 1 ? 'failed twice' : Number(e.total) >= 10 ? 'passed' : 'failed'}
           </>
         );
       default:

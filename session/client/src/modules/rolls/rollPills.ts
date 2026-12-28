@@ -11,12 +11,14 @@
 import { useLayoutEffect, useMemo, useReducer, useRef } from 'react';
 import type { InitiativeState } from '@dnd/mechanics/initiative';
 import { modeOf, requestKindOf, type RollEvent, type RollMode, type RollsState } from '@dnd/mechanics/rolls';
+import { ownCharacter, type TokensState } from '@dnd/mechanics/tokens';
 import { sceneTriggersOf, type Ability, type TriggersState } from '@dnd/mechanics/triggers';
 import { prefersReducedMotion } from '../../session/motion';
 import { useSessionStore } from '../../session/store';
 import { mixer } from '../sound/mixer';
 import { abilityName, owedRequests } from './dice';
 import { rollLabel } from './rollKinds';
+import { useUnsent } from './unsent';
 
 /** M2: the Rolling beat. The server answers at once; this is played for feel. */
 export const ROLLING_MS = 600;
@@ -66,7 +68,31 @@ export interface ShownRoll {
 export type Asked =
   | { kind: 'request'; id: string; label: string; dc?: number; check: string; save: boolean }
   | { kind: 'prompt'; id: string; label: string; dc?: number; check: Ability; save: boolean; source: string; dmOnly: boolean }
-  | { kind: 'initiative'; id: string; label: 'Initiative' };
+  | { kind: 'initiative'; id: string; label: 'Initiative' }
+  | { kind: 'death-save'; id: string; label: 'Death save' };
+
+/** What a death save needs of the viewer's own character. */
+export interface OwnCharacter {
+  tokenId: string | null;
+  /** A sheet owns its hit points. */
+  linked: boolean;
+  /** At 0 hit points, neither stable nor dead. */
+  dying: boolean;
+  /** At 0 with the count set back to none: a natural 20 its sheet has yet to follow. */
+  told: boolean;
+}
+
+export function ownCharacterOf(tokens: TokensState | undefined, sceneId: string | null, identityId: string): OwnCharacter | null {
+  const who = tokens?.library ? ownCharacter(tokens, sceneId, identityId) : undefined;
+  if (!who) return null;
+  const saves = who.deathSaves;
+  return {
+    tokenId: 'defId' in who ? who.id : null,
+    linked: !!who.sheet,
+    dying: !!who.hp && who.hp.current <= 0 && !(saves && (saves.passed >= 3 || saves.failed >= 3)),
+    told: saves?.passed === 0 && saves.failed === 0,
+  };
+}
 
 export interface SeatRolls {
   /** The newest roll this seat made that the viewer sees. */
@@ -82,6 +108,8 @@ export interface PillInput {
   triggers: TriggersState | undefined;
   initiative: InitiativeState | undefined;
   sceneId: string | null;
+  /** The viewer's own character, on the viewer's own seat only. */
+  character?: OwnCharacter | null;
 }
 
 export type Pill =
@@ -89,7 +117,9 @@ export type Pill =
   | { st: 'result'; roll: ShownRoll }
   | { st: 'blind'; roll: ShownRoll }
   | { st: 'ask'; ask: Asked }
-  | { st: 'wait'; label: string; dc?: number };
+  | { st: 'wait'; label: string; dc?: number }
+  /** The viewer's own rolls that wait for the link (`unsent.ts`). */
+  | { st: 'unsent'; label: string };
 
 export interface Badge {
   total: number;
@@ -115,7 +145,14 @@ function attackLine(e: RollEvent): string | undefined {
   return damage.length > 0 ? damage.join(', ') : undefined;
 }
 
-function fromLog(e: RollEvent, viewer: PillViewer, rolls: RollsState | undefined): ShownRoll | null {
+/** "Two fails", or what a natural 20 brings; the owner of a linked sheet has to say it there. */
+function saveLine(e: RollEvent, ownLinked: boolean): string | undefined {
+  if (e.nat === 1) return 'Two fails';
+  if (e.nat !== 20) return undefined;
+  return ownLinked ? 'Back up at 1 HP, set it on your sheet' : 'Back up at 1 HP';
+}
+
+function fromLog(e: RollEvent, viewer: PillViewer, { rolls, character }: PillInput): ShownRoll | null {
   if (e.kind && NOT_ROLLS.has(e.kind)) return null;
   const blind = e.blind === true;
   const total = e.toHit ?? e.total ?? (e.damage?.length ? e.damage.reduce((s, d) => s + d.amount, 0) : undefined);
@@ -124,7 +161,8 @@ function fromLog(e: RollEvent, viewer: PillViewer, rolls: RollsState | undefined
   const mine = e.identityId === viewer.identityId;
   const dc = answer ? (rolls?.requests?.find((r) => r.id === e.requestId)?.dc ?? dcIn(e.title)) : undefined;
   const label = answer ? withoutDc(e.title) : (e.kind ? rollLabel({ kind: e.kind, subject: e.subject }) : undefined) ?? e.title;
-  const sub = e.kind === 'attack' || e.kind === 'spell' ? attackLine(e) : undefined;
+  const save = e.kind === 'death-save' && !blind;
+  const sub = save ? saveLine(e, mine && character?.linked === true) : e.kind === 'attack' || e.kind === 'spell' ? attackLine(e) : undefined;
   return {
     id: e.id,
     ...(label ? { label } : {}),
@@ -137,10 +175,10 @@ function fromLog(e: RollEvent, viewer: PillViewer, rolls: RollsState | undefined
     blind,
     answer,
     ...(dc !== undefined ? { dc } : {}),
-    ...(answer && judge(total, dc) ? { verdict: judge(total, dc) } : {}),
+    ...(answer && judge(total, dc) ? { verdict: judge(total, dc) } : save && !e.nat ? { verdict: judge(total, 10) } : {}),
     sent: answer && mine && !viewer.dm,
     ...(sub ? { sub } : {}),
-    ...(mine && e.source === 'server' && !answer && !blind && e.kind !== 'initiative' && e.formula
+    ...(mine && e.source === 'server' && !answer && !blind && e.kind !== 'initiative' && !save && e.formula
       ? { again: { formula: e.formula.replace(/\s*\((adv|dis)\)$/, ''), ...(e.title ? { title: e.title } : {}) } }
       : {}),
     hold: answer ? ANSWER_MS : RESULT_MS,
@@ -179,6 +217,25 @@ function fromOutcome(
 const promptLabel = (p: { kind: 'trap' | 'ability-check'; ability?: Ability }): string =>
   `${p.ability ? `${abilityName(p.ability)} ` : ''}${p.kind === 'trap' ? 'save' : 'check'}`;
 
+/**
+ * The death save the viewer's own character owes: in a fight on its own turn, until it has rolled
+ * one; outside a fight for as long as it is dying.
+ */
+function owedSave({ rolls, initiative, character }: PillInput, viewer: PillViewer): Asked | null {
+  if (!character?.dying) return null;
+  const last = (rolls?.log ?? []).filter((e) => e.kind === 'death-save' && e.identityId === viewer.identityId).at(-1);
+  if (character.told && last?.nat === 20) return null;
+  const label = 'Death save' as const;
+  const fight = initiative?.status === 'running' ? initiative : undefined;
+  const at = fight?.entries.findIndex((e) => (e.tokenId ? e.tokenId === character.tokenId : e.identityId === viewer.identityId)) ?? -1;
+  if (!fight || at < 0) return { kind: 'death-save', id: 'dying', label };
+  if (at !== fight.turn) return null;
+  // The tracker writes a line as each turn begins, by the same clock as the rolls.
+  const began = fight.log.filter((line) => /'s turn\b/.test(line.text)).at(-1)?.at;
+  if (last && began !== undefined && last.at >= began) return null;
+  return { kind: 'death-save', id: `${fight.round}:${at}`, label };
+}
+
 /** What a seat holds for this viewer, with no clock in it. */
 export function seatRolls(input: PillInput, seat: PillSeat, viewer: PillViewer): SeatRolls {
   const ids = new Set(seat.ids);
@@ -191,7 +248,7 @@ export function seatRolls(input: PillInput, seat: PillSeat, viewer: PillViewer):
   for (let i = log.length - 1; i >= 0; i -= 1) {
     const e = log[i]!;
     if (!ids.has(e.identityId)) continue;
-    const roll = fromLog(e, viewer, input.rolls);
+    const roll = fromLog(e, viewer, input);
     if (roll) {
       last = { at: e.at, roll };
       break;
@@ -221,6 +278,7 @@ export function seatRolls(input: PillInput, seat: PillSeat, viewer: PillViewer):
       ask = { kind: 'prompt', id: prompt.id, label: promptLabel(prompt), ...(prompt.dc !== undefined ? { dc: prompt.dc } : {}), check: prompt.ability ?? 'dex', save: prompt.kind === 'trap', source: prompt.text, dmOnly: false };
     else if (req)
       ask = { kind: 'request', id: req.id, label: req.label, ...(req.dc !== undefined ? { dc: req.dc } : {}), check: req.ability ?? req.label, save: requestKindOf(req) === 'save' };
+    else ask = owedSave(input, viewer);
   } else if (viewer.dm && seat.dm) {
     const prompt = prompts.filter((p) => p.targetIdentityId === null).at(-1);
     if (prompt)
@@ -288,22 +346,33 @@ type SessionSnapshot = ReturnType<typeof useSessionStore.getState>;
 
 /** A store selector for one seat that recomputes only when its inputs change, and keeps its answer while equal. */
 function seatSelector(seat: PillSeat): (s: SessionSnapshot) => SeatRolls {
-  let held: { rolls: unknown; triggers: unknown; initiative: unknown; sceneId: string | null; viewer: string } | null = null;
+  let held: { rolls: unknown; triggers: unknown; initiative: unknown; sceneId: string | null; viewer: string; character: OwnCharacter | null } | null = null;
+  let tokens: unknown;
+  let character: OwnCharacter | null = null;
   let out: SeatRolls = { last: null, ask: null, wait: null };
   let sig = '';
   return (s) => {
     const modules = s.session?.modules;
+    // A step of any token is a new tokens state; the character's part of it is the same object until it differs.
+    if (tokens !== modules?.tokens || held?.sceneId !== (s.session?.activeSceneId ?? null)) {
+      tokens = modules?.tokens;
+      const own = s.you && s.you.role !== 'dm' && seat.ids.includes(s.you.identityId);
+      const now = own ? ownCharacterOf(tokens as TokensState | undefined, s.session?.activeSceneId ?? null, s.you!.identityId) : null;
+      if (JSON.stringify(now) !== JSON.stringify(character)) character = now;
+    }
     const inputs = {
+      character,
       rolls: modules?.rolls,
       triggers: modules?.triggers,
       initiative: modules?.initiative,
       sceneId: s.session?.activeSceneId ?? null,
       viewer: `${s.you?.role}:${s.you?.identityId}`,
     };
-    if (held && held.rolls === inputs.rolls && held.triggers === inputs.triggers && held.initiative === inputs.initiative && held.sceneId === inputs.sceneId && held.viewer === inputs.viewer) return out;
+    if (held && held.rolls === inputs.rolls && held.triggers === inputs.triggers && held.initiative === inputs.initiative && held.sceneId === inputs.sceneId && held.viewer === inputs.viewer && held.character === inputs.character) return out;
     held = inputs;
-    const input = { rolls: inputs.rolls, triggers: inputs.triggers, initiative: inputs.initiative, sceneId: inputs.sceneId } as PillInput;
-    noteArrivals(input);
+    const input = { rolls: inputs.rolls, triggers: inputs.triggers, initiative: inputs.initiative, sceneId: inputs.sceneId, character } as PillInput;
+    // Before the join there is nothing to be new against.
+    if (s.session) noteArrivals(input);
     const next = seatRolls(input, seat, { identityId: s.you?.identityId ?? '', dm: s.you?.role === 'dm' });
     const nextSig = JSON.stringify(next);
     if (nextSig !== sig) {
@@ -312,6 +381,15 @@ function seatSelector(seat: PillSeat): (s: SessionSnapshot) => SeatRolls {
     }
     return out;
   };
+}
+
+/** The newest roll of the viewer's own seat, and when it landed in this tab (0 when it was there before). */
+export function useOwnRoll(): { roll: ShownRoll | null; arrived: number } {
+  const me = useSessionStore((s) => s.you?.identityId ?? '');
+  const dm = useSessionStore((s) => s.you?.role === 'dm');
+  const select = useMemo(() => seatSelector({ ids: [me], dm }), [me, dm]);
+  const roll = useSessionStore(select).last;
+  return { roll, arrived: roll ? (arrivals.get(roll.id) ?? 0) : 0 };
 }
 
 /**
@@ -325,7 +403,8 @@ export function useSeatPill(seat: PillSeat, quiet = false): { pill: Pill | null;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is the seat
   const select = useMemo(() => seatSelector(seat), [key]);
   const rolls = useSessionStore(select);
-  const own = useSessionStore((s) => !!s.you && s.you.role !== 'dm' && seat.ids.includes(s.you.identityId));
+  const own = useSessionStore((s) => !!s.you && seat.ids.includes(s.you.identityId));
+  const unsent = useUnsent((s) => s.kept);
   const [, tick] = useReducer((n: number) => n + 1, 0);
   const arrived = rolls.last ? (arrivals.get(rolls.last.id) ?? 0) : 0;
   const now = Date.now();
@@ -353,5 +432,7 @@ export function useSeatPill(seat: PillSeat, quiet = false): { pill: Pill | null;
     }
   }, [st, rolls.last?.id, arrived, own, quiet]);
 
+  // A request's own pill says so itself, and keeps its Roll.
+  if (own && unsent.length > 0 && st !== 'ask') return { pill: { st: 'unsent', label: unsent.length === 1 ? unsent[0]!.label : `${unsent.length} rolls` }, badge: null };
   return { pill: view.pill, badge: view.badge };
 }

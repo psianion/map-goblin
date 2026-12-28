@@ -13,7 +13,8 @@ import { reopenPickCharacter, useNeedsCharacter } from '../../shell/lobby/pickCh
 import { SheetFrame } from '../../shell/sheets/SheetFrame';
 import { closeSheet } from '../../shell/sheets/registry';
 import { conditionLabel, hpDanger, hpFraction, sceneTokens } from '../tokens/play';
-import { ConcentrationRow, ConditionMarks, DeathDots, LinkMark, TempStrip } from '../tokens/SheetMarks';
+import { DeathSaves } from '../tokens/DeathSaves';
+import { ConcentrationRow, ConditionMarks, LinkMark, TempStrip } from '../tokens/SheetMarks';
 import { classLevel } from '../tokens/tokenMarks';
 import { HpControls } from '../tokens/TokenCard';
 import { TokenPortrait } from '../tokens/TokenPortrait';
@@ -84,7 +85,7 @@ export function CharacterSheet() {
                 </span>
                 <TempStrip token={token} />
               </span>
-              <DeathDots token={token} />
+              <DeathSaves token={token} />
               <HpControls targets={[token]} testId="character" />
             </>
           )}

@@ -13,7 +13,7 @@ import {
   type InitiativeState,
 } from '@dnd/mechanics/initiative';
 import type { RollEvent, RollKind, RollsState } from '@dnd/mechanics/rolls';
-import { useSessionStore } from './store';
+import { trySendCommand, useSessionStore } from './store';
 
 /** Wire data: the slice is absent before the join snapshot and untrusted after it. */
 const entriesOf = (state: InitiativeState | undefined): InitiativeEntry[] =>
@@ -93,11 +93,12 @@ const INITIATIVE_WAIT_MS = 10_000;
  * P6 — Roll initiative from the pill: the server rolls `formula` as Initiative (so the log
  * line and the table see a real roll), and when that roll comes back this tab sends it as the
  * entry's number. No call between server modules; `initiative set` already takes a player's own.
+ * Says whether the roll went out.
  */
-export function rollInitiative(entryKey: string, formula: string, adv?: 'adv' | 'dis'): void {
+export function rollInitiative(entryKey: string, formula: string, adv?: 'adv' | 'dis'): boolean {
   const store = useSessionStore.getState();
   const me = store.you?.identityId;
-  if (!me) return;
+  if (!me) return false;
   const before = new Set(((store.session?.modules.rolls as RollsState | undefined)?.log ?? []).map((e) => e.id));
   const stop = () => {
     clearTimeout(timer);
@@ -113,5 +114,7 @@ export function rollInitiative(entryKey: string, formula: string, adv?: 'adv' | 
     queueMicrotask(() => useSessionStore.getState().sendCommand('initiative', 'set', { key: entryKey, value: rolled.total }));
   });
   const timer = setTimeout(stop, INITIATIVE_WAIT_MS);
-  store.sendCommand('rolls', 'roll', { formula, mode: 'public', title: 'Initiative', kind: 'initiative', ...(adv ? { adv } : {}) });
+  const went = trySendCommand('rolls', 'roll', { formula, mode: 'public', title: 'Initiative', kind: 'initiative', ...(adv ? { adv } : {}) });
+  if (!went) stop();
+  return went;
 }
