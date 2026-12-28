@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import {
   challenge, findSection, insertSection, isUntouchedStatBlock, modifier, moveSection, moveSections, newCard, newSection, placeStatBlock, removeSection,
-  removeSections, toCard, TYPES,
+  removeSections, slideFocus, toCard, TYPES,
   type Card, type Section,
 } from './cards.ts'
 
@@ -259,4 +259,36 @@ test('text size is automatic unless set, and kept to 70 to 140 in steps of 5', (
   expect(toCard(old)!.textSize).toBe(0)
   const size = (textSize: unknown) => toCard({ type: 'blank', textSize })!.textSize
   expect([110, 112, 113, 300, 10, -20, 0, 'x', null].map(size)).toStrictEqual([110, 110, 115, 140, 70, 0, 0, 0, 0])
+})
+
+const image = (text: object) => toCard({ type: 'blank', sides: [[{ id: 'p', kind: 'image', text }]] })!.sides[0][0].text
+
+test('every picture frame is kept, and an unknown one becomes an arch', () => {
+  const frames = ['arch', 'wide', 'round', 'plain', 'none', 'full']
+  expect(frames.map((shape) => image({ shape }).shape)).toStrictEqual(frames)
+  expect([image({ shape: 'circle' }).shape, image({}).shape]).toStrictEqual(['arch', 'arch'])
+})
+
+test('picture size and focus are kept in range, and anything else leaves them unset', () => {
+  const size = (v: unknown) => image({ size: v }).size
+  expect(['60', 60, '62', '63', '5', '900', '-5'].map(size)).toStrictEqual(['60', '60', '60', '65', '30', '150', '30'])
+  expect(['', ' ', 'big', '60%', 'Infinity', null, {}].map(size)).toStrictEqual(['', '', '', '', '', '', ''])
+  const focus = (v: unknown) => [image({ focusX: v }).focusX, image({ focusY: v }).focusY]
+  expect(['0', 40, '33.4', '101', '-1', 'left', ''].map(focus)).toStrictEqual([['0', '0'], ['40', '40'], ['33', '33'], ['100', '100'], ['0', '0'], ['', ''], ['', '']])
+})
+
+test('a picture saved before size and focus keeps its frame and gets neither', () => {
+  const src = 'data:image/webp;base64,AAAA'
+  expect(image({ src, shape: 'wide' })).toStrictEqual({ src, shape: 'wide', size: '', focusX: '', focusY: '' })
+})
+
+test('the creature template starts with an arch picture at its own size', () => {
+  expect(find(newCard('creature'), 'image').text).toStrictEqual({ src: '', shape: 'arch', size: '', focusX: '', focusY: '' })
+})
+
+test('sliding a picture moves its focus the other way, only where some of it is cut off', () => {
+  expect(slideFocus(50, 20, 100)).toBe(30)
+  expect(slideFocus(50, -20, 100)).toBe(70)
+  expect([slideFocus(50, 900, 100), slideFocus(50, -900, 100)]).toStrictEqual([0, 100])
+  expect([slideFocus(30, 40, 0), slideFocus(30, 40, NaN)]).toStrictEqual([30, 30])
 })
