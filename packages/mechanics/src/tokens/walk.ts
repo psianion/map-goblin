@@ -732,14 +732,16 @@ export function floodPath(
 /**
  * Every cell a token `cells` wide can stand on within `maxSteps` of `start`, and the steps to it:
  * {@link floodPath}'s walk, stopped at `maxSteps`. The walk may pass a cell the token's own width
- * does not fit; such a cell is left out. The start is always in, however it stands.
+ * does not fit; such a cell is left out. The start is always in, however it stands. `from` is
+ * filled with the cell each one but the start was reached from, those left out too: of the
+ * equally short walks the straightest, so a path drawn from it does not wander.
  */
 export function floodReach(
   grid: WalkGrid,
   start: number,
   maxSteps: number,
   known: (i: number) => boolean,
-  open: FloodOptions & { cells?: number } = {},
+  open: FloodOptions & { cells?: number; from?: Map<number, number> } = {},
 ): Map<number, number> {
   const out = new Map<number, number>()
   if (start < 0 || maxSteps < 0) return out
@@ -750,6 +752,8 @@ export function floodReach(
   const fits = (i: number): boolean => width === 1 || footprint(grid, i, width).every(usable)
   const steps = new Int32Array(cols * rows).fill(-1)
   const queue = [start]
+  // Per cell: how far the walk to it is as drawn, a diagonal longer than a side.
+  const drawn = open.from ? new Float32Array(cols * rows) : null
   steps[start] = 0
   out.set(start, 0)
   for (let head = 0; head < queue.length; head++) {
@@ -764,9 +768,19 @@ export function floodReach(
       const nr = forward ? row + dy : row - dy
       if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue
       const j = nr * cols + nc
-      if (steps[j] !== -1 || !usable(j)) continue
+      const again = steps[j] !== -1
+      if (again ? !drawn || steps[j] !== steps[i] + 1 : !usable(j)) continue
       const e = forward ? i * 4 + k : j * 4 + (k - 4)
       if ((edge[e] & allowed) !== 0) continue
+      if (drawn) {
+        // A hair shorter for going straight on, so equal walks turn as little as they can.
+        const straight = i - (open.from!.get(i) ?? i) === j - i
+        const to = drawn[i] + (dx !== 0 && dy !== 0 ? Math.SQRT2 : 1) - (straight ? 1e-3 : 0)
+        if (again && to >= drawn[j] - 1e-5) continue
+        drawn[j] = to
+        open.from!.set(j, i)
+      }
+      if (again) continue
       steps[j] = steps[i] + 1
       queue.push(j)
       if (fits(j)) out.set(j, steps[j])

@@ -24,6 +24,7 @@
   --ink-hover: #383838;
   --focus: rgb(27 27 27 / 0.14);
   --danger: #b3261e;
+  --amber: #8a5a00;
 
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
   --e-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 16px -10px rgb(0 0 0 / 0.16);
@@ -62,6 +63,7 @@
   --ink-hover: #ffffff;
   --focus: rgb(236 236 236 / 0.18);
   --danger: #f08a7e;
+  --amber: #e0b252;
 
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
   --e-shadow: 0 1px 2px rgb(0 0 0 / 0.28), 0 8px 20px -10px rgb(0 0 0 / 0.55);

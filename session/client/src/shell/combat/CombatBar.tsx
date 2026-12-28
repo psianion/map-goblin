@@ -7,6 +7,7 @@ import { useRole } from '../../session/store';
 import { useReplaying } from '../../replay/replaying';
 import { TokenPortrait } from '../../modules/tokens/TokenPortrait';
 import { seatColour } from '../seatColour';
+import { FeetChip } from './FeetChip';
 
 /**
  * Board 3 and 5: top centre while an encounter runs on this scene. Portrait chips in turn
@@ -33,7 +34,7 @@ export function CombatBar({ railed = false }: { railed?: boolean }) {
     list.scrollLeft = chip ? chip.offsetLeft - list.offsetLeft - (list.clientWidth - chip.offsetWidth) / 2 : 0;
   }, [replaying, bar.active, bar.gathering, turn]);
   if (!bar.active) return null;
-  return (
+  const box = (
     <FloatBox
       className={cn('absolute top-3 left-1/2 z-20 flex h-14 max-w-xl -translate-x-1/2 items-center gap-2 px-2 py-0', railed && 'sm:hidden', replaying && 'w-max max-w-[calc(100%-1.5rem)] sm:max-w-xl max-sm:top-[116px]')}
       data-testid="combat-bar"
@@ -118,5 +119,12 @@ export function CombatBar({ railed = false }: { railed?: boolean }) {
         </PrimaryButton>
       )}
     </FloatBox>
+  );
+  if (!railed) return box;
+  return (
+    <>
+      {box}
+      {!bar.gathering && <FeetChip className="absolute top-[76px] left-1/2 z-20 -translate-x-1/2 sm:hidden" />}
+    </>
   );
 }

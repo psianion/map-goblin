@@ -463,6 +463,15 @@ function buildView(token: Token, isDm: boolean): View {
   };
 }
 
+/** A dimmed copy of a token, with no name under it: what a drag leaves on the square its turn began on. */
+export function tokenGhost(token: Token): Container {
+  const { container, label } = buildView(token, false);
+  container.label = 'ghost';
+  container.alpha = 0.42;
+  if (label) label.visible = false;
+  return container;
+}
+
 /** Eye-slash badge — "the players cannot see this one". */
 function eyeSlash(r: number): Graphics {
   const s = r * 0.45;

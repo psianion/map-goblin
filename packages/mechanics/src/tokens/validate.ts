@@ -8,6 +8,7 @@ import { CONDITIONS, HP_MAX, type Condition } from '../initiative/types'
 import {
   ROOM_UNEXPLORED,
   SIZE_CELLS,
+  bonusKey,
   type AbilityKey,
   type Disposition,
   type HpVisibility,
@@ -284,8 +285,8 @@ function parseSpellcasting(v: unknown): NonNullable<SheetStats['spellcasting']> 
 const seenBonus = (v: unknown, field: string) => whole(v, field, -20, 40)
 
 /**
- * `seen` with one roll's bonuses laid over it: `{skill?: {name, bonus}, save?: {ability, bonus},
- * initiative?}`, each part parsed on its own and dropped quietly when bad. A new skill past
+ * `seen` with one roll's bonuses laid over it: `{skill?: {name, bonus, proficiency?}, check?:
+ * {ability, bonus}, save?: {ability, bonus}, initiative?}`, each part parsed on its own and dropped quietly when bad. A new skill past
  * {@link SEEN_SKILLS_MAX} is dropped. Returns `seen` itself when nothing usable was given.
  */
 export function mergeSeen(seen: SheetStats['seen'], v: unknown): SheetStats['seen'] {
@@ -294,7 +295,12 @@ export function mergeSeen(seen: SheetStats['seen'], v: unknown): SheetStats['see
   const skill = o.skill === undefined ? undefined : quietly(() => {
     const s = obj(o.skill, 'seen.skill')
     const name = str(typeof s.name === 'string' ? s.name.trim().toLowerCase() : s.name, 'seen.skill.name', SEEN_NAME_MAX)
-    return { name, bonus: seenBonus(s.bonus, 'seen.skill.bonus') }
+    const word = s.proficiency === undefined ? undefined : quietly(() => str(s.proficiency, 'seen.skill.proficiency', SEEN_NAME_MAX))
+    return { name, bonus: seenBonus(s.bonus, 'seen.skill.bonus'), word }
+  })
+  const check = o.check === undefined ? undefined : quietly(() => {
+    const s = obj(o.check, 'seen.check')
+    return { ability: oneOf(s.ability, ABILITIES, 'seen.check.ability'), bonus: seenBonus(s.bonus, 'seen.check.bonus') }
   })
   const save = o.save === undefined ? undefined : quietly(() => {
     const s = obj(o.save, 'seen.save')
@@ -303,14 +309,37 @@ export function mergeSeen(seen: SheetStats['seen'], v: unknown): SheetStats['see
   const initiative = o.initiative === undefined ? undefined : quietly(() => seenBonus(o.initiative, 'seen.initiative'))
   const skills = seen?.skills ?? {}
   const roomFor = skill && (skill.name in skills || Object.keys(skills).length < SEEN_SKILLS_MAX)
-  if (!roomFor && !save && initiative === undefined) return seen
+  if (!roomFor && !check && !save && initiative === undefined) return seen
   return {
     ...seen,
     ...(skill && roomFor ? { skills: { ...skills, [skill.name]: skill.bonus } } : {}),
+    ...(skill?.word && roomFor ? { proficiencies: { ...seen?.proficiencies, [skill.name]: skill.word } } : {}),
+    ...(check ? { checks: { ...seen?.checks, [check.ability]: check.bonus } } : {}),
     ...(save ? { saves: { ...seen?.saves, [save.ability]: save.bonus } } : {}),
     ...(initiative !== undefined ? { initiative } : {}),
   }
 }
+
+/** The typed bonuses a roll from the sheet stands in for: the {@link bonusKey} of each one it showed. */
+export function seenKeys(v: unknown): string[] {
+  const roll = mergeSeen(undefined, v)
+  return [
+    ...Object.keys(roll?.skills ?? {}).map((name) => bonusKey('skill', name)),
+    ...Object.keys(roll?.checks ?? {}).map((ability) => bonusKey('check', ability)),
+    ...Object.keys(roll?.saves ?? {}).map((ability) => bonusKey('save', ability)),
+    ...(roll?.initiative !== undefined ? [bonusKey('initiative')] : []),
+  ]
+}
+
+export function parseBonusKey(v: unknown): string {
+  if (typeof v === 'string' && /^(initiative|(check|save):(str|dex|con|int|wis|cha)|skill:[a-z]{1,40})$/.test(v)) return v
+  return bad('key must name a skill, a check, a save or initiative')
+}
+
+/** Every skill, check and save there is, and room for a sheet's own. */
+export const TYPED_BONUSES_MAX = 60
+
+export const parseTypedBonus = (v: unknown): number => whole(v, 'bonus', -40, 40)
 
 /** A sheet's optional part that is bad is dropped, not refused (see `parseSheet`). */
 function quietly<T>(parse: () => T): T | undefined {
@@ -531,5 +560,6 @@ export function parseDefFields(p: Record<string, unknown>, base?: TokenDef): Def
     ...(base?.sheet ? { sheet: base.sheet } : {}),
     ...(base?.concentration ? { concentration: base.concentration } : {}),
     ...(deathSaves ? { deathSaves } : {}),
+    ...(base?.bonuses ? { bonuses: base.bonuses } : {}),
   }
 }

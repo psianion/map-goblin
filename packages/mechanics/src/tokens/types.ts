@@ -74,8 +74,19 @@ export interface SheetStats {
   /** Per casting class, at most 6: name ≤ 40, dc 1..40, attack -10..30. */
   spellcasting?: { name: string; dc?: number; attack?: number }[]
   /** Bonuses seen in the character's own rolls. Skill names lower-cased, ≤ 40, at most 30; values -20..40. */
-  seen?: { skills?: Record<string, number>; saves?: Partial<Record<AbilityKey, number>>; initiative?: number }
+  seen?: {
+    skills?: Record<string, number>
+    /** How the sheet called a skill's proficiency in that roll ("Expertise"), ≤ 40. */
+    proficiencies?: Record<string, string>
+    checks?: Partial<Record<AbilityKey, number>>
+    saves?: Partial<Record<AbilityKey, number>>
+    initiative?: number
+  }
 }
+
+/** Where a character's typed bonus for a roll is kept: `skill:sleightofhand`, `check:dex`, `save:dex`, `initiative`. */
+export const bonusKey = (kind: 'skill' | 'check' | 'save' | 'initiative', name = ''): string =>
+  kind === 'initiative' ? kind : `${kind}:${name.toLowerCase().replace(/[^a-z]/g, '').slice(0, 40)}`
 
 /** Library entry (campaign-scoped). */
 export interface TokenDef {
@@ -137,6 +148,12 @@ export interface TokenDef {
   concentration?: string
   /** Death saves while at 0 hit points, each 0..3. Hidden wherever `hp` is. */
   deathSaves?: { passed: number; failed: number }
+  /**
+   * Bonuses the player typed on the roll pill (`pc-set-bonus`), by {@link bonusKey}, -40..40. A
+   * roll from the linked sheet that shows the same bonus takes the typed one away, so the newer
+   * wins. Sent to the DM and the character's own seat only.
+   */
+  bonuses?: Record<string, number>
 }
 
 /** Placed instance (scene-scoped). */
@@ -196,6 +213,22 @@ export interface TokenReach {
   near: number[]
   /** Past that, within a Dash. */
   far: number[]
+  /** Its speed, and the side of a square, in feet. */
+  speed: number
+  cellFeet: number
+  /**
+   * The squares it can stand on: `near` then `far` for a token one cell wide, else `at`, one
+   * square per spot (the up-left of the middle ones for an even width). In step with them, the
+   * feet walked this turn to stop there and the place in the list of the square it is reached
+   * from. The first is the square the walk starts on, reached from itself.
+   */
+  feet: number[]
+  from: number[]
+  at?: number[]
+  /** With `at`: how many of its squares the token fits; the rest are only walked through. */
+  stands?: number
+  /** Shut off from its turn's start since: the walk starts where the token stands. */
+  cutOff?: true
 }
 
 /** Where the party appears when the table starts: a rectangle of cells, corners inclusive. */

@@ -71,21 +71,35 @@ interface Flooded {
 export function createReach(): (ground: WalkGround, token: Token, start: TurnStart | null, all: boolean) => TokenReach {
   const cache = new WeakMap<WalkGrid, Map<string, Flooded>>()
 
-  const flooded = (slot: string, ground: WalkGround, token: Token, from: number, spent: number, all: boolean): Flooded => {
+  const flooded = (slot: string, ground: WalkGround, token: Token, from: number, spent: number, all: boolean, cutOff = false): Flooded => {
     const { grid } = ground
     const near = speedCells(token, ground, 1) - spent
     const far = speedCells(token, ground, 2) - spent
     const width = widthOf(token)
-    const inputs = `${from}|${near}|${far}|${width}|${all ? '' : ground.knownKey}`
+    const speed = speedOf(token)
+    const inputs = `${from}|${near}|${far}|${speed}|${ground.cellFeet}|${width}|${all ? '' : ground.knownKey}`
     let slots = cache.get(grid)
     if (!slots) cache.set(grid, (slots = new Map()))
     const hit = slots.get(slot)
     if (hit?.inputs === inputs) return hit
-    const steps = floodReach(grid, from, far, all ? everywhere : ground.known, { cells: width })
+    const via = new Map<number, number>()
+    const steps = floodReach(grid, from, far, all ? everywhere : ground.known, { cells: width, from: via })
     const zones = { near: new Set<number>(), far: new Set<number>() }
     for (const [cell, n] of steps) for (const under of footprint(grid, cell, width)) zones[n <= near ? 'near' : 'far'].add(under)
     for (const cell of zones.near) zones.far.delete(cell)
-    const next = { inputs, steps, reach: { tokenId: token.id, near: corners(grid, zones.near), far: corners(grid, zones.far) } }
+    const next: Flooded = {
+      inputs,
+      steps,
+      reach: {
+        tokenId: token.id,
+        near: corners(grid, zones.near),
+        far: corners(grid, zones.far),
+        speed,
+        cellFeet: ground.cellFeet,
+        ...walks(grid, steps, via, width, (n) => Math.round((n + spent) * ground.cellFeet * 100) / 100),
+        ...(cutOff ? { cutOff } : {}),
+      },
+    }
     slots.set(slot, next)
     return next
   }
@@ -99,11 +113,42 @@ export function createReach(): (ground: WalkGround, token: Token, start: TurnSta
     const own = flooded(slot, ground, token, from, start.spent, all)
     if (own.steps.has(here) || floodPath(grid, from, here, all ? everywhere : ground.known)) return own.reach
     // Shut off from its start: on from where it stands, as `withinTurn` counts it.
-    return flooded(`${slot}|on`, ground, token, here, start.spent + stepsSince(ground, start, token), all).reach
+    return flooded(`${slot}|on`, ground, token, here, start.spent + stepsSince(ground, start, token), all, true).reach
   }
 }
 
+/**
+ * The walk to each square (`TokenReach.feet`, `from`). The flood lists its cells nearest first, so
+ * for a token one cell wide they stand in the order of `near` then `far`. A wider one gets its own
+ * list, with the cells it walks through but does not fit at the end.
+ */
+function walks(
+  grid: WalkGrid,
+  steps: ReadonlyMap<number, number>,
+  via: ReadonlyMap<number, number>,
+  width: number,
+  feetAt: (steps: number) => number,
+): Pick<TokenReach, 'feet' | 'from' | 'at' | 'stands'> {
+  const place = new Map<number, number>()
+  const count: number[] = []
+  for (const [cell, n] of steps) {
+    place.set(cell, count.length)
+    count.push(n)
+  }
+  const stands = count.length
+  if (width > 1) {
+    // Grows as it goes: a cell walked through is itself reached from one.
+    for (const [cell, i] of place) {
+      const before = via.get(cell)
+      if (before === undefined || place.has(before)) continue
+      place.set(before, count.length)
+      count.push(count[i] - 1)
+    }
+  }
+  const from = [...place].map(([cell, i]) => place.get(via.get(cell) ?? cell) ?? i)
+  return { feet: count.map(feetAt), from, ...(width > 1 ? { at: corners(grid, place.keys()), stands } : {}) }
+}
 
 /** Each cell's low corner in world units, x and y in turn. */
-const corners = (grid: WalkGrid, cells: ReadonlySet<number>): number[] =>
+const corners = (grid: WalkGrid, cells: Iterable<number>): number[] =>
   [...cells].filter((i) => i >= 0).flatMap((i) => [grid.minX + (i % grid.cols), grid.minY + Math.floor(i / grid.cols)])

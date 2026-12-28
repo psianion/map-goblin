@@ -28,6 +28,7 @@ import {
   pickToken,
   tableRefusal,
   tokenRefusal,
+  useDragPoint,
   useTokenInteraction,
   type TokenLayer,
 } from './drag';
@@ -584,6 +585,22 @@ describe('a refused drag rubber-bands to where the pointer picked the token up',
     expect(h.settled()).toEqual({ x: 0.5, y: 0.5 });
     expect(h.sent.at(-1)?.payload).toEqual({ id: 't1', x: 0.5, y: 0.5 });
     expect(tokenRefusal(message)).toBe('That is farther than Goblin can move this turn.');
+    h.detach();
+  });
+
+  it('says where the token is held once it has moved, and nothing after the drop', () => {
+    const h = harness([mine({ x: 0.5, y: 0.5 })]);
+    const drag = () => useDragPoint.getState().drag;
+    h.canvas.fire('pointerdown', 0.5, 0.5);
+    h.canvas.fire('pointermove', 0.7, 0.5);
+    expect(drag()).toBeNull();
+    h.canvas.fire('pointermove', 2.6, 0.5);
+    expect(drag()).toMatchObject({ id: 't1', x: 2.5, y: 0.5, from: { x: 0.5, y: 0.5 }, pointer: { x: 2.6, y: 0.5 }, touch: false, held: null });
+    // Within one square the token stays and the pointer goes on.
+    h.canvas.fire('pointermove', 2.8, 0.5);
+    expect(drag()).toMatchObject({ x: 2.5, pointer: { x: 2.8, y: 0.5 } });
+    h.canvas.fire('pointerup', 2.8, 0.5);
+    expect(drag()).toBeNull();
     h.detach();
   });
 

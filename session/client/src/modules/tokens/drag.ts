@@ -39,6 +39,7 @@ import { judgeDragHop } from '../crossings/live';
 import { activeLevel } from '../world/worldSync';
 import { useCrossingChips } from '../crossings/chips';
 import { openTokenCard } from './opener';
+import { reachHeld, type DragPoint } from './reachPath';
 
 /** What the renderer exposes to the input layer. */
 export interface TokenLayer {
@@ -135,6 +136,13 @@ export const useTokenInteraction = create<TokenInteraction>()((set, get) => ({
   setPlacing: (placingDefId, hidden = false) => set({ placingDefId, placeHidden: placingDefId ? hidden : false }),
   setDraggingId: (draggingId) => set({ draggingId }),
 }));
+
+/**
+ * Where the token under this seat's drag is, once it has moved, and the pointer with it; null
+ * between drags. Its own store: it changes with every pointer move, and only the walk's path and
+ * its tag read it.
+ */
+export const useDragPoint = create<{ drag: DragPoint | null }>()(() => ({ drag: null }));
 
 /** The drag type a library tile carries onto the map (board 12: drag a tile to place it). */
 export const TOKEN_DEF_DRAG = 'application/x-gg-token-def';
@@ -308,6 +316,8 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
   const throttle = createThrottle(MOVE_INTERVAL_MS);
   let drag: {
     id: string;
+    held: DragPoint['held'];
+    from: { x: number; y: number };
     size: TokenSize;
     dx: number;
     dy: number;
@@ -377,6 +387,14 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
   const tokenAt = (x: number, y: number): Token | undefined => {
     const { you } = useSessionStore.getState();
     return pickToken(layer.tokens(), x, y, you?.role, you?.identityId);
+  };
+  /** Tells the walk's path and tag where the token is held; nothing until it has moved. */
+  const point = (e: PointerEvent): void => {
+    if (!drag?.moved) return;
+    const rect = canvas.getBoundingClientRect();
+    const { id, x, y, from, held } = drag;
+    const pointer = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    useDragPoint.setState({ drag: { id, x, y, from, pointer, touch: e.pointerType === 'touch', held } });
   };
   /**
    * Claiming the gesture. The camera pan listener sits on the canvas's parent, so
@@ -449,7 +467,8 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
       return;
     }
     const group = gestureGroup();
-    drag = { id: token.id, size: token.size, dx: x - token.x, dy: y - token.y, x: token.x, y: token.y, moved: false, group };
+    const reach = (session?.modules?.tokens as TokensState | undefined)?.reach?.[token.id];
+    drag = { id: token.id, held: reachHeld(reach, token, you?.role), from: { x: token.x, y: token.y }, size: token.size, dx: x - token.x, dy: y - token.y, x: token.x, y: token.y, moved: false, group };
     // `endedAt: 0` is "the pointer is still down" — nothing can be this gesture's verdict yet.
     gesture = { id: token.id, from: { x: token.x, y: token.y }, to: { x: token.x, y: token.y }, endedAt: 0, group };
     layer.setDragging(token.id, true);
@@ -475,7 +494,10 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     // where the authoritative echo will put it.
     const x = snap(world.x - drag.dx, drag.size);
     const y = snap(world.y - drag.dy, drag.size);
-    if (x === drag.x && y === drag.y) return;
+    if (x === drag.x && y === drag.y) {
+      point(e);
+      return;
+    }
     // Raised edges on the way (plan §7): a chip for each one worth naming, and a crossing whose
     // kind blocks ends the gesture where it started — the DM's own drags are never refused.
     const held = layer.tokens().find((t) => t.id === drag!.id);
@@ -492,6 +514,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     if (!drag.moved && useTokenInteraction.getState().cardOpen) useTokenInteraction.getState().setCardOpen(false);
     drag.moved = true;
     layer.placeAt(id, x, y);
+    point(e);
     // Streamed: the server may hold these steps back from its database; the drop is not.
     throttle.run(() => send('move', { id, x, y }, group, true));
   };
@@ -502,6 +525,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     press = null;
     layer.setDragging(drag.id, false);
     useTokenInteraction.getState().setDraggingId(null);
+    useDragPoint.setState({ drag: null });
     drag = null;
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
     revert();
@@ -523,6 +547,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     if (drag.moved) send('move', { id: drag.id, x: drag.x, y: drag.y }, drag.group);
     layer.setDragging(drag.id, false);
     useTokenInteraction.getState().setDraggingId(null);
+    useDragPoint.setState({ drag: null });
     // A gesture that never moved sent nothing, so there is nothing a refusal could undo.
     if (gesture && drag.moved) {
       gesture.to = { x: drag.x, y: drag.y };
@@ -568,6 +593,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     canvas.removeEventListener('dragover', onDragOver);
     canvas.removeEventListener('drop', onDrop);
     unsubscribe();
+    useDragPoint.setState({ drag: null });
     canvas.removeEventListener('pointerdown', onDown, true);
     canvas.removeEventListener('pointermove', onMove, true);
     canvas.removeEventListener('pointerup', onUp, true);

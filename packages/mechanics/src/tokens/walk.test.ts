@@ -296,6 +296,42 @@ describe('floodReach (the speed limit)', () => {
     expect(reach.size).toBeLessThan(81)
   })
 
+  it('says which cell each one is reached from: one step nearer, across an open edge', () => {
+    const { grid, known } = view([{ x1: 4, y1: 0, x2: 4, y2: 7, reach: 0.25 }], 9, 9)
+    const start = cellAt(grid, 2.5, 2.5)
+    const from = new Map<number, number>()
+    const reach = floodReach(grid, start, 6, known, { from })
+    expect(from.has(start)).toBe(false)
+    expect(from.size).toBe(reach.size - 1)
+    for (const [cell, before] of from) {
+      expect(reach.get(before)).toBe(reach.get(cell)! - 1)
+      expect(floodPath(grid, before, cell, known)).toHaveLength(1)
+    }
+  })
+
+  it('walks no farther out of its way than it must, and turns as little as it can', () => {
+    const { grid, known } = view([], 11, 11)
+    const start = cellAt(grid, 5.5, 5.5)
+    const from = new Map<number, number>()
+    floodReach(grid, start, 5, known, { from })
+    const walk = (x: number, y: number) => {
+      const cells = [cellAt(grid, x + 0.5, y + 0.5)]
+      while (cells[0] !== start) cells.unshift(from.get(cells[0])!)
+      return cells.map((i) => [i % 11, Math.floor(i / 11)])
+    }
+    expect(walk(5, 0)).toEqual([5, 4, 3, 2, 1, 0].map((y) => [5, y]))
+    expect(walk(10, 10)).toEqual([5, 6, 7, 8, 9, 10].map((n) => [n, n]))
+    for (const [x, y] of [[6, 10], [0, 4], [2, 9], [8, 0]]) {
+      const cells = walk(x, y)
+      const turns = cells.slice(2).filter(([cx, cy], i) => {
+        const [bx, by] = cells[i + 1]
+        const [ax, ay] = cells[i]
+        return cx - bx !== bx - ax || cy - by !== by - ay
+      })
+      expect(turns.length).toBeLessThanOrEqual(1)
+    }
+  })
+
   it('stops at a wall and a shut door, and goes through an open one', () => {
     const { grid, known } = view(room, 6, 5)
     const start = cellAt(grid, 1.5, 2.5)

@@ -64,6 +64,7 @@ import {
   obj,
   oneOf,
   parseAc,
+  parseBonusKey,
   parseClasses,
   parseConcentration,
   parseCondition,
@@ -78,9 +79,12 @@ import {
   parseSheet,
   parseSheetStats,
   mergeSeen,
+  seenKeys,
+  TYPED_BONUSES_MAX,
   normalizeTokenDef,
   parseSight,
   parseSpeed,
+  parseTypedBonus,
   parsePassive,
   parseRing,
   snap,
@@ -197,6 +201,9 @@ export function tokensModule(
       'pc-link-sheet': ['player'],
       'pc-sync-sheet': ['player'],
       'pc-unlink-sheet': ['player'],
+      'pc-set-bonus': ['player'],
+      // The DM for any character at 0 hit points, a player for their own.
+      'set-death-saves': ANY_ROLE,
       'clear-concentration': ['dm'],
     },
     initialState: { library: {}, byScene: {} },
@@ -338,12 +345,16 @@ function withoutHp<T extends TokenDef>(token: T, viewer: Viewer, ownerId: string
   return cut
 }
 
-/** The sheet's numbers (`sheet.stats`) go to the DM and the character's own seat only. */
+/** The sheet's numbers (`sheet.stats`) and the typed bonuses go to the DM and the character's own seat only. */
 function withoutStats<T extends TokenDef>(token: T, viewer: Viewer, ownerId: string | null | undefined): T {
-  if (!token.sheet?.stats || (ownerId != null && ownerId === viewer.identityId)) return token
-  const sheet = { ...token.sheet }
-  delete sheet.stats
-  return { ...token, sheet }
+  if ((!token.sheet?.stats && !token.bonuses) || (ownerId != null && ownerId === viewer.identityId)) return token
+  const cut = { ...token }
+  delete cut.bonuses
+  if (cut.sheet?.stats) {
+    cut.sheet = { ...cut.sheet }
+    delete cut.sheet.stats
+  }
+  return cut
 }
 
 /** The library under the same `showHp` rule, a PC def's owner standing in for a token's. */
@@ -444,6 +455,12 @@ function run(
     case 'pc-unlink-sheet':
       // Death saves and concentration came from the sheet and go with it; temporary hit points stay.
       return writeIfChanged(ctx, requireOwnPc(ctx), { sheet: undefined, deathSaves: undefined, concentration: undefined })
+    case 'pc-set-bonus':
+      return pcSetBonus(p, ctx)
+    case 'set-death-saves':
+      return setDeathSaves(p, ctx)
+    case COUNT_DEATH_SAVE:
+      return countDeathSave(p, ctx)
     case 'clear-concentration':
       return clearConcentration(p, ctx)
     default:
@@ -733,7 +750,10 @@ function move(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf, ta
   if (ground && !withinTurn(ground, turnStartOf(ctx.state, sceneId, token), token, pos)) {
     bad(refusalText(TOO_FAR, null, tooFar(token.name)))
   }
-  putMoved(ctx, sceneId, [grounded({ ...token, ...pos }, sceneId, terrainOf)], visionOf)
+  const moved = grounded({ ...token, ...pos }, sceneId, terrainOf)
+  // Nobody but the DM walks a token no player owns, so on its turn a DM's move is its walk.
+  if (ctx.sender.role === 'dm' && !token.ownerId) return putAll(ctx, sceneId, [moved])
+  putMoved(ctx, sceneId, [moved], visionOf)
 }
 
 function update(p: Payload, ctx: Ctx, terrainOf: TerrainOf): void {
@@ -854,7 +874,8 @@ function putAll(ctx: Ctx, sceneId: string, tokens: readonly Token[], start?: Tur
 
 /**
  * {@link putAll} for tokens put somewhere else. The DM moving the token whose turn it is neither
- * uses its movement nor gives any back, so the turn's start goes with it (`carriedStart`).
+ * uses its movement nor gives any back, so the turn's start goes with it (`carriedStart`). A drag
+ * of a token no player owns is its own walk and does not come here (`move`).
  */
 function putMoved(ctx: Ctx, sceneId: string, tokens: readonly Token[], visionOf: VisionOf): void {
   const start = ctx.sender.role === 'dm' ? ctx.state.turnStart?.[sceneId] : undefined
@@ -1384,11 +1405,91 @@ function pcSyncSheet(p: Payload, ctx: Ctx): void {
   if (p.deathSaves !== undefined) {
     fields.deathSaves = p.deathSaves === null ? undefined : parseDeathSaves(p.deathSaves)
   }
+  // A bonus this roll showed is newer than the one the player typed for it.
+  const shown = def.bonuses && p.seen !== undefined ? seenKeys(p.seen) : []
+  if (shown.some((key) => def.bonuses?.[key] !== undefined)) {
+    const left = Object.entries(def.bonuses ?? {}).filter(([key]) => !shown.includes(key))
+    fields.bonuses = left.length > 0 ? Object.fromEntries(left) : undefined
+  }
   const cleared = clearedBySheet(fields)
   // Nothing new from the sheet writes nothing, not even the time it spoke.
   if (!changes(ctx, def, cleared)) return
   const stamped = { ...cleared, sheet: { ...sheet, syncedAt: Date.now() } }
   writePc(ctx, withFields(def, stamped), stamped)
+}
+
+/** `pc-set-bonus {key, bonus}` — the player typed another bonus on the roll pill: kept for that character and that roll. */
+function pcSetBonus(p: Payload, ctx: Ctx): void {
+  const def = requireOwnPc(ctx)
+  const bonuses = { ...def.bonuses, [parseBonusKey(p.key)]: parseTypedBonus(p.bonus) }
+  if (Object.keys(bonuses).length > TYPED_BONUSES_MAX) bad(`a character keeps at most ${TYPED_BONUSES_MAX} typed bonuses`)
+  writeIfChanged(ctx, def, { bonuses })
+}
+
+// ─── death saves ────────────────────────────────────────────────────────────────
+
+type DeathSaves = NonNullable<TokenDef['deathSaves']>
+
+const downed = (t: TokenDef): boolean => !!t.hp && t.hp.current <= 0
+
+/** The count after a save: 10 or more a pass, less a fail, a natural 1 two fails; null for a natural 20, which is back up. */
+export function countSave(was: TokenDef['deathSaves'], total: number, nat: 20 | 1 | undefined): DeathSaves | null {
+  if (nat === 20) return null
+  const { passed, failed } = was ?? { passed: 0, failed: 0 }
+  return total >= 10 && nat !== 1 ? { passed: Math.min(3, passed + 1), failed } : { passed, failed: Math.min(3, failed + (nat === 1 ? 2 : 1)) }
+}
+
+/** The character a seat plays, as the table holds it now: its token on the scene, else the character itself. */
+export function ownCharacter(state: TokensState, sceneId: string | null, identityId: string): Token | TokenDef | undefined {
+  const def = ownPcOf(state, identityId)
+  const tokens = Object.values((sceneId && state.byScene[sceneId]) || {})
+  return tokens.find((t) => def && t.defId === def.id) ?? tokens.find((t) => t.kind === 'pc' && t.ownerId === identityId) ?? def
+}
+
+/** `change` on a character at 0 hit points and on its copies that are at 0 too; a token of the DM's changes alone. */
+function changeDowned(ctx: Ctx, subject: Token | TokenDef, change: <T extends TokenDef>(t: T) => T): void {
+  const { state } = ctx
+  const placed = 'defId' in subject
+  const row = placed ? (subject.defId ? state.library[subject.defId] : undefined) : subject
+  const def = row && (!placed || (row.kind === 'pc' && row.ownerIdentityId)) ? row : undefined
+  const byScene: TokensState['byScene'] = {}
+  for (const [sceneId, tokens] of Object.entries(state.byScene)) {
+    const hit = Object.values(tokens).filter((t) => downed(t) && ((placed && t.id === subject.id) || (def && t.defId === def.id)))
+    byScene[sceneId] = hit.length > 0 ? { ...tokens, ...Object.fromEntries(hit.map((t) => [t.id, change(t)])) } : tokens
+  }
+  ctx.setState({ ...state, library: def && downed(def) ? { ...state.library, [def.id]: change(def) } : state.library, byScene })
+}
+
+/** `set-death-saves {id | defId, passed, failed}` — the dots on a card, set by the DM or the character's own player. */
+function setDeathSaves(p: Payload, ctx: Ctx): void {
+  const saves = parseDeathSaves({ passed: p.passed, failed: p.failed })
+  const token = p.defId === undefined ? find(p, ctx).token : undefined
+  const subject = token ?? ctx.state.library[str(p.defId, 'defId', ID_MAX)] ?? bad('no such character')
+  const holder = token ? token.ownerId : subject.ownerIdentityId
+  if (ctx.sender.role !== 'dm' && holder !== ctx.sender.identityId) denied('you may only set the death saves of your own character')
+  if (!downed(subject)) bad('only a character at 0 hit points has death saves')
+  changeDowned(ctx, subject, (t) => ({ ...t, deathSaves: saves }))
+}
+
+/**
+ * Internal only: `count-death-save {identityId, total, nat?}` after the table rolled one for a
+ * player. A natural 20 puts the character at 1 hit point, unless a linked sheet owns its hit
+ * points: then the count goes back to none and the sheet says the rest. A roll by someone who is
+ * up, stable or dead counts for nothing.
+ */
+export const COUNT_DEATH_SAVE = 'count-death-save'
+function countDeathSave(p: Payload, ctx: Ctx): void {
+  const subject = ownCharacter(ctx.state, ctx.activeSceneId, str(p.identityId, 'identityId', ID_MAX))
+  if (!subject || !downed(subject)) return
+  const was = subject.deathSaves
+  if (was && (was.passed >= 3 || was.failed >= 3)) return
+  const saves = countSave(was, num(p.total, 'total'), p.nat === 20 || p.nat === 1 ? p.nat : undefined)
+  changeDowned(ctx, subject, (t) => {
+    if (saves || subject.sheet) return { ...t, deathSaves: saves ?? { passed: 0, failed: 0 } }
+    const up = { ...t, hp: { ...t.hp!, current: 1 } }
+    delete up.deathSaves
+    return up
+  })
 }
 
 /** `clear-concentration {defId}` — the DM ends a character's concentration, everywhere it shows. */

@@ -37,6 +37,7 @@ export default {
         'ink-hover': token('ink-hover'),
         focus: token('focus'),
         danger: token('danger'),
+        amber: token('amber'),
       },
       fontFamily: {
         sans: ['IBM Plex Sans', 'system-ui', 'sans-serif'],
