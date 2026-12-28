@@ -258,6 +258,68 @@ describe('what a ping says of the page', () => {
   });
 });
 
+describe('saying what has been applied', () => {
+  const socket = () => FakeSocket.all[0]!;
+  const acks = () => socket().sent.filter((m) => m.type === 'ack').map((m) => m.n);
+  const step = (n: number) => socket().say({ type: 'state-update', module: 'ping', state: { n }, seq: n, n });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('asks to with its join, and answers a numbered frame at once, then at most four times a second with the newest', () => {
+    socket().open();
+    expect(socket().sent[0]).toMatchObject({ type: 'join', patches: true, acks: true });
+    socket().say({ type: 'session-state', state: SNAPSHOT, you: ME, n: 1 });
+    expect(acks()).toEqual([1]);
+    for (let n = 2; n <= 21; n++) {
+      step(n);
+      vi.advanceTimersByTime(50);
+    }
+    vi.advanceTimersByTime(1000);
+    const sent = acks();
+    expect(sent.at(-1)).toBe(21);
+    expect(sent.length).toBeGreaterThanOrEqual(4);
+    expect(sent.length).toBeLessThanOrEqual(6);
+    // Nothing arrived, nothing to say.
+    vi.advanceTimersByTime(5000);
+    expect(acks()).toEqual(sent);
+  });
+
+  it('answers every frame at once in a hidden tab, whose timers may run once a minute', () => {
+    vi.stubGlobal('document', { visibilityState: 'hidden', addEventListener() {}, removeEventListener() {} });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    socket().open();
+    socket().say({ type: 'session-state', state: SNAPSHOT, you: ME, n: 1 });
+    for (const n of [2, 3, 4]) step(n);
+    expect(acks()).toEqual([1, 2, 3, 4]);
+  });
+
+  it('says nothing to a server that numbers no frames, and carries nothing over to the next socket', () => {
+    socket().join();
+    socket().say({ type: 'state-update', module: 'ping', state: { n: 1 }, seq: 1 });
+    vi.advanceTimersByTime(1000);
+    expect(acks()).toEqual([]);
+    step(2);
+    step(3);
+    socket().readyState = 3;
+    socket().onclose?.();
+    vi.advanceTimersByTime(2000);
+    expect(acks()).toEqual([2]);
+    FakeSocket.all[1]!.join();
+    vi.advanceTimersByTime(1000);
+    expect(FakeSocket.all[1]!.sent.some((m) => m.type === 'ack')).toBe(false);
+  });
+
+  it('expects no answer: an ack does not start the watch on a quiet link', () => {
+    socket().open();
+    socket().say({ type: 'session-state', state: SNAPSHOT, you: ME, n: 1 });
+    const pings = () => socket().sent.filter((m) => m.type === 'ping').length;
+    const before = pings();
+    vi.advanceTimersByTime(8000);
+    expect(pings()).toBe(before);
+    expect(store().connection).toBe('open');
+  });
+});
+
 describe('a seat that runs behind', () => {
   const socket = () => FakeSocket.all[0]!;
   /** The ping of the next ten seconds, answered `ms` after it went out. */
@@ -319,6 +381,22 @@ describe('a seat that runs behind', () => {
     socket().say({ type: 'state-patch', module: 'ping', seq: 1, changes: [{ path: ['n'], after: 10 }] });
     expect(pings()).toEqual({ n: 10 });
     expect(socket().sent.some((m) => m.type === 'resync')).toBe(false);
+  });
+
+  it('asks for the whole snapshot, and a kept one already on its way does not end the skipping', () => {
+    socket().join();
+    said(1);
+    store().catchUp();
+    expect(socket().sent.filter((m) => m.type === 'join').at(-1)).toMatchObject({ full: true, acks: true, patches: true });
+    const scenes = [{ id: 'a', name: 'Cave', mapId: 'm1' }];
+    socket().say({ type: 'session-state', state: { ...SNAPSHOT, scenes }, you: ME, kept: true });
+    expect(store().catchingUp).toBe(true);
+    expect(store().session?.scenes).toEqual(scenes);
+    said(2);
+    expect(pings()).toEqual({ n: 1 });
+    socket().say({ type: 'session-state', state: { ...SNAPSHOT, modules: { ping: { n: 9 } } }, you: ME });
+    expect(store().catchingUp).toBe(false);
+    expect(pings()).toEqual({ n: 9 });
   });
 
   it('skips nothing while no catch-up was asked for', () => {

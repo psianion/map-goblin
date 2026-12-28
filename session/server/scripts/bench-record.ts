@@ -4,6 +4,7 @@
 //   pnpm exec tsx scripts/bench-record.ts speed warm    the same after a 200-move warm-up
 //   pnpm exec tsx scripts/bench-record.ts speed warm fight   on the mover's turn in a running fight
 //   pnpm exec tsx scripts/bench-record.ts speed warm limit   the same with the speed limit on
+//   pnpm exec tsx scripts/bench-record.ts speed warm none patches   with both seats taking patches, as a table tab does
 //   pnpm exec tsx scripts/bench-record.ts size          500 moves with Auto-explore on: rows and bytes per kind
 //   pnpm exec tsx scripts/bench-record.ts size script   the same for the record tests' scripted session
 //
@@ -16,13 +17,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 
-const [mode = 'speed', temperature = 'cold', state = 'none'] = process.argv.slice(2)
+const [mode = 'speed', temperature = 'cold', state = 'none', wire = 'whole'] = process.argv.slice(2)
 if (!['none', 'fight', 'limit'].includes(state)) throw new Error(`state is none, fight or limit, not '${state}'`)
 const dir = mkdtempSync(join(tmpdir(), 'bench-record-'))
 process.env.GAME_SERVER_DATA = dir
 
 const { startServer } = await import('../src/index')
 const { PROTOCOL_VERSION } = await import('../src/config')
+const { ClientConnection } = await import('../src/ws/ClientConnection')
 
 const SIZE = 64
 const SCENE = 'bench-scene'
@@ -79,30 +81,35 @@ stores.sessions.setTableFlags(sessionId, { paused: false, movementLocked: false,
 
 let errors = 0
 let lastError = ''
-type Handler = (msg: unknown) => void
+/** Run between the timed moves: each seat says which frame it applied last, when its frames are numbered. */
+const acks: (() => void)[] = []
 function seat(identityId: string, name: string, role: 'dm' | 'player') {
-  let handler: Handler = () => {}
-  const conn = {
-    identity: { identityId, name, role, sessionId, campaignId },
-    missedPongs: 0,
-    deliver(payload: string) {
+  let hear: (raw: string) => void = () => {}
+  let last = ''
+  const socket = {
+    readyState: 1,
+    bufferedAmount: 0,
+    send(payload: string) {
+      last = payload
       if (payload.startsWith('{"type":"error"')) {
         errors++
         lastError = payload
       }
     },
-    onMessage(h: Handler) {
-      handler = h
+    on(event: string, h: never) {
+      if (event === 'message') hear = h
     },
-    onClose() {},
-    onDrained() {},
-    fallsBehind: () => false,
     ping() {},
     close() {},
     terminate() {},
   }
-  server.sessions.accept(conn as never)
-  handler({ type: 'join', protocolVersion: PROTOCOL_VERSION })
+  server.sessions.accept(new ClientConnection(socket as never, { identityId, name, role, sessionId, campaignId }))
+  const handler = (msg: unknown) => hear(JSON.stringify(msg))
+  handler({ type: 'join', protocolVersion: PROTOCOL_VERSION, ...(wire === 'patches' ? { patches: true, acks: true } : {}) })
+  acks.push(() => {
+    const { n } = JSON.parse(last) as { n?: number }
+    if (n !== undefined) handler({ type: 'ack', n })
+  })
   let seq = 0
   return (module: string, action: string, payload: unknown) => handler({ type: 'command', module, action, payload, seq: ++seq })
 }
@@ -133,7 +140,10 @@ if (state !== 'none') {
 const limited = (stores.sessions.get(sessionId) as { speed_limit?: number }).speed_limit === 1
 if (Object.keys(tokens).length !== 200 || errors) throw new Error(`setup failed: ${Object.keys(tokens).length} tokens, ${lastError}`)
 
-const tick = () => new Promise<void>((done) => setImmediate(done))
+const tick = () => {
+  if (wire === 'patches') for (const ack of acks) ack()
+  return new Promise<void>((done) => setImmediate(done))
+}
 const pct = (sorted: number[], p: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]!
 
 if (mode === 'speed') {
@@ -156,6 +166,7 @@ if (mode === 'speed') {
       mode,
       temperature,
       state,
+      wire,
       limited,
       median: +pct(times, 0.5).toFixed(4),
       p95: +pct(times, 0.95).toFixed(4),

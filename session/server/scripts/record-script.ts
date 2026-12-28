@@ -31,7 +31,7 @@ export function recordMap(): string {
   return JSON.stringify(data)
 }
 
-const PREP: StoredScenePrep = {
+export const PREP: StoredScenePrep = {
   version: 2,
   triggers: [
     {

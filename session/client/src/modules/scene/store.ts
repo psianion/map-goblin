@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { PROTOCOL_VERSION } from '@dnd/core/src/shared/protocol';
 import {
   UNREACHABLE,
   deleteScene,
@@ -12,6 +11,7 @@ import {
 } from '../../session/auth';
 import { readMapFile } from '../../session/mapFile';
 import { useSessionStore } from '../../session/store';
+import { JOIN } from '../../session/WebSocketClient';
 
 /**
  * #47 — the wire snapshot's `scenes` (`session.scenes`) is deliberately thin (`{id, name}`,
@@ -112,7 +112,7 @@ export const useSceneLibrary = create<SceneLibrary>()((set, get) => ({
       // asks for one — re-sending it is the refetch for the WS-driven parts of the table
       // (fog's map picker, the player-facing list). `refresh()` is the matching refetch for
       // this store's own REST-backed copy.
-      client?.send({ type: 'join', protocolVersion: PROTOCOL_VERSION, patches: true });
+      client?.send(JOIN);
     }),
 
   republish: (sceneId, file) =>
@@ -120,7 +120,7 @@ export const useSceneLibrary = create<SceneLibrary>()((set, get) => ({
       const { token, client } = useSessionStore.getState();
       if (!token) return;
       await publishScene(sceneId, token, await readMapFile(file));
-      client?.send({ type: 'join', protocolVersion: PROTOCOL_VERSION, patches: true });
+      client?.send(JOIN);
     }),
 
   rename: (sceneId, name) =>

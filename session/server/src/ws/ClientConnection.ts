@@ -2,7 +2,7 @@
 // Nothing above this file touches the raw `ws` socket.
 
 import { WebSocket, type RawData } from 'ws'
-import type { ClientMessage, PlayerInfo, Role } from '@dnd/core/src/shared/protocol'
+import type { ClientMessage, PlayerInfo, Role, ServerMessage } from '@dnd/core/src/shared/protocol'
 
 /** Who is on the other end. In S1 this comes from the upgrade stub; A4 signs it. */
 export interface Identity {
@@ -34,6 +34,16 @@ export const BEHIND_BYTES = 256 * 1024
 /** With this little left to write a seat that was behind has drained, and is sent its snapshot. */
 const DRAINED_BYTES = 64 * 1024
 
+/** A frame a seat has not acknowledged for this long puts it behind: it is sent the latest, not every step. */
+export const BEHIND_ACK_MS = 1500
+/** The least time between two rounds of updates to a seat that is behind and has not caught up. */
+export const CATCH_UP_EVERY_MS = 1000
+
+/** What put a seat behind: bytes its socket has not taken, or frames it has not acknowledged. */
+export type BehindRule = 'bytes' | 'ack'
+
+type StateUpdate = Extract<ServerMessage, { type: 'state-update' }>
+
 export class ClientConnection {
   /** Reset by every pong; SessionManager's heartbeat drops the socket at the limit. */
   missedPongs = 0
@@ -43,12 +53,25 @@ export class ClientConnection {
   readonly sent = new Map<string, SentState>()
   /** The seat could not keep up: it is sent no module state until the snapshot that follows the drain. */
   behind = false
+  /** The client joined with `acks`: its frames are numbered, and it says which it has applied. */
+  acks = false
+  /** The number of the last numbered frame. */
+  private lastNumber = 0
+  /** Numbered frames not acknowledged yet, oldest first, and when each was sent. */
+  private readonly unread: { n: number; at: number }[] = []
+  /** The acknowledgements lag (`BEHIND_ACK_MS`) and have not caught up since. */
+  private lagging = false
+  /** The newest update of each module held back while they do. */
+  private readonly held = new Map<string, StateUpdate>()
+  private heldTimer: NodeJS.Timeout | null = null
   /** Bytes of the last snapshot sent, allowed on top of the limit: a big one alone puts no seat behind. */
   snapshotBytes = 0
   /** When the last message arrived (the upgrade, before any): how long the seat has been silent. */
   lastMessageAt = Date.now()
-  private fellBehind: () => void = () => {}
+  private fellBehind: (rule: BehindRule) => void = () => {}
   private drained: () => void = () => {}
+  private heldDue: () => void = () => {}
+  private caughtUp: () => void = () => {}
   /** Runs as each write leaves the process; the last of a backlog finds the socket drained. */
   private readonly written = (err?: Error | null): void => {
     if (!err && this.behind && this.socket.bufferedAmount <= DRAINED_BYTES) {
@@ -83,9 +106,61 @@ export class ClientConnection {
   fallsBehind(): boolean {
     if (!this.behind && this.socket.bufferedAmount > BEHIND_BYTES + this.snapshotBytes) {
       this.behind = true
-      this.fellBehind()
+      this.fellBehind('bytes')
     }
     return this.behind
+  }
+
+  /** The number the next numbered frame goes out under; undefined for a seat that acknowledges none. */
+  get nextNumber(): number | undefined {
+    return this.acks ? this.lastNumber + 1 : undefined
+  }
+
+  /** The frame about to be written carries `nextNumber`: it waits for its acknowledgement from now. */
+  numbered(): void {
+    if (this.acks) this.unread.push({ n: ++this.lastNumber, at: Date.now() })
+  }
+
+  /** Whether the acknowledgements lag, marking the seat so when the oldest one owed is too old. */
+  lags(): boolean {
+    const oldest = this.unread[0]
+    if (!this.lagging && oldest && Date.now() - oldest.at > BEHIND_ACK_MS) {
+      this.lagging = true
+      this.fellBehind('ack')
+    }
+    return this.lagging
+  }
+
+  /** The client applied every frame up to `n`. With none owed, a seat that lagged has caught up. */
+  acknowledge(n: number): void {
+    while (this.unread[0] && this.unread[0].n <= n) this.unread.shift()
+    if (this.lagging && this.unread.length === 0) {
+      this.lagging = false
+      this.caughtUp()
+    }
+  }
+
+  /** Keep an update for later in place of any older one of its module; `onHeldDue` runs within a second. */
+  hold(msg: StateUpdate): void {
+    this.held.set(msg.module, msg)
+    this.heldTimer ??= setTimeout(() => {
+      this.heldTimer = null
+      this.heldDue()
+    }, CATCH_UP_EVERY_MS).unref()
+  }
+
+  /** A newer update of the module is on its way out: the one held is out of date. */
+  forget(module: string): void {
+    this.held.delete(module)
+  }
+
+  /** The updates held back, which are no longer held after this. */
+  takeHeld(): StateUpdate[] {
+    if (this.heldTimer) clearTimeout(this.heldTimer)
+    this.heldTimer = null
+    const held = [...this.held.values()]
+    this.held.clear()
+    return held
   }
 
   /** Bytes handed to the socket and not yet written out. */
@@ -93,8 +168,18 @@ export class ClientConnection {
     return this.socket.bufferedAmount
   }
 
-  onBehind(handler: () => void): void {
+  onBehind(handler: (rule: BehindRule) => void): void {
     this.fellBehind = handler
+  }
+
+  /** `handler` sends what was held back, to a seat that still lags. */
+  onHeldDue(handler: () => void): void {
+    this.heldDue = handler
+  }
+
+  /** `handler` sends what was held back, to a seat that has just acknowledged everything it was sent. */
+  onCaughtUp(handler: () => void): void {
+    this.caughtUp = handler
   }
 
   /** `handler` sends the snapshot that replaces everything the seat was not sent while behind. */
@@ -126,7 +211,10 @@ export class ClientConnection {
   }
 
   onClose(handler: (code: number) => void): void {
-    this.socket.on('close', handler)
+    this.socket.on('close', (code: number) => {
+      this.takeHeld()
+      handler(code)
+    })
   }
 
   /** Counts as unanswered until a pong arrives. */
@@ -158,6 +246,8 @@ function asClientMessage(value: unknown): ClientMessage | null {
         (msg.group === undefined || typeof msg.group === 'string')
         ? (msg as unknown as ClientMessage)
         : null
+    case 'ack':
+      return typeof msg.n === 'number' ? (msg as unknown as ClientMessage) : null
     case 'resync':
       return typeof msg.module === 'string' ? (msg as unknown as ClientMessage) : null
     case 'ping':

@@ -28,7 +28,7 @@ const notes = (): GameModule<Notes> => ({
 })
 
 /** A socket that holds what it is sent until `drain`; a fast one lets everything straight through. */
-function seat(manager: SessionManager, name: string, { slow = false, patches = true } = {}) {
+function seat(manager: SessionManager, name: string, { slow = false, patches = true, acks = false } = {}) {
   const queue: { size: number; written: () => void }[] = []
   const frames: Frame[] = []
   let onMessage: (raw: string) => void = () => {}
@@ -56,7 +56,7 @@ function seat(manager: SessionManager, name: string, { slow = false, patches = t
   const conn = new ClientConnection(socket as never, identity)
   manager.accept(conn)
   const say = (msg: unknown) => onMessage(JSON.stringify(msg))
-  say({ type: 'join', protocolVersion: PROTOCOL_VERSION, ...(patches ? { patches: true } : {}) })
+  say({ type: 'join', protocolVersion: PROTOCOL_VERSION, ...(patches ? { patches: true } : {}), ...(acks ? { acks: true } : {}) })
   let seq = 0
   return {
     frames,
@@ -119,6 +119,16 @@ describe('a seat whose socket cannot keep up', () => {
     expect(slow.module()).toHaveLength(5)
     slow.drain()
     expect(slow.snapshots()).toHaveLength(1)
+  })
+
+  it('is still allowed a big snapshot on its way out when a kept one follows it', () => {
+    const t = table()
+    const dm = seat(t, 'dm')
+    dm.write(BEHIND_BYTES * 4)
+    const slow = seat(t, 'slow', { slow: true, acks: true })
+    slow.say({ type: 'join', protocolVersion: PROTOCOL_VERSION, patches: true, acks: true })
+    for (let i = 0; i < 5; i++) dm.write(10)
+    expect(slow.module()).toHaveLength(5)
   })
 
   it('still gets the small frames, and a refresh asked for meanwhile is the one the drain brings', () => {

@@ -9,6 +9,7 @@ import { applyForward, type JournalChange } from '@dnd/mechanics/record'
 import { tokensModule, type TokensState } from '@dnd/mechanics/tokens'
 import { openDb } from '../db/db'
 import { createStores, HOLD_MS } from '../db/stores'
+import { forwardChanges } from '../modules/journal'
 import { ModuleRegistry, type DispatchContext } from '../modules/registry'
 import { Broadcaster, type Redactor } from './Broadcaster'
 import { ClientConnection, type Identity } from './ClientConnection'
@@ -139,6 +140,76 @@ describe('patches on the wire', () => {
     })
     broadcaster.sendTo(conn, update(moved(state, 't001', 8, 8)))
     expect(frames().at(-1)).toMatchObject({ type: 'state-patch', module: 'tokens', seq: 1 })
+  })
+})
+
+/** What the store hands back for the next command: the same state read out of its row, every object and array a new one. */
+const reread = <T>(state: T): T => JSON.parse(JSON.stringify(state)) as T
+
+describe('a state read again from its row', () => {
+  const patching = () => {
+    const seat = connection('dm', true)
+    const broadcaster = new Broadcaster(() => [seat.conn], (msg) => msg)
+    return { ...seat, say: (module: string, state: unknown, sceneId?: string) => broadcaster.sendTo(seat.conn, { type: 'state-update', module, state, ...(sceneId ? { sceneId } : {}) } as ServerMessage) }
+  }
+  const line = (i: number, more: object = {}) => ({ id: `line-${i}`, sceneId: SCENE, action: 'opened', at: 1000 + i, ...more })
+  const log = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => line(from + i))
+
+  it('sends no frame when nothing in it changed', () => {
+    const { say, raw } = patching()
+    const doors = { byScene: { [SCENE]: { d1: { open: false } } }, log: log(0, 150) }
+    say('doors', doors)
+    say('doors', reread(doors), SCENE)
+    expect(raw).toHaveLength(1)
+  })
+
+  it('sends a step as the moved token’s own fields, under 300 bytes, whatever lists the others carry', () => {
+    const { say, raw, frames } = patching()
+    const id = (i: number) => `tok_my4l1rhk6a9${10 + i}`
+    const sceneId = '7b1c9a52-6f3e-4d80-b1a7-5c2e8d9f0a31'
+    const sheet = { classes: [{ name: 'Paladin', level: 1 }], stats: { spellcasting: [{ name: 'Paladin', dc: 9, attack: 1 }] } }
+    const scene = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [id(i), { id: id(i), x: 10.5, y: 10.5, sheet, conditions: ['prone'] }]))
+    const state = { library: { pc: { sheet } }, byScene: { [sceneId]: scene } }
+    say('tokens', state)
+    const next = reread(state)
+    Object.assign(next.byScene[sceneId]![id(3)]!, { x: 11.5, y: 11.5 })
+    say('tokens', next, sceneId)
+    expect(frames().at(-1)).toEqual({
+      type: 'state-patch',
+      module: 'tokens',
+      seq: 2,
+      changes: [
+        { path: ['byScene', sceneId, id(3), 'x'], after: 11.5 },
+        { path: ['byScene', sceneId, id(3), 'y'], after: 11.5 },
+      ],
+    })
+    // Room for what grows over a night: the two frame numbers and the coordinates.
+    expect(Buffer.byteLength(raw.at(-1)!)).toBeLessThan(270)
+  })
+
+  it('sends the lines a log gained, not the log: on its own, at its cap, and written with a field left undefined', () => {
+    const { say, frames } = patching()
+    say('rolls', { log: log(0, 150) })
+    say('rolls', { log: [...log(0, 150), line(150, { text: undefined })] })
+    expect(frames().at(-1)).toMatchObject({ type: 'state-patch', changes: [{ path: ['log'], drop: 0, add: [line(150)] }] })
+    say('rolls', { log: [...log(1, 151), line(151)] })
+    expect(frames().at(-1)).toMatchObject({ type: 'state-patch', changes: [{ path: ['log'], drop: 1, add: [line(151)] }] })
+    const held = frames().slice(1).reduce((state: unknown, f) => applyForward(state, f.changes as JournalChange[]), frames()[0]!.state)
+    expect(held).toEqual({ log: log(1, 152) })
+  })
+
+  it('still sends a list one of whose items changed', () => {
+    const { say, frames } = patching()
+    const entries = [{ key: 'a', hp: 4 }, { key: 'b', hp: 9 }]
+    say('initiative', { entries, name: 'x'.repeat(200) })
+    say('initiative', { entries: [entries[0], { key: 'b', hp: 3 }], name: 'x'.repeat(200) })
+    expect(frames().at(-1)).toMatchObject({ changes: [{ path: ['entries'], after: [{ key: 'a', hp: 4 }, { key: 'b', hp: 3 }] }] })
+  })
+
+  it('leaves the session record’s own diff as it was: lists by identity', () => {
+    const state = { log: log(0, 3) }
+    expect(forwardChanges(state, reread(state))).toEqual([{ path: ['log'], after: state.log }])
+    expect(forwardChanges(state, { log: [...state.log, line(3)] })).toEqual([{ path: ['log'], drop: 0, add: [line(3)] }])
   })
 })
 

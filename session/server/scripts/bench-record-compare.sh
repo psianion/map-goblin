@@ -2,10 +2,12 @@
 # What a change costs a player's token move, against another commit, measured side by side.
 # Run from anywhere, on a machine doing nothing else (no tests, no build, no dev server):
 #
-#   bash session/server/scripts/bench-record-compare.sh [base-ref=main] [rounds=6] [state=none]
+#   bash session/server/scripts/bench-record-compare.sh [base-ref=main] [rounds=6] [state=none] [wire=whole]
 #
 # state: none (no fight), fight (the mover's turn in a running fight) or limit (the same with the
 # speed limit on; a base from before the speed limit runs its plain fight).
+#
+# wire: whole (every update whole, as the bot takes them) or patches (as a table tab does).
 #
 # It copies the base commit's server and rules source and the working tree's into a scratch folder, runs
 # bench-record.ts's speed mode on each in turn (warm and cold, `rounds` times each), and prints the
@@ -18,6 +20,7 @@ cd "$(dirname "$0")/.."
 base="${1:-main}"
 rounds="${2:-6}"
 state="${3:-none}"
+wire="${4:-whole}"
 tmp=".bench-record"
 trap 'rm -rf "$tmp"' EXIT
 rm -rf "$tmp"
@@ -34,7 +37,7 @@ done
 for temp in warm cold; do
   for _ in $(seq "$rounds"); do
     for v in base head; do
-      echo "$temp $v $(pnpm exec tsx "$tmp/$v/bench.ts" speed "$temp" "$state" 2>/dev/null | grep '^{')"
+      echo "$temp $v $(pnpm exec tsx "$tmp/$v/bench.ts" speed "$temp" "$state" "$wire" 2>/dev/null | grep '^{')"
     done
   done
 done > "$tmp/results.txt"

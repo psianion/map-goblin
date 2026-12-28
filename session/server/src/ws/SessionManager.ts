@@ -157,8 +157,13 @@ export class SessionManager {
       (msg) => this.handleMessage(conn, msg),
       (reason) => this.broadcaster.sendTo(conn, { type: 'error', code: 'invalid-command', message: reason }),
     )
-    conn.onBehind(() => this.note(conn, 'behind'))
+    conn.onBehind((rule) => this.note(conn, 'behind', { rule }))
     conn.onDrained(() => this.catchUp(conn))
+    conn.onHeldDue(() => this.broadcaster.sendHeld(conn))
+    conn.onCaughtUp(() => {
+      this.note(conn, 'caught-up', { rule: 'ack' })
+      this.broadcaster.sendHeld(conn)
+    })
     conn.onClose((code) => {
       this.note(conn, 'drop', { reason: 'closed', code, silentS: silentFor(conn) })
       this.connections.delete(conn)
@@ -326,7 +331,8 @@ export class SessionManager {
     if (msg.type === 'join') {
       // Patches are the client's to ask for; anything that leaves the flag out gets every update whole.
       conn.patches = msg.patches === true
-      return this.join(conn, msg.protocolVersion)
+      conn.acks = conn.patches && msg.acks === true
+      return this.join(conn, msg.protocolVersion, msg.full === true)
     }
 
     // Nothing before the handshake: a socket that skipped `join` skipped the protocol
@@ -385,6 +391,8 @@ export class SessionManager {
           activeSceneId: this.scenes(session).activeSceneId,
           players: [...session.players.values()],
         })
+      case 'ack':
+        return conn.acknowledge(msg.n)
       case 'resync': {
         // The module whole again, redacted for this seat; its patches follow on from it.
         const state = this.modules.readState(session.campaignId, msg.module)
@@ -395,7 +403,7 @@ export class SessionManager {
     }
   }
 
-  private join(conn: ClientConnection, protocolVersion: number): void {
+  private join(conn: ClientConnection, protocolVersion: number, full: boolean): void {
     if (protocolVersion !== PROTOCOL_VERSION) {
       // D8 — reject rather than guess at an unknown wire shape.
       this.broadcaster.sendTo(conn, {
@@ -418,8 +426,9 @@ export class SessionManager {
     }
 
     const session = this.sessionFor(sessionId, campaignId)
-    if (session.clients.has(conn)) this.note(conn, 'catch-up-asked')
-    else this.note(conn, 'join', { started: this.tableFlags(sessionId)?.started ?? null })
+    const again = session.clients.has(conn)
+    if (again && full) this.note(conn, 'catch-up-asked')
+    if (!again) this.note(conn, 'join', { started: this.tableFlags(sessionId)?.started ?? null })
     // Read before the supersede below, so a DM opening a second tab is not a *re*connect.
     const dmReturning = role === 'dm' && session.dmSeen && !hasConnectedDm(session)
 
@@ -449,16 +458,28 @@ export class SessionManager {
     session.clients.add(conn)
     if (role === 'dm') session.dmSeen = true
 
-    this.broadcaster.sendTo(conn, {
-      type: 'session-state',
-      state: this.snapshot(session, conn.identity),
-      you: player,
-    })
+    if (again && !full) this.resay(session, conn, player)
+    else this.broadcaster.sendTo(conn, { type: 'session-state', state: this.snapshot(session, conn.identity), you: player })
     if (role === 'dm') this.router.sayHistory(sessionId)
     // The templates standing on the table, after the snapshot, so the seat has a scene to put them on.
     for (const event of session.templates) this.broadcaster.sendTo(conn, { type: 'mark', event })
     this.broadcaster.broadcast(session.id, { type: 'player-joined', player }, conn)
     if (dmReturning) this.broadcaster.broadcast(session.id, { type: 'dm-reconnected' })
+  }
+
+  /**
+   * The table said again to a seat that already holds it. One that sends acks keeps its modules: it is
+   * sent the session's own fields, and whatever changed in a module as a difference. Any other gets
+   * the whole snapshot.
+   */
+  private resay(session: Session, conn: ClientConnection, you: PlayerInfo): void {
+    if (!conn.acks) {
+      return this.broadcaster.sendTo(conn, { type: 'session-state', state: this.snapshot(session, conn.identity), you })
+    }
+    this.broadcaster.sendTo(conn, { type: 'session-state', state: { ...this.described(session, conn.identity), modules: {} }, you, kept: true })
+    for (const [module, state] of Object.entries(this.modules.readAll(session.campaignId))) {
+      this.broadcaster.sendTo(conn, { type: 'state-update', module, state })
+    }
   }
 
   /** The one snapshot a seat gets in place of the updates it was too slow for. */
@@ -467,7 +488,7 @@ export class SessionManager {
     const player = session?.players.get(conn.identity.identityId)
     if (!session?.clients.has(conn) || !player) return
     this.broadcaster.sendTo(conn, { type: 'session-state', state: this.snapshot(session, conn.identity), you: player, catchUp: true })
-    this.note(conn, 'caught-up')
+    this.note(conn, 'caught-up', { rule: 'bytes' })
   }
 
   /** One net log line about a seat: never its name, its token or its address. */
@@ -521,7 +542,7 @@ export class SessionManager {
   /**
    * #47 — REST scene mutations (rename, visibility, publish, reorder, delete, upload) land
    * here so a live table hears about them without anyone rejoining: every connected client
-   * gets a fresh role-filtered snapshot, exactly what a re-`join` would have answered.
+   * is told the table again (`resay`), exactly what a re-`join` would have answered.
    * `changedSceneId` names a scene whose *map content* changed (re-publish); a session
    * currently playing it is also told `scene-changed`, which is what makes clients drop
    * their map and refetch it.
@@ -535,12 +556,7 @@ export class SessionManager {
       if (session.campaignId !== campaignId) continue
       for (const conn of session.clients) {
         const player = session.players.get(conn.identity.identityId)
-        if (!player) continue
-        this.broadcaster.sendTo(conn, {
-          type: 'session-state',
-          state: this.snapshot(session, conn.identity),
-          you: player,
-        })
+        if (player) this.resay(session, conn, player)
       }
       // A scene delete empties the undo history; the DM seats' buttons hear it here.
       this.router.sayHistory(session.id)
@@ -613,6 +629,11 @@ export class SessionManager {
 
   /** Scenes and the active one are read fresh: an upload between joins must show up. */
   private snapshot(session: Session, viewer: Viewer): SessionState {
+    return { ...this.described(session, viewer), modules: this.modules.snapshotModules(session.campaignId, viewer) }
+  }
+
+  /** Everything of a snapshot but the modules. */
+  private described(session: Session, viewer: Viewer): Omit<SessionState, 'modules'> {
     const { scenes, activeSceneId } = this.scenes(session)
     const campaignName = this.campaignName(session.campaignId)
     const coverAssetId = this.coverAssetId(session.campaignId)
@@ -635,7 +656,6 @@ export class SessionManager {
       ).map(({ id, name, mapId }) => ({ id, name, mapId })),
       activeSceneId,
       players: [...session.players.values()],
-      modules: this.modules.snapshotModules(session.campaignId, viewer),
     }
   }
 }

@@ -40,6 +40,15 @@ const SILENCE_CHECK_MS = 1000;
 const UNANSWERED_MS = 5000;
 /** …and is dead when this long brings nothing either. */
 const LAST_WORD_MS = 2000;
+/** The least time between two acknowledgements, while the page is looked at. */
+const ACK_EVERY_MS = 250;
+
+/**
+ * What every join of the table says. `patches`: a module's changes arrive as what changed, folded in
+ * by the session store. `acks`: this client says which numbered frames it has applied, so a seat that
+ * falls behind is sent the latest instead of every step.
+ */
+export const JOIN = { type: 'join', protocolVersion: PROTOCOL_VERSION, patches: true, acks: true } as const satisfies ClientMessage;
 
 export class WebSocketClient {
   readonly #opts: WebSocketClientOptions;
@@ -53,6 +62,10 @@ export class WebSocketClient {
   /** Runs from something sent to the next word from the server; and whether this socket has said any. */
   #answerTimer: ReturnType<typeof setTimeout> | null = null;
   #spoke = false;
+  /** The number of the last frame applied; when one was last acknowledged, and the timer to say the next. */
+  #applied = 0;
+  #ackedAt = 0;
+  #ackTimer: ReturnType<typeof setTimeout> | null = null;
   /** The page's animation frames: the loop's handle, when the last one ran, and the widest gap since the last ping. */
   #frame = 0;
   #framedAt: number | null = null;
@@ -97,7 +110,7 @@ export class WebSocketClient {
     // answers `join` with a full snapshot (§2.5), so a dropped command is a
     // no-op the user is told of (the store's `transmit`) and retries.
     this.#ws.send(JSON.stringify(msg));
-    if (msg.type !== 'ping' && msg.type !== 'join') this.#expectAnswer();
+    if (msg.type !== 'ping' && msg.type !== 'join' && msg.type !== 'ack') this.#expectAnswer();
     return true;
   }
 
@@ -120,6 +133,25 @@ export class WebSocketClient {
   #stopExpecting(): void {
     if (this.#answerTimer) clearTimeout(this.#answerTimer);
     this.#answerTimer = null;
+  }
+
+  /** Said a few times a second at most; at once in a hidden tab, whose timers the browser holds back. */
+  #acknowledge(n: number): void {
+    this.#applied = n;
+    const wait = this.#ackedAt + ACK_EVERY_MS - Date.now();
+    if (wait <= 0 || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) this.#sayApplied();
+    else this.#ackTimer ??= setTimeout(() => this.#sayApplied(), wait);
+  }
+
+  #sayApplied(): void {
+    this.#stopAcks();
+    this.#ackedAt = Date.now();
+    this.send({ type: 'ack', n: this.#applied });
+  }
+
+  #stopAcks(): void {
+    if (this.#ackTimer) clearTimeout(this.#ackTimer);
+    this.#ackTimer = null;
   }
 
   ping(): void {
@@ -183,8 +215,8 @@ export class WebSocketClient {
       this.#epoch += 1;
       this.#attempt = 0;
       this.#setStatus('open');
-      // `patches`: a module's changes arrive as what changed, folded in by the session store.
-      this.send({ type: 'join', protocolVersion: PROTOCOL_VERSION, patches: true });
+      this.#ackedAt = 0;
+      this.send(JOIN);
       this.#startPing();
     };
     ws.onmessage = (ev: MessageEvent) => this.#receive(ev.data);
@@ -252,6 +284,9 @@ export class WebSocketClient {
       this.#opts.onLatency?.(this.latencyMs);
     }
     this.#opts.onMessage?.(msg);
+    // After it was folded in: the server is told what this page has, not what reached the machine.
+    const { n } = msg as { n?: number };
+    if (n !== undefined) this.#acknowledge(n);
   }
 
   #setStatus(status: ConnectionStatus): void {
@@ -302,5 +337,6 @@ export class WebSocketClient {
     this.#silenceTimer = null;
     this.#stopFrames();
     this.#stopExpecting();
+    this.#stopAcks();
   }
 }

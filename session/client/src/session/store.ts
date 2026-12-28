@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import { notify } from '@dnd/ui/toast';
 import type { Polygon } from '@dnd/core/src/geometry/GeometryEngine';
-import { PROTOCOL_VERSION } from '@dnd/core/src/shared/protocol';
 import type {
   ClientMessage,
   HistoryStep,
@@ -22,7 +21,7 @@ import { renewSeat } from './auth';
 import { showToast } from './toasts';
 import { tokenSeat } from './dmTokens';
 import { decodePaintedArea } from './paintedArea';
-import { WebSocketClient } from './WebSocketClient';
+import { JOIN, WebSocketClient } from './WebSocketClient';
 import type { ConnectionStatus } from './WebSocketClient';
 
 // --- SyncMiddleware (§2.6) --------------------------------------------------
@@ -462,10 +461,11 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
     get().client?.connect();
   },
 
-  // The same `join` the scene list refreshes with. The backlog sits in the page as often as on
-  // the way to it, and the snapshot queues up behind it: so what is waiting is not applied.
+  // `full`: a `join` on an open socket brings only what changed, and this wants everything whole.
+  // The backlog sits in the page as often as on the way to it, and the snapshot queues up behind
+  // it: so what is waiting is not applied.
   catchUp: () => {
-    if (!get().client?.send({ type: 'join', protocolVersion: PROTOCOL_VERSION, patches: true })) return;
+    if (!get().client?.send({ ...JOIN, full: true })) return;
     lastTrip = 0;
     caughtUpAt = Date.now();
     set({ behindMs: null, catchingUp: true });
@@ -505,6 +505,13 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
           // a dropped connection fetches the map again if its fog or doors moved meanwhile.
           const live = msg.state.scenes.find((s) => s.id === msg.state.activeSceneId);
           if (live) announceRepublish(get().session, live.id, live.mapId);
+          // The scenes, the roster and the campaign said again; the modules held stand, and what
+          // changed in them follows as patches. A catch-up still waits for its whole snapshot.
+          if (msg.kept) {
+            const held = get().session;
+            if (held) set({ session: { ...msg.state, modules: held.modules }, you: msg.you });
+            break;
+          }
           // Every module whole: the server's patches for each follow on from frame 0.
           moduleSeqs.clear();
           resyncing.clear();
