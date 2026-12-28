@@ -148,8 +148,12 @@ export type StatePatchChange = { path: readonly string[]; after?: unknown } | { 
 export type ClientMessage =
   // Token already presented at WS upgrade. `patches`: this client takes `state-patch` frames in
   // place of whole `state-update`s. Additive, so no version bump: a client that leaves it out
-  // (the bot, the scripts) keeps getting every update whole.
-  | { type: 'join'; protocolVersion: number; patches?: true }
+  // (the bot, the scripts) keeps getting every update whole. `acks` (with `patches`): this client
+  // answers numbered frames with `ack`, so the server knows when it is behind, and takes a `kept`
+  // session-state. `full`: on a socket already joined, send every module whole again. Both additive.
+  | { type: 'join'; protocolVersion: number; patches?: true; acks?: true; full?: true }
+  // The `n` of the last frame this client has applied, a few times a second at most.
+  | { type: 'ack'; n: number }
   // v7 — `group`: steps with the same group from the same seat undo as one (a drag, a stroke).
   // `streamed`: one step of a move still in progress (a drag); the move that ends it is sent
   // without it. The server may hold a streamed step back from its database for a moment.
@@ -167,13 +171,16 @@ export type ClientMessage =
 
 export type ServerMessage =
   // Full snapshot (join/reconnect). `catchUp`: sent instead of the updates a seat too slow for them
-  // was not given, map geometry among them.
-  | { type: 'session-state'; state: SessionState; you: PlayerInfo; catchUp?: true }
+  // was not given, map geometry among them. `kept`, only to a client that joined with `acks` and
+  // holds the modules already: `state.modules` is empty and what the client holds stands; whatever
+  // changed in it follows as ordinary updates. `n`, here and below, only to such a client: the
+  // frame's number on this socket, for its `ack`.
+  | { type: 'session-state'; state: SessionState; you: PlayerInfo; catchUp?: true; kept?: true; n?: number }
   // `seq` only to a client that joined with `patches`: the count its patches follow on from.
-  | { type: 'state-update'; module: string; state: unknown; seq?: number }
+  | { type: 'state-update'; module: string; state: unknown; seq?: number; n?: number }
   // Only to a client that joined with `patches`: what changed in a module since the frame
   // numbered `seq - 1`, redacted for that seat like a whole update.
-  | { type: 'state-patch'; module: string; seq: number; changes: StatePatchChange[] }
+  | { type: 'state-patch'; module: string; seq: number; changes: StatePatchChange[]; n?: number }
   // `mapId` lets a client key its map cache on (sceneId, mapId): a republish of the
   // active scene re-broadcasts the same sceneId with a new mapId. `hidden`: the scene is marked
   // hidden from players, and they see it now that it is live (the DM's table says so).

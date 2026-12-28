@@ -70,7 +70,7 @@ function seat({ role = 'dm' as Identity['role'], id = DM_ID, slow = false, servi
   const identity: Identity = { identityId: id, name: NAME, role, sessionId: 's1', campaignId: 'c1', ...(service ? { service: true as const } : {}) }
   manager.accept(new ClientConnection(socket as never, identity))
   const say = (msg: unknown): void => onMessage(JSON.stringify(msg))
-  const joinTable = (): void => say({ type: 'join', protocolVersion: PROTOCOL_VERSION })
+  const joinTable = (more: object = {}): void => say({ type: 'join', protocolVersion: PROTOCOL_VERSION, ...more })
   if (joins) joinTable()
   return { frames, say, joinTable, close: (code: number) => onClose(code) }
 }
@@ -137,10 +137,12 @@ describe('the net log', () => {
     ])
   })
 
-  it('writes the first join of a socket with whether the table had started, and a later one as a catch-up asked for', async () => {
+  it('writes the first join of a socket with whether the table had started, and a later one only as the catch-up it asks for', async () => {
     table(log, { started: false })
     const dm = seat()
+    // The refresh after a map upload: not a catch-up.
     dm.joinTable()
+    dm.joinTable({ full: true })
     seat({ role: 'player', id: 'short' })
     seat({ id: 'bot', service: true })
     expect(await lines()).toEqual([
@@ -185,11 +187,11 @@ describe('the net log', () => {
     seat({ slow: true })
     for (let i = 0; i < 8; i++) player.say({ type: 'command', module: 'notes', action: 'write', payload: { size: BEHIND_BYTES / 2 }, seq: i })
     const behind = await lines('behind')
-    expect(behind).toEqual([{ ...FROM_DM, event: 'behind', bufferedAmount: expect.any(Number) as number }])
+    expect(behind).toEqual([{ ...FROM_DM, event: 'behind', rule: 'bytes', bufferedAmount: expect.any(Number) as number }])
     expect(behind[0]!.bufferedAmount).toBeGreaterThan(BEHIND_BYTES)
     expect(await lines('caught-up')).toEqual([])
     while (slowQueue.length) slowQueue.shift()!.written()
-    expect(await lines('caught-up')).toHaveLength(1)
+    expect((await lines('caught-up')).map((l) => l.rule)).toEqual(['bytes'])
     expect(await lines('behind')).toHaveLength(1)
     expect(readFileSync(path(), 'utf8')).not.toContain(NAME)
   })

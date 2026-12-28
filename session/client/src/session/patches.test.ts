@@ -69,6 +69,24 @@ describe('state patches on the table', () => {
     expect(Object.keys(tokensNow().byScene[SCENE]!)).toEqual(['t0', 't2']);
   });
 
+  it('keeps every module, and its place in the patches, through a snapshot that says they are kept', () => {
+    useSessionStore.getState().applyServerMessage(snapshot({ tokens: tokens(3) }));
+    const patch = (seq: number, x: number): ServerMessage => ({ type: 'state-patch', module: 'tokens', seq, changes: [{ path: ['byScene', SCENE, 't1', 'x'], after: x }] });
+    useSessionStore.getState().applyServerMessage(patch(1, 5));
+    const held = tokensNow();
+    const snapshots = useSessionStore.getState().snapshots;
+    const again = snapshot({}) as Extract<ServerMessage, { type: 'session-state' }>;
+    const state = { ...again.state, activeSceneId: 'scene-2', scenes: [{ id: 'scene-2', name: 'Keep', mapId: 'm2' }] };
+    useSessionStore.getState().applyServerMessage({ ...again, state, kept: true });
+    expect(useSessionStore.getState().session).toEqual({ ...state, modules: { tokens: held } });
+    expect(tokensNow()).toBe(held);
+    // Not a jump: what is held is still the present, not history told again.
+    expect(useSessionStore.getState().snapshots).toBe(snapshots);
+    useSessionStore.getState().applyServerMessage(patch(2, 6));
+    expect(tokensNow().byScene[SCENE]!.t1!.x).toBe(6);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('asks once for the module whole when a patch skips a number, and applies nothing until it comes', () => {
     useSessionStore.getState().applyServerMessage(snapshot({ tokens: tokens(3) }));
     const held = tokensNow();

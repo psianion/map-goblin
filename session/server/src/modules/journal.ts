@@ -31,34 +31,54 @@ export interface WalkStats {
   visited: number
 }
 
-/** What changed from `before` to `now`, forward only. Unchanged subtrees are skipped by reference. */
-export function forwardChanges(before: unknown, now: unknown, stats?: WalkStats): JournalChange[] {
+/** Whether two items of a list are the same item. */
+type Same = (a: unknown, b: unknown) => boolean
+const identical: Same = (a, b) => a === b
+
+/**
+ * Equal as JSON keeps them: a field left undefined is a field that is not there. For two states
+ * read from the store apart, which share no object (the frames the Broadcaster sends).
+ */
+export const sameValue: Same = (a, b) => {
+  if (a === b) return true
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, i) => sameValue(item, b[i]))
+  if (!isPlain(a) || !isPlain(b)) return false
+  for (const key of Object.keys(a)) if (!sameValue(a[key], b[key])) return false
+  for (const key of Object.keys(b)) if (b[key] !== undefined && !has(a, key)) return false
+  return true
+}
+
+/**
+ * What changed from `before` to `now`, forward only. Unchanged subtrees are skipped by reference;
+ * so are a list's items, unless `same` says otherwise.
+ */
+export function forwardChanges(before: unknown, now: unknown, stats?: WalkStats, same: Same = identical): JournalChange[] {
   const out: JournalChange[] = []
-  walk(before, now, [], out, stats)
+  walk(before, now, [], out, same, stats)
   return out
 }
 
-function walk(a: unknown, b: unknown, path: string[], out: JournalChange[], stats?: WalkStats): void {
+function walk(a: unknown, b: unknown, path: string[], out: JournalChange[], same: Same, stats?: WalkStats): void {
   if (stats) stats.visited++
   if (a === b) return
   if (isPlain(a) && isPlain(b)) {
     for (const key of Object.keys(a)) {
       path.push(key)
-      walk(a[key], b[key], path, out, stats)
+      walk(a[key], b[key], path, out, same, stats)
       path.pop()
     }
     for (const key of Object.keys(b)) {
       if (has(a, key)) continue
       path.push(key)
-      walk(undefined, b[key], path, out, stats)
+      walk(undefined, b[key], path, out, same, stats)
       path.pop()
     }
     return
   }
   if (Array.isArray(a) && Array.isArray(b)) {
     // A copied array holding the very same items is no change.
-    if (a.length === b.length && a.every((item, i) => item === b[i])) return
-    const tail = appended(a, b)
+    if (a.length === b.length && a.every((item, i) => same(item, b[i]))) return
+    const tail = appended(a, b, same)
     if (tail) {
       out.push({ path: [...path], ...tail })
       return
@@ -69,15 +89,15 @@ function walk(a: unknown, b: unknown, path: string[], out: JournalChange[], stat
 
 /**
  * `b` as `a` with `drop` items gone from the front and `add` appended, items compared by
- * reference; null when it is not. A capped log that took one line is one line, not 200.
+ * `same`; null when it is not. A capped log that took one line is one line, not 200.
  */
-function appended(a: readonly unknown[], b: readonly unknown[]): { drop: number; add: unknown[] } | null {
+function appended(a: readonly unknown[], b: readonly unknown[], same: Same): { drop: number; add: unknown[] } | null {
   if (a.length === 0 || b.length === 0) return null
-  const drop = a.indexOf(b[0])
+  const drop = a.findIndex((item) => same(item, b[0]))
   if (drop < 0) return null
   const kept = a.length - drop
   if (kept > b.length) return null
-  for (let i = 1; i < kept; i++) if (a[drop + i] !== b[i]) return null
+  for (let i = 1; i < kept; i++) if (!same(a[drop + i], b[i])) return null
   return { drop, add: b.slice(kept) }
 }
 
