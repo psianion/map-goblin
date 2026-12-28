@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import {
   Button,
   DropdownMenu,
@@ -17,7 +17,7 @@ import {
   Separator,
   cn,
 } from '@dnd/ui';
-import { Bookmark, ChevronDown, LocateFixed, Pause, Play, ScrollText, Volume2, VolumeX } from '@dnd/ui/icons';
+import { Bookmark, ChevronDown, LocateFixed, Pause, Play, ScrollText, Share2, Volume2, VolumeX } from '@dnd/ui/icons';
 import { useAsPlayers } from '../modules/fog/asPlayers';
 import { setSoundSettings, useSoundSettings } from '../modules/sound/settings';
 import { StoryOverlay } from '../modules/story/StoryOverlay';
@@ -30,6 +30,7 @@ import { startDirector, useDirector } from '../replay/director';
 import { EndCard } from '../replay/EndCard';
 import { usePlayer, type ReplaySpeed, type ReplayStatus } from '../replay/player';
 import { RouteLayer } from '../replay/RouteLayer';
+import { ShareSheet } from '../replay/ShareSheet';
 import { ran, replayPath, sittingDate } from '../replay/sittings';
 import { Story } from '../replay/Story';
 import { Tip } from '../replay/Tip';
@@ -46,6 +47,7 @@ import { ZoomControls } from '../shell/ZoomControls';
 import '../shell/sheets';
 
 registerSheet({ id: 'chapters', Component: ChaptersSheet, roles: ['dm'] });
+registerSheet({ id: 'share', Component: ShareSheet, roles: ['dm'] });
 
 const SPEEDS: { value: string; label: string; testId: string }[] = [
   { value: '1', label: '1×', testId: 'replay-speed-1' },
@@ -80,9 +82,14 @@ const STATES: Record<Exclude<ReplayStatus, 'idle' | 'loading' | 'ready'>, { titl
     text: 'Try again. If it keeps failing, the map may be gone from the server.',
     retry: true,
   },
+  gone: {
+    title: 'This link does not open a night',
+    text: 'It may have been stopped. Ask your DM for a new one.',
+    retry: false,
+  },
 };
 
-function StateCard({ state, onRetry }: { state: keyof typeof STATES; onRetry: () => void }) {
+function StateCard({ state, shared, onRetry }: { state: keyof typeof STATES; shared: boolean; onRetry: () => void }) {
   const { title, text, retry } = STATES[state];
   return (
     <div className="flex h-full items-center justify-center bg-bg p-4 text-text" data-page="replay" data-testid="replay-state" data-state={state}>
@@ -91,9 +98,11 @@ function StateCard({ state, onRetry }: { state: keyof typeof STATES; onRetry: ()
         <p className="text-sm text-text-2">{text}</p>
         <div className="flex gap-2">
           {retry && <PrimaryButton onClick={onRetry}>Try again</PrimaryButton>}
-          <Button variant="outline" size="sm" onClick={() => navigate('/host')}>
-            Host page
-          </Button>
+          {!shared && (
+            <Button variant="outline" size="sm" onClick={() => navigate('/host')}>
+              Host page
+            </Button>
+          )}
         </div>
       </FloatBox>
     </div>
@@ -155,8 +164,9 @@ function DateChip() {
   );
 }
 
-/** Top left: the scene on screen and the night it was played. */
+/** Top left: the night's own name, else the scene on screen, and the night it was played. */
 function ReplayTitle() {
+  const title = usePlayer((s) => s.edits.title);
   const name = useSessionStore((s) => {
     const session = s.session;
     return session?.scenes.find((sc) => sc.id === session.activeSceneId)?.name ?? null;
@@ -164,32 +174,53 @@ function ReplayTitle() {
   return (
     <FloatBox className={cn('absolute top-3 left-3 flex h-11 max-w-[calc(100%-1.5rem)] items-center gap-2 py-0 pr-2 pl-3 sm:max-w-md', CONTROLS)} data-chrome data-testid="replay-title">
       <span className="min-w-0 truncate text-sm font-medium text-text" data-testid="replay-scene">
-        {name || 'Unnamed scene'}
+        {title || name || 'Unnamed scene'}
       </span>
       <DateChip />
     </FloatBox>
   );
 }
 
-/** Top right: whose eyes the map is drawn for, the Chapters, the Log, and the zoom. */
+/**
+ * Top right: whose eyes the map is drawn for, the Chapters, the Log, Share, and the zoom. A shared
+ * night has the Chapters and the zoom alone, and the players' cut has one pair of eyes.
+ */
 function ReplayTopRight() {
   const asPlayers = useAsPlayers((s) => s.on);
   const sheet = useSheet()?.id;
+  const shared = usePlayer((s) => s.shared !== null);
+  const cut = usePlayer((s) => s.cut === 'on');
+  const shareable = usePlayer((s) => s.sitting !== null);
   return (
-    <FloatBox className={cn('absolute top-3 right-3 flex h-11 items-center gap-1 px-1.5 py-0 max-sm:top-16', CONTROLS)} data-chrome data-testid="replay-bar">
-      <Seg
-        aria-label="Whose view"
-        options={VIEWS}
-        value={asPlayers ? 'players' : 'dm'}
-        onValueChange={(v) => useAsPlayers.getState().set(v === 'players')}
-      />
-      <Separator orientation="vertical" className="mx-1 h-5" />
+    // The DM's five words fit a phone without their icons.
+    <FloatBox className={cn('absolute top-3 right-3 flex h-11 items-center gap-1 px-1.5 py-0 max-sm:top-16', !shared && 'max-sm:[&_svg]:hidden', CONTROLS)} data-chrome data-testid="replay-bar">
+      {!shared && (
+        <>
+          <Seg
+            aria-label="Whose view"
+            options={VIEWS}
+            // Neither, while the players' cut plays: it is nobody's view of the night but theirs.
+            value={cut ? '' : asPlayers ? 'players' : 'dm'}
+            disabled={cut}
+
+            onValueChange={(v) => useAsPlayers.getState().set(v === 'players')}
+          />
+          <Separator orientation="vertical" className="mx-1 h-5" />
+        </>
+      )}
       <SecondaryButton icon={Bookmark} active={sheet === 'chapters'} data-testid="replay-chapters" onClick={() => toggleSheet('chapters')}>
         Chapters
       </SecondaryButton>
-      <SecondaryButton icon={ScrollText} active={sheet === 'log'} data-testid="replay-log" onClick={() => toggleSheet('log')}>
-        Log
-      </SecondaryButton>
+      {!shared && (
+        <SecondaryButton icon={ScrollText} active={sheet === 'log'} data-testid="replay-log" onClick={() => toggleSheet('log')}>
+          Log
+        </SecondaryButton>
+      )}
+      {!shared && shareable && (
+        <SecondaryButton icon={Share2} active={sheet === 'share'} data-testid="replay-share" onClick={() => toggleSheet('share')}>
+          Share
+        </SecondaryButton>
+      )}
       <Separator orientation="vertical" className="mx-1 h-5 max-sm:hidden" />
       <ZoomControls className="max-sm:hidden" />
     </FloatBox>
@@ -407,27 +438,33 @@ function Shell({ children }: { children: ReactNode }) {
 /**
  * Session replay (plan §5.4): `/replay/<sessionId>?sitting=<n>`, DM only. One evening of a
  * recorded session (the latest when none is named) played on the table screen, paused on its
- * first moment until Play.
+ * first moment until Play. `/watch/<key>` is the same page for a night the DM shared: the players'
+ * cut, for anybody, with none of the DM's controls.
  */
-export default function Replay({ sessionId, sitting }: { sessionId: string; sitting?: number }) {
+export default function Replay({ sessionId, sitting, shareKey }: { sessionId: string; sitting?: number; shareKey?: undefined } | { shareKey: string; sessionId?: undefined; sitting?: undefined }) {
   const status = usePlayer((s) => s.status);
   const found = usePlayer((s) => s.timeline !== null);
 
+  const load = useCallback(() => {
+    const { load: open, loadShared } = usePlayer.getState();
+    void (shareKey === undefined ? open(sessionId, sitting) : loadShared(shareKey));
+  }, [sessionId, sitting, shareKey]);
+
   useEffect(() => {
-    void usePlayer.getState().load(sessionId, sitting);
+    load();
     return () => {
       usePlayer.getState().unload();
-      if (openSheetNow()?.id === 'chapters') closeSheet();
+      if (['chapters', 'share'].includes(openSheetNow()?.id ?? '')) closeSheet();
     };
-  }, [sessionId, sitting]);
+  }, [load]);
 
   if (status === 'ready') return <ReplayTable />;
   if (status === 'idle' || status === 'loading') {
     return (
       <Shell>
-        <LoadingScreen title="Opening the recording" steps={['Reading the record', 'Loading the map']} current={found ? 1 : 0} />
+        <LoadingScreen title={shareKey === undefined ? 'Opening the recording' : 'Opening the night'} steps={['Reading the record', 'Loading the map']} current={found ? 1 : 0} />
       </Shell>
     );
   }
-  return <StateCard state={status} onRetry={() => void usePlayer.getState().load(sessionId, sitting)} />;
+  return <StateCard state={status} shared={shareKey !== undefined} onRetry={load} />;
 }

@@ -4,6 +4,7 @@
 // token that is already on the table.
 
 import type { Viewer } from '../contract'
+import type { WalkGrid } from './walk'
 
 export type TokenSize = 'tiny' | 'small' | 'medium' | 'large' | 'huge' | 'gargantuan'
 
@@ -73,8 +74,19 @@ export interface SheetStats {
   /** Per casting class, at most 6: name ≤ 40, dc 1..40, attack -10..30. */
   spellcasting?: { name: string; dc?: number; attack?: number }[]
   /** Bonuses seen in the character's own rolls. Skill names lower-cased, ≤ 40, at most 30; values -20..40. */
-  seen?: { skills?: Record<string, number>; saves?: Partial<Record<AbilityKey, number>>; initiative?: number }
+  seen?: {
+    skills?: Record<string, number>
+    /** How the sheet called a skill's proficiency in that roll ("Expertise"), ≤ 40. */
+    proficiencies?: Record<string, string>
+    checks?: Partial<Record<AbilityKey, number>>
+    saves?: Partial<Record<AbilityKey, number>>
+    initiative?: number
+  }
 }
+
+/** Where a character's typed bonus for a roll is kept: `skill:sleightofhand`, `check:dex`, `save:dex`, `initiative`. */
+export const bonusKey = (kind: 'skill' | 'check' | 'save' | 'initiative', name = ''): string =>
+  kind === 'initiative' ? kind : `${kind}:${name.toLowerCase().replace(/[^a-z]/g, '').slice(0, 40)}`
 
 /** Library entry (campaign-scoped). */
 export interface TokenDef {
@@ -136,6 +148,12 @@ export interface TokenDef {
   concentration?: string
   /** Death saves while at 0 hit points, each 0..3. Hidden wherever `hp` is. */
   deathSaves?: { passed: number; failed: number }
+  /**
+   * Bonuses the player typed on the roll pill (`pc-set-bonus`), by {@link bonusKey}, -40..40. A
+   * roll from the linked sheet that shows the same bonus takes the typed one away, so the newer
+   * wins. Sent to the DM and the character's own seat only.
+   */
+  bonuses?: Record<string, number>
 }
 
 /** Placed instance (scene-scoped). */
@@ -172,6 +190,45 @@ export interface Token extends TokenDef {
    * A seat sees the level its token stands on, and only the tokens on that level.
    */
   levelId?: string
+  /**
+   * The DM's table speed in feet. It wins over `speed` until cleared (`speedOf`), and no sheet
+   * sync or type edit touches it.
+   */
+  speedOverride?: number
+}
+
+/** Where the turn of the token whose turn it is began: what the speed limit counts from. */
+export interface TurnStart {
+  tokenId: string
+  x: number
+  y: number
+  /** Cells walked before (x, y): the DM moved the token in the middle of its turn. */
+  spent: number
+}
+
+/** The cells a token can reach this turn, each as its low corner, x and y in turn. */
+export interface TokenReach {
+  tokenId: string
+  /** Within its speed. */
+  near: number[]
+  /** Past that, within a Dash. */
+  far: number[]
+  /** Its speed, and the side of a square, in feet. */
+  speed: number
+  cellFeet: number
+  /**
+   * The squares it can stand on: `near` then `far` for a token one cell wide, else `at`, one
+   * square per spot (the up-left of the middle ones for an even width). In step with them, the
+   * feet walked this turn to stop there and the place in the list of the square it is reached
+   * from. The first is the square the walk starts on, reached from itself.
+   */
+  feet: number[]
+  from: number[]
+  at?: number[]
+  /** With `at`: how many of its squares the token fits; the rest are only walked through. */
+  stands?: number
+  /** Shut off from its turn's start since: the walk starts where the token stands. */
+  cutOff?: true
 }
 
 /** Where the party appears when the table starts: a rectangle of cells, corners inclusive. */
@@ -194,6 +251,13 @@ export interface TokensState {
    * on rows written before it; never sent to players.
    */
   levelSpots?: Record<string, Record<string, PartyStartArea>>
+  /** Per scene with a fight running (`turn-start`). Never sent to players. */
+  turnStart?: Record<string, TurnStart>
+  /**
+   * Never stored, only in a seat's copy while a fight runs, by token id: a player's own tokens in
+   * the turn order, and for the DM the token whose turn it is.
+   */
+  reach?: Record<string, TokenReach>
 }
 
 /** Why a player's character command was refused, at the head of the message. */
@@ -236,7 +300,28 @@ export interface SceneVision {
   known(levelId: string | undefined, x: number, y: number): boolean
   /** The level a token's `levelId` puts it on: its own when the map has it, else Level 1. */
   levelOf?(levelId: string | undefined): string
+  /** What a token walks on, for counting its steps. Absent or null where `walkRefusal` is absent. */
+  walkGround?(token: Token): WalkGround | null
 }
+
+/** One level's walk grid as the players have it. */
+export interface WalkGround {
+  grid: WalkGrid
+  /** Whether the players have the ground of a cell. */
+  known(i: number): boolean
+  /** Differs whenever `known` could answer differently. */
+  knownKey: string
+  /** Feet across one cell. */
+  cellFeet: number
+}
+
+/** The fight running on a scene: whose turn it is, and every token in the turn order. */
+export interface Fight {
+  turnTokenId: string | null
+  tokenIds: ReadonlySet<string>
+}
+/** Null when no fight is running on the scene; one still rolling initiative is not running. */
+export type FightOf = (sceneId: string) => Fight | null
 
 /**
  * Why a space refused a token, as a stable prefix on the refusal message.
@@ -252,6 +337,9 @@ export const ROOM_UNEXPLORED = 'room-unexplored'
 export const OUTSIDE_MAP = 'outside-map'
 /** The spot is ground, but rock or a wall fills the cell. */
 export const SOLID_GROUND = 'solid-ground'
+/** The speed limit: a player's move off turn, and one past a Dash. The sentence after is shown as it is. */
+export const NOT_YOUR_TURN = 'not-your-turn'
+export const TOO_FAR = 'too-far'
 
 /** Internal: the server clears every effect timer on a scene when its encounter ends. */
 export const CLEAR_EFFECTS = 'clear-effects'
@@ -297,5 +385,7 @@ export interface TableFlags {
   started: boolean
   playersMakePcs: boolean
   lobbyShowsScene: boolean
+  /** In a fight, players move on their own turn and no farther than a Dash. */
+  speedLimit: boolean
 }
 export type TableOf = (scope: { campaignId: string; sessionId: string }) => TableFlags | null

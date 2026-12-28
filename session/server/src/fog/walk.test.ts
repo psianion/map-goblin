@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { rebaseRegion, setCells, type FogState, type SceneFog } from '@dnd/mechanics/fog'
 import { CROSSING_BLOCKED } from '@dnd/mechanics/crossings'
 import { doorsModule, type AuthoredDoor, type DoorsState } from '@dnd/mechanics/doors'
-import { MOVE_BLOCKED, SOLID_GROUND, OUTSIDE_MAP, ROOM_UNEXPLORED, type Token, type TokensState } from '@dnd/mechanics/tokens'
+import { MOVE_BLOCKED, SOLID_GROUND, OUTSIDE_MAP, ROOM_UNEXPLORED, cellAt, floodReach, type Token, type TokensState } from '@dnd/mechanics/tokens'
 import { openDb } from '../db/db'
 import { createStores } from '../db/stores'
 import { ensureClipperReady } from './clipperBoot'
@@ -114,6 +114,26 @@ describe('stand and move (§2.3)', () => {
     expect(wall.walk({ x: 13.5, y: 15.5 }, { x: 15.5, y: 15.5 })).toMatch(new RegExp(`^${CROSSING_BLOCKED} impassable`))
     const short = table(withPlateau([[14, 12], [15, 12], [15, 19], [14, 19]]))
     expect(short.walk({ x: 13.5, y: 15.5 }, { x: 15.5, y: 15.5 })).toBeNull()
+  })
+
+  it('hands the speed limit the same ground: the live door, the cleared cells and the cell’s size in feet', () => {
+    const ground = (map = MAP, fog?: Parameters<typeof table>[1], doors?: DoorsState) =>
+      table(map, fog, doors).vision.visionOf(SCENE, PLAYER)!.walkGround!({ id: 'pc', x: 13.5, y: 7.5 } as Token)!
+    const steps = (g: ReturnType<typeof ground>) => floodReach(g.grid, cellAt(g.grid, 13.5, 7.5), 6, g.known)
+    const shut = ground()
+    expect(steps(shut).has(cellAt(shut.grid, 11.5, 7.5))).toBe(false)
+    const open = ground(MAP, undefined, { byScene: { [SCENE]: { 'door-hall': { open: true, locked: false, revealed: true } } } })
+    expect(steps(open).get(cellAt(open.grid, 11.5, 7.5))).toBe(2)
+    expect(shut.cellFeet).toBe(5)
+
+    // Fog on with nothing cleared: only the square it stands on, under another key.
+    const fogged = ground(MAP, () => ({ on: true }))
+    expect(steps(fogged).size).toBe(1)
+    expect(fogged.knownKey).not.toBe(shut.knownKey)
+
+    const metric = JSON.parse(MAP)
+    metric.mapSettings.cellScale = { value: 1.5, unit: 'm' }
+    expect(ground(JSON.stringify(metric)).cellFeet).toBe(5)
   })
 
   it('says blocked, naming nothing, when the only way in is a secret door nobody found', () => {

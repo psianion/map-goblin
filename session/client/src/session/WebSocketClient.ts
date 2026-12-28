@@ -33,12 +33,30 @@ export interface WebSocketClientOptions {
 const BACKOFF_MIN_MS = 500;
 const BACKOFF_MAX_MS = 8000;
 const DEFAULT_PING_MS = 10_000;
+/** No message of any kind for this long, with pings going out: the link is dead whatever the browser says. */
+const SILENT_MS = 25_000;
+const SILENCE_CHECK_MS = 1000;
+/** Nothing at all for this long after something was sent: the link is asked at once… */
+const UNANSWERED_MS = 5000;
+/** …and is dead when this long brings nothing either. */
+const LAST_WORD_MS = 2000;
 
 export class WebSocketClient {
   readonly #opts: WebSocketClientOptions;
   #ws: WebSocket | null = null;
   #retryTimer: ReturnType<typeof setTimeout> | null = null;
   #pingTimer: ReturnType<typeof setInterval> | null = null;
+  #silenceTimer: ReturnType<typeof setInterval> | null = null;
+  /** When the last message of any kind arrived, and whether the link was asked once more since. */
+  #heardAt = 0;
+  #doubted = false;
+  /** Runs from something sent to the next word from the server; and whether this socket has said any. */
+  #answerTimer: ReturnType<typeof setTimeout> | null = null;
+  #spoke = false;
+  /** The page's animation frames: the loop's handle, when the last one ran, and the widest gap since the last ping. */
+  #frame = 0;
+  #framedAt: number | null = null;
+  #stallMs = 0;
   #attempt = 0;
   #stopped = false;
   /** Bumped by `close()` and by every socket that opens, so a late refusal answer can tell it is stale. */
@@ -72,18 +90,79 @@ export class WebSocketClient {
     this.#setStatus('closed');
   }
 
-  /** Returns false when the socket is down — S1 drops rather than queues, see below. */
+  /** Whether the message went out: false when the socket is down. Dropped rather than queued, see below. */
   send(msg: ClientMessage): boolean {
     if (!this.#ws || this.#ws.readyState !== WebSocket.OPEN) return false;
     // ponytail: no outbound queue. Reconnect replays nothing because the server
     // answers `join` with a full snapshot (§2.5), so a dropped command is a
-    // no-op the user retries. Add a queue only if a lost command ever matters.
+    // no-op the user is told of (the store's `transmit`) and retries.
     this.#ws.send(JSON.stringify(msg));
+    if (msg.type !== 'ping' && msg.type !== 'join') this.#expectAnswer();
     return true;
   }
 
+  /**
+   * Someone at work notices a dead link sooner than a quiet table does. Not before the socket's
+   * first word: the snapshot may be long on its way, and a link dropped for that would never join.
+   */
+  #expectAnswer(): void {
+    if (!this.#spoke || !this.#silenceTimer || this.#answerTimer) return;
+    const after = (ms: number, then: () => void): void => {
+      this.#answerTimer = setTimeout(then, ms);
+    };
+    after(UNANSWERED_MS, () => {
+      this.ping();
+      // In two halves: a page that stood still through the first still reads what was waiting.
+      after(LAST_WORD_MS / 2, () => after(LAST_WORD_MS / 2, () => this.#replace()));
+    });
+  }
+
+  #stopExpecting(): void {
+    if (this.#answerTimer) clearTimeout(this.#answerTimer);
+    this.#answerTimer = null;
+  }
+
   ping(): void {
-    this.send({ type: 'ping', t: Date.now() });
+    this.send({ type: 'ping', t: Date.now(), ...(this.latencyMs === null ? {} : { rtt: this.latencyMs }), ...this.#page() });
+  }
+
+  /** What the ping says of the page itself; nothing where there is no page. */
+  #page(): { hidden?: boolean; stall?: number } {
+    if (typeof document === 'undefined') return {};
+    // The gap still open counts: after a stall this timer may run before the next frame does.
+    this.#sawFrame();
+    const stall = Math.round(this.#stallMs);
+    this.#stallMs = 0;
+    return document.visibilityState === 'hidden' ? { hidden: true } : { hidden: false, stall };
+  }
+
+  #sawFrame(): void {
+    const now = performance.now();
+    if (this.#framedAt !== null) this.#stallMs = Math.max(this.#stallMs, now - this.#framedAt);
+    this.#framedAt = document.visibilityState === 'hidden' ? null : now;
+  }
+
+  /** A hidden tab runs no frames: the time it was away is no stall. */
+  readonly #turned = (): void => {
+    this.#framedAt = null;
+  };
+
+  #watchFrames(): void {
+    if (typeof document === 'undefined') return;
+    document.addEventListener('visibilitychange', this.#turned);
+    this.#framedAt = null;
+    this.#stallMs = 0;
+    const tick = (): void => {
+      this.#sawFrame();
+      this.#frame = requestAnimationFrame(tick);
+    };
+    this.#frame = requestAnimationFrame(tick);
+  }
+
+  #stopFrames(): void {
+    if (typeof document === 'undefined') return;
+    document.removeEventListener('visibilitychange', this.#turned);
+    cancelAnimationFrame(this.#frame);
   }
 
   #url(): string {
@@ -97,6 +176,7 @@ export class WebSocketClient {
     const ws = new WebSocket(this.#url());
     this.#ws = ws;
     let opened = false;
+    this.#spoke = false;
 
     ws.onopen = () => {
       opened = true;
@@ -152,6 +232,10 @@ export class WebSocketClient {
   }
 
   #receive(data: unknown): void {
+    this.#heardAt = Date.now();
+    this.#doubted = false;
+    this.#spoke = true;
+    this.#stopExpecting();
     if (typeof data !== 'string') return; // ponytail: text frames only; no binary protocol exists
     let parsed: unknown;
     try {
@@ -179,12 +263,44 @@ export class WebSocketClient {
   #startPing(): void {
     const period = this.#opts.pingIntervalMs ?? DEFAULT_PING_MS;
     if (period <= 0) return;
+    this.#heardAt = Date.now();
+    this.#doubted = false;
+    this.#watchFrames();
     this.ping();
     this.#pingTimer = setInterval(() => this.ping(), period);
+    this.#silenceTimer = setInterval(() => this.#checkSilence(), SILENCE_CHECK_MS);
+  }
+
+  /**
+   * A dead link can look open for minutes. Past the limit it is asked once more and given one more
+   * check to answer: after a page that itself stood still, or a hidden tab whose timers run once a
+   * minute, the answer is already waiting. Then the socket is replaced.
+   */
+  #checkSilence(): void {
+    if (Date.now() - this.#heardAt < SILENT_MS) return;
+    if (!this.#doubted) {
+      this.#doubted = true;
+      this.ping();
+      return;
+    }
+    this.#replace();
+  }
+
+  /** Without waiting for the close, which a dead link would never answer; the retry's `join` brings a fresh snapshot. */
+  #replace(): void {
+    const ws = this.#ws;
+    this.#ws = null;
+    this.#stopPing();
+    ws?.close();
+    this.#scheduleRetry();
   }
 
   #stopPing(): void {
     if (this.#pingTimer) clearInterval(this.#pingTimer);
     this.#pingTimer = null;
+    if (this.#silenceTimer) clearInterval(this.#silenceTimer);
+    this.#silenceTimer = null;
+    this.#stopFrames();
+    this.#stopExpecting();
   }
 }

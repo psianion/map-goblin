@@ -352,6 +352,31 @@ describe('roll pills on the rail', () => {
     expect(within(seatOf(BRAM.identityId)).getByTestId('rail-badge').textContent).toBe('9');
   });
 
+  it('a pill that arrives in the same commit as a render of the whole rail is placed in it', () => {
+    seat({ tokens: tokensState([nettle], [nettleDef, yaraDef]), table: TABLE, rolls: { log: [] } }, BRAM, PLAYERS);
+    const spies = [
+      vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockReturnValue(document.body),
+      vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockReturnValue(20),
+      vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(300),
+    ];
+    // What is above the rail reads the rolls too, as the table page does.
+    const Page = () => {
+      useSessionStore((s) => s.session?.modules.rolls);
+      return <PartyRail />;
+    };
+    render(<Page />);
+    act(() =>
+      useSessionStore.setState((s) => {
+        const request = { id: 'q1', at: Date.now(), label: 'Perception check', targets: [BRAM.identityId], results: [], shared: false };
+        return { session: { ...s.session!, modules: { ...s.session!.modules, rolls: { log: [], requests: [request] } } } };
+      }),
+    );
+    expect(rollOn(BRAM.identityId)?.textContent).toContain('Perception check');
+    expect(rollOn(BRAM.identityId)?.style.visibility).toBe('visible');
+    expect(rollOn(BRAM.identityId)?.style.top).toBe('20px');
+    for (const s of spies) s.mockRestore();
+  });
+
   it('speed guard: one roll re-renders only the roller\'s seat, in a party of 6', () => {
     const party: PlayerInfo[] = Array.from({ length: 6 }, (_, i) => ({ identityId: `p-${i}`, name: `Player ${i}`, role: 'player', connected: true }));
     seat({ tokens: tokensState([]), table: TABLE, rolls: { log: [] } }, DM, [DM, ...party]);

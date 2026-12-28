@@ -75,6 +75,67 @@ describe('a click on a line', () => {
   });
 });
 
+describe('repeated rolls', () => {
+  const stealth = (id: string, s: number, total: number, over: Record<string, unknown> = {}) =>
+    row({ id, at: AT + s * 1000, kind: 'skill', subject: 'Stealth', title: 'Stealth Check', formula: '1d20 + 4', breakdown: `d20 ${total - 4} +4`, total, ...over });
+  const fold = () => screen.getByTestId('log-repeats');
+  const lines = () => [...screen.getByTestId('game-log').children] as HTMLElement[];
+
+  it('a run of 30 Hit Dice rolls, some on a lowest or highest face, is the first line and one ×29', () => {
+    let s = 0;
+    // The sheet marks the lowest and the highest face of any die, so rows carry a "natural" that is none.
+    const run = Array.from({ length: 30 }, (_, i) => {
+      s += 0.5 + (i % 6) * 0.5;
+      const face = (i * 5) % 8 + 1;
+      return row({ id: `h${i}`, at: AT + s * 1000, kind: 'hit-dice', title: 'Hit Dice', formula: '1d8 + 2', total: face + 2, ...(face === 1 ? { nat: 1 } : face === 8 ? { nat: 20 } : {}) });
+    });
+    open(run);
+    expect(lines()).toHaveLength(2);
+    expect(fold().textContent).toContain('Nettle Hit dice ×29, last 4');
+    expect(fold().textContent).not.toContain('natural');
+  });
+
+  it('opens to every roll as the line it always was, the DM\'s Apply with it', () => {
+    const cut = (id: string, s: number, total: number) => row({ id, at: AT + s * 1000, kind: 'attack', subject: 'Longsword', toHit: total, total, formula: '1d20 + 5', damage: [{ amount: total - 5, type: 'slashing' }] });
+    open([cut('a', 0, 12), cut('b', 4, 15), cut('c', 8, 19)]);
+    expect(lines()).toHaveLength(2);
+    expect(fold().textContent).toContain('Nettle Longsword ×2, last 19');
+    expect(screen.getAllByTestId('apply-to')).toHaveLength(1);
+    fireEvent.click(within(fold()).getByRole('button'));
+    expect(within(fold()).getAllByTestId('apply-to')).toHaveLength(2);
+    expect(fold().textContent).toContain('15 to hit · 10 slashing');
+    expect(fold().textContent).toContain('19 to hit · 14 slashing');
+  });
+
+  it('says a natural 20 or 1 folded inside', () => {
+    open([stealth('a', 0, 9), stealth('b', 3, 24, { nat: 20 }), stealth('c', 6, 11)]);
+    expect(fold().textContent).toContain('×2, last 11');
+    expect(fold().textContent).toContain('natural 20');
+  });
+
+  it('folds through another player\'s rolls, and not when what was rolled, or who may see it, differs', () => {
+    const other = { identityId: 'p-yara', playerName: 'Ola', characterName: 'Yara' };
+    open([stealth('a', 0, 9), stealth('o', 1, 10, other), stealth('b', 3, 12), stealth('c', 6, 11)]);
+    expect(lines()).toHaveLength(3);
+    cleanup();
+    open([stealth('a', 0, 9), stealth('b', 3, 12, { subject: 'Perception' }), stealth('c', 6, 11), stealth('d', 7, 11, { visibility: 'private' }), stealth('e', 8, 11)]);
+    expect(lines()).toHaveLength(5);
+  });
+
+  it('never folds answers to a request, shown cards, or hit point notes', () => {
+    const three = (over: Record<string, unknown>) => ['a', 'b', 'c'].map((id, i) => row({ id, at: AT + i * 1000, ...over }));
+    for (const over of [
+      { kind: 'skill', subject: 'Stealth', title: 'Stealth check, DC 12', total: 9, requestId: 'q1', source: 'server' },
+      { kind: 'shown', card: { what: 'item', name: 'Rope', facts: [] } },
+      { kind: 'sheet-hp', text: 'Nettle now reads 4/9', mode: 'gmonly' },
+    ]) {
+      open(three(over));
+      expect(lines(), over.kind).toHaveLength(3);
+      cleanup();
+    }
+  });
+});
+
 describe('a line the players get only from the DM', () => {
   const held = (over: Record<string, unknown> = {}) => ({ doors: { byScene: {}, log: [{ id: 'd1', at: AT, sceneId: 'scene-1', actor: 'Deb', action: 'opened', ...over }] } });
 
@@ -241,7 +302,11 @@ describe('a log line with a kind', () => {
       row({ id: 'b', kind: 'death-save', total: 12, characterName: 'Willow' }),
       row({ id: 'c', kind: 'death-save', total: 4, characterName: 'Moss' }),
       row({ id: 'd', kind: 'hit-dice', total: 9, characterName: 'Fenwick', damage: [{ amount: 9, healing: true }] }),
+      row({ id: 'e', kind: 'death-save', total: 20, nat: 20, characterName: 'Fern' }),
+      row({ id: 'f', kind: 'death-save', total: 13, nat: 1, characterName: 'Rook' }),
     ]);
+    expect(screen.getByTestId('game-log').textContent).toContain('natural 20 back up at 1 HP');
+    expect(screen.getByTestId('game-log').textContent).toContain('natural 1 failed twice');
     expect(line('initiative').textContent).toContain('Willow Initiative 16');
     const [pass, fail] = Array.from(document.querySelectorAll('li[data-kind="death-save"]')) as HTMLElement[];
     expect(pass.textContent).toContain('Death save 12 passed');

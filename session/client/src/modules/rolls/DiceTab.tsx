@@ -27,7 +27,7 @@ import { ownPcOf, type Token, type TokensState } from '@dnd/mechanics/tokens';
 import { FORMULA_REFUSED } from '@dnd/core/src/shared/dice-format';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import { Tip } from '../../replay/Tip';
-import { useModuleState, useSessionStore } from '../../session/store';
+import { trySendCommand, useModuleState, useSessionStore } from '../../session/store';
 import { BARE_SELECT, CARD, CardRow, ColumnList, NOTE, Reason, SEG_WIDE, SMALL_PRIMARY, Zone, Zones } from '../../shell/dock/parts';
 import { DICE_CARDS, DICE_COLUMNS, DICE_ZONES, rem, requestCard } from '../../shell/dock/rules';
 import { useSideScroll } from '../../shell/dock/useSideScroll';
@@ -54,6 +54,7 @@ import {
   verdict,
   type Advantage,
 } from './dice';
+import { sendOrKeep } from './unsent';
 
 /** A stable empty list: a fresh `[]` per read re-renders a store selector forever. */
 const NO_PLAYERS: PlayerInfo[] = [];
@@ -415,7 +416,7 @@ function TableRow({ table }: { table: RollTable }) {
         {table.name}
       </span>
       <span className="font-mono text-[0.6875rem] text-text-3">{table.die}</span>
-      <SecondaryButton data-testid="roll-table-roll" onClick={() => sendRolls('roll-table', { id: table.id, mode })}>
+      <SecondaryButton data-testid="roll-table-roll" onClick={() => sendOrKeep({ label: table.name, send: () => trySendCommand('rolls', 'roll-table', { id: table.id, mode }) })}>
         Roll
       </SecondaryButton>
       <Tip words="Delete table">

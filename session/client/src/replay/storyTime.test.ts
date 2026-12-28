@@ -102,3 +102,20 @@ it('an attack is on screen until its damage lands and holds, and a click on a ca
   expect(cueAt(cues, 4000)?.beat).toBe(call);
   expect(spans.map((s) => s.land)).toEqual([400, 2300]);
 });
+
+describe("the DM's own words", () => {
+  const long = Array(20).fill('word').join(' ');
+
+  it('hold a card for half a second a word, five seconds at least and fifteen at most', () => {
+    const hold = (n: number) => storyTimes(rows(1), [beatAt('card', 0, 2, { text: Array(n).fill('word').join(' ') })], all(1)).duration;
+    expect([hold(3), hold(20), hold(80)]).toEqual([5000, 10_000, 15_000]);
+  });
+
+  it('hold a rewritten caption as long as reading it takes, and give a walk one', () => {
+    expect(storyTimes(rows(1), [beatAt('door', 0, 3, { text: long, written: true })], all(1)).duration).toBe(6000);
+    expect(storyTimes(rows(5, 2000), [walk(0, 4, 2000)], all(5)).cues).toHaveLength(0);
+    const { cues, duration } = storyTimes(rows(5, 2000), [{ ...walk(0, 4, 2000), text: long, written: true }], all(5));
+    expect(cueAt(cues, 0)?.beat.text).toBe(long);
+    expect(duration).toBe(8000);
+  });
+});

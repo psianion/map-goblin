@@ -361,6 +361,7 @@ describe('POST /api/home', () => {
           started,
           playersMakePcs: true,
           lobbyShowsScene,
+          speedLimit: false,
         })
       const ask = async () =>
         ((await home(base, { dm: [{ campaignId, token: dmToken }], seats: [{ campaignId, token: bob.token }] })).body as unknown as HomeResponse)

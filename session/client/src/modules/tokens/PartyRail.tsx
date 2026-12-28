@@ -5,13 +5,13 @@
 // around it (the tab column above, the dock or the zoom pill below, an open sheet beside) is
 // measured and written straight to the node, as the token card's `useBeside` does.
 
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Tooltip, TooltipContent, TooltipTrigger, cn } from '@dnd/ui';
 import { Check, Crown, Dice5, ExternalLink, EyeOff, LocateFixed, MapPinPlus, SlidersHorizontal, UserRoundPlus } from '@dnd/ui/icons';
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { RollsState } from '@dnd/mechanics/rolls';
-import type { Token, TokensState } from '@dnd/mechanics/tokens';
+import { speedOf, type Token, type TokensState } from '@dnd/mechanics/tokens';
 import { frameWorldPoint } from '../../renderer/camera';
 import { useModuleState, useRole, useSessionStore } from '../../session/store';
 import { liveSceneKey, useRoster, useTable } from '../../shell/lobby/lobbyState';
@@ -25,7 +25,7 @@ import { useSeatPill, type Pill, type PillSeat } from '../rolls/rollPills';
 import { prefersReducedMotion } from '../../session/motion';
 import { useTableShell } from '../../shell/tableShell';
 import { BADGE_ICON } from './badgeIcons';
-import { CardAction, ConditionsSection, HeadText, HpShort, HpSection, LightSection, Sec } from './cardParts';
+import { CardAction, ConditionsSection, HeadText, HpShort, HpSection, LightSection, Sec, SpeedSection } from './cardParts';
 import { useTokenInteraction } from './drag';
 import { pickCombatant } from './opener';
 import {
@@ -242,7 +242,7 @@ function RailCardBody({ entry }: { entry: RailEntry }) {
       <Sec testId="rail-card-numbers">
         <div className="grid grid-cols-[repeat(auto-fit,minmax(44px,1fr))] gap-[5px]">
           {t.ac !== undefined && <Tile value={t.ac} label="AC" />}
-          {t.speed !== undefined && <Tile value={t.speed} label="Speed" />}
+          {(t.speed !== undefined || token?.speedOverride !== undefined) && <Tile value={speedOf(token ?? t)} label="Speed" />}
           {t.passive !== undefined && <Tile value={t.passive} label="Passive" />}
           {stats?.proficiency !== undefined && <Tile value={signedText(stats.proficiency)} label="Prof" />}
           {casting.map((c) => (
@@ -298,6 +298,7 @@ function RailCardBody({ entry }: { entry: RailEntry }) {
           )}
         </Sec>
       )}
+      {token && <SpeedSection token={token} testId="rail-card" />}
       <LightSection on={!!t.light} onChange={(on) => setCarriedLight(entry, defId, on)} testId="rail-card" />
       <Sec>
         <div className="grid grid-cols-2 gap-1.5">
@@ -775,6 +776,15 @@ function Rail({ dm }: { dm: boolean }) {
   // Turn-rail plan: during a fight the rail is the turn order, the current turn on top.
   const bar = useCombatBar();
   const [motion] = useState(railMotion);
+  // One function for the list's whole life: a new one per render would leave `scroller` empty while
+  // the seats' own effects run, and a pill arriving in that commit would never be placed.
+  const setList = useCallback(
+    (el: HTMLDivElement | null) => {
+      scroller.current = el;
+      motion.setList(el);
+    },
+    [motion],
+  );
   const fight = fightRail(entries, bar, motion.remember(bar));
   /** A fighter that is not a rail entry: smaller, on the same axis. */
   const small = dm ? 46 : 38;
@@ -1015,10 +1025,7 @@ function Rail({ dm }: { dm: boolean }) {
       {/* The roll pills, beside their portraits and clear of the list's clip; under the name pill's layer. */}
       <div ref={setLayer} className="absolute top-0 z-0" style={{ right: aside ?? PAD }} data-testid="rail-rolls" />
       <div
-        ref={(el) => {
-          scroller.current = el;
-          motion.setList(el);
-        }}
+        ref={setList}
         className="relative z-[1] flex flex-col items-center overflow-y-auto [scrollbar-width:none]"
         style={{ gap: GAP, padding: PAD }}
         onScroll={() => placeNow.current()}

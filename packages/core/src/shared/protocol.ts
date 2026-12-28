@@ -154,7 +154,10 @@ export type ClientMessage =
   // `streamed`: one step of a move still in progress (a drag); the move that ends it is sent
   // without it. The server may hold a streamed step back from its database for a moment.
   | { type: 'command'; module: string; action: string; payload: unknown; seq: number; group?: string; streamed?: true }
-  | { type: 'ping'; t: number }
+  // For the server's net log, all optional (the bot sends none): the last round trip this client
+  // measured (ms), whether its tab is hidden, and the longest its page stood still since the ping
+  // before (ms; left out while hidden).
+  | { type: 'ping'; t: number; rtt?: number; hidden?: boolean; stall?: number }
   // v6 — relayed to the session, never persisted.
   | { type: 'mark'; mark: Mark }
   // v7 — DM only.
@@ -163,8 +166,9 @@ export type ClientMessage =
   | { type: 'resync'; module: string };
 
 export type ServerMessage =
-  // Full snapshot (join/reconnect).
-  | { type: 'session-state'; state: SessionState; you: PlayerInfo }
+  // Full snapshot (join/reconnect). `catchUp`: sent instead of the updates a seat too slow for them
+  // was not given, map geometry among them.
+  | { type: 'session-state'; state: SessionState; you: PlayerInfo; catchUp?: true }
   // `seq` only to a client that joined with `patches`: the count its patches follow on from.
   | { type: 'state-update'; module: string; state: unknown; seq?: number }
   // Only to a client that joined with `patches`: what changed in a module since the frame

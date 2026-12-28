@@ -1,22 +1,21 @@
 import { useState } from 'react';
-import { SecondaryButton, Seg, Switch, SwitchRow, cn } from '@dnd/ui';
-import { Flame, Plus } from '@dnd/ui/icons';
+import { Button, SecondaryButton, Seg, Switch, SwitchRow, cn } from '@dnd/ui';
+import { Flame, Plus, Square, VolumeX } from '@dnd/ui/icons';
 import type { MusicSlot } from '@dnd/mechanics/sound';
 import { useSessionStore } from '../../session/store';
 import { useActiveTool } from '../../session/tools';
 import { countOf } from '../../shell/dock/count';
 import { CARD, CARD_NAME, CardRow, Reason, SEG_WIDE, Zone, Zones } from '../../shell/dock/parts';
 import { SOUND_CARDS, SOUND_ZONES } from '../../shell/dock/rules';
-import { useTable } from '../../shell/lobby/lobbyState';
 import { useTableShell } from '../../shell/tableShell';
 import { showOnLevel } from '../map/levels';
-import { loadCatalogue, useCatalogue, useCatalogueFailed, type SoundEntry } from './catalogue';
+import { loadCatalogue, useCatalogue, useCatalogueFailed } from './catalogue';
 import { liveSlot, soundOf } from './director';
 import { KIND_ICON } from './kindIcon';
 import { sendSound } from './place';
 import { PlayingNow } from './PlayingNow';
 import { usePlaceBlocked, useSceneSounds, useSoundLevel } from './sceneSounds';
-import { SoundTiles } from './SoundTiles';
+import { SoundTiles, Tip } from './SoundTiles';
 
 const SLOTS: { value: MusicSlot; label: string }[] = [
   { value: 'lobby', label: 'Lobby' },
@@ -33,12 +32,33 @@ export function SoundBody() {
     <Zones data-testid="sound-body">
       <Zone label="Table sound" size={SOUND_ZONES.table}>
         <SwitchRow label="Sound" className="w-full shrink-0" checked={sound.on} onCheckedChange={(on) => sendSound('set-on', { on })} />
+        {!sound.on && <SoundOffLine />}
         <PlayingNow />
       </Zone>
       <Music />
       <Board />
       <Placed />
     </Zones>
+  );
+}
+
+/**
+ * Table sound off, said between its switch and what is playing. The body has no height to spare for
+ * a line of its own across the zones, whose tiles are dimmed.
+ */
+function SoundOffLine() {
+  return (
+    <div role="status" data-testid="sound-off-line" className="-mt-1 w-full shrink-0 rounded-control bg-ink px-1.5 py-0.5 text-[0.6875rem] leading-[0.875rem] text-on-ink">
+      <VolumeX aria-hidden strokeWidth={1.75} className="-mt-0.5 mr-1 inline size-3" />
+      Table sound is off. Nobody hears anything.{' '}
+      <button
+        type="button"
+        className="rounded-key font-medium underline underline-offset-2 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-on-ink"
+        onClick={() => sendSound('set-on', { on: true })}
+      >
+        Turn it on
+      </button>
+    </div>
   );
 }
 
@@ -91,7 +111,6 @@ function Music() {
 /** Every repeating sound and one-shot, one press each for the whole table: a loop starts or stops, a one-shot plays. */
 function Board() {
   const sound = useSound();
-  const { started } = useTable();
   const catalogue = useCatalogue();
   const loopOf = (soundId: string) => sound.loops.find((l) => l.soundId === soundId);
   const press = (soundId: string | null): void => {
@@ -102,11 +121,25 @@ function Board() {
     if (loop) sendSound('loop-stop', { id: loop.id });
     else sendSound('loop-add', { soundId });
   };
-  const why = (s: SoundEntry): string | null =>
-    !sound.on ? 'Table sound is off' : s.kind === 'once' && !started ? 'The table has not started yet' : null;
-  const hint = !sound.on ? 'Turn table sound on to play these.' : started ? 'One press, and everyone hears it.' : 'Heard once the table starts.';
+  const why = (): string | null => (sound.on ? null : 'Table sound is off');
+  const hint = sound.on ? 'One press, and everyone hears it.' : 'Turn table sound on to play these.';
+  const stopAll = (
+    <Tip label="Stops the loops and one-shots for everyone. Music and map sounds play on.">
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-[1.125rem] gap-1 rounded-pill px-2 [&_svg]:size-2.5"
+        data-testid="sound-stop-all"
+        disabled={sound.loops.length === 0 && sound.shots.length === 0}
+        onClick={() => sendSound('stop-all', {})}
+      >
+        <Square aria-hidden strokeWidth={1.75} />
+        Stop all
+      </Button>
+    </Tip>
+  );
   return (
-    <Zone label="Board" hint={hint} size={SOUND_ZONES.board}>
+    <Zone label="Board" hint={hint} action={stopAll} size={SOUND_ZONES.board}>
       <SoundTiles
         testId="sound-board"
         sounds={[...catalogue.filter((s) => s.kind === 'loop'), ...catalogue.filter((s) => s.kind === 'once')]}
@@ -115,7 +148,6 @@ function Board() {
         disabled={!sound.on}
         row={SOUND_CARDS.track}
         rows={2}
-        playLabel={(s) => `Preview ${s.title}, for you only`}
         onPick={press}
       />
     </Zone>

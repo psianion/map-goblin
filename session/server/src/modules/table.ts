@@ -2,7 +2,8 @@
 // (migration 006). The mechanics module validates and broadcasts; this wrapper mirrors each
 // write onto `sessions.paused` / `movement_locked`, and `tableOf` answers a player's move
 // from the row, so a fresh session starts unpaused whatever the last one did. The lobby
-// pass's `started`, `players_make_pcs` and `lobby_shows_scene` (009) ride the same way.
+// pass's `started`, `players_make_pcs` and `lobby_shows_scene` (009) ride the same way, and
+// the speed limit's switch (016).
 
 import type { GameModule } from '@dnd/mechanics/contract'
 import {
@@ -32,6 +33,7 @@ export function sessionTable(stores: Stores): {
           started: row.started === 1,
           playersMakePcs: row.players_make_pcs === 1,
           lobbyShowsScene: row.lobby_shows_scene === 1,
+          speedLimit: row.speed_limit === 1,
         }
       : null
   }

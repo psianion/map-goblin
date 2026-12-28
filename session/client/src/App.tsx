@@ -44,6 +44,12 @@ function Page() {
           <Replay key={`${route.sessionId}:${sitting}`} sessionId={route.sessionId} sitting={sitting} />
         </Suspense>
       );
+    case 'watch':
+      return (
+        <Suspense fallback={null}>
+          <Replay key={route.shareKey} shareKey={route.shareKey} />
+        </Suspense>
+      );
     case 'campaign':
       // The same element as the home page's, so the page stays mounted and the row opens in place.
       return <Home campaignId={route.campaignId} />;
@@ -60,7 +66,7 @@ function Page() {
 function Sound() {
   const route = matchRoute(usePath()).name;
   const seated = useSessionStore((s) => s.token !== null);
-  if (!seated && route !== 'table' && route !== 'join' && route !== 'replay') return null;
+  if (!seated && route !== 'table' && route !== 'join' && route !== 'replay' && route !== 'watch') return null;
   return (
     <Suspense fallback={null}>
       <SoundDirector />

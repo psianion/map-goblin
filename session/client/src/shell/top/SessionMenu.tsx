@@ -284,6 +284,16 @@ function DmControls({ onResetSession }: { onResetSession: () => void }) {
         disabled={!table}
         onCheckedChange={(on) => setTableSwitch('lock-movement', on)}
       />
+      <div className="flex flex-col gap-0.5">
+        <SwitchRow
+          label="Limit movement to speed"
+          className="w-full"
+          checked={!!table?.speedLimit}
+          disabled={!table}
+          onCheckedChange={(on) => setTableSwitch('limit-speed', on)}
+        />
+        <p className="text-xs text-text-3">In a fight, players move on their turn, up to a Dash.</p>
+      </div>
       <AllowGuests />
       <BackToLobby />
       <Separator />

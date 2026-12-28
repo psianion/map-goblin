@@ -95,6 +95,7 @@ export function startSoundDirector(): () => void {
   const seen = new Set<string>();
   let shotsAt: { snapshots: number; seeks: number } | null = null;
   const seenShots = new Set<string>();
+  let hadShots = false;
 
   const update = (): void => {
     const s = useSessionStore.getState();
@@ -119,6 +120,9 @@ export function startSoundDirector(): () => void {
     if (!live) seenShots.clear();
     const shots = newShots(sound.shots, seenShots);
     shotsAt = { snapshots: s.snapshots, seeks: replay.seeks };
+    // The list only empties when everything is stopped: Stop all, a reset, the table closed.
+    if ((hadShots && sound.shots.length === 0) || s.sessionEnded) mixer.cutShots();
+    hadShots = sound.shots.length > 0;
 
     if (!session || !s.you || (replay.on && replay.paused)) {
       mixer.apply([]);
@@ -152,9 +156,11 @@ export function startSoundDirector(): () => void {
     mixer.setLevels(settings, sound.on);
     mixer.apply(want(input));
 
-    // Dropped, never kept for later, by a seat whose browser is still waiting for a press.
-    if (live && shots.length > 0 && sound.on && input.started && !input.ended && (!replay.on || replay.cues) && mixer.running()) {
-      for (const shot of shots) mixer.playOnce(shot.soundId, shot.volume, false);
+    // Dropped, never kept for later, by a seat whose browser is still waiting for a press; it is
+    // asked for one, so the next is heard.
+    if (live && shots.length > 0 && sound.on && !input.ended && (!replay.on || replay.cues)) {
+      if (mixer.running()) for (const shot of shots) mixer.playShot(shot.soundId, shot.volume);
+      else mixer.askForPress();
     }
 
     // A trap's sound: lines already there when the scene is first seen are history.
@@ -175,6 +181,7 @@ export function startSoundDirector(): () => void {
       const { gain, muffled } = cueGain(cue, input, (levelId) =>
         cue.x === undefined || cue.y === undefined ? null : map.cueField({ x: cue.x, y: cue.y, range: cue.range ?? 6 }, levelId),
       );
+      if (gain > 0 && !mixer.running()) mixer.askForPress();
       mixer.playOnce(cue.soundId, gain, muffled);
     }
   };

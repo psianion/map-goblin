@@ -10,6 +10,7 @@ import { refusal as refusalText } from '../doors/types'
 import { fanAround } from './fan'
 import { sightPartyIds } from './links'
 import { highestNumber, numberedName } from './names'
+import { carriedStart, createReach, notYourTurn, tooFar, withinTurn } from './speed'
 import { besideParty, cellKey, levelSpotOf, partySpots, standsAt, targetLevel } from './party'
 import {
   CLEAR_EFFECTS,
@@ -17,14 +18,17 @@ import {
   NO_LEVEL_SPOT,
   NO_OWN_PC,
   NO_PC_SPOT,
+  NOT_YOUR_TURN,
   PC_ALREADY_OWNED,
   PC_OTHER_SHEET,
   PC_TAKEN,
   PLAYER_PCS_OFF,
   SHEET_NOT_LINKED,
   SIZE_CELLS,
+  TOO_FAR,
 } from './types'
 import type {
+  FightOf,
   LevelFilterOf,
   PartyStartArea,
   SceneVision,
@@ -35,6 +39,7 @@ import type {
   TokenEffect,
   TokenSheet,
   TokensState,
+  TurnStart,
   VisionOf,
 } from './types'
 import {
@@ -59,6 +64,7 @@ import {
   obj,
   oneOf,
   parseAc,
+  parseBonusKey,
   parseClasses,
   parseConcentration,
   parseCondition,
@@ -73,9 +79,12 @@ import {
   parseSheet,
   parseSheetStats,
   mergeSeen,
+  seenKeys,
+  TYPED_BONUSES_MAX,
   normalizeTokenDef,
   parseSight,
   parseSpeed,
+  parseTypedBonus,
   parsePassive,
   parseRing,
   snap,
@@ -86,6 +95,7 @@ import { HP_MAX } from '../initiative/types'
 export * from './fan'
 export * from './links'
 export * from './party'
+export * from './speed'
 export * from './types'
 export * from './walk'
 // The client snaps optimistically during a drag (§2.4.6) against the same function the
@@ -124,6 +134,7 @@ const UPDATE_FIELDS = [
   'hp',
   'ac',
   'speed',
+  'speedOverride',
   'passive',
   'showHp',
   'ring',
@@ -152,7 +163,9 @@ export function tokensModule(
   levelFilterOf: LevelFilterOf = () => null,
   terrainOf: TerrainOf = () => null,
   tableOf: TableOf = () => null,
+  fightOf: FightOf = () => null,
 ): GameModule<TokensState> {
+  const reachOf = createReach()
   return {
     name: 'tokens',
     commands: {
@@ -188,13 +201,16 @@ export function tokensModule(
       'pc-link-sheet': ['player'],
       'pc-sync-sheet': ['player'],
       'pc-unlink-sheet': ['player'],
+      'pc-set-bonus': ['player'],
+      // The DM for any character at 0 hit points, a player for their own.
+      'set-death-saves': ANY_ROLE,
       'clear-concentration': ['dm'],
     },
     initialState: { library: {}, byScene: {} },
 
     handler(action, payload, ctx) {
       try {
-        run(action, obj(payload ?? {}, 'payload'), ctx, visionOf, terrainOf, tableOf)
+        run(action, obj(payload ?? {}, 'payload'), ctx, visionOf, terrainOf, tableOf, fightOf)
       } catch (err) {
         if (err instanceof Reject) return { code: err.code, message: err.message }
         throw err
@@ -203,6 +219,7 @@ export function tokensModule(
 
     forgetScene(state, sceneId) {
       if (!(sceneId in state.byScene) && !state.partyStart?.[sceneId] && !state.levelSpots?.[sceneId]) return state
+      state = withoutTurnStart(state, sceneId)
       const byScene = { ...state.byScene }
       delete byScene[sceneId]
       const partyStart = { ...state.partyStart }
@@ -219,7 +236,7 @@ export function tokensModule(
       if (!(sceneId in state.byScene)) return state
       const byScene = { ...state.byScene }
       delete byScene[sceneId]
-      return { ...state, byScene }
+      return { ...withoutTurnStart(state, sceneId), byScene }
     },
 
     // D4: a hidden token is dropped whole for non-DMs — its position is exactly what must
@@ -230,11 +247,23 @@ export function tokensModule(
     // Table v2 stacks `showHp` on what survives: hit points (and the armour class beside
     // them) leave only for the seats the token's setting names.
     redact(state, viewer) {
-      if (viewer.role === 'dm') return state
+      const reach: NonNullable<TokensState['reach']> = {}
+      if (viewer.role === 'dm') {
+        // Whole, with the reach of the token whose turn it is.
+        for (const [sceneId, start] of Object.entries(state.turnStart ?? {})) {
+          const token = state.byScene[sceneId]?.[start.tokenId]
+          if (!token || fightOf(sceneId)?.turnTokenId !== token.id) continue
+          const ground = visionOf(sceneId, viewer)?.walkGround?.(token)
+          if (ground) reach[token.id] = reachOf(ground, token, start, true)
+        }
+        return Object.keys(reach).length > 0 ? { ...state, reach } : state
+      }
       const library = redactLibrary(state.library, viewer)
       // The party start area is the DM's: a player is told where the party stands at Start. So are
       // the levels' spots.
-      let dropped = library !== state.library || state.partyStart !== undefined || state.levelSpots !== undefined
+      // And where a turn began, which may be where a hidden token stood.
+      let dropped =
+        library !== state.library || state.partyStart !== undefined || state.levelSpots !== undefined || state.turnStart !== undefined
       const byScene: TokensState['byScene'] = {}
       for (const [sceneId, tokens] of Object.entries(state.byScene)) {
         const scene = visionOf(sceneId, viewer)
@@ -274,11 +303,25 @@ export function tokensModule(
           visible[id] = kept
         }
         byScene[sceneId] = visible
+        // The speed limit's highlight, for this seat's own tokens in the turn order: from the
+        // turn's start on its turn, a look ahead from where it stands off it.
+        const fight = scene?.walkGround ? fightOf(sceneId) : null
+        if (!fight) continue
+        for (const token of Object.values(visible)) {
+          if (token.ownerId !== viewer.identityId || !fight.tokenIds.has(token.id)) continue
+          const ground = scene!.walkGround!(token)
+          if (!ground) continue
+          const start = fight.turnTokenId === token.id ? turnStartOf(state, sceneId, token) : null
+          reach[token.id] = reachOf(ground, token, start, false)
+          dropped = true
+        }
       }
       if (!dropped) return state
       const out: TokensState = { ...state, byScene, library }
       delete out.partyStart
       delete out.levelSpots
+      delete out.turnStart
+      if (Object.keys(reach).length > 0) out.reach = reach
       return out
     },
   }
@@ -302,12 +345,16 @@ function withoutHp<T extends TokenDef>(token: T, viewer: Viewer, ownerId: string
   return cut
 }
 
-/** The sheet's numbers (`sheet.stats`) go to the DM and the character's own seat only. */
+/** The sheet's numbers (`sheet.stats`) and the typed bonuses go to the DM and the character's own seat only. */
 function withoutStats<T extends TokenDef>(token: T, viewer: Viewer, ownerId: string | null | undefined): T {
-  if (!token.sheet?.stats || (ownerId != null && ownerId === viewer.identityId)) return token
-  const sheet = { ...token.sheet }
-  delete sheet.stats
-  return { ...token, sheet }
+  if ((!token.sheet?.stats && !token.bonuses) || (ownerId != null && ownerId === viewer.identityId)) return token
+  const cut = { ...token }
+  delete cut.bonuses
+  if (cut.sheet?.stats) {
+    cut.sheet = { ...cut.sheet }
+    delete cut.sheet.stats
+  }
+  return cut
 }
 
 /** The library under the same `showHp` rule, a PC def's owner standing in for a token's. */
@@ -340,6 +387,7 @@ function run(
   visionOf: VisionOf,
   terrainOf: TerrainOf,
   tableOf: TableOf,
+  fightOf: FightOf,
 ): void {
   switch (action) {
     case 'library-upsert':
@@ -351,7 +399,9 @@ function run(
     case 'spawn':
       return spawn(p, ctx)
     case 'move':
-      return move(p, ctx, visionOf, terrainOf, tableOf)
+      return move(p, ctx, visionOf, terrainOf, tableOf, fightOf)
+    case 'turn-start':
+      return beginTurn(p, ctx)
     case 'update':
       return update(p, ctx, terrainOf)
     case 'hide':
@@ -367,7 +417,7 @@ function run(
     case 'set-sight-link':
       return setSightLink(p, ctx)
     case 'set-token-level':
-      return setTokenLevel(p, ctx)
+      return setTokenLevel(p, ctx, visionOf)
     case 'damage':
       return changeHp(p, ctx, -1)
     case 'heal':
@@ -377,7 +427,7 @@ function run(
     case 'set-effect':
       return setEffect(p, ctx)
     case 'gather':
-      return gather(p, ctx, terrainOf)
+      return gather(p, ctx, visionOf, terrainOf)
     case CLEAR_EFFECTS:
       return clearEffects(p, ctx)
     case 'tick-effects':
@@ -405,6 +455,12 @@ function run(
     case 'pc-unlink-sheet':
       // Death saves and concentration came from the sheet and go with it; temporary hit points stay.
       return writeIfChanged(ctx, requireOwnPc(ctx), { sheet: undefined, deathSaves: undefined, concentration: undefined })
+    case 'pc-set-bonus':
+      return pcSetBonus(p, ctx)
+    case 'set-death-saves':
+      return setDeathSaves(p, ctx)
+    case COUNT_DEATH_SAVE:
+      return countDeathSave(p, ctx)
     case 'clear-concentration':
       return clearConcentration(p, ctx)
     default:
@@ -662,20 +718,26 @@ function typeNamed(library: TokensState['library'], name: string): TokenDef | un
   return named.find((def) => def.kind === 'monster') ?? named[0]
 }
 
-function move(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf, tableOf: TableOf): void {
+function move(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf, tableOf: TableOf, fightOf: FightOf): void {
   const { sceneId, token } = find(p, ctx)
   if (ctx.sender.role !== 'dm' && token.ownerId !== ctx.sender.identityId) {
     denied('you may only move a token you own')
   }
   // Table v2: the DM holding the table stops every player's piece; the DM's own never stop.
+  let speedLimit = false
   if (ctx.sender.role !== 'dm') {
     const table = tableOf({ campaignId: ctx.campaignId, sessionId: ctx.sessionId })
     if (table?.paused) denied(refusalText(TABLE_PAUSED, null, 'the DM has paused the table'))
     if (table?.movementLocked) denied(refusalText(MOVEMENT_LOCKED, null, 'the DM has locked token movement'))
+    speedLimit = table?.speedLimit === true
   }
   const pos = { x: snap(num(p.x, 'x'), token.size), y: snap(num(p.y, 'y'), token.size) }
   // The mover's own seat: in individual share, what this seat knows is what it may walk on.
   const scene = visionOf(sceneId, ctx.sender)
+  // The speed limit, for a token in the turn order of a running fight, where there is a walk to count.
+  const fight = speedLimit ? fightOf(sceneId) : null
+  const ground = fight?.tokenIds.has(token.id) ? scene?.walkGround?.(token) : null
+  if (ground && fight!.turnTokenId !== token.id) denied(refusalText(NOT_YOUR_TURN, null, notYourTurn(token.name)))
   const refusal = occupyRefusal(token, pos, scene, ctx.sender.role, token)
   if (refusal) bad(refusal)
   // A raised edge whose crossing kind refuses (Impassable, or whatever the DM switched on)
@@ -685,7 +747,13 @@ function move(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf, ta
     const crossing = terrainOf(sceneId)?.crossingRefusal(token, pos, token.levelId) ?? null
     if (crossing) bad(crossing)
   }
-  put(ctx, sceneId, grounded({ ...token, ...pos }, sceneId, terrainOf))
+  if (ground && !withinTurn(ground, turnStartOf(ctx.state, sceneId, token), token, pos)) {
+    bad(refusalText(TOO_FAR, null, tooFar(token.name)))
+  }
+  const moved = grounded({ ...token, ...pos }, sceneId, terrainOf)
+  // Nobody but the DM walks a token no player owns, so on its turn a DM's move is its walk.
+  if (ctx.sender.role === 'dm' && !token.ownerId) return putAll(ctx, sceneId, [moved])
+  putMoved(ctx, sceneId, [moved], visionOf)
 }
 
 function update(p: Payload, ctx: Ctx, terrainOf: TerrainOf): void {
@@ -769,6 +837,10 @@ function update(p: Payload, ctx: Ctx, terrainOf: TerrainOf): void {
     if (p.speed === null) delete next.speed
     else next.speed = parseSpeed(p.speed)
   }
+  if (p.speedOverride !== undefined) {
+    if (p.speedOverride === null) delete next.speedOverride
+    else next.speedOverride = parseSpeed(p.speedOverride)
+  }
   put(ctx, sceneId, grounded(next, sceneId, terrainOf))
 }
 
@@ -787,11 +859,59 @@ function targetsOf(p: Payload, ctx: Ctx): { sceneId: string; tokens: Token[] } {
 }
 
 /** One write for many tokens: `setState` persists and broadcasts once. */
-function putAll(ctx: Ctx, sceneId: string, tokens: readonly Token[]): void {
+function putAll(ctx: Ctx, sceneId: string, tokens: readonly Token[], start?: TurnStart): void {
   const { state } = ctx
   const scene = { ...state.byScene[sceneId] }
   for (const token of tokens) scene[token.id] = token
-  ctx.setState({ ...state, byScene: { ...state.byScene, [sceneId]: scene } })
+  ctx.setState({
+    ...state,
+    byScene: { ...state.byScene, [sceneId]: scene },
+    ...(start ? { turnStart: { ...state.turnStart, [sceneId]: start } } : {}),
+  })
+}
+
+// ─── the speed limit: where a turn began ────────────────────────────────────────
+
+/**
+ * {@link putAll} for tokens put somewhere else. The DM moving the token whose turn it is neither
+ * uses its movement nor gives any back, so the turn's start goes with it (`carriedStart`). A drag
+ * of a token no player owns is its own walk and does not come here (`move`).
+ */
+function putMoved(ctx: Ctx, sceneId: string, tokens: readonly Token[], visionOf: VisionOf): void {
+  const start = ctx.sender.role === 'dm' ? ctx.state.turnStart?.[sceneId] : undefined
+  const now = start && tokens.find((t) => t.id === start.tokenId)
+  const stood = now && ctx.state.byScene[sceneId]?.[now.id]
+  if (!start || !now || !stood || (now.x === stood.x && now.y === stood.y && now.levelId === stood.levelId)) {
+    return putAll(ctx, sceneId, tokens)
+  }
+  putAll(ctx, sceneId, tokens, carriedStart(start, stood, now, visionOf(sceneId, ctx.sender)?.walkGround?.(stood) ?? null))
+}
+
+/** Where a token's turn began, or where it stands when no start was kept for it. */
+function turnStartOf(state: TokensState, sceneId: string, token: Token): TurnStart {
+  const start = state.turnStart?.[sceneId]
+  return start?.tokenId === token.id ? start : { tokenId: token.id, x: token.x, y: token.y, spent: 0 }
+}
+
+function withoutTurnStart(state: TokensState, sceneId: string): TokensState {
+  if (!state.turnStart?.[sceneId]) return state
+  const turnStart = { ...state.turnStart }
+  delete turnStart[sceneId]
+  return { ...state, turnStart }
+}
+
+/**
+ * Internal only, like `spawn`: `turn-start {sceneId, tokenId}` when the encounter's turn passes
+ * on. The token's square is where its movement is counted from; a null `tokenId` (the fight
+ * ended, or the combatant has no token) keeps none. Always written, so every seat's highlight is
+ * sent again.
+ */
+function beginTurn(p: Payload, ctx: Ctx): void {
+  const sceneId = sceneOf(p, ctx)
+  const token = p.tokenId === null ? undefined : ctx.state.byScene[sceneId]?.[str(p.tokenId, 'tokenId', ID_MAX)]
+  if (!token) return ctx.setState({ ...withoutTurnStart(ctx.state, sceneId) })
+  const start: TurnStart = { tokenId: token.id, x: token.x, y: token.y, spent: 0 }
+  ctx.setState({ ...ctx.state, turnStart: { ...ctx.state.turnStart, [sceneId]: start } })
 }
 
 /**
@@ -859,16 +979,17 @@ function setEffect(p: Payload, ctx: Ctx): void {
 }
 
 /** `gather {targets, x, y}` — the party, fanned out one cell apart around the point. */
-function gather(p: Payload, ctx: Ctx, terrainOf: TerrainOf): void {
+function gather(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf): void {
   const { sceneId, tokens } = targetsOf(p, ctx)
   const at = { x: num(p.x, 'x'), y: num(p.y, 'y') }
   const spots = fanAround(at, tokens.length)
-  putAll(
+  putMoved(
     ctx,
     sceneId,
     tokens.map((t, i) =>
       grounded({ ...t, x: snap(spots[i].x, t.size), y: snap(spots[i].y, t.size) }, sceneId, terrainOf),
     ),
+    visionOf,
   )
 }
 
@@ -1077,12 +1198,12 @@ function assign(p: Payload, ctx: Ctx): void {
  * map's last stored level). Players on the old level stop seeing it at once; the seat that claims it follows it
  * unless the DM pinned that seat (`triggers.set-seat-level`).
  */
-function setTokenLevel(p: Payload, ctx: Ctx): void {
+function setTokenLevel(p: Payload, ctx: Ctx, visionOf: VisionOf): void {
   const { sceneId, token } = find({ ...p, id: p.tokenId ?? p.id }, ctx)
   const next = { ...token }
   if (p.levelId === null) delete next.levelId
   else next.levelId = str(p.levelId, 'levelId', ID_MAX)
-  put(ctx, sceneId, next)
+  putMoved(ctx, sceneId, [next], visionOf)
 }
 
 // ─── table lobby pass: a seat's own character, and the party start area ─────────
@@ -1284,11 +1405,91 @@ function pcSyncSheet(p: Payload, ctx: Ctx): void {
   if (p.deathSaves !== undefined) {
     fields.deathSaves = p.deathSaves === null ? undefined : parseDeathSaves(p.deathSaves)
   }
+  // A bonus this roll showed is newer than the one the player typed for it.
+  const shown = def.bonuses && p.seen !== undefined ? seenKeys(p.seen) : []
+  if (shown.some((key) => def.bonuses?.[key] !== undefined)) {
+    const left = Object.entries(def.bonuses ?? {}).filter(([key]) => !shown.includes(key))
+    fields.bonuses = left.length > 0 ? Object.fromEntries(left) : undefined
+  }
   const cleared = clearedBySheet(fields)
   // Nothing new from the sheet writes nothing, not even the time it spoke.
   if (!changes(ctx, def, cleared)) return
   const stamped = { ...cleared, sheet: { ...sheet, syncedAt: Date.now() } }
   writePc(ctx, withFields(def, stamped), stamped)
+}
+
+/** `pc-set-bonus {key, bonus}` — the player typed another bonus on the roll pill: kept for that character and that roll. */
+function pcSetBonus(p: Payload, ctx: Ctx): void {
+  const def = requireOwnPc(ctx)
+  const bonuses = { ...def.bonuses, [parseBonusKey(p.key)]: parseTypedBonus(p.bonus) }
+  if (Object.keys(bonuses).length > TYPED_BONUSES_MAX) bad(`a character keeps at most ${TYPED_BONUSES_MAX} typed bonuses`)
+  writeIfChanged(ctx, def, { bonuses })
+}
+
+// ─── death saves ────────────────────────────────────────────────────────────────
+
+type DeathSaves = NonNullable<TokenDef['deathSaves']>
+
+const downed = (t: TokenDef): boolean => !!t.hp && t.hp.current <= 0
+
+/** The count after a save: 10 or more a pass, less a fail, a natural 1 two fails; null for a natural 20, which is back up. */
+export function countSave(was: TokenDef['deathSaves'], total: number, nat: 20 | 1 | undefined): DeathSaves | null {
+  if (nat === 20) return null
+  const { passed, failed } = was ?? { passed: 0, failed: 0 }
+  return total >= 10 && nat !== 1 ? { passed: Math.min(3, passed + 1), failed } : { passed, failed: Math.min(3, failed + (nat === 1 ? 2 : 1)) }
+}
+
+/** The character a seat plays, as the table holds it now: its token on the scene, else the character itself. */
+export function ownCharacter(state: TokensState, sceneId: string | null, identityId: string): Token | TokenDef | undefined {
+  const def = ownPcOf(state, identityId)
+  const tokens = Object.values((sceneId && state.byScene[sceneId]) || {})
+  return tokens.find((t) => def && t.defId === def.id) ?? tokens.find((t) => t.kind === 'pc' && t.ownerId === identityId) ?? def
+}
+
+/** `change` on a character at 0 hit points and on its copies that are at 0 too; a token of the DM's changes alone. */
+function changeDowned(ctx: Ctx, subject: Token | TokenDef, change: <T extends TokenDef>(t: T) => T): void {
+  const { state } = ctx
+  const placed = 'defId' in subject
+  const row = placed ? (subject.defId ? state.library[subject.defId] : undefined) : subject
+  const def = row && (!placed || (row.kind === 'pc' && row.ownerIdentityId)) ? row : undefined
+  const byScene: TokensState['byScene'] = {}
+  for (const [sceneId, tokens] of Object.entries(state.byScene)) {
+    const hit = Object.values(tokens).filter((t) => downed(t) && ((placed && t.id === subject.id) || (def && t.defId === def.id)))
+    byScene[sceneId] = hit.length > 0 ? { ...tokens, ...Object.fromEntries(hit.map((t) => [t.id, change(t)])) } : tokens
+  }
+  ctx.setState({ ...state, library: def && downed(def) ? { ...state.library, [def.id]: change(def) } : state.library, byScene })
+}
+
+/** `set-death-saves {id | defId, passed, failed}` — the dots on a card, set by the DM or the character's own player. */
+function setDeathSaves(p: Payload, ctx: Ctx): void {
+  const saves = parseDeathSaves({ passed: p.passed, failed: p.failed })
+  const token = p.defId === undefined ? find(p, ctx).token : undefined
+  const subject = token ?? ctx.state.library[str(p.defId, 'defId', ID_MAX)] ?? bad('no such character')
+  const holder = token ? token.ownerId : subject.ownerIdentityId
+  if (ctx.sender.role !== 'dm' && holder !== ctx.sender.identityId) denied('you may only set the death saves of your own character')
+  if (!downed(subject)) bad('only a character at 0 hit points has death saves')
+  changeDowned(ctx, subject, (t) => ({ ...t, deathSaves: saves }))
+}
+
+/**
+ * Internal only: `count-death-save {identityId, total, nat?}` after the table rolled one for a
+ * player. A natural 20 puts the character at 1 hit point, unless a linked sheet owns its hit
+ * points: then the count goes back to none and the sheet says the rest. A roll by someone who is
+ * up, stable or dead counts for nothing.
+ */
+export const COUNT_DEATH_SAVE = 'count-death-save'
+function countDeathSave(p: Payload, ctx: Ctx): void {
+  const subject = ownCharacter(ctx.state, ctx.activeSceneId, str(p.identityId, 'identityId', ID_MAX))
+  if (!subject || !downed(subject)) return
+  const was = subject.deathSaves
+  if (was && (was.passed >= 3 || was.failed >= 3)) return
+  const saves = countSave(was, num(p.total, 'total'), p.nat === 20 || p.nat === 1 ? p.nat : undefined)
+  changeDowned(ctx, subject, (t) => {
+    if (saves || subject.sheet) return { ...t, deathSaves: saves ?? { passed: 0, failed: 0 } }
+    const up = { ...t, hp: { ...t.hp!, current: 1 } }
+    delete up.deathSaves
+    return up
+  })
 }
 
 /** `clear-concentration {defId}` — the DM ends a character's concentration, everywhere it shows. */
@@ -1442,7 +1643,7 @@ function bring(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf): 
     for (const c of cellsUnder(t.size, at.x, at.y)) taken.add(c)
     return grounded({ ...t, ...at, levelId }, sceneId, terrainOf)
   })
-  putAll(ctx, sceneId, landed)
+  putMoved(ctx, sceneId, landed, visionOf)
 }
 
 /**

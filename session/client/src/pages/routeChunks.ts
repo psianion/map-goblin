@@ -59,7 +59,7 @@ export function startRouteChunks(pathname: string): void {
     void loadJoinPage().catch(() => {});
     // Where the join page leads, fetched beside it.
     warmTable();
-  } else if (route === 'replay') {
+  } else if (route === 'replay' || route === 'watch') {
     void loadReplayPage().catch(() => {});
     void loadSound().catch(() => {});
   }

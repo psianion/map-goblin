@@ -6,12 +6,13 @@ import { create } from 'zustand';
 import { FORMULA_REFUSED, formulaText, hasSingleD20, parseDiceTerms } from '@dnd/core/src/shared/dice-format';
 import { isValidFormula } from '@dnd/mechanics/dice';
 import { LABEL_MAX, MAX_SAVED, MAX_TABLES, MAX_TABLE_ROWS, requestKindOf, type RequestKind, type RollEvent, type RollKind, type RollMode, type RollPost, type RollRequest, type RollsState } from '@dnd/mechanics/rolls';
-import type { AbilityKey, Token, TokenDef, TokensState } from '@dnd/mechanics/tokens';
+import { bonusKey, type AbilityKey, type Token, type TokenDef, type TokensState } from '@dnd/mechanics/tokens';
 import { sceneTriggersOf, type TriggerPrompt, type TriggersState } from '@dnd/mechanics/triggers';
 import { countOf } from '../../shell/dock/count';
-import { useSessionStore } from '../../session/store';
+import { trySendCommand, useSessionStore } from '../../session/store';
 import { readRemembered, remember } from '../../session/remembered';
 import { useTableShell } from '../../shell/tableShell';
+import { sendOrKeep } from './unsent';
 
 export const sendRolls = (action: string, payload: unknown): void =>
   useSessionStore.getState().sendCommand('rolls', action, payload);
@@ -46,11 +47,11 @@ export const PLAYER_MODES: readonly RollMode[] = ['public', 'dm'];
 /** "Rolling GM only" — the dock's context text for the Dice tab. */
 export const modeContext = (mode: RollMode): string => `Rolling ${MODE_LABEL[mode]}`;
 
-/** One roll, rolled on the server. Refuses a malformed formula here, before it is sent. */
+/** One roll, rolled on the server, kept while the link is down. Refuses a malformed formula here, before it is sent. */
 export function rollFormula(formula: string, mode: RollMode, adv: Advantage = 'none', title?: string): boolean {
   const f = formula.replace(/\s+/g, '');
   if (!isValidFormula(f)) return false;
-  sendRolls('roll', { formula: f, mode, ...(adv !== 'none' ? { adv } : {}), ...(title ? { title } : {}) });
+  sendOrKeep({ label: title ?? f, send: () => trySendCommand('rolls', 'roll', { formula: f, mode, ...(adv !== 'none' ? { adv } : {}), ...(title ? { title } : {}) }) });
   return true;
 }
 
@@ -180,17 +181,26 @@ const CLASS_SAVES: Record<string, readonly AbilityKey[]> = {
   wizard: ['int', 'wis'],
 };
 
+/** Where the character keeps a typed bonus for this roll; `check` as {@link bonusFor} takes it. */
+export function typedKey(check: string, kind: BonusKind): string {
+  if (kind === 'initiative') return bonusKey('initiative');
+  const ability = abilityKeyOf(check);
+  return ability ? bonusKey(kind, ability) : bonusKey('skill', check);
+}
+
 /**
- * C2: the bonus a seat rolls `check` with — the bonus its linked sheet showed in a roll of the
- * same thing, else (a save its starting class is proficient in) the ability's modifier and the
+ * C2: the bonus a seat rolls `check` with — the one its player typed (a later roll from the
+ * sheet clears it), else the bonus its linked sheet showed in a roll of the same thing, else (a save its starting class is proficient in) the ability's modifier and the
  * proficiency bonus, else the ability's modifier off the sheet, else nothing. `from` says which.
  * `check` is a check id (`perception`, `dexterity`) or an ability key (`dex`).
  */
 export function bonusFor(
-  token: Pick<TokenDef, 'sheet'> | undefined,
+  token: Pick<TokenDef, 'sheet' | 'bonuses'> | undefined,
   check: string,
   kind: BonusKind,
-): { bonus: number; from: 'seen' | 'class' | 'ability' | 'none' } {
+): { bonus: number; from: 'typed' | 'seen' | 'class' | 'ability' | 'none'; proficiency?: string } {
+  const typed = token?.bonuses?.[typedKey(check, kind)];
+  if (typed !== undefined) return { bonus: typed, from: 'typed' };
   const stats = token?.sheet?.stats;
   const mod = (key: AbilityKey | undefined) => (key ? stats?.abilities?.[key]?.mod : undefined);
   const pick = (seen: number | undefined, ability: number | undefined) =>
@@ -205,9 +215,10 @@ export function bonusFor(
     if (seen === undefined && proficient && m !== undefined && stats?.proficiency !== undefined) return { bonus: m + stats.proficiency, from: 'class' };
     return pick(seen, m);
   }
-  if (ability) return pick(undefined, mod(ability));
-  const seen = Object.entries(stats?.seen?.skills ?? {}).find(([name]) => plainCheck(name) === plainCheck(check))?.[1];
-  return pick(seen, mod(SKILL_ABILITY[check]));
+  if (ability) return pick(stats?.seen?.checks?.[ability], mod(ability));
+  const seen = Object.entries(stats?.seen?.skills ?? {}).find(([name]) => plainCheck(name) === plainCheck(check));
+  const proficiency = seen && stats?.seen?.proficiencies?.[seen[0]];
+  return { ...pick(seen?.[1], mod(SKILL_ABILITY[check])), ...(proficiency ? { proficiency } : {}) };
 }
 
 /** Who Ask players for a check goes to: null for every player, else these identity ids. */

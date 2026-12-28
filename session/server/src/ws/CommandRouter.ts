@@ -1,5 +1,6 @@
 // 'command' frames: role check → ModuleRegistry dispatch → module handler (§2.5).
-// Refusals reach the sender only and never close the socket.
+// Refusals reach the sender only and never close the socket. A drag's streamed steps are refused in
+// silence: the drop that ends it is always sent, and is the one answered.
 
 import type { ClientMessage, PlayerInfo } from '@dnd/core/src/shared/protocol'
 import type { CommandError } from '@dnd/mechanics/contract'
@@ -33,10 +34,9 @@ export class CommandRouter {
       error = dm
         ? this.modules.dispatchRecorded(msg.module, msg.action, msg.payload, ctx, typeof msg.group === 'string' ? msg.group : undefined)
         : this.modules.dispatch(msg.module, msg.action, msg.payload, ctx)
-      // What was refused and why, never what was in it. A drag's steps are left out: ten a second.
-      if (error && msg.streamed !== true) {
-        console.warn(`[command] ${msg.module}.${msg.action} refused (${error.code}): ${error.message}`)
-      }
+      if (msg.streamed === true) error = null
+      // What was refused and why, never what was in it.
+      if (error) console.warn(`[command] ${msg.module}.${msg.action} refused (${error.code}): ${error.message}`)
     } catch (err) {
       // A module refuses by *returning* a CommandError; anything that throws past that is a
       // server-side bug. This is a `ws` 'message' listener, so an escaping throw is an

@@ -45,6 +45,19 @@ describe('table on the session row', () => {
     expect(t.flagsOf(session.id)).toMatchObject({ paused: true, movementLocked: true })
   })
 
+  it('the speed limit saves on the row and loads from it, off for a new session', () => {
+    const { run, stores, session, t, campaignId } = table()
+    expect(t.flagsOf(session.id)?.speedLimit).toBe(false)
+    expect(run(PLAYER, 'table', 'limit-speed', { on: true })).toMatchObject({ code: 'unauthorized' })
+    expect(run(DM, 'table', 'limit-speed', { on: true })).toBeNull()
+    expect(stores.sessions.get(session.id)).toMatchObject({ speed_limit: 1, movement_locked: 0 })
+    expect(t.flagsOf(session.id)?.speedLimit).toBe(true)
+    // Another switch's write keeps it.
+    run(DM, 'table', 'pause', { on: true })
+    expect(t.flagsOf(session.id)?.speedLimit).toBe(true)
+    expect(t.flagsOf(stores.sessions.createSession(campaignId, 'EFGH').id)?.speedLimit).toBe(false)
+  })
+
   it('a player’s move is refused while paused and goes once it is lifted', () => {
     const { run, registry, campaignId } = table()
     run(DM, 'tokens', 'place', { name: 'Bram', x: 1, y: 1 })
@@ -121,6 +134,7 @@ describe('the lobby (table lobby pass)', () => {
       started: false,
       playersMakePcs: true,
       lobbyShowsScene: true,
+      speedLimit: false,
     })
   })
 

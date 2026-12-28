@@ -11,11 +11,12 @@ import type { InitiativeState } from '@dnd/mechanics/initiative';
 import type { RollEvent } from '@dnd/mechanics/rolls';
 import type { TriggersState } from '@dnd/mechanics/triggers';
 import { isHeldLine, sceneTriggersOf } from '@dnd/mechanics/triggers';
-import { readSheetRoll, type SheetRoll } from '../modules/rolls/rollKinds';
+import { readSheetRoll, rollLabel, type SheetRoll } from '../modules/rolls/rollKinds';
 import { useReplaySince } from '../replay/replaying';
 import { captureFromRoll } from '../session/initiativeView';
 import { useModuleState, useSessionStore } from '../session/store';
 import { tableLogLines } from '../session/tableLog';
+import type { Repeat } from './foldRepeats';
 
 export interface Entry {
   key: string;
@@ -40,6 +41,8 @@ export interface Entry {
   kind: 'roll' | 'presence' | 'table' | 'trigger' | 'combat';
   /** A line the players get only when the DM sends it: where to send it (`share-line`), and whether it is sent. */
   held?: { module: 'doors' | 'fog' | 'triggers'; sceneId: string; sent: boolean };
+  /** On a roll: whose it is and what was rolled, for folding repeats. */
+  repeat?: Repeat;
 }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
@@ -49,6 +52,29 @@ const sheetOf = (row: unknown): { sheet: SheetRoll } | Record<string, never> => 
   const sheet = readSheetRoll(row);
   return sheet ? { sheet } : {};
 };
+
+/** Rows with a kind that are notes or cards, not rolls. */
+const NOTES: ReadonlySet<unknown> = new Set(['sheet-hp', 'shown', 'chat']);
+
+/**
+ * What a roll's repeats are told by; nothing on a line that is not a roll. An answer to a request
+ * and a blind roll never fold.
+ */
+function repeatOf(e: RollEvent): { repeat: Repeat } | Record<string, never> {
+  if (NOTES.has(e?.kind)) return {};
+  const rolled = typeof e?.total === 'number' || typeof e?.toHit === 'number' || (Array.isArray(e?.damage) && e.damage.length > 0);
+  if (!rolled && e?.blind !== true) return {};
+  const name = (e.kind && rollLabel({ kind: e.kind, subject: str(e.subject) })) ?? str(e.title) ?? str(e.formula);
+  const folds = rolled && name !== undefined && !e.requestId;
+  return {
+    repeat: {
+      // The bot posts every Discord member's roll from its own seat, so the name counts too.
+      by: `${e.identityId}/${e.playerName}`,
+      what: folds ? JSON.stringify([e.characterName, e.kind, name, e.mode ?? e.visibility]) : null,
+      at: e.at,
+    },
+  };
+}
 
 const withCharacter = (player: string, character: string | undefined): string =>
   character && character !== player ? `${player} (${character})` : player;
@@ -91,6 +117,7 @@ export function useLogEntries(): Entry[] {
       ...(typeof e?.dropped === 'number' ? { dropped: e.dropped } : {}),
       text: str(e?.text),
       ...sheetOf(e),
+      ...repeatOf(e),
       whisper: e?.visibility === 'private',
       presence: false,
       kind: 'roll',

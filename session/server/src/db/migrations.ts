@@ -242,4 +242,44 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE campaigns ADD COLUMN cover_asset_id TEXT;
   `,
+
+  // 016 — speed limit: the DM's switch that holds players, in a fight, to their own turn and
+  // their speed. Beside the pause and the movement lock (006), and off for every session.
+  `
+  ALTER TABLE sessions ADD COLUMN speed_limit INTEGER NOT NULL DEFAULT 0;
+  `,
+
+  // 017 — replay editor: the DM's edits of one sitting of a session's record, laid over it when
+  // it is replayed. Beside the record, which never changes; `body` is JSON (@dnd/mechanics/record/edits).
+  `
+  CREATE TABLE session_edits (
+    session_id        TEXT    NOT NULL,
+    sitting_first_seq INTEGER NOT NULL,
+    body              TEXT    NOT NULL,
+    updated_at        INTEGER NOT NULL,
+    PRIMARY KEY (session_id, sitting_first_seq)
+  ) WITHOUT ROWID;
+  `,
+
+  // 018 — the players' link: a frozen players' cut of one sitting under a random key that opens
+  // it with no sign-in. The key is kept readable, so the DM can copy the link again. `body` is the
+  // cut (JSON), emptied when the DM stops sharing; `edits` are the ones it was made with.
+  `
+  CREATE TABLE session_shares (
+    id                TEXT    PRIMARY KEY,
+    session_id        TEXT    NOT NULL,
+    sitting_first_seq INTEGER NOT NULL,
+    key               TEXT    NOT NULL UNIQUE,
+    edits             TEXT    NOT NULL,
+    unmatched         INTEGER NOT NULL,
+    last_seq          INTEGER NOT NULL,
+    created_at        INTEGER NOT NULL,
+    updated_at        INTEGER NOT NULL,
+    revoked_at        INTEGER,
+    -- Last: it runs to megabytes, and a column after it is only found by reading past it.
+    body              TEXT    NOT NULL
+  );
+  -- One live link per sitting; the stopped ones stay as a trace of their keys.
+  CREATE UNIQUE INDEX idx_session_shares_live ON session_shares(session_id, sitting_first_seq) WHERE revoked_at IS NULL;
+  `,
 ]

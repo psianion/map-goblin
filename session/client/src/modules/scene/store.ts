@@ -27,6 +27,10 @@ import { useSessionStore } from '../../session/store';
  */
 interface SceneLibrary {
   scenes: SceneMeta[];
+  /** The table has answered with the list at least once, so an empty one means there are none. */
+  loaded: boolean;
+  /** The last load failed or went unanswered; the scenes known before it stay. */
+  listFailed: boolean;
   busy: boolean;
   /** The map upload under way, for the button that says so. */
   uploading: 'import' | 'replace' | null;
@@ -43,7 +47,6 @@ interface SceneLibrary {
 
 /** Each action's failure, as the DM reads it. */
 const FAILED = {
-  list: 'The scenes could not be loaded.',
   import: 'That map could not be imported.',
   replace: 'The map could not be replaced.',
   rename: 'The scene could not be renamed.',
@@ -64,8 +67,16 @@ export function sceneError(doing: Doing, e: unknown): string {
   return `${FAILED[doing]} Try again in a moment.`;
 }
 
+/** A load with no answer by now is said to have failed; an answer that still comes is taken. */
+export const LIST_WAIT_MS = 10_000;
+
+/** The newest load: an answer to an older one is out of date. */
+let loads = 0;
+
 export const useSceneLibrary = create<SceneLibrary>()((set, get) => ({
   scenes: [],
+  loaded: false,
+  listFailed: false,
   busy: false,
   uploading: null,
   error: null,
@@ -73,11 +84,22 @@ export const useSceneLibrary = create<SceneLibrary>()((set, get) => ({
   refresh: async () => {
     const { session, token } = useSessionStore.getState();
     if (!session || !token) return;
-    try {
-      set({ scenes: (await listScenes(session.campaignId, token)).scenes, error: null });
-    } catch (e) {
-      fail('list', e);
-    }
+    const load = ++loads;
+    set({ listFailed: false });
+    await new Promise<void>((done) => {
+      const failed = (why: unknown): void => {
+        console.warn('[scenes] list failed', why);
+        if (load === loads) set({ listFailed: true });
+        done();
+      };
+      const timer = setTimeout(() => failed('no answer'), LIST_WAIT_MS);
+      listScenes(session.campaignId, token)
+        .then(({ scenes }) => {
+          if (load === loads) set({ scenes, loaded: true, listFailed: false, error: null });
+          done();
+        }, failed)
+        .finally(() => clearTimeout(timer));
+    });
   },
 
   upload: (file) =>

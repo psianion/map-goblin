@@ -2,9 +2,10 @@
 // and `sendCommand` swapped for a spy so a test drives the commands it would send.
 
 import { vi } from 'vitest';
-import { PROTOCOL_VERSION, type PlayerInfo } from '@dnd/core/src/shared/protocol';
+import { PROTOCOL_VERSION, type ClientMessage, type PlayerInfo } from '@dnd/core/src/shared/protocol';
 import type { Token, TokenDef, TokensState } from '@dnd/mechanics/tokens';
 import { useSessionStore } from '../../session/store';
+import type { WebSocketClient } from '../../session/WebSocketClient';
 
 export const SCENE = 'scene-1';
 
@@ -78,6 +79,14 @@ export function seat(modules: Record<string, unknown>, you: PlayerInfo = DM, pla
       modules,
     },
     sendCommand,
+    // `trySendCommand` goes through the socket: the same spy hears it.
+    client: {
+      send: (msg: ClientMessage) => {
+        if (msg.type === 'command') sendCommand(msg.module, msg.action, msg.payload);
+        return true;
+      },
+      close: () => {},
+    } as unknown as WebSocketClient,
   });
   return sendCommand;
 }

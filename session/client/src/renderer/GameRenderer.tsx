@@ -234,10 +234,11 @@ export function GameRenderer({ manualFrames = false }: { manualFrames?: boolean 
   useEffect(() => syncWorldToScene(), []);
   // The v2 desk around the map, in the theme's colours and dot grid; never the black void.
   useEffect(() => installTableDesk(setEditorDesk), []);
-  // F20: the DM's table pictures a loaded scene that has no thumbnail yet.
-  useEffect(() => watchSceneThumbnails(), []);
+  // F20: the DM's table pictures a loaded scene that has no thumbnail yet. Never from a replay: its
+  // map may be an old one, or the players' cut of it.
+  useEffect(() => (replaying ? undefined : watchSceneThumbnails()), [replaying]);
   // The players' lobby backdrop, made from the thumbnail once the DM's map is drawn.
-  useEffect(() => watchLobbyBackdrop(), []);
+  useEffect(() => (replaying ? undefined : watchLobbyBackdrop()), [replaying]);
 
   // ── Container-relative sizing (D9) ────────────────────────────────────────
   useEffect(() => {

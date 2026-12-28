@@ -19,6 +19,9 @@ export const PACE = {
   word: 300,
   readMin: 4000,
   readMax: 15_000,
+  /** A card in the DM's own words: time to read it twice. */
+  cardWord: 500,
+  cardMin: 5000,
   /** Between two moments, and between the parts of one: an attack and its damage, the answers to a call. */
   gap: 400,
   /** Before a walk or a roll the camera has to travel to. */
@@ -57,8 +60,16 @@ const clamp = (v: number, min: number, max: number): number => Math.min(Math.max
 const words = (text: string): number => text.split(/\s+/).filter(Boolean).length;
 const reading = (text: string): number => clamp(words(text) * PACE.word, PACE.readMin, PACE.readMax);
 
-function holdOf(beat: Beat): number {
+/** How long a card in the DM's own words is on screen. */
+export const cardHold = (text: string): number => clamp(words(text) * PACE.cardWord, PACE.cardMin, PACE.readMax);
+
+/** A caption the DM wrote stays for as long as reading it takes, whatever its moment would get. */
+const holdOf = (beat: Beat): number => (beat.written ? Math.max(momentHold(beat), Math.min(words(beat.text) * PACE.word, PACE.readMax)) : momentHold(beat));
+
+function momentHold(beat: Beat): number {
   switch (beat.kind) {
+    case 'card':
+      return cardHold(beat.text);
     case 'read-aloud':
       return reading(beat.facts.body);
     case 'handout':
@@ -150,7 +161,7 @@ export function storyTimes(rows: readonly RecordRow[], beats: readonly Beat[], p
       if (before) before.until = cursor;
       const cue: Cue = { beat: span.beat, seq, at: cursor, until: cursor };
       lastCue.set(span, cue);
-      if (span.beat.kind !== 'walk' && span.beat.kind !== 'ping') cues.push(cue);
+      if ((span.beat.kind !== 'walk' && span.beat.kind !== 'ping') || span.beat.written) cues.push(cue);
       if (!last) continue;
       span.land = span.beat.kind === 'walk' || span.beat.kind === 'roll-call' ? span.from : cursor;
       const hold = holdOf(span.beat);

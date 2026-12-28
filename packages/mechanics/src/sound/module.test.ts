@@ -65,7 +65,7 @@ describe('sound', () => {
 
   it('refuses players, bad volumes and ranges, unknown ids and a 41st sound', () => {
     const t = runner(SOUND_INITIAL)
-    for (const action of ['set-on', 'set-music', 'loop-add', 'loop-update', 'loop-stop', 'play', 'place', 'update', 'remove']) {
+    for (const action of ['set-on', 'set-music', 'loop-add', 'loop-update', 'loop-stop', 'stop-all', 'play', 'place', 'update', 'remove']) {
       expect(t.run(P1, action, {})).toMatchObject({ code: 'unauthorized' })
     }
     t.run(DM, 'place', { soundId: 'fireplace', x: 1, y: 1 })
@@ -105,6 +105,19 @@ describe('sound', () => {
     expect(t.run(DM, 'loop-add', { soundId: 'loop-3' })).toMatchObject({ message: 'that loop is already playing' })
     expect(t.run(DM, 'loop-add', { soundId: 'loop-8' })).toMatchObject({ message: 'a table plays at most 8 loops' })
     expect(t.state().loops).toHaveLength(8)
+  })
+
+  it('stops every loop and one-shot at once, and leaves the music and the placed sounds', () => {
+    const t = runner(SOUND_INITIAL)
+    t.run(DM, 'place', { soundId: 'fireplace', x: 1, y: 1 })
+    const before = t.state()
+    expect(t.run(DM, 'stop-all', {})).toBeUndefined()
+    expect(t.state()).toBe(before)
+    t.run(DM, 'loop-add', { soundId: 'ghost-whispers' })
+    t.run(DM, 'loop-add', { soundId: 'creaking-floor' })
+    t.run(DM, 'play', { soundId: 'woman-scream' })
+    expect(t.run(DM, 'stop-all', {})).toBeUndefined()
+    expect(t.state()).toEqual(before)
   })
 
   it('fires a one-shot, the same one again too, and keeps the last eight', () => {

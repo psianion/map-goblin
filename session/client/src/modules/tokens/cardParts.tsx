@@ -2,15 +2,16 @@
 // `headText`, `hpSec`, `condSec`): the pill's name and short numbers, the hit points section,
 // the conditions section, and the frame each body section sits in.
 
-import { useId, type ReactNode } from 'react';
-import { Button, Caption, SettingRow, Switch, cn } from '@dnd/ui';
-import { EyeOff, Lightbulb, type LucideIcon } from '@dnd/ui/icons';
-import type { Token, TokenDef } from '@dnd/mechanics/tokens';
+import { useId, useState, type ReactNode } from 'react';
+import { Button, Caption, Input, SettingRow, Switch, cn } from '@dnd/ui';
+import { EyeOff, Footprints, Lightbulb, type LucideIcon } from '@dnd/ui/icons';
+import { speedOf, type Token, type TokenDef } from '@dnd/mechanics/tokens';
 import { clearConcentration } from '../rolls/sheetLink';
 import { classLine } from './railData';
-import { hpDanger, hpFraction } from './play';
-import { ConcentrationRow, ConditionMarks, DeathDots, LinkMark, Mark } from './SheetMarks';
-import { deathSavesOf, isDown } from './tokenMarks';
+import { SPEED_MAX, hpDanger, hpFraction, parseWhole, sendTokens, wholeProblem } from './play';
+import { DeathSaves } from './DeathSaves';
+import { ConcentrationRow, ConditionMarks, LinkMark, Mark } from './SheetMarks';
+import { isDown } from './tokenMarks';
 import { ConditionChips, HpControls } from './TokenCard';
 
 type Shown = TokenDef & Partial<Pick<Token, 'hidden'>>;
@@ -79,7 +80,6 @@ export function Sec({ title, children, testId }: { title?: string; children: Rea
 export function HpSection({ token, targets, testId }: { token: TokenDef; targets: Token[]; testId: string }) {
   const f = hpFraction(token);
   const danger = hpDanger(token);
-  const saves = deathSavesOf(token);
   return (
     <Sec title="Hit points">
       {token.hp ? (
@@ -104,12 +104,9 @@ export function HpSection({ token, targets, testId }: { token: TokenDef; targets
       ) : (
         <p className="text-xs text-text-3">No hit points set.</p>
       )}
-      {saves && (
-        <div className="mt-2.5 flex items-center gap-2 text-xs text-text-2">
-          Death saves
-          <DeathDots token={token} />
-        </div>
-      )}
+      <div className="mt-2.5 empty:hidden">
+        <DeathSaves token={token} />
+      </div>
     </Sec>
   );
 }
@@ -141,6 +138,76 @@ export function ConditionsSection({
       {token.concentration && defId && (
         <div className="mt-2">
           <ConcentrationRow testId={`${testId}-concentration`} concentration={token.concentration} endLabel="End" onEnd={() => clearConcentration(defId)} />
+        </div>
+      )}
+    </Sec>
+  );
+}
+
+/**
+ * The speed in force on a token on the map, typed over in place (the DM's). A number typed here is
+ * this table's and wins over the sheet; the sheet's stays in view beside the way back to it.
+ */
+export function SpeedSection({ token, testId }: { token: Token; testId: string }) {
+  const id = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  const why = draft === null ? undefined : wholeProblem(draft, 0, SPEED_MAX);
+  const save = () => {
+    if (draft === null || why) return;
+    const typed = parseWhole(draft, 0, SPEED_MAX);
+    if (typed !== undefined && typed !== speedOf(token)) sendTokens('update', { id: token.id, speedOverride: typed });
+    setDraft(null);
+  };
+  // Without the table's number: the sheet's or the type's, else what a token with none walks.
+  const own = speedOf({ speed: token.speed });
+  return (
+    <Sec testId={`${testId}-speed`}>
+      <SettingRow
+        className="w-full"
+        htmlFor={id}
+        label={
+          <span className="inline-flex items-center gap-1.5">
+            <Footprints aria-hidden strokeWidth={1.75} className="size-3.5" />
+            Speed
+          </span>
+        }
+      >
+        <span className="flex items-center gap-1.5 text-xs text-text-3">
+          <Input
+            id={id}
+            className="w-[3.25rem] min-w-0 text-right font-mono"
+            inputMode="numeric"
+            data-testid={`${testId}-speed-input`}
+            value={draft ?? String(speedOf(token))}
+            aria-invalid={!!why}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={save}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Enter') save();
+              if (e.key === 'Escape') setDraft(null);
+            }}
+          />
+          ft
+        </span>
+      </SettingRow>
+      {why && <p className="mt-1 text-xs text-danger">{why}</p>}
+      {token.speedOverride !== undefined && (
+        <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-text-3">
+          <span data-testid={`${testId}-speed-own`}>
+            {token.sheet ? 'Sheet' : 'Usual'} <span className="font-mono tabular-nums">{own}</span> ft
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid={`${testId}-speed-clear`}
+            onClick={() => {
+              setDraft(null);
+              sendTokens('update', { id: token.id, speedOverride: null });
+            }}
+          >
+            {token.sheet ? 'Use sheet speed' : 'Use usual speed'}
+          </Button>
         </div>
       )}
     </Sec>

@@ -6,6 +6,7 @@ import { useCombatBar, type CombatBar } from '../../modules/initiative/useCombat
 import { NumberedName } from '../../modules/tokens/NumberedName';
 import { useEnter } from '../../modules/tokens/useEnter';
 import { useRole } from '../../session/store';
+import { FeetChip } from './FeetChip';
 
 /** Clear of the title card and the top right bar on each side. */
 const GAP = 12;
@@ -13,15 +14,16 @@ const GAP = 12;
 const NAME_LEAST = 48;
 
 /**
- * Keeps the bar in the middle of the gap between the title card and the top right bar, both of
- * which grow and shrink, and no wider than it. Should the gap not hold even a cut name, the bar
- * takes the row under them, in the middle of the window, rather than lose a button.
+ * Keeps the bar, with the chip beside it, in the middle of the gap between the title card and the
+ * top right bar, both of which grow and shrink, and no wider than it. Should the gap not hold even
+ * a cut name, the bar takes the row under them, in the middle of the window, rather than lose a button.
  */
-function useInGap(): { bar: RefObject<HTMLDivElement | null>; name: RefObject<HTMLSpanElement | null> } {
+function useInGap(): { row: RefObject<HTMLDivElement | null>; bar: RefObject<HTMLDivElement | null>; name: RefObject<HTMLSpanElement | null> } {
+  const row = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const name = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    const el = bar.current;
+    const el = row.current;
     const frame = el?.offsetParent;
     if (!el || !frame) return;
     const sides = ['title-card', 'top-right'].map((id) => document.querySelector(`[data-testid="${id}"]`));
@@ -34,7 +36,8 @@ function useInGap(): { bar: RefObject<HTMLDivElement | null>; name: RefObject<HT
       el.style.top = '';
       const cut = name.current?.querySelector('.truncate');
       const unread = !!cut && cut.scrollWidth > cut.clientWidth && cut.clientWidth < NAME_LEAST;
-      if (el.scrollWidth <= el.clientWidth + 1 && !unread) return;
+      const spills = [el, bar.current].some((box) => box && box.scrollWidth > box.clientWidth + 1);
+      if (!spills && !unread) return;
       el.style.left = '50%';
       el.style.maxWidth = `calc(100% - ${2 * GAP}px)`;
       el.style.top = '4rem';
@@ -48,7 +51,7 @@ function useInGap(): { bar: RefObject<HTMLDivElement | null>; name: RefObject<HT
       watch?.disconnect();
     };
   }, []);
-  return { bar, name };
+  return { row, bar, name };
 }
 
 /** Previous, Next and End for the DM; End asks first, in place. */
@@ -102,50 +105,46 @@ function Bar({ bar }: { bar: CombatBar }) {
   const dm = useRole() === 'dm';
   const words = useRef<HTMLSpanElement>(null);
   const label = bar.gathering ? 'Rolling initiative' : `Round ${bar.round}`;
-  const { bar: box, name } = useInGap();
+  const { row, bar: box, name } = useInGap();
   useEnter(words, label, '0 6px');
   // Not named to a seat that is not sent the combatant whose turn it is.
   const now = bar.gathering ? undefined : bar.order.find((c) => c.current)?.name;
   const rolled = bar.order.filter((c) => c.initiative !== null).length;
   return (
-    <FloatBox
-      ref={box}
-      className="absolute top-3 z-20 flex h-11 w-max -translate-x-1/2 items-center gap-2 py-0 pr-2 pl-3.5 text-xs whitespace-nowrap max-sm:hidden"
-      data-testid="turn-bar"
-      data-chrome
-      role="region"
-      aria-label="Combat"
-    >
-      <span ref={words} className={cn('shrink-0', bar.gathering ? 'font-medium text-text' : 'text-text-2 tabular-nums')} data-testid="turn-round" aria-live="polite">
-        {bar.gathering ? (
-          label
-        ) : (
-          <>
-            Round <span className="font-mono">{bar.round}</span>
-          </>
-        )}
-      </span>
-      {bar.gathering && (
-        <span className="shrink-0 text-text-2 tabular-nums" data-testid="turn-rolled">
-          {rolled} of {bar.order.length} have rolled
+    <div ref={row} className="absolute top-3 z-20 flex w-max -translate-x-1/2 gap-2 max-sm:hidden" data-testid="turn-bar" data-chrome role="region" aria-label="Combat">
+      <FloatBox ref={box} className="flex h-11 min-w-0 items-center gap-2 py-0 pr-2 pl-3.5 text-xs whitespace-nowrap">
+        <span ref={words} className={cn('shrink-0', bar.gathering ? 'font-medium text-text' : 'text-text-2 tabular-nums')} data-testid="turn-round" aria-live="polite">
+          {bar.gathering ? (
+            label
+          ) : (
+            <>
+              Round <span className="font-mono">{bar.round}</span>
+            </>
+          )}
         </span>
-      )}
-      {now !== undefined && (
-        <span className="flex min-w-0 items-center gap-2">
-          <span aria-hidden className="h-4 w-px shrink-0 bg-line" />
-          <span ref={name} className="flex min-w-0 overflow-hidden font-medium text-text" data-testid="turn-name">
-            <NumberedName name={now} className="min-w-0" />
-            <span className="shrink-0">{'\'s turn'}</span>
+        {bar.gathering && (
+          <span className="shrink-0 text-text-2 tabular-nums" data-testid="turn-rolled">
+            {rolled} of {bar.order.length} have rolled
           </span>
-        </span>
-      )}
-      {(dm || bar.isMyTurn) && <span className="w-1 shrink-0" />}
-      {dm && <DmControls bar={bar} />}
-      {bar.isMyTurn && (
-        <PrimaryButton data-testid="turn-end-turn" onClick={bar.endTurn}>
-          End turn
-        </PrimaryButton>
-      )}
-    </FloatBox>
+        )}
+        {now !== undefined && (
+          <span className="flex min-w-0 items-center gap-2">
+            <span aria-hidden className="h-4 w-px shrink-0 bg-line" />
+            <span ref={name} className="flex min-w-0 overflow-hidden font-medium text-text" data-testid="turn-name">
+              <NumberedName name={now} className="min-w-0" />
+              <span className="shrink-0">{'\'s turn'}</span>
+            </span>
+          </span>
+        )}
+        {(dm || bar.isMyTurn) && <span className="w-1 shrink-0" />}
+        {dm && <DmControls bar={bar} />}
+        {bar.isMyTurn && (
+          <PrimaryButton data-testid="turn-end-turn" onClick={bar.endTurn}>
+            End turn
+          </PrimaryButton>
+        )}
+      </FloatBox>
+      {!bar.gathering && <FeetChip />}
+    </div>
   );
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol'
 import type { CommandError, ModuleContext } from '../contract'
 import { createInitiativeModule, initiativeModule } from './module'
-import { INITIAL_STATE, isInitiativeRoll, ordered, type InitiativeEntry, type InitiativeState } from './types'
+import { INITIAL_STATE, isInitiativeRoll, ordered, turnChange, type InitiativeEntry, type InitiativeState } from './types'
 
 const MARRA: PlayerInfo = { identityId: 'i-marra', name: 'Marra', role: 'player', connected: true }
 const TOMEN: PlayerInfo = { identityId: 'i-tomen', name: 'Tomen', role: 'player', connected: true }
@@ -663,5 +663,40 @@ describe('a hidden token in the order (F22)', () => {
     expect(marking.redact!(fight, viewer).entries.some((e) => e.unseen)).toBe(false)
     // No fight on: nothing is asked or marked.
     expect(marking.redact!({ ...INITIAL_STATE, entries: [] }, { role: 'dm', identityId: DM.identityId }).entries).toEqual([])
+  })
+})
+
+describe('initiative: when another turn begins (the speed limit’s start square)', () => {
+  const step = (state: InitiativeState, action: string, payload: unknown = {}) => {
+    const { error, next } = run(state, DM, action, payload)
+    expect(error).toBeNull()
+    return { next, turn: turnChange(state, next) }
+  }
+  const turn = (tokenId: string | null) => ({ sceneId: SCENE, tokenId })
+
+  it('names the token on begin, next, previous and a remove that passes the turn on, and nobody on end', () => {
+    const rolling = gathering()
+    expect(step(rolling, 'set', { key: keyOf(rolling, 'Marra'), value: 20 }).turn).toBeNull()
+    const begun = step(rolling, 'begin')
+    expect(begun.turn).toEqual(turn('t-marra'))
+    const second = step(begun.next, 'next')
+    expect(second.turn).toEqual(turn('t-tomen'))
+    expect(step(second.next, 'previous').turn).toEqual(turn('t-marra'))
+    expect(step(second.next, 'remove', { key: keyOf(second.next, 'Tomen') }).turn).toEqual(turn('t-gob'))
+    expect(step(second.next, 'end').turn).toEqual(turn(null))
+  })
+
+  it('stays the same turn when somebody joins or leaves around it', () => {
+    const second = step(step(gathering(), 'begin').next, 'next').next
+    expect(step(second, 'remove', { key: keyOf(second, 'Marra') }).turn).toBeNull()
+    expect(step(second, 'add', { name: 'Wolf', kind: 'npc', initiative: 30 }).turn).toBeNull()
+    expect(step(second, 'condition', { key: keyOf(second, 'Tomen'), name: 'prone', on: true }).turn).toBeNull()
+  })
+
+  it('begins a new turn for the last one standing, round after round', () => {
+    let state = step(gathering(), 'begin').next
+    for (const name of ['Tomen', 'Goblin']) state = step(state, 'remove', { key: keyOf(state, name) }).next
+    expect(step(state, 'next').turn).toEqual(turn('t-marra'))
+    expect(step(state, 'remove', { key: keyOf(state, 'Marra') }).turn).toEqual(turn(null))
   })
 })

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useDetectedSheet } from '../../session/detectedSheet';
+import { useSessionStore } from '../../session/store';
 import { BRAM, DM, SCENE, def, seat, sent, tokensState } from '../tokens/playTestSeat';
 import { RollBadge, RollPill } from './RollPill';
 import type { Pill, ShownRoll } from './rollPills';
@@ -95,6 +96,12 @@ describe('every state of the roll pill', () => {
     expect(sent(spy)).toEqual([['rolls', 'roll', { formula: '1d20+11', mode: 'dm', title: 'Stealth' }]]);
   });
 
+  it('a roll that waits for the link', () => {
+    render(<RollPill pill={{ st: 'unsent', label: 'Stealth' }} d={46} />);
+    expect(pill().textContent).toContain('Stealth');
+    expect(pill().textContent).toContain('Not sent yet');
+  });
+
   it('R12: the badge on the portrait', () => {
     render(<RollBadge badge={{ total: 23, label: 'Stealth' }} />);
     expect(screen.getByTestId('rail-badge').textContent).toBe('23');
@@ -128,7 +135,11 @@ describe('your own request on your pill', () => {
     fireEvent.change(screen.getByTestId('pill-bonus'), { target: { value: '+4' } });
     fireEvent.click(screen.getByTestId('pill-adv'));
     fireEvent.click(screen.getByTestId('pill-roll'));
-    expect(sent(spy)).toEqual([['rolls', 'roll-result', { requestId: 'q1', formula: '1d20+4', adv: 'adv' }]]);
+    // The typed bonus is kept for this character and this check.
+    expect(sent(spy)).toEqual([
+      ['rolls', 'roll-result', { requestId: 'q1', formula: '1d20+4', adv: 'adv' }],
+      ['tokens', 'pc-set-bonus', { key: 'skill:perception', bonus: 4 }],
+    ]);
   });
 
   it('D5: says the sheet can answer when the seat is linked and Beyond20 is connected', () => {
@@ -150,15 +161,89 @@ describe('your own request on your pill', () => {
     expect(sent(spy)).toEqual([['triggers', 'roll-prompt', { sceneId: SCENE, promptId: 'p1', modifier: 2 }]]);
   });
 
-  it('a save the starting class is proficient in adds the proficiency bonus, and says so', () => {
+  describe('a bonus the linked sheet has not shown yet', () => {
+    const athletics: Pill = { st: 'ask', ask: { kind: 'request', id: 'q3', label: 'Athletics check', dc: 12, check: 'athletics', save: false } };
+    const weak = def({ id: 'd-n', name: 'Nettle', kind: 'pc', ownerIdentityId: BRAM.identityId, sheet: { name: 'Nettle', id: 'k1', stats: { abilities: { str: { score: 8, mod: -1 } } } } });
+    const button = () => screen.getByTestId('pill-roll');
+
+    it('leads with the sheet, and rolls here in one press with the guess', async () => {
+      const spy = seat({ tokens: tokensState([], [weak]) }, BRAM);
+      useDetectedSheet.setState({ connected: true });
+      render(<RollPill pill={athletics} d={46} />);
+      expect(screen.getByTestId('pill-ask-source').textContent).toBe('Roll on your sheet');
+      expect(button().textContent).toBe('Roll here −1?');
+      expect(await tipOf(button())).toBe('Not seen on your sheet yet');
+      fireEvent.click(screen.getByTestId('pill-unfold'));
+      expect(screen.getByTestId('pill-more').textContent).toContain('Not seen on your sheet yet');
+      fireEvent.click(button());
+      expect(sent(spy)).toEqual([['rolls', 'roll-result', { requestId: 'q3', formula: '1d20-1' }]]);
+    });
+
+    it('does not send the player to a sheet this browser does not hear', () => {
+      seat({ tokens: tokensState([], [weak]) }, BRAM);
+      render(<RollPill pill={athletics} d={46} />);
+      expect(screen.getByTestId('pill-ask-source').textContent).toBe('The DM asks');
+      expect(button().textContent).toBe('Roll −1?');
+    });
+
+    it('is no guess once typed, nor for a character with no sheet', () => {
+      seat({ tokens: tokensState([], [{ ...weak, bonuses: { 'skill:athletics': 3 } }]) }, BRAM);
+      useDetectedSheet.setState({ connected: true });
+      render(<RollPill pill={athletics} d={46} />);
+      expect(button().textContent).toBe('Roll +3');
+      fireEvent.click(screen.getByTestId('pill-unfold'));
+      expect(screen.getByTestId('pill-more').textContent).toContain('You typed this');
+      cleanup();
+      seat({ tokens: tokensState([], [{ ...weak, sheet: undefined }]) }, BRAM);
+      render(<RollPill pill={athletics} d={46} />);
+      expect(button().textContent).toBe('Roll +0');
+    });
+
+    it('says how the sheet called the proficiency it has seen', () => {
+      seat({ tokens: tokensState([], [{ ...weak, sheet: { name: 'Nettle', id: 'k1', stats: { seen: { skills: { athletics: 8 }, proficiencies: { athletics: 'Expertise' } } } } }]) }, BRAM);
+      render(<RollPill pill={athletics} d={46} />);
+      expect(button().textContent).toBe('Roll +8');
+      expect(screen.getByTestId('pill-more').textContent).toContain('Seen in your rolls · Expertise');
+    });
+  });
+
+  it('a save the starting class is proficient in adds the proficiency bonus, as a guess', () => {
     const druid = def({ id: 'd-r', name: 'Rowan', kind: 'pc', ownerIdentityId: BRAM.identityId, sheet: { name: 'Rowan', id: 'k2', classes: [{ name: 'Druid', level: 5 }], stats: { abilities: { wis: { score: 20, mod: 5 } }, proficiency: 3 } } });
     const spy = seat({ tokens: tokensState([], [druid]) }, BRAM);
     render(<RollPill pill={{ st: 'ask', ask: { kind: 'request', id: 'q2', label: 'Wisdom save', check: 'wisdom', save: true } }} d={46} />);
-    expect(screen.getByTestId('pill-roll').textContent).toBe('Roll +8');
-    fireEvent.click(screen.getByTestId('pill-unfold'));
-    expect(pill().textContent).toContain('With your proficiency');
+    expect(screen.getByTestId('pill-roll').textContent).toBe('Roll +8?');
     fireEvent.click(screen.getByTestId('pill-roll'));
     expect(sent(spy)).toEqual([['rolls', 'roll-result', { requestId: 'q2', formula: '1d20+8' }]]);
+  });
+
+  it('an answer that could not go out says so, can be pressed again, and is sent once', () => {
+    const spy = seat({ tokens: tokensState([], [nettle]) }, BRAM);
+    const { client } = useSessionStore.getState();
+    const send = vi.spyOn(client!, 'send').mockReturnValue(false);
+    useSessionStore.setState({ connection: 'reconnecting' });
+    render(<RollPill pill={request} d={46} />);
+    const button = () => screen.getByTestId('pill-roll') as HTMLButtonElement;
+    fireEvent.click(button());
+    expect(screen.getByTestId('pill-ask-source').textContent).toBe('Not sent yet');
+    expect(button().disabled).toBe(false);
+    fireEvent.click(button());
+    send.mockRestore();
+    act(() => useSessionStore.setState((s) => ({ connection: 'open', reconnects: s.reconnects + 1 })));
+    expect(sent(spy)).toEqual([['rolls', 'roll-result', { requestId: 'q1', formula: '1d20+7' }]]);
+    expect(button().disabled).toBe(true);
+    expect(screen.getByTestId('pill-ask-source').textContent).toBe('The DM asks');
+  });
+
+  it('a death save is one plain press: no bonus, nothing to unfold, rolled in the open', () => {
+    const spy = seat({ tokens: tokensState([], [nettle]) }, BRAM);
+    render(<RollPill pill={{ st: 'ask', ask: { kind: 'death-save', id: 'dying', label: 'Death save' } }} d={46} />);
+    expect(screen.getByTestId('pill-ask-title').textContent).toBe('Death save');
+    expect(screen.getByTestId('pill-ask-source').textContent).toBe('10 or more is a pass');
+    expect(screen.getByTestId('pill-roll').textContent!.trim()).toBe('Roll');
+    expect(screen.queryByTestId('pill-unfold')).toBeNull();
+    expect(screen.queryByTestId('pill-more')).toBeNull();
+    fireEvent.click(screen.getByTestId('pill-roll'));
+    expect(sent(spy)).toEqual([['rolls', 'roll', { formula: '1d20', mode: 'public', title: 'Death save', kind: 'death-save', characterName: 'Nettle' }]]);
   });
 
   it('R9: initiative rolls on the server as Initiative', () => {

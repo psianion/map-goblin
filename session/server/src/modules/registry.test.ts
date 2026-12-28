@@ -407,6 +407,7 @@ describe('undo for the DM (table lobby pass §5)', () => {
     const conn = (name: string, viewer: Viewer) =>
       ({
         identity: { ...viewer, name, sessionId: 'sess-1', campaignId: t.campaignId },
+        fallsBehind: () => false,
         deliver: (payload: string) => frames.push({ conn: name, msg: JSON.parse(payload) }),
       }) as unknown as ClientConnection
     const dmConn = conn('dm', DM)

@@ -9,6 +9,7 @@ import { useTableShell } from '../../shell/tableShell';
 import { useAsPlayers } from '../fog/asPlayers';
 import { resetCatalogue, type SoundEntry } from './catalogue';
 import { openPendingCard, placeSoundAt, usePendingSound, watchRefusedPlace } from './place';
+import { setSoundSettings } from './settings';
 import { SoundLayer } from './SoundLayer';
 import { SoundBody } from './SoundTab';
 
@@ -82,7 +83,7 @@ describe('Sound tab', () => {
       ['sound', 'set-music', { slot: 'table', soundId: 'battle-theme-a' }],
       ['sound', 'set-music', { slot: 'lobby', soundId: null }],
     ]);
-    expect(screen.getAllByRole('button', { name: 'Play Battle Theme A' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Preview Battle Theme A, only you hear it' })).toHaveLength(1);
   });
 
   it('switches table sound and arms the Sound tool from Place a sound', () => {
@@ -96,9 +97,9 @@ describe('Sound tab', () => {
   it('starts and stops a loop, and fires a one-shot, with one press each', () => {
     render(<SoundBody />);
     expect(within(screen.getByTestId('sound-board')).getAllByRole('button').map((b) => b.getAttribute('aria-label')).filter(Boolean)).toEqual([
-      'Preview Fireplace, for you only',
-      'Preview Whispers, for you only',
-      'Preview Scream, for you only',
+      'Preview Fireplace, only you hear it',
+      'Preview Whispers, only you hear it',
+      'Preview Scream, only you hear it',
     ]);
     expect(pressed('sound-board-ghost-whispers')).toBe('false');
     fireEvent.click(screen.getByTestId('sound-board-ghost-whispers'));
@@ -117,7 +118,7 @@ describe('Sound tab', () => {
   it('lists what is playing with a stop for each, and says when nothing is', () => {
     table({ loops: [{ id: 'w', soundId: 'ghost-whispers', volume: 0.5 }] });
     render(<SoundBody />);
-    expect(within(screen.getByTestId('sound-playing')).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Forest Exploration', 'Whispers']);
+    expect(within(screen.getByTestId('sound-playing')).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Forest Exploration10%', 'Whispers50%']);
     fireEvent.click(screen.getByRole('button', { name: 'Stop Forest Exploration' }));
     fireEvent.click(screen.getByRole('button', { name: 'Stop Whispers' }));
     expect(sent).toEqual([
@@ -131,12 +132,13 @@ describe('Sound tab', () => {
   it('sends a loop’s volume once the slider settles', async () => {
     table({ loops: [{ id: 'w', soundId: 'ghost-whispers', volume: 0.5 }] });
     render(<SoundBody />);
-    fireEvent.click(screen.getByRole('button', { name: 'Whispers volume' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Whispers volume, 50%' }));
     const slider = await screen.findByRole('slider', { name: 'Volume' });
     vi.useFakeTimers();
     try {
       fireEvent.change(slider, { target: { value: '60' } });
       fireEvent.change(slider, { target: { value: '70' } });
+      expect(screen.getByTestId('sound-playing').textContent).toContain('70%');
       expect(sent).toEqual([]);
       act(() => void vi.advanceTimersByTime(300));
       expect(sent).toEqual([['sound', 'loop-update', { id: 'w', volume: 0.7 }]]);
@@ -148,27 +150,53 @@ describe('Sound tab', () => {
   it('names an icon-only control on keyboard focus', async () => {
     table({ loops: [{ id: 'w', soundId: 'ghost-whispers', volume: 0.5 }] });
     render(<SoundBody />);
-    for (const name of ['Stop Whispers', 'Whispers volume', 'Preview Whispers, for you only']) {
+    for (const [name, words] of [
+      ['Stop Whispers', 'Stop Whispers'],
+      ['Whispers volume, 50%', 'Whispers volume'],
+      ['Preview Whispers, only you hear it', 'Preview, only you hear it'],
+    ] as const) {
       act(() => screen.getByRole('button', { name }).focus());
-      expect(await screen.findByText(name)).toBeTruthy();
+      expect(await screen.findByText(words)).toBeTruthy();
+    }
+    act(() => screen.getByText('10%').focus());
+    expect(await screen.findByText('Your own Music level. Each player sets theirs.')).toBeTruthy();
+  });
+
+  it('plays loops and one-shots for the table before Start as after it', () => {
+    table({}, { started: false });
+    render(<SoundBody />);
+    expect(screen.getByText('One press, and everyone hears it.')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('sound-board-woman-scream'));
+    fireEvent.click(screen.getByTestId('sound-board-fireplace'));
+    expect(sent).toEqual([
+      ['sound', 'play', { soundId: 'woman-scream' }],
+      ['sound', 'loop-add', { soundId: 'fireplace' }],
+    ]);
+  });
+
+  it('says a volume under 5% is nearly silent, for a loop and for the DM’s own music', () => {
+    setSoundSettings({ music: 0.04 });
+    try {
+      table({ loops: [{ id: 'w', soundId: 'ghost-whispers', volume: 0.049 }, { id: 'f', soundId: 'fireplace', volume: 0.05 }] });
+      render(<SoundBody />);
+      expect(within(screen.getByTestId('sound-playing')).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+        'Forest Explorationnearly silent',
+        'Whispersnearly silent',
+        'Fireplace5%',
+      ]);
+    } finally {
+      setSoundSettings({ music: 0.1 });
     }
   });
 
-  it('before Start keeps a loop for later, and greys the one-shots with the reason', async () => {
-    table({ loops: [{ id: 'w', soundId: 'ghost-whispers', volume: 0.5 }] }, { started: false });
+  it('stops every loop and one-shot from the Board, and only when there are any', () => {
     render(<SoundBody />);
-    expect(screen.getByText('Heard once the table starts.')).toBeTruthy();
-    const scream = screen.getByTestId('sound-board-woman-scream');
-    expect(scream.getAttribute('aria-disabled')).toBe('true');
-    fireEvent.click(scream);
-    act(() => scream.focus());
-    expect(await screen.findByText('The table has not started yet')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('sound-board-fireplace'));
-    fireEvent.click(screen.getByRole('button', { name: 'Stop Whispers' }));
-    expect(sent).toEqual([
-      ['sound', 'loop-add', { soundId: 'fireplace' }],
-      ['sound', 'loop-stop', { id: 'w' }],
-    ]);
+    const stopAll = () => screen.getByRole('button', { name: 'Stop all' });
+    expect(screen.getByRole('region', { name: 'Board' }).contains(stopAll())).toBe(true);
+    expect(off(stopAll())).toBe(true);
+    act(() => table({ shots: [{ id: 'a', soundId: 'woman-scream', volume: 0.8, at: 0 }] }));
+    fireEvent.click(stopAll());
+    expect(sent).toEqual([['sound', 'stop-all', {}]]);
   });
 
   const fire = { id: 's1', soundId: 'fireplace', x: 4.5, y: 2.5, volume: 0.8, range: 6, throughWalls: false, on: true };
@@ -210,8 +238,23 @@ describe('Sound tab', () => {
     expect(screen.getByTestId('sound-board-ghost-whispers').getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(screen.getByTestId('sound-board-ghost-whispers'));
     expect(sent).toEqual([]);
-    expect(screen.getByTestId('sound-playing-none').textContent).toContain('Table sound is off');
+    expect(within(screen.getByTestId('sound-playing')).getAllByRole('img', { name: 'Muted, table sound is off' })).toHaveLength(1);
     expect(screen.getByRole('switch', { name: 'Sound' }).getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  it('says in the Table sound zone that it is off, and turns it on from there', () => {
+    render(<SoundBody />);
+    expect(screen.queryByTestId('sound-off-line')).toBeNull();
+    act(() => table({ on: false }));
+    const line = screen.getByTestId('sound-off-line');
+    expect(line.textContent).toContain('Table sound is off. Nobody hears anything.');
+    // A row of the zone's own, laid over nothing.
+    expect(screen.getByRole('region', { name: 'Table sound' }).contains(line)).toBe(true);
+    expect(line.className).not.toContain('absolute');
+    fireEvent.click(screen.getByRole('button', { name: 'Turn it on' }));
+    expect(sent).toEqual([['sound', 'set-on', { on: true }]]);
+    act(() => table({}));
+    expect(screen.queryByRole('img', { name: 'Muted, table sound is off' })).toBeNull();
   });
 
   it('puts an armed Sound tool down when sounds can no longer be placed', () => {

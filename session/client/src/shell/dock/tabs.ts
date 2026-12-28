@@ -1,7 +1,7 @@
 // The DM dock's eight tabs, one `registerDockTab` call each. A tab's owner replaces its stub
 // by pointing that call at the real Body (and context, onMap); nothing else in the
 // shell changes. Imported once, from GameTable.
-import { BookOpen, Clapperboard, CloudFog, Dice5, Map as MapIcon, Swords, Users, Volume2 } from '@dnd/ui/icons';
+import { BookOpen, Clapperboard, CloudFog, Dice5, Map as MapIcon, Swords, Users, Volume2, VolumeX } from '@dnd/ui/icons';
 import { registerDockTab } from './registry';
 import { TokensTab } from '../../modules/tokens/TokensTab';
 import { tokensContext } from '../../modules/tokens/play';
@@ -16,6 +16,7 @@ import { storyContext } from '../../modules/story/audience';
 import { StoryBody } from '../../modules/story/StoryTab';
 import { ScenesBody } from '../../modules/scene/ScenesTab';
 import { SoundBody } from '../../modules/sound/SoundTab';
+import { useSoundOffWords } from '../../modules/sound/sceneSounds';
 import { soundOnMap } from '../../modules/sound/soundOnMap';
 import { useSessionStore } from '../../session/store';
 import { mountFogOverlayWhenReady } from '../../modules/fog/FogOverlay';
@@ -53,4 +54,4 @@ registerDockTab({ id: 'encounter', title: 'Encounter', icon: Swords, key: '4', B
 registerDockTab({ id: 'story', title: 'Story', icon: BookOpen, key: '5', Body: StoryBody, context: storyContext });
 registerDockTab({ id: 'scenes', title: 'Scenes', icon: Clapperboard, key: '6', Body: ScenesBody, context: onScene });
 registerDockTab({ id: 'dice', title: 'Dice', icon: Dice5, key: '7', Body: DiceBody, useContext: useDiceContext });
-registerDockTab({ id: 'sound', title: 'Sound', icon: Volume2, key: '8', Body: SoundBody, context: onScene, onMap: soundOnMap });
+registerDockTab({ id: 'sound', title: 'Sound', icon: Volume2, key: '8', Body: SoundBody, context: onScene, mark: { icon: VolumeX, useWords: useSoundOffWords }, onMap: soundOnMap });

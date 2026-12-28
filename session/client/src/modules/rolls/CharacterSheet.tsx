@@ -5,7 +5,7 @@
 import { useMemo } from 'react';
 import { Caption, PrimaryButton, SecondaryButton, StatusChip, cn } from '@dnd/ui';
 import { LocateFixed } from '@dnd/ui/icons';
-import type { TokensState } from '@dnd/mechanics/tokens';
+import { speedOf, type TokensState } from '@dnd/mechanics/tokens';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { useModuleState, useSessionStore } from '../../session/store';
 import { findMyToken } from '../../shell/findMyToken';
@@ -13,7 +13,8 @@ import { reopenPickCharacter, useNeedsCharacter } from '../../shell/lobby/pickCh
 import { SheetFrame } from '../../shell/sheets/SheetFrame';
 import { closeSheet } from '../../shell/sheets/registry';
 import { conditionLabel, hpDanger, hpFraction, sceneTokens } from '../tokens/play';
-import { ConcentrationRow, ConditionMarks, DeathDots, LinkMark, TempStrip } from '../tokens/SheetMarks';
+import { DeathSaves } from '../tokens/DeathSaves';
+import { ConcentrationRow, ConditionMarks, LinkMark, TempStrip } from '../tokens/SheetMarks';
 import { classLevel } from '../tokens/tokenMarks';
 import { HpControls } from '../tokens/TokenCard';
 import { TokenPortrait } from '../tokens/TokenPortrait';
@@ -84,13 +85,13 @@ export function CharacterSheet() {
                 </span>
                 <TempStrip token={token} />
               </span>
-              <DeathDots token={token} />
+              <DeathSaves token={token} />
               <HpControls targets={[token]} testId="character" />
             </>
           )}
           <div className="flex gap-1.5">
             <Stat label="AC" value={token.ac !== undefined ? String(token.ac) : '—'} />
-            <Stat label="Speed" value={token.speed !== undefined ? `${token.speed} ft` : '—'} />
+            <Stat label="Speed" value={`${speedOf(token)} ft`} />
             <Stat label="Passive" value={token.passive !== undefined ? String(token.passive) : '—'} />
           </div>
           <div className="flex flex-col gap-1">

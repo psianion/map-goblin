@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Chip, IconKeyButton, cn } from '@dnd/ui';
-import { Lock, Send } from '@dnd/ui/icons';
+import { ChevronRight, Lock, Send } from '@dnd/ui/icons';
+import { rollLabel } from '../../modules/rolls/rollKinds';
+import { RowButton } from '../../modules/tokens/SheetMarks';
+import { foldRepeats, rollsD20 } from '../foldRepeats';
 import { markLogSeen, useLogEntries, type Entry } from '../logFeed';
 import { useReplayJump } from '../../replay/replaying';
 import { Tip } from '../../replay/Tip';
@@ -82,6 +85,42 @@ function Line({ e, dm, onApply, onJump }: { e: Entry; dm: boolean; onApply: (e: 
   );
 }
 
+/** The number a roll is known by, as its pill shows it. */
+const totalOf = ({ sheet, total }: Entry): string | number => sheet?.toHit ?? total ?? sheet?.damage.reduce((sum, d) => sum + d.amount, 0) ?? '';
+/** A natural 20 or 1, which only a d20 has. */
+const natOf = (e: Entry): 20 | 1 | undefined => (rollsD20(e.formula) ? (e.nat ?? e.sheet?.nat) : undefined);
+
+/** A player's repeats of the roll above, on one line; opened, each is the line it always was. */
+function Repeats({ repeats, children }: { repeats: Entry[]; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const last = repeats.at(-1)!;
+  // The last roll says its own; a 20 or a 1 further in is said after it.
+  const nats = ([20, 1] as const).flatMap((nat) => (natOf(last) === nat ? [] : repeats.filter((e) => natOf(e) === nat).slice(-1)));
+  return (
+    <li className="text-xs text-text-2" data-testid="log-repeats">
+      <RowButton
+        aria-expanded={open}
+        className="flex w-full gap-2 rounded-control text-left outline-none hover:bg-panel-2 focus-visible:outline-2 focus-visible:outline-focus"
+        onClick={() => setOpen(!open)}
+      >
+        <LineTime time={clock(last.at)} onJump={null} />
+        <ChevronRight aria-hidden strokeWidth={1.75} className={cn('mt-px size-3.5 shrink-0', open && 'rotate-90')} />
+        <span className="min-w-0 break-words">
+          <b className="font-medium text-text">{last.sheet ? (last.sheet.character ?? last.sheet.player) : last.who}</b>{' '}
+          {(last.sheet && rollLabel(last.sheet)) ?? last.title ?? last.formula} <span className="font-mono font-semibold text-text">×{repeats.length}</span>, last{' '}
+          <Total value={totalOf(last)} nat={natOf(last)} />
+          {nats.map((e) => (
+            <Fragment key={e.key}>
+              , <Total value={totalOf(e)} nat={natOf(e)} />
+            </Fragment>
+          ))}
+        </span>
+      </RowButton>
+      {open && <ol className="mt-1.5 ml-1 flex flex-col gap-1.5 border-l border-line pl-2">{children}</ol>}
+    </li>
+  );
+}
+
 /** The Log sheet: everything the table has seen, newest at the bottom, with kind filters. */
 export function LogSheet() {
   const entries = useLogEntries();
@@ -99,7 +138,8 @@ export function LogSheet() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [newest]);
 
-  const shown = filter === 'all' ? entries : entries.filter((e) => e.kind === filter);
+  const rows = useMemo(() => foldRepeats(filter === 'all' ? entries : entries.filter((e) => e.kind === filter), (e) => e.repeat ?? null), [entries, filter]);
+  const line = (e: Entry) => <Line key={e.key} e={e} dm={dm} onApply={setApplying} onJump={jump} />;
   return (
     <SheetFrame title="Log" onClose={closeSheet} testId="log-sheet" scroll={false}>
       <div className="flex flex-wrap gap-1.5 border-b border-line px-3 py-2">
@@ -110,9 +150,12 @@ export function LogSheet() {
         ))}
       </div>
       <ol ref={feed} className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 py-2" data-testid="game-log">
-        {shown.length === 0 && <li className="text-xs text-text-3">Nothing has happened yet.</li>}
-        {shown.map((e) => (
-          <Line key={e.key} e={e} dm={dm} onApply={setApplying} onJump={jump} />
+        {rows.length === 0 && <li className="text-xs text-text-3">Nothing has happened yet.</li>}
+        {rows.map(({ item, repeats }) => (
+          <Fragment key={item.key}>
+            {line(item)}
+            {repeats.length > 0 && <Repeats repeats={repeats}>{repeats.map(line)}</Repeats>}
+          </Fragment>
         ))}
       </ol>
       {dm && applying && <DamagePanel key={applying.key} entry={applying} onClose={() => setApplying(null)} />}

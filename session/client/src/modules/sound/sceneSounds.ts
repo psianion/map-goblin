@@ -29,3 +29,8 @@ export function usePlaceBlocked(): string | null {
   if (asPlayers) return 'Players do not see sound markers. Turn off "As players see it" to place or open one.';
   return null;
 }
+
+/** What the dock's Sound tab says of itself while table sound is off, open or not. */
+export function useSoundOffWords(): string | null {
+  return useSessionStore((s) => soundOf(s.session).on) ? null : 'Table sound is off, nobody hears anything';
+}

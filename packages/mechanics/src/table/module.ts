@@ -38,6 +38,7 @@ export const TABLE_INITIAL: TableState = {
   started: true,
   playersMakePcs: true,
   lobbyShowsScene: true,
+  speedLimit: false,
   ready: {},
   startedOnce: false,
 }
@@ -80,6 +81,7 @@ export const tableModule: GameModule<TableState> = {
   commands: {
     pause: ['dm'],
     'lock-movement': ['dm'],
+    'limit-speed': ['dm'],
     start: ['dm'],
     'set-lobby': ['dm'],
     ready: ANY_ROLE,
@@ -99,6 +101,7 @@ export const tableModule: GameModule<TableState> = {
           started: flag('started'),
           playersMakePcs: flag('playersMakePcs'),
           lobbyShowsScene: flag('lobbyShowsScene'),
+          speedLimit: flag('speedLimit'),
           ready: {},
           startedOnce: p.startedOnce === undefined ? false : bool(p.startedOnce, 'startedOnce'),
         })
@@ -121,6 +124,7 @@ export const tableModule: GameModule<TableState> = {
       const on = bool(p.on, 'on')
       if (action === 'pause') ctx.setState({ ...state, paused: on })
       else if (action === 'lock-movement') ctx.setState({ ...state, movementLocked: on })
+      else if (action === 'limit-speed') ctx.setState({ ...state, speedLimit: on })
       // On runs the party's placement and off clears what is on show: the server's after-write rules.
       // The first Start is also when the server saves the Start snapshot, so it marks `startedOnce`.
       else if (action === 'start') ctx.setState({ ...state, started: on, ...(on ? { startedOnce: true } : {}) })

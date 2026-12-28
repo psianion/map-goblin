@@ -52,7 +52,7 @@ async function withServer(
 
 const tables = new WeakMap<RunningServer, Map<string, SessionRow>>()
 
-const RUNNING = { paused: false, movementLocked: false, started: true, playersMakePcs: true, lobbyShowsScene: false }
+const RUNNING = { paused: false, movementLocked: false, started: true, playersMakePcs: true, lobbyShowsScene: false, speedLimit: false }
 
 /**
  * One campaign with one active session (and one map, so `activeSceneId` is real) per name.

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { CharacterSheet } from '../rolls/CharacterSheet';
 import { useTokenInteraction } from './drag';
-import { ConditionMarks, DeathDots, LinkMark, Mark, TempStrip } from './SheetMarks';
+import { ConditionMarks, LinkMark, Mark, TempStrip } from './SheetMarks';
 import { TokenCards } from './TokenCard';
 import { BRAM, DM, seat, sent, token, tokensState } from './playTestSeat';
 
@@ -63,13 +63,12 @@ describe('a mark and its words', () => {
     expect((await screen.findAllByText('Private roll')).some((el) => el.getAttribute('data-slot') === 'tooltip-content')).toBe(true);
   });
 
-  it('gives every condition icon, the link, the temporary strip and the death dots their words', () => {
+  it('gives every condition icon, the link and the temporary strip their words', () => {
     render(
       <>
         <ConditionMarks token={nettle} />
         <LinkMark sheet={{ ...nettle.sheet!, syncedAt: Date.now() - 120_000 }} />
         <TempStrip token={nettle} />
-        <DeathDots token={willow} />
       </>,
     );
     const names = screen.getAllByRole('img').map((el) => el.getAttribute('aria-label'));
@@ -80,7 +79,6 @@ describe('a mark and its words', () => {
       "Exhaustion 2 · from Nettle's sheet",
       "Follows Nettle's D&D Beyond sheet · updated 2 minutes ago",
       '5 temporary hit points',
-      'Death saves: 1 passed, 1 failed',
     ].sort((a, b) => names.indexOf(a) - names.indexOf(b)));
     expect(names).toContain('Concentrating on Bless');
     expect(names.indexOf('Concentrating on Bless')).toBeLessThan(names.indexOf("Prone · from Nettle's sheet"));
@@ -134,7 +132,8 @@ describe('the token card, for a character that follows a sheet', () => {
     useTokenInteraction.getState().openCard('willow');
     render(<TokenCards />);
     // The card sits hidden until the camera places it beside its token.
-    expect(screen.getAllByLabelText('Death saves: 1 passed, 1 failed').length).toBeGreaterThan(0);
+    expect(screen.getByTestId('death-passed').dataset.count).toBe('1');
+    expect(screen.getByTestId('death-failed').dataset.count).toBe('1');
   });
 
   it('lets the DM end concentration from the mark', () => {
@@ -171,7 +170,8 @@ describe('the character sheet of a player whose character follows a sheet', () =
   it('shows the death saves of a downed character', () => {
     seat({ tokens: tokensState([willow]) }, BRAM);
     render(<CharacterSheet />);
-    expect(screen.getByRole('img', { name: 'Death saves: 1 passed, 1 failed' })).toBeTruthy();
+    expect(screen.getByTestId('death-passed').dataset.count).toBe('1');
+    expect(screen.getByTestId('death-failed').dataset.count).toBe('1');
   });
 
   it('is the old sheet for a character saved before the sheet link', () => {

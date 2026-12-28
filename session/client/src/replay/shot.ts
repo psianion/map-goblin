@@ -1,7 +1,7 @@
 // What each moment of a night is looked at from. Pure: story time asks it which moments the camera
 // has to travel to, and the director flies there.
 
-import { fogOn, toBytes, type FogState, type SceneFog } from '@dnd/mechanics/fog';
+import { fogOn, toBytes, type FogState, type RegionMask, type SceneFog } from '@dnd/mechanics/fog';
 import type { InitiativeState } from '@dnd/mechanics/initiative';
 import type { Beat, Rect } from '@dnd/mechanics/record/beats';
 import type { Token, TokensState } from '@dnd/mechanics/tokens';
@@ -68,10 +68,19 @@ export function shotFor(beat: Beat, tokens: readonly Placed[], map: ShotMap): Re
   }
 }
 
+/** By the fog record's own object: every row between two sweeps shares it, and an edit asks again. */
+const rects = new WeakMap<object, Rect | null>();
+
 /** The ground cleared on a level; null when nothing is, or the scene has no fog. */
 export function exploredRect(fog: SceneFog | undefined, levelId: string): Rect | null {
   const region = fog && fogOn(fog) ? fog.cleared?.[levelId] : undefined;
   if (!region) return null;
+  let rect = rects.get(region);
+  if (rect === undefined) rects.set(region, (rect = clearedRect(region)));
+  return rect;
+}
+
+function clearedRect(region: RegionMask): Rect | null {
   const bytes = toBytes(region.bits);
   let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
   for (let row = 0; row < region.rows; row++) {

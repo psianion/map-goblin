@@ -4,6 +4,7 @@ import { CrossingChips } from '../modules/crossings/CrossingChips';
 import { CrossingMenu } from '../modules/crossings/CrossingMenu';
 import { DoorCard } from '../modules/doors/DoorCard';
 import { LightCard } from '../modules/lights/LightCard';
+import { useRollInTitle } from '../modules/rolls/rollInTitle';
 import { StoryOverlay } from '../modules/story/StoryOverlay';
 import { PartyRail } from '../modules/tokens/PartyRail';
 import { TokenMenu } from '../modules/tokens/TokenMenu';
@@ -72,6 +73,7 @@ export default function GameTable() {
   // Trigger narration and refused commands have to be heard whatever is open.
   useTriggerToasts();
   useRefusalToasts();
+  useRollInTitle();
 
   // What every seat draws on the map, and the DM's dock tabs' own overlays.
   useMapLayers(role);

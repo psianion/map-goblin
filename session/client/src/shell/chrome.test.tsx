@@ -34,6 +34,23 @@ describe('connection notice', () => {
     expect(screen.queryByTestId('connection-banner')).toBeNull();
   });
 
+  it('says how far behind the page is, with a way to catch up', () => {
+    const original = useSessionStore.getState().catchUp;
+    const catchUp = vi.fn(() => useSessionStore.setState({ behindMs: null, catchingUp: true }));
+    useSessionStore.setState({ behindMs: 4300, catchUp });
+    try {
+      render(<ConnectionNotice />);
+      expect(screen.getByTestId('behind-chip').textContent).toContain('You are 4 s behind');
+      fireEvent.click(screen.getByRole('button', { name: 'Catch up' }));
+      expect(catchUp).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('behind-chip').textContent).toBe('Catching up…');
+      act(() => useSessionStore.setState({ catchingUp: false }));
+      expect(screen.queryByTestId('behind-chip')).toBeNull();
+    } finally {
+      useSessionStore.setState({ behindMs: null, catchingUp: false, catchUp: original });
+    }
+  });
+
   it('says the session has ended', () => {
     useSessionStore.setState({ sessionEnded: true, connection: 'closed' });
     render(<ConnectionNotice />);

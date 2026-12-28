@@ -61,6 +61,23 @@ describe('the request a sheet roll answers', () => {
   });
 });
 
+describe('a typed bonus and one seen on the sheet', () => {
+  const stats = { abilities: { dex: { score: 14, mod: 2 }, str: { score: 8, mod: -1 } }, seen: { skills: { 'sleight of hand': 7 }, proficiencies: { 'sleight of hand': 'Expertise' }, checks: { str: 1 }, saves: { dex: 6 } } };
+  const who = (bonuses?: Record<string, number>, sheet = true) => ({ ...(sheet ? { sheet: { name: 'Nettle', id: 'k1', stats } } : {}), ...(bonuses ? { bonuses } : {}) });
+
+  it('the typed one, kept only while it is the newer, comes first, with a sheet or without', () => {
+    expect(bonusFor(who({ 'skill:sleightofhand': 9 }), 'sleight-of-hand', 'check')).toEqual({ bonus: 9, from: 'typed' });
+    expect(bonusFor(who({ 'save:dex': 0 }), 'dexterity', 'save')).toEqual({ bonus: 0, from: 'typed' });
+    expect(bonusFor(who({ 'check:dex': 3 }), 'dexterity', 'save')).toEqual({ bonus: 6, from: 'seen' });
+    expect(bonusFor(who({ initiative: 5 }, false), 'initiative', 'initiative')).toEqual({ bonus: 5, from: 'typed' });
+  });
+
+  it('an ability check seen on the sheet counts, and a skill says how the sheet called its proficiency', () => {
+    expect(bonusFor(who(), 'strength', 'check')).toEqual({ bonus: 1, from: 'seen' });
+    expect(bonusFor(who(), 'sleight-of-hand', 'check')).toEqual({ bonus: 7, from: 'seen', proficiency: 'Expertise' });
+  });
+});
+
 describe('the trap or room check a sheet roll answers (D2)', () => {
   const prompt = (over: Partial<TriggerPrompt> = {}): TriggerPrompt => ({ id: 'p1', triggerId: 't', kind: 'trap', targetIdentityId: ME, text: 'Pit', ability: 'dex', dc: 13, at: 1, ...over });
   const triggers = (...prompts: TriggerPrompt[]): TriggersState => ({ byScene: { s1: { fired: {}, armed: {}, disabled: {}, lightOverrides: {}, lightEdits: {}, prompts, log: [] } } });

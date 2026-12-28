@@ -5,17 +5,18 @@
 // comes from `rollPills.ts`; this file only draws it and sends the one roll it is asked for.
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Input, PrimaryButton, Seg, Tooltip, TooltipContent, TooltipTrigger, IconKeyButton, cn } from '@dnd/ui';
+import { Input, PrimaryButton, SecondaryButton, Seg, Tooltip, TooltipContent, TooltipTrigger, IconKeyButton, cn } from '@dnd/ui';
 import { Check, ChevronDown, Dices, EyeOff, Lock, RotateCcw, Sparkles, X } from '@dnd/ui/icons';
 import type { RollMode } from '@dnd/mechanics/rolls';
 import { ownPcOf, type TokensState } from '@dnd/mechanics/tokens';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { rollInitiative } from '../../session/initiativeView';
 import { prefersReducedMotion } from '../../session/motion';
-import { useModuleState, useSessionStore } from '../../session/store';
+import { trySendCommand, useModuleState, useSessionStore } from '../../session/store';
 import { Mark } from '../tokens/SheetMarks';
-import { bonusFor, rollFormula, sendRolls, withMod, type Advantage } from './dice';
+import { bonusFor, rollFormula, typedKey, withMod, type Advantage } from './dice';
 import type { Asked, Badge, Pill, ShownRoll } from './rollPills';
+import { sendOrKeep, useUnsent } from './unsent';
 
 const sign = (n: number): string => (n >= 0 ? `+${n}` : `${n}`);
 
@@ -120,7 +121,12 @@ function Result({ roll, small }: { roll: ShownRoll; small: boolean }) {
         {roll.dc !== undefined && `, DC ${roll.dc}`}
       </span>,
     );
-  if (roll.sub) bits.push(<span key="sub">{roll.sub}</span>);
+  if (roll.sub)
+    bits.push(
+      <span key="sub" className="truncate">
+        {roll.sub}
+      </span>,
+    );
   const mark = !roll.answer ? MODE_MARK[roll.mode] : undefined;
   if (mark) {
     const Icon = mark.blind ? EyeOff : Lock;
@@ -188,6 +194,8 @@ function Result({ roll, small }: { roll: ShownRoll; small: boolean }) {
   );
 }
 
+const UNSEEN = 'Not seen on your sheet yet';
+
 const sendTriggers = (action: string, payload: unknown): void => useSessionStore.getState().sendCommand('triggers', action, payload);
 
 /** R8, R9, C2, D5: the seat's own request, with Roll and the bonus filled in; the arrow unfolds the rest. */
@@ -198,28 +206,48 @@ function Ask({ ask, small, bare, open, onOpen }: { ask: Asked; small: boolean; b
   const connected = useDetectedSheet((s) => s.connected);
   const def = me && tokens?.library ? ownPcOf(tokens, me) : undefined;
   const dmOnly = ask.kind === 'prompt' && ask.dmOnly;
-  const { bonus, from } =
-    dmOnly
-      ? { bonus: 0, from: 'none' as const }
-      : ask.kind === 'initiative'
-        ? bonusFor(def, 'initiative', 'initiative')
-        : bonusFor(def, ask.check, ask.save ? 'save' : 'check');
-  const [typed, setTyped] = useState(sign(bonus));
+  // A death save is a plain d20: nothing to add, nothing to unfold.
+  const deathSave = ask.kind === 'death-save';
+  const plain = dmOnly || deathSave;
+  const [check, kind] = ask.kind === 'initiative' || deathSave ? (['initiative', 'initiative'] as const) : ([ask.check, ask.save ? 'save' : 'check'] as const);
+  const { bonus, from, proficiency }: ReturnType<typeof bonusFor> = plain ? { bonus: 0, from: 'none' } : bonusFor(def, check, kind);
+  /** What the player typed over the offered bonus; null until they do. */
+  const [typed, setTyped] = useState<string | null>(null);
   const [adv, setAdv] = useState<Advantage>('none');
   const [busy, setBusy] = useState(false);
-  const n = Number(typed.replace(/^\+/, ''));
+  const key = `${ask.kind}:${ask.id}`;
+  const unsent = useUnsent((s) => s.kept.some((k) => k.key === key));
+  const n = Number(typed?.trim().replace(/^\+/, '').replace('−', '-') || NaN);
   const use = open && Number.isInteger(n) ? Math.max(-40, Math.min(40, n)) : bonus;
   const advantage = open && adv !== 'none' ? adv : undefined;
 
   const roll = () => {
-    setBusy(true);
-    if (ask.kind === 'request') sendRolls('roll-result', { requestId: ask.id, formula: withMod(20, use), ...(advantage ? { adv: advantage } : {}) });
-    else if (ask.kind === 'prompt') sendTriggers('roll-prompt', { ...(sceneId ? { sceneId } : {}), promptId: ask.id, modifier: use, ...(advantage ? { adv: advantage } : {}) });
-    else rollInitiative(ask.id, withMod(20, use), advantage);
+    // Roll stays shut only once the roll went; a kept one is replaced by another press.
+    const send = () => {
+      const adv = advantage ? { adv: advantage } : {};
+      const went =
+        ask.kind === 'request'
+          ? trySendCommand('rolls', 'roll-result', { requestId: ask.id, formula: withMod(20, use), ...adv })
+          : ask.kind === 'prompt'
+            ? trySendCommand('triggers', 'roll-prompt', { ...(sceneId ? { sceneId } : {}), promptId: ask.id, modifier: use, ...adv })
+            : deathSave
+              ? trySendCommand('rolls', 'roll', { formula: '1d20', mode: 'public', title: ask.label, kind: 'death-save', ...(def ? { characterName: def.name } : {}) })
+              : rollInitiative(ask.id, withMod(20, use), advantage);
+      setBusy(went);
+      // Another number than the one offered is the character's from now on.
+      if (went && def && use !== bonus) trySendCommand('tokens', 'pc-set-bonus', { key: typedKey(check, kind), bonus: use });
+      return went;
+    };
+    sendOrKeep({ label: ask.label, key, send });
     onOpen(false);
   };
-  const head = ask.kind === 'initiative' ? 'Roll initiative' : `${ask.label}${ask.dc !== undefined ? `, DC ${ask.dc}` : ''}`;
+  const head = ask.kind === 'initiative' ? 'Roll initiative' : ask.kind === 'death-save' ? ask.label : `${ask.label}${ask.dc !== undefined ? `, DC ${ask.dc}` : ''}`;
   const linked = !!def?.sheet && connected;
+  // A linked sheet knows the real bonus; until one of its rolls has shown it, this number is a guess.
+  const guess = !plain && !!def?.sheet && from !== 'seen' && from !== 'typed';
+  const guessed = guess && use === bonus;
+  // Only a sheet this browser hears can answer.
+  const sheetFirst = guess && connected;
   const source =
     ask.kind === 'initiative'
       ? 'The fight is starting'
@@ -227,7 +255,17 @@ function Ask({ ask, small, bare, open, onOpen }: { ask: Asked; small: boolean; b
         ? ask.source
         : linked
           ? 'Roll here or on your sheet'
-          : 'The DM asks';
+          : deathSave
+            ? '10 or more is a pass'
+            : 'The DM asks';
+  const hint = guess
+    ? UNSEEN
+    : from === 'typed'
+      ? 'You typed this'
+      : from === 'seen'
+        ? `Seen in your rolls${proficiency ? ` · ${proficiency}` : ''}`
+        : 'No bonus on your sheet';
+  const RollButton = sheetFirst ? SecondaryButton : PrimaryButton;
   return (
     <>
       <QTile words="Waiting for your roll" small={small} />
@@ -235,19 +273,27 @@ function Ask({ ask, small, bare, open, onOpen }: { ask: Asked; small: boolean; b
         <b className="truncate text-[13px] leading-tight font-medium text-text" data-testid="pill-ask-title">
           {head}
         </b>
-        <small className="truncate text-[11px] leading-snug text-text-3" data-testid="pill-ask-source">
-          {source}
+        <small className={cn('truncate text-[11px] leading-snug', sheetFirst && !unsent ? 'font-medium text-text' : 'text-text-3')} data-testid="pill-ask-source">
+          {unsent ? 'Not sent yet' : sheetFirst ? 'Roll on your sheet' : source}
         </small>
       </span>
       <span className="ml-auto flex items-center gap-0.5 pl-1.5">
-        <PrimaryButton className="h-[26px]" disabled={busy} data-testid="pill-roll" onClick={roll}>
-          Roll <span className="font-mono">{sign(use)}</span>
-        </PrimaryButton>
+        {guessed ? (
+          <Tip words={UNSEEN}>
+            <RollButton className="h-[26px]" disabled={busy} data-testid="pill-roll" onClick={roll}>
+              {sheetFirst ? 'Roll here' : 'Roll'} <span className="font-mono">{sign(use).replace('-', '−')}?</span>
+            </RollButton>
+          </Tip>
+        ) : (
+          <RollButton className="h-[26px]" disabled={busy} data-testid="pill-roll" onClick={roll}>
+            {sheetFirst ? 'Roll here' : 'Roll'} {!deathSave && <span className="font-mono">{sign(use)}</span>}
+          </RollButton>
+        )}
         {dmOnly ? (
           <Tip words="Dismiss">
             <IconKeyButton size={26} icon={X} label={`Dismiss ${ask.label}`} data-testid="pill-dismiss" onClick={() => sendTriggers('dismiss-prompt', { ...(sceneId ? { sceneId } : {}), promptId: ask.id })} />
           </Tip>
-        ) : (
+        ) : deathSave ? null : (
           <Tip words="Bonus and advantage">
             <IconKeyButton
               size={26}
@@ -261,7 +307,7 @@ function Ask({ ask, small, bare, open, onOpen }: { ask: Asked; small: boolean; b
           </Tip>
         )}
       </span>
-      {!dmOnly && (
+      {!plain && (
         // Unfolds in place under the pill (over it on a phone, where the pill sits low): a grid row
         // from 0fr to 1fr, a true ramp, no second card.
         <div
@@ -283,14 +329,14 @@ function Ask({ ask, small, bare, open, onOpen }: { ask: Asked; small: boolean; b
                   className="w-[52px] font-mono text-xs"
                   aria-label="Bonus"
                   data-testid="pill-bonus"
-                  value={typed}
+                  value={typed ?? sign(bonus)}
                   onChange={(e) => setTyped(e.target.value)}
                   onKeyDown={(e) => {
                     e.stopPropagation();
                     if (e.key === 'Enter') roll();
                   }}
                 />
-                <small className="text-[11px] text-text-3">{from === 'seen' ? 'Seen in your rolls' : from === 'class' ? 'With your proficiency' : from === 'ability' ? 'Your ability modifier' : 'No bonus on your sheet'}</small>
+                <small className="text-[11px] text-text-3">{hint}</small>
               </div>
               <Seg
                 aria-label="Advantage"
@@ -325,7 +371,7 @@ export function RollPill({ pill, d, bare = false }: { pill: Pill; d: number; bar
     setHeldAsk(askId);
     setOpen(false);
   }
-  const label = pill.st === 'rolling' ? pill.label : pill.st === 'wait' ? pill.label : pill.st === 'ask' ? pill.ask.label : pill.roll.label;
+  const label = pill.st === 'rolling' || pill.st === 'wait' || pill.st === 'unsent' ? pill.label : pill.st === 'ask' ? pill.ask.label : pill.roll.label;
   return (
     <div
       role="status"
@@ -350,6 +396,15 @@ export function RollPill({ pill, d, bare = false }: { pill: Pill; d: number; bar
           <span className="flex min-w-0 flex-col gap-px">
             <b className="truncate text-[13px] leading-tight font-medium text-text">{pill.label}</b>
             <small className="text-[11px] text-text-3">Roll requested{pill.dc !== undefined ? `, DC ${pill.dc}` : ''}</small>
+          </span>
+        </>
+      )}
+      {pill.st === 'unsent' && (
+        <>
+          <QTile words="Waiting for the connection" small={small} />
+          <span className="flex min-w-0 flex-col gap-px">
+            <b className="truncate text-[13px] leading-tight font-medium text-text">{pill.label}</b>
+            <small className="text-[11px] text-text-3">Not sent yet</small>
           </span>
         </>
       )}

@@ -166,9 +166,17 @@ export function Story() {
   if (!beat) return null;
   if (beat.kind === 'roll' || beat.kind === 'roll-call') {
     return (
-      <Appear key={beat.id} className={RIGHT}>
-        {beat.kind === 'roll' ? <RollCard beat={beat} seq={seq} /> : <CallCard beat={beat} seq={seq} />}
-      </Appear>
+      <>
+        <Appear key={beat.id} className={RIGHT}>
+          {beat.kind === 'roll' ? <RollCard beat={beat} seq={seq} /> : <CallCard beat={beat} seq={seq} />}
+        </Appear>
+        {/* The card says the roll; the DM's own words for it stand where every caption does, above the card on a phone. */}
+        {beat.written && beat.text && (
+          <Appear key={`${beat.id} words`} className={cn(LOWER, 'max-sm:top-28 max-sm:bottom-auto')}>
+            <Line>{beat.text}</Line>
+          </Appear>
+        )}
+      </>
     );
   }
   if (!beat.text || beat.kind === 'title') return null;

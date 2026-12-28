@@ -6,7 +6,7 @@ import { Container, type Ticker } from 'pixi.js';
 import { DOOR_CLOSED, DOOR_LOCKED, DOOR_OUT_OF_REACH, DOORS_DM_ONLY } from '@dnd/mechanics/doors';
 import { crossingRefusalMessage } from '@dnd/mechanics/crossings';
 import { TABLE_INITIAL } from '@dnd/mechanics/table';
-import { MOVE_BLOCKED, MOVEMENT_LOCKED, OUTSIDE_MAP, ROOM_UNEXPLORED, SOLID_GROUND, TABLE_PAUSED } from '@dnd/mechanics/tokens';
+import { MOVE_BLOCKED, MOVEMENT_LOCKED, OUTSIDE_MAP, ROOM_UNEXPLORED, SOLID_GROUND, TABLE_PAUSED, TOO_FAR } from '@dnd/mechanics/tokens';
 import type { Token } from '@dnd/mechanics/tokens';
 import type { PlayerInfo, SessionState } from '@dnd/core/src/shared/protocol';
 import type { Layer } from '@dnd/core/src/store/types';
@@ -28,6 +28,7 @@ import {
   pickToken,
   tableRefusal,
   tokenRefusal,
+  useDragPoint,
   useTokenInteraction,
   type TokenLayer,
 } from './drag';
@@ -531,6 +532,75 @@ describe('a refused drag rubber-bands to where the pointer picked the token up',
     expect(useToasts.getState().toast?.message).toBe(
       'That token belongs to someone not at the table. The DM can hand it to you.',
     );
+    h.detach();
+  });
+
+  it('the speed limit: an off-turn drag is refused with a toast before it starts, and goes on the turn', () => {
+    const h = harness([mine({ x: 0.5, y: 0.5 })]);
+    const fight = (turn: number, over: Record<string, unknown> = {}) =>
+      act(() =>
+        useSessionStore.setState((s) => ({
+          session: {
+            ...s.session!,
+            modules: {
+              table: { ...TABLE_INITIAL, speedLimit: true },
+              initiative: { status: 'running', sceneId: 'scene-1', round: 1, turn, entries: [{ key: 'a', tokenId: 't1' }, { key: 'b', tokenId: 'gob' }], log: [] },
+              tokens: { ...(s.session!.modules.tokens as object), reach: { t1: { tokenId: 't1', near: [], far: [] } } },
+              ...over,
+            },
+          } as never,
+        })),
+      );
+    fight(1);
+    h.canvas.fire('pointerdown', 0.5, 0.5);
+    expect(useToasts.getState().toast?.message).toBe("It is not Goblin Boss's turn.");
+    expect(useTokenInteraction.getState().draggingId).toBeNull();
+    h.canvas.fire('pointermove', 3.5, 0.5);
+    h.canvas.fire('pointerup', 3.5, 0.5);
+    expect(h.sent).toEqual([]);
+
+    // With the switch off the highlight is only a guide.
+    fight(1, { table: TABLE_INITIAL });
+    h.canvas.fire('pointerdown', 0.5, 0.5);
+    expect(useTokenInteraction.getState().draggingId).toBe('t1');
+    h.canvas.fire('pointerup', 0.5, 0.5);
+
+    fight(0);
+    h.canvas.fire('pointerdown', 0.5, 0.5);
+    expect(useTokenInteraction.getState().draggingId).toBe('t1');
+    h.canvas.fire('pointerup', 0.5, 0.5);
+    h.detach();
+  });
+
+  it('the speed limit: a drop past the Dash snaps back, and says how far is too far', async () => {
+    const h = harness([mine({ x: 0.5, y: 0.5 })]);
+    const message = `${TOO_FAR}: That is farther than Goblin can move this turn.`;
+    h.canvas.fire('pointerdown', 0.5, 0.5);
+    h.canvas.fire('pointermove', 2.5, 0.5);
+    h.canvas.fire('pointermove', 30.5, 0.5);
+    h.canvas.fire('pointerup', 30.5, 0.5);
+    h.accept(2.5, 0.5);
+    act(() => useSessionStore.setState({ lastError: { code: 'invalid-command', message, at: Date.now() } }));
+    await Promise.resolve();
+    expect(h.settled()).toEqual({ x: 0.5, y: 0.5 });
+    expect(h.sent.at(-1)?.payload).toEqual({ id: 't1', x: 0.5, y: 0.5 });
+    expect(tokenRefusal(message)).toBe('That is farther than Goblin can move this turn.');
+    h.detach();
+  });
+
+  it('says where the token is held once it has moved, and nothing after the drop', () => {
+    const h = harness([mine({ x: 0.5, y: 0.5 })]);
+    const drag = () => useDragPoint.getState().drag;
+    h.canvas.fire('pointerdown', 0.5, 0.5);
+    h.canvas.fire('pointermove', 0.7, 0.5);
+    expect(drag()).toBeNull();
+    h.canvas.fire('pointermove', 2.6, 0.5);
+    expect(drag()).toMatchObject({ id: 't1', x: 2.5, y: 0.5, from: { x: 0.5, y: 0.5 }, pointer: { x: 2.6, y: 0.5 }, touch: false, held: null });
+    // Within one square the token stays and the pointer goes on.
+    h.canvas.fire('pointermove', 2.8, 0.5);
+    expect(drag()).toMatchObject({ x: 2.5, pointer: { x: 2.8, y: 0.5 } });
+    h.canvas.fire('pointerup', 2.8, 0.5);
+    expect(drag()).toBeNull();
     h.detach();
   });
 

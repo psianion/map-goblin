@@ -3,8 +3,9 @@ import type { RollCard } from '@dnd/mechanics/rolls';
 import type { TokenDef } from '@dnd/mechanics/tokens';
 import { useDetectedSheet } from '../../session/detectedSheet';
 import { useSessionStore } from '../../session/store';
-import { BRAM, DM, SCENE, def, seat, sent, tokensState } from '../tokens/playTestSeat';
+import { BRAM, DM, SCENE, def, seat, sent, token, tokensState } from '../tokens/playTestSeat';
 import { translateRenderedRoll } from './beyond20';
+import { useUnsent } from './unsent';
 import {
   ABILITY_ROLL,
   ATTACK_ROLL,
@@ -64,6 +65,21 @@ describe('Beyond20 → rolls:post translation', () => {
       toHit: 24,
       damage: [{ amount: 9, type: 'slashing' }],
     });
+  });
+
+  it('marks a natural 20 or 1 on a d20 only: the sheet flags the top and bottom face of any die', () => {
+    const hitDie = (face: number, over: object = {}) =>
+      sheetRoll({ type: 'hit-dice', name: 'd8' }, {
+        title: 'Hit Dice',
+        attack_rolls: [{ formula: '1d8 + 2', total: face + 2, discarded: false, 'critical-success': face === 8, 'critical-failure': face === 1, parts: [{ formula: '1d8', amount: 1, faces: 8, total: face, rolls: [{ roll: face }] }, '+', 2], ...over }],
+      });
+    for (const face of [1, 8]) {
+      expect(translateRenderedRoll(hitDie(face)), String(face)).toMatchObject({ kind: 'hit-dice', total: face + 2 });
+      expect(translateRenderedRoll(hitDie(face))?.nat).toBeUndefined();
+      expect(translateRenderedRoll(hitDie(face, { parts: undefined }))?.nat).toBeUndefined();
+    }
+    // A d20 that lists no dice is still taken at the sheet's word.
+    expect(translateRenderedRoll(NAT20_ROLL)?.nat).toBe(20);
   });
 
   it('takes the kept d20 on an advantage roll, not the discarded one, and marks the formula', () => {
@@ -213,8 +229,7 @@ describe('Beyond20 → rolls:post translation', () => {
 
 describe('Beyond20 listener', () => {
   it('sends rolls:post for an event dispatched on document', () => {
-    const sendCommand = vi.fn();
-    useSessionStore.setState({ sendCommand });
+    const sendCommand = seat({}, BRAM);
 
     // Beyond20's own dispatch: `document`, non-bubbling. The listener is capture-phase.
     document.dispatchEvent(new CustomEvent('Beyond20_RenderedRoll', { detail: ATTACK_ROLL }));
@@ -942,18 +957,36 @@ describe('a character that follows a sheet', () => {
         }),
       );
     // A concentration spell whispered to the DM does not put its name on the token.
-    let spy = seat({ tokens: tokensState([], [linked('k-priv1')]) }, BRAM);
+    const spy = seat({ tokens: tokensState([], [linked('k-priv1')]) }, BRAM);
     whispered(NAT20_SPELL_ATTACK, 'k-priv1', 1);
     expect(syncs(spy)).toEqual([]);
     // The same spell rolled in the open does.
     whispered(NAT20_SPELL_ATTACK, 'k-priv1', 0);
     expect(syncs(spy)).toEqual([['tokens', 'pc-sync-sheet', { sheetId: 'k-priv1', concentration: 'Guiding Bolt' }]]);
-    // A whispered death save counts for nothing; an open one counts.
-    spy = seat({ tokens: tokensState([], [linked('k-priv2', { hp: { current: 0, max: 22 } })]) }, BRAM);
-    whispered(DEATH_SAVE_ROLL(3) as unknown as typeof NAT20_SPELL_ATTACK, 'k-priv2', 1);
-    expect(syncs(spy)).toEqual([]);
-    whispered(DEATH_SAVE_ROLL(3) as unknown as typeof NAT20_SPELL_ATTACK, 'k-priv2', 0);
-    expect(syncs(spy)).toEqual([['tokens', 'pc-sync-sheet', { sheetId: 'k-priv2', deathSaves: { passed: 0, failed: 1 } }]]);
+  });
+
+  it('counts a death save whispered to the DM like an open one, and a natural 20 ends the count', () => {
+    const save = (face: number, id: string, whisper: number) =>
+      document.dispatchEvent(
+        new CustomEvent('Beyond20_RenderedRoll', {
+          detail: DEATH_SAVE_ROLL(face).map((r) => ({ ...r, whisper, request: { ...r.request, whisper, character: { ...SHEET_CHARACTER, id } } })),
+        }),
+      );
+    const spy = seat({ tokens: tokensState([], [linked('k-priv2', { hp: { current: 0, max: 22 }, deathSaves: { passed: 1, failed: 1 } })]) }, BRAM);
+    save(3, 'k-priv2', 1);
+    expect(syncs(spy).at(-1)).toEqual(['tokens', 'pc-sync-sheet', { sheetId: 'k-priv2', deathSaves: { passed: 1, failed: 2 } }]);
+    save(20, 'k-priv2', 0);
+    expect(syncs(spy).at(-1)).toEqual(['tokens', 'pc-sync-sheet', { sheetId: 'k-priv2', deathSaves: { passed: 0, failed: 0 } }]);
+  });
+
+  it('counts by the token on the map, which the DM may have brought to 0 alone', () => {
+    const def0 = linked('k-map', { hp: { current: 9, max: 22 } });
+    const down = token({ id: 't-n', name: 'Nettle', kind: 'pc', defId: def0.id, ownerId: BRAM.identityId, hp: { current: 0, max: 22 }, deathSaves: { passed: 1, failed: 0 } });
+    const spy = seat({ tokens: tokensState([down], [def0]) }, BRAM);
+    document.dispatchEvent(
+      new CustomEvent('Beyond20_RenderedRoll', { detail: DEATH_SAVE_ROLL(14).map((r) => ({ ...r, request: { ...r.request, character: { ...SHEET_CHARACTER, id: 'k-map' } } })) }),
+    );
+    expect(syncs(spy).at(-1)?.[2]).toEqual({ sheetId: 'k-map', deathSaves: { passed: 2, failed: 0 } });
   });
 
   it('names the spell it concentrates on when a concentration spell is rolled, and only then', () => {
@@ -979,7 +1012,7 @@ describe('a character that follows a sheet', () => {
     });
   });
 
-  it('keeps the bonus a skill, save or initiative roll showed, whispered too, from the linked sheet only', () => {
+  it('keeps the bonus a skill, check, save or initiative roll showed, whispered too, from the linked sheet only', () => {
     const fire = (request: Record<string, unknown>, id: string, whisper = 0) =>
       document.dispatchEvent(
         new CustomEvent('Beyond20_RenderedRoll', {
@@ -990,14 +1023,19 @@ describe('a character that follows a sheet', () => {
     fire({ type: 'skill', skill: 'Sleight of Hand', ability: 'DEX', modifier: '+7' }, 'k-seen');
     fire({ type: 'saving-throw', name: 'Dexterity Saving Throw', ability: 'DEX', modifier: '+6' }, 'k-seen', 1);
     fire({ type: 'initiative', initiative: 4 }, 'k-seen', 3);
-    // No modifier, a roll of another kind, and another sheet keep nothing.
-    fire({ type: 'skill', skill: 'Stealth' }, 'k-seen');
     fire({ type: 'ability', name: 'Strength Check', ability: 'STR', modifier: '+1' }, 'k-seen');
+    fire({ type: 'skill', skill: 'Stealth', modifier: '+5+3', proficiency: 'Expertise' }, 'k-seen');
+    // No modifier, dice in the modifier, a roll of another kind, and another sheet keep nothing.
+    fire({ type: 'skill', skill: 'Stealth' }, 'k-seen');
+    fire({ type: 'skill', skill: 'Stealth', modifier: '+3+1d4' }, 'k-seen');
+    fire({ type: 'attack', name: 'Dagger', modifier: '+4' }, 'k-seen');
     fire({ type: 'skill', skill: 'Stealth', modifier: '+7' }, 'k-other');
     expect(syncs(spy).map((s) => s[2])).toEqual([
       { sheetId: 'k-seen', seen: { skill: { name: 'sleight of hand', bonus: 7 } } },
       { sheetId: 'k-seen', seen: { save: { ability: 'dex', bonus: 6 } } },
       { sheetId: 'k-seen', seen: { initiative: 4 } },
+      { sheetId: 'k-seen', seen: { check: { ability: 'str', bonus: 1 } } },
+      { sheetId: 'k-seen', seen: { skill: { name: 'stealth', bonus: 8, proficiency: 'Expertise' } } },
     ]);
   });
 
@@ -1082,5 +1120,19 @@ describe('one roll, heard by every table tab in the browser (live walk, Testing 
     const saves = tabs.map((t) => sent(t.spy).filter(([m, a, p]) => m === 'tokens' && a === 'pc-sync-sheet' && 'deathSaves' in (p as object)));
     expect(saves.map((s) => s.length)).toEqual([0, 1, 0, 0, 0]);
     expect(saves[1]![0]![2]).toEqual({ sheetId: '4711', deathSaves: { passed: 1, failed: 0 } });
+  });
+
+  it('is kept whole while the link is down, and its save counts once it went', () => {
+    const spy = seat({ tokens: tokensState([], library), rolls: { log: [], requests: [] } }, TABLE[1], TABLE);
+    const { client } = useSessionStore.getState();
+    const send = vi.spyOn(client!, 'send').mockReturnValue(false);
+    useSessionStore.setState({ connection: 'reconnecting' });
+    fire(DEATH_SAVE_ROLL(14));
+    expect(sent(spy)).toEqual([]);
+    expect(useUnsent.getState().kept.map((k) => k.label)).toEqual(['Death save']);
+    send.mockRestore();
+    useSessionStore.setState((s) => ({ connection: 'open', reconnects: s.reconnects + 1 }));
+    expect(sent(spy).map(([m, a]) => [m, a])).toEqual([['rolls', 'post'], ['tokens', 'pc-sync-sheet']]);
+    expect(useUnsent.getState().kept).toEqual([]);
   });
 });

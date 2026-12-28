@@ -1,6 +1,6 @@
 // The small marks a character wears in the DOM surfaces (token card, party rail, character
-// sheet): condition icons, the sheet link, the temporary hit points strip, the death save dots
-// and the concentration mark. Every one is icon-only or close to it, so every one has its
+// sheet): condition icons, the sheet link, the temporary hit points strip and the concentration
+// mark. Every one is icon-only or close to it, so every one has its
 // words: a tooltip on hover and on keyboard focus, and the same words as its accessible name.
 
 import { createContext, useContext, type ComponentProps, type ReactNode } from 'react';
@@ -8,7 +8,7 @@ import { SecondaryButton, Tooltip, TooltipContent, TooltipTrigger, cn } from '@d
 import { Brain, Link } from '@dnd/ui/icons';
 import type { TokenDef } from '@dnd/mechanics/tokens';
 import { BADGE_ICON } from './badgeIcons';
-import { badgeKeys, badgeTip, deathSavesOf, deathSaveTip, linkTip, tempShare, tempTip } from './tokenMarks';
+import { badgeKeys, badgeTip, linkTip, tempShare, tempTip } from './tokenMarks';
 
 /** True inside a row that is itself a button, where a mark cannot be a second tab stop. */
 const InRowButton = createContext(false);
@@ -84,29 +84,6 @@ export function TempStrip({ token }: { token: Pick<TokenDef, 'hp'> }) {
         className="block h-0.5 border-t-2 border-dotted border-text"
         style={{ width: `${share * 100}%` }}
       />
-    </Mark>
-  );
-}
-
-/** Three passes to the left, three fails to the right, filled as they are counted. */
-export function DeathDots({ token }: { token: Pick<TokenDef, 'hp' | 'deathSaves'> }) {
-  const saves = deathSavesOf(token);
-  if (!saves) return null;
-  const dot = (filled: boolean, fail: boolean, i: number) => (
-    <span
-      key={`${fail ? 'f' : 'p'}${i}`}
-      aria-hidden
-      className={cn('size-1.5 rounded-pill border', filled ? (fail ? 'border-danger bg-danger' : 'border-text bg-text') : 'border-text-3')}
-    />
-  );
-  return (
-    <Mark words={deathSaveTip(saves)} className="gap-2 px-0.5" >
-      <span data-testid="death-dots" className="inline-flex items-center gap-0.5">
-        {[0, 1, 2].map((i) => dot(i < saves.passed, false, i))}
-      </span>
-      <span aria-hidden className="inline-flex items-center gap-0.5">
-        {[0, 1, 2].map((i) => dot(i < saves.failed, true, i))}
-      </span>
     </Mark>
   );
 }

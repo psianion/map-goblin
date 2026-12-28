@@ -39,6 +39,8 @@ import type { SceneGraph } from '@dnd/core/src/engine/sceneGraph';
 export const OVERLAY_STACK = [
   'fogOverlay',
   'playerFog',
+  // Where the selected token can go this turn: it lies on the ground, so under every token.
+  'reachOverlay',
   // Screen space, above the player's mask and the lighting multiply: a chip is a label, not
   // ground, and it reads at full strength wherever the seat can currently see — under
   // darkvision the floor goes grey and the chip does not. What keeps a token out of sight

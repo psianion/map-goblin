@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto'
 import type { Role } from '@dnd/core/src/shared/protocol'
+import { countEdits, type SittingEdits } from '@dnd/mechanics/record/edits'
 import type { TableFlags } from '@dnd/mechanics/tokens'
 import type { Statement } from 'better-sqlite3'
 import type { Database } from './db'
@@ -65,6 +66,8 @@ export interface SessionRow {
   players_make_pcs: number
   /** SQLite boolean (migration 009): the lobby shows the scene's name and picture. */
   lobby_shows_scene: number
+  /** SQLite boolean (migration 016): in a fight, players move on their turn, up to a Dash. */
+  speed_limit: number
 }
 
 export interface Identity {
@@ -387,6 +390,7 @@ export class SessionStore {
       started: 0,
       players_make_pcs: 1,
       lobby_shows_scene: 1,
+      speed_limit: 0,
     }
     this.#db.transaction(() => {
       this.#endCampaign.run(campaignId)
@@ -419,13 +423,13 @@ export class SessionStore {
   }
 
   /**
-   * Table v2 — the DM's pause and movement lock (migration 006), and the lobby's three flags
-   * (009), written by the `table` module.
+   * Table v2 — the DM's pause and movement lock (migration 006), the lobby's three flags (009)
+   * and the speed limit (016), written by the `table` module.
    */
   setTableFlags(sessionId: string, flags: TableFlags): void {
     this.#db
-      .prepare<[number, number, number, number, number, string]>(
-        'UPDATE sessions SET paused = ?, movement_locked = ?, started = ?, players_make_pcs = ?, lobby_shows_scene = ? WHERE id = ?',
+      .prepare<[number, number, number, number, number, number, string]>(
+        'UPDATE sessions SET paused = ?, movement_locked = ?, started = ?, players_make_pcs = ?, lobby_shows_scene = ?, speed_limit = ? WHERE id = ?',
       )
       .run(
         flags.paused ? 1 : 0,
@@ -433,6 +437,7 @@ export class SessionStore {
         flags.started ? 1 : 0,
         flags.playersMakePcs ? 1 : 0,
         flags.lobbyShowsScene ? 1 : 0,
+        flags.speedLimit ? 1 : 0,
         sessionId,
       )
   }
@@ -1012,6 +1017,111 @@ export class SessionStartStore {
   }
 }
 
+/** Migration 017 — the DM's edits of a record's sittings, one row per sitting that has any. */
+export class SessionEditsStore {
+  readonly #list
+  readonly #put
+  readonly #drop
+
+  constructor(db: Database) {
+    this.#list = db.prepare<[string], { sitting_first_seq: number; body: string }>(
+      'SELECT sitting_first_seq, body FROM session_edits WHERE session_id = ?',
+    )
+    this.#put = db.prepare<[string, number, string, number]>(
+      `INSERT INTO session_edits (session_id, sitting_first_seq, body, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (session_id, sitting_first_seq) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`,
+    )
+    this.#drop = db.prepare<[string, number]>('DELETE FROM session_edits WHERE session_id = ? AND sitting_first_seq = ?')
+  }
+
+  /** By the first seq of the sitting. */
+  of(sessionId: string): Record<number, SittingEdits> {
+    return Object.fromEntries(this.#list.all(sessionId).map((r) => [r.sitting_first_seq, JSON.parse(r.body) as SittingEdits]))
+  }
+
+  /** A sitting with no edits left keeps no row. */
+  put(sessionId: string, firstSeq: number, edits: SittingEdits): void {
+    if (countEdits(edits) === 0) this.#drop.run(sessionId, firstSeq)
+    else this.#put.run(sessionId, firstSeq, JSON.stringify(edits), Date.now())
+  }
+}
+
+/** Migration 018 — one shared sitting. */
+export interface ShareRow {
+  session_id: string
+  sitting_first_seq: number
+  key: string
+  /** JSON: the edits the cut was made with. */
+  edits: string
+  unmatched: number
+  last_seq: number
+  /** JSON: the players' cut (modules/playersCut.ts). */
+  body: string
+  created_at: number
+  updated_at: number
+}
+
+/** What a share is made of, each time it is made. */
+export type ShareCut = Pick<ShareRow, 'edits' | 'unmatched' | 'last_seq' | 'body'>
+
+/** Migration 018 — the players' links. Only a live one is ever read: a stopped one is gone to everybody. */
+export class SessionSharesStore {
+  readonly #live
+  readonly #insert
+  readonly #update
+  readonly #stop
+  readonly #updatedAt
+  readonly #body
+
+  constructor(db: Database) {
+    this.#live = db.prepare<[string], Omit<ShareRow, 'body'>>(
+      `SELECT session_id, sitting_first_seq, key, edits, unmatched, last_seq, created_at, updated_at
+       FROM session_shares WHERE session_id = ? AND revoked_at IS NULL`,
+    )
+    this.#insert = db.prepare<[string, string, number, string, string, number, number, string, number, number]>(
+      `INSERT INTO session_shares (id, session_id, sitting_first_seq, key, edits, unmatched, last_seq, body, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    this.#update = db.prepare<[string, number, number, string, number, string, number]>(
+      `UPDATE session_shares SET edits = ?, unmatched = ?, last_seq = ?, body = ?, updated_at = MAX(?, updated_at + 1)
+       WHERE session_id = ? AND sitting_first_seq = ? AND revoked_at IS NULL`,
+    )
+    this.#stop = db.prepare<[number, string, number]>(
+      "UPDATE session_shares SET revoked_at = ?, body = '' WHERE session_id = ? AND sitting_first_seq = ? AND revoked_at IS NULL",
+    )
+    this.#updatedAt = db.prepare<[string], { updated_at: number }>('SELECT updated_at FROM session_shares WHERE key = ? AND revoked_at IS NULL')
+    this.#body = db.prepare<[string], { body: string }>('SELECT body FROM session_shares WHERE key = ? AND revoked_at IS NULL')
+  }
+
+  /** The session's live shares, without their bodies. */
+  live(sessionId: string): Omit<ShareRow, 'body'>[] {
+    return this.#live.all(sessionId)
+  }
+
+  /** The caller has seen that the sitting has no live share. */
+  create(sessionId: string, firstSeq: number, key: string, cut: ShareCut): void {
+    const now = Date.now()
+    this.#insert.run(randomUUID(), sessionId, firstSeq, key, cut.edits, cut.unmatched, cut.last_seq, cut.body, now, now)
+  }
+
+  /** The same link, made again. False when the sitting is not shared. */
+  update(sessionId: string, firstSeq: number, cut: ShareCut): boolean {
+    return this.#update.run(cut.edits, cut.unmatched, cut.last_seq, cut.body, Date.now(), sessionId, firstSeq).changes > 0
+  }
+
+  stop(sessionId: string, firstSeq: number): boolean {
+    return this.#stop.run(Date.now(), sessionId, firstSeq).changes > 0
+  }
+
+  updatedAt(key: string): number | undefined {
+    return this.#updatedAt.get(key)?.updated_at
+  }
+
+  body(key: string): string | undefined {
+    return this.#body.get(key)?.body
+  }
+}
+
 export interface Stores {
   campaigns: CampaignStore
   maps: MapStore
@@ -1026,6 +1136,8 @@ export interface Stores {
   journal: JournalStore
   campaignDiscord: CampaignDiscordStore
   sessionStart: SessionStartStore
+  sessionEdits: SessionEditsStore
+  sessionShares: SessionSharesStore
   /** `fn` in one database transaction: every write in it lands, or none does. */
   transaction<T>(fn: () => T): T
 }
@@ -1046,6 +1158,8 @@ export function createStores(db: Database): Stores {
     journal: new JournalStore(db),
     campaignDiscord: new CampaignDiscordStore(db),
     sessionStart: new SessionStartStore(db),
+    sessionEdits: new SessionEditsStore(db),
+    sessionShares: new SessionSharesStore(db),
     transaction: (fn) => db.transaction(fn)(),
   }
 }

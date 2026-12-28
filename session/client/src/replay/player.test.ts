@@ -228,6 +228,57 @@ describe('the replay player', () => {
     expect(usePlayer.getState()).toMatchObject({ playing: false, ended: false });
   });
 
+  describe("the DM's edits", () => {
+    const SITTING = { n: 1, firstSeq: 0, lastSeq: 2, firstAt: 10_000, lastAt: 11_000, playedMs: 1000 };
+    const put = vi.fn();
+    const open = async (more: object = {}) => {
+      put.mockClear();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init?: RequestInit) => {
+          if (init?.method === 'PUT') put(url, JSON.parse(init.body as string));
+          return new Response(JSON.stringify({ session: { id: 'sess', campaignId: 'c1', createdAt: 0, active: false }, rows: rows(), beats: BEATS, sittings: [SITTING], ...more }));
+        }),
+      );
+      await usePlayer.getState().load('sess');
+    };
+    const spans = () => usePlayer.getState().timeline!.spans.map((s) => s.beat.id);
+
+    it('come with the record: a hidden beat takes no time and is not counted, a card holds', async () => {
+      await open({ edits: { 0: { beats: { '1': { hidden: true } }, cards: [{ id: 'card-a', afterSeq: 1, text: 'Dust.' }] } } });
+      expect(spans()).toEqual(['0', 'card-a', '2']);
+      expect(usePlayer.getState().beats.map((b) => b.id)).toEqual(['0', 'card-a', '2']);
+      expect(usePlayer.getState().recorded).toHaveLength(3);
+      expect(usePlayer.getState().timeline!.duration).toBe(2 * PACE.smaller + PACE.cardMin + 2 * PACE.gap);
+    });
+
+    it('are told at once, keep the moment on screen, and are saved together a moment later', async () => {
+      await open();
+      usePlayer.getState().seek(STEP);
+      expect(x()).toBe(2);
+      usePlayer.getState().edit({ beats: { '0': { hidden: true } }, cards: [] });
+      expect(usePlayer.getState()).toMatchObject({ index: 1, t: 0 });
+      expect(x()).toBe(2);
+      vi.useRealTimers();
+      usePlayer.getState().edit({ title: 'Into the crypt', beats: { '0': { hidden: true } }, cards: [] });
+      expect(put).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(1), { timeout: 3000 });
+      expect(put.mock.calls[0]).toEqual(['http://localhost:5620/api/sessions/sess/record/edits/1', { title: 'Into the crypt', beats: { '0': { hidden: true } }, cards: [] }]);
+    });
+
+    it('cut the ends off: the night starts on the table as it stood there', async () => {
+      await open();
+      usePlayer.getState().edit({ trim: { firstSeq: 1 }, beats: {}, cards: [] });
+      expect(spans()).toEqual(['1', '2']);
+      usePlayer.getState().seek(0);
+      expect(x()).toBe(2);
+      usePlayer.getState().edit({ trim: { firstSeq: 1, lastSeq: 1 }, beats: {}, cards: [] });
+      expect(usePlayer.getState().timeline!.rows).toHaveLength(2);
+      usePlayer.getState().edit({ beats: {}, cards: [] });
+      expect(spans()).toEqual(['0', '1', '2']);
+    });
+  });
+
   it('leaving puts the live table back', () => {
     usePlayer.getState().unload();
     expect(isReplaying()).toBe(false);

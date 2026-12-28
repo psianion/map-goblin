@@ -2,9 +2,12 @@
 # What a change costs a player's token move, against another commit, measured side by side.
 # Run from anywhere, on a machine doing nothing else (no tests, no build, no dev server):
 #
-#   bash session/server/scripts/bench-record-compare.sh [base-ref=main] [rounds=6]
+#   bash session/server/scripts/bench-record-compare.sh [base-ref=main] [rounds=6] [state=none]
 #
-# It copies the base commit's server source and the working tree's into a scratch folder, runs
+# state: none (no fight), fight (the mover's turn in a running fight) or limit (the same with the
+# speed limit on; a base from before the speed limit runs its plain fight).
+#
+# It copies the base commit's server and rules source and the working tree's into a scratch folder, runs
 # bench-record.ts's speed mode on each in turn (warm and cold, `rounds` times each), and prints the
 # median of the runs' medians and of their p95s. Runs taken minutes apart drift by more than the
 # change being measured; taking them in turn is what makes the comparison mean something.
@@ -14,12 +17,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 base="${1:-main}"
 rounds="${2:-6}"
+state="${3:-none}"
 tmp=".bench-record"
 trap 'rm -rf "$tmp"' EXIT
 rm -rf "$tmp"
-mkdir -p "$tmp/base" "$tmp/head"
+# Each side's own @dnd/mechanics sits beside its server source, found before the workspace's.
+mkdir -p "$tmp"/{base,head}/node_modules/@dnd/mechanics
 git -C ../.. archive "$base" session/server/src | tar -x -C "$tmp/base" --strip-components=2
 cp -r src "$tmp/head/src"
+git -C ../.. archive "$base" packages/mechanics/package.json packages/mechanics/src | tar -x -C "$tmp/base/node_modules/@dnd" --strip-components=1
+cp -r ../../packages/mechanics/{package.json,src} "$tmp/head/node_modules/@dnd/mechanics/"
 for v in base head; do
   sed "s#'\.\./src/#'./src/#g" scripts/bench-record.ts > "$tmp/$v/bench.ts"
 done
@@ -27,7 +34,7 @@ done
 for temp in warm cold; do
   for _ in $(seq "$rounds"); do
     for v in base head; do
-      echo "$temp $v $(pnpm exec tsx "$tmp/$v/bench.ts" speed "$temp" 2>/dev/null | grep '^{')"
+      echo "$temp $v $(pnpm exec tsx "$tmp/$v/bench.ts" speed "$temp" "$state" 2>/dev/null | grep '^{')"
     done
   done
 done > "$tmp/results.txt"

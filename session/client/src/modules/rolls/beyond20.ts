@@ -13,15 +13,18 @@
 
 import type { InitiativeState } from '@dnd/mechanics/initiative'
 import type { RollCard, RollDamage, RollKind, RollPost, RollSpell, RollsState } from '@dnd/mechanics/rolls'
-import { dndBeyondAddress, ownPcOf, type TokenDef, type TokensState } from '@dnd/mechanics/tokens'
+import { countSave, dndBeyondAddress, ownCharacter, ownPcOf, type TokenDef, type TokensState } from '@dnd/mechanics/tokens'
 import { type DetectedSheet, useDetectedSheet } from '../../session/detectedSheet'
 import { captureFromRoll } from '../../session/initiativeView'
-import { useSessionStore } from '../../session/store'
+import { trySendCommand, useSessionStore } from '../../session/store'
 import type { TriggersState } from '@dnd/mechanics/triggers'
+import { rollsD20 } from '../../shell/foldRepeats'
 import { promptAnsweredBy, requestAnsweredBy } from './dice'
-import { cleanFacts } from './rollKinds'
+import { inOneTab } from './oneTab'
+import { cleanFacts, rollLabel } from './rollKinds'
 import { abilityKey, parseSheetCharacter, signed, type SheetCharacter } from './sheetCharacter'
 import { syncSheet } from './sheetLink'
+import { sendOrKeep } from './unsent'
 
 /** Mirrors the server's caps (§2.2) so an overlong roll is trimmed, not rejected. */
 const CAPS = {
@@ -133,14 +136,23 @@ function naturalDie(kept: Record<string, unknown> | undefined): number | undefin
   return num(obj(arr(part.rolls)[0]).roll)
 }
 
-/** What a death save counts by: the total the kept d20 made, and whether its natural face was a 1. */
-export function deathSaveOf(detail: unknown): { total: number; nat1: boolean } | undefined {
+/** The natural 20 or 1 of a kept roll. The sheet flags the highest and lowest face of any die as critical; only a d20's counts. */
+function naturalOf(kept: Record<string, unknown> | undefined): 20 | 1 | undefined {
+  const die = naturalDie(kept)
+  if (die !== undefined) return die === 20 || die === 1 ? die : undefined
+  const { faces } = obj(arr(kept?.parts)[0])
+  if (typeof kept?.formula === 'string' ? !rollsD20(kept.formula) : faces !== undefined && faces !== 20) return undefined
+  return kept?.['critical-success'] === true ? 20 : kept?.['critical-failure'] === true ? 1 : undefined
+}
+
+/** What a death save counts by: the total the kept d20 made, and its natural face when that was a 20 or a 1. */
+export function deathSaveOf(detail: unknown): { total: number; nat?: 20 | 1 } | undefined {
   const rolls = arr(obj(Array.isArray(detail) ? detail[0] : detail).attack_rolls).map(obj)
   const kept = rolls.find((r) => r.discarded !== true && num(r.total) !== undefined) ?? rolls[0]
   const total = num(kept?.total)
   if (total === undefined) return undefined
-  const die = naturalDie(kept)
-  return { total, nat1: die === 1 || (die === undefined && kept?.['critical-failure'] === true) }
+  const nat = naturalOf(kept)
+  return { total, ...(nat ? { nat } : {}) }
 }
 
 /** The dice a roll's `parts` rolled, as "d20 15 +4": each die with what it showed, the numbers
@@ -279,19 +291,7 @@ function kindFields(
             : undefined
 
   const rolled = ['attack', 'spell', 'item', 'trait'].includes(kind)
-  const die = naturalDie(kept)
-  const nat: 20 | 1 | undefined =
-    die !== undefined
-      ? die === 20
-        ? 20
-        : die === 1
-          ? 1
-          : undefined
-      : kept?.['critical-success'] === true
-        ? 20
-        : kept?.['critical-failure'] === true
-          ? 1
-          : undefined
+  const nat = naturalOf(kept)
   const toHit = rolled && kept && !noSingleTotal ? num(kept.total) : undefined
   const damage = damageOf(arr(req.damage_rolls))
   const spell = !hideNames && kind === 'spell' ? spellOf(request) : undefined
@@ -430,18 +430,19 @@ function linkedDef(sheetId: string): TokenDef | undefined {
 }
 
 /**
- * Whether this tab speaks for a roll from the sheet with this id. Beyond20 hands every roll to
- * every table tab open in the browser, so a roll from a sheet linked to a character a seat holds
- * at this table is that seat's alone: every other tab (another player's, a seat with no
- * character, the DM's) lets it go, or one roll is posted once per tab, each as its own seat. A
- * sheet no held character follows is anybody's, as before: the tab that hears it posts it.
+ * Whose a roll from the sheet with this id is. Beyond20 hands every roll to every table tab open
+ * in the browser, so a roll from a sheet linked to a character a seat holds at this table is that
+ * seat's alone: every other tab (another player's, a seat with no character, the DM's) lets it
+ * go, or one roll is posted once per tab, each as its own seat. A sheet no held character follows
+ * is anybody's: the table tab used last posts it (`oneTab.ts`).
  */
-export function speaksForSheet(sheetId: string | undefined): boolean {
-  if (!sheetId) return true
+function sheetSeat(sheetId: string | undefined): 'mine' | 'other' | 'anyone' {
+  if (!sheetId) return 'anyone'
   const { session, you } = useSessionStore.getState()
   const library = (session?.modules?.tokens as TokensState | undefined)?.library ?? {}
   const holders = Object.values(library).flatMap((def) => (def.sheet?.id === sheetId && def.ownerIdentityId ? [def.ownerIdentityId] : []))
-  return holders.length === 0 || (!!you?.identityId && holders.includes(you.identityId))
+  if (holders.length === 0) return 'anyone'
+  return you?.identityId && holders.includes(you.identityId) ? 'mine' : 'other'
 }
 
 /** The line already posted for a sheet whose hit points the table does not show yet: what the
@@ -470,7 +471,7 @@ function syncPayload(character: SheetCharacter): Record<string, unknown> {
 }
 
 /**
- * The bonus a skill, save or initiative roll from the linked sheet shows, as `pc-sync-sheet`'s
+ * The bonus a skill, ability check, save or initiative roll from the linked sheet shows, as `pc-sync-sheet`'s
  * `seen` takes it; undefined when the request carries no usable modifier. Whispered and
  * hidden-names rolls count too: the numbers go to the DM and the character's own seat only.
  */
@@ -484,7 +485,12 @@ export function seenOf(detail: unknown, post: Pick<RollPost, 'kind'>): Record<st
   if (bonus === undefined) return undefined
   if (post.kind === 'skill') {
     const name = cap(request.skill ?? request.name, 40)?.toLowerCase()
-    return name ? { skill: { name, bonus } } : undefined
+    const proficiency = cap(request.proficiency, 40)
+    return name ? { skill: { name, bonus, ...(proficiency ? { proficiency } : {}) } } : undefined
+  }
+  if (post.kind === 'ability') {
+    const ability = abilityKey(request.ability) ?? abilityKey(request.name)
+    return ability ? { check: { ability, bonus } } : undefined
   }
   if (post.kind === 'save') {
     const ability = abilityKey(request.ability)
@@ -493,7 +499,7 @@ export function seenOf(detail: unknown, post: Pick<RollPost, 'kind'>): Record<st
   return undefined
 }
 
-/** A skill, save or initiative roll from this seat's linked sheet: the bonus it showed, kept on the character. */
+/** A skill, ability check, save or initiative roll from this seat's linked sheet: the bonus it showed, kept on the character. */
 function trackSeen(detail: unknown, post: RollPost): void {
   const req = obj(Array.isArray(detail) ? detail[0] : detail)
   const character = parseSheetCharacter(obj(req.request).character)
@@ -563,27 +569,28 @@ function followSheet(def: TokenDef, character: SheetCharacter): void {
 /**
  * What a roll from the linked sheet changes on the character, which the sheet never says:
  * a death save while at 0 hit points adds a pass (10 or more) or a fail (under 10, a natural 1
- * twice), and a concentration spell names what the character now concentrates on. Sent as a
- * sync of its own, since the roll is the only moment the table hears of either.
+ * twice), a natural 20 ends the count (the sheet's own hit points follow), and a concentration
+ * spell names what the character now concentrates on. Sent as a sync of its own, since the roll
+ * is the only moment the table hears of either.
  */
 function trackRoll(detail: unknown, post: RollPost): void {
   const req = obj(Array.isArray(detail) ? detail[0] : detail)
-  // Only a roll made in the open sets anything everyone can see: a whisper (to the DM, or
-  // asked about) or a hidden-names roll leaves the token as it was.
-  if (req.whisper !== 0) return
+  // Only a roll made in the open names what everyone can see; a death save counts whispered to the
+  // DM too. A hidden-names roll leaves the token as it was.
+  if (req.whisper !== 0 && !(req.whisper === 1 && post.kind === 'death-save')) return
   const character = parseSheetCharacter(obj(req.request).character)
   const def = character && linkedDef(character.sheet.id)
   if (!def) return
   const sheetId = def.sheet?.id as string
   if (post.kind === 'death-save') {
-    if (def.hp?.current !== 0) return
+    const { session, you } = useSessionStore.getState()
+    // On the map the token has the hit points of the moment: the DM's Damage lands there alone.
+    const who = ownCharacter(session?.modules?.tokens as TokensState, session?.activeSceneId ?? null, you?.identityId ?? '') ?? def
+    if (who.hp?.current !== 0) return
     const save = deathSaveOf(detail)
     if (!save) return
-    const was = def.deathSaves ?? (counted?.sheetId === sheetId ? counted.saves : { passed: 0, failed: 0 })
-    const saves =
-      save.total >= 10 && !save.nat1
-        ? { passed: Math.min(3, was.passed + 1), failed: was.failed }
-        : { passed: was.passed, failed: Math.min(3, was.failed + (save.nat1 ? 2 : 1)) }
+    const was = who.deathSaves ?? (counted?.sheetId === sheetId ? counted.saves : undefined)
+    const saves = countSave(was, save.total, save.nat) ?? { passed: 0, failed: 0 }
     counted = { sheetId, saves }
     syncSheet({ sheetId, deathSaves: saves })
   } else if (post.kind === 'spell' && post.spell?.concentration && post.subject) {
@@ -626,10 +633,26 @@ const onRenderedRoll = (event: Event) => {
   if (sheet && req.whisper !== 3) useDetectedSheet.getState().stash(sheet)
   // After the stash, which every tab keeps for its own first link: a roll from a sheet another
   // seat's character follows is that seat's to post, answer, track and count.
-  if (!speaksForSheet(parseSheetCharacter(obj(req.request).character)?.sheet.id)) return
+  const whose = sheetSeat(parseSheetCharacter(obj(req.request).character)?.sheet.id)
+  if (whose === 'other') return
 
   const post = translateRenderedRoll(detail)
   if (!post) return
+  const take = () => {
+    const { asked, prompt } = answered(post)
+    sendOrKeep({
+      label: (post.kind && rollLabel({ kind: post.kind, subject: post.subject })) ?? post.title ?? 'Roll',
+      // The pill's own key: an answer rolled here and one rolled on the sheet are one answer.
+      ...(asked ? { key: `request:${asked.id}` } : prompt ? { key: `prompt:${prompt.id}` } : {}),
+      send: () => deliver(detail, post),
+    })
+  }
+  if (whose === 'mine') take()
+  else inOneTab(take)
+}
+
+/** What this seat was asked that the roll answers: the DM's request, else a trap's save or a room's check. */
+function answered(post: RollPost) {
   const store = useSessionStore.getState()
   // A skill, ability check or save the DM asked for answers the request, and only that: the
   // answer is its own line in the DM's log, so the roll is not posted a second time. A trap's
@@ -642,18 +665,24 @@ const onRenderedRoll = (event: Event) => {
     player && !asked
       ? promptAnsweredBy(store.session?.modules?.triggers as TriggersState | undefined, sceneId, store.you?.identityId, post)
       : undefined
+  return { asked, prompt, sceneId }
+}
+
+/** One roll from the sheet and everything the table takes from it; false, with nothing done, when it could not go out. */
+function deliver(detail: unknown, post: RollPost): boolean {
+  const store = useSessionStore.getState()
+  const { asked, prompt, sceneId } = answered(post)
   const rolled = {
     total: post.total,
     ...(post.formula ? { formula: post.formula } : {}),
     ...(post.breakdown ? { breakdown: post.breakdown } : {}),
   }
-  if (asked) {
-    store.sendCommand('rolls', 'roll-result', { requestId: asked.id, ...rolled })
-  } else if (prompt && sceneId) {
-    store.sendCommand('triggers', 'roll-prompt', { sceneId, promptId: prompt.id, ...rolled })
-  } else {
-    store.sendCommand('rolls', 'post', post)
-  }
+  const went = asked
+    ? trySendCommand('rolls', 'roll-result', { requestId: asked.id, ...rolled })
+    : prompt && sceneId
+      ? trySendCommand('triggers', 'roll-prompt', { sceneId, promptId: prompt.id, ...rolled })
+      : trySendCommand('rolls', 'post', post)
+  if (!went) return false
   // Auto-track: Beyond20 already titles the roll "Initiative", so a party rolling on D&D
   // Beyond fills the tracker without touching the table at all. Capture belongs at the
   // sender, not in the initiative module — and the rule for what counts is that module's.
@@ -665,6 +694,7 @@ const onRenderedRoll = (event: Event) => {
   if (set) store.sendCommand('initiative', 'set', set)
   trackRoll(detail, post)
   trackSeen(detail, post)
+  return true
 }
 
 // Beyond20 dispatches a *non-bubbling* CustomEvent on `document`, so a default window

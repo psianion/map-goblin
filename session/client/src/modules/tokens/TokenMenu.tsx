@@ -3,6 +3,7 @@
 // chips by each roller's token, and for players the roll bar and the roll prompt card.
 import { UnderCurtain } from '../../renderer/curtain/UnderCurtain';
 import { PlayOverlays } from '../rolls/PlayOverlays';
+import { DragTag } from './DragTag';
 import { TokenCards } from './TokenCard';
 import { TokenMarkTips } from './TokenMarkTips';
 
@@ -12,6 +13,7 @@ export function TokenMenu() {
       <UnderCurtain>
         <TokenCards />
         <TokenMarkTips />
+        <DragTag />
       </UnderCurtain>
       <PlayOverlays />
     </>
