@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { PROTOCOL_VERSION, type PlayerInfo, type SessionState } from '@dnd/core/src/shared/protocol';
 import type { WebSocketClient } from '../../session/WebSocketClient';
 import { useSessionStore } from '../../session/store';
@@ -37,6 +37,7 @@ function capture(): Sent[] {
   return sent;
 }
 
+const { refresh } = useSceneLibrary.getState();
 const remove = vi.fn(async () => {});
 const rename = vi.fn(async () => {});
 const republish = vi.fn(async () => {});
@@ -142,6 +143,97 @@ describe('Scenes tab', () => {
     expect(screen.getByTestId('scene-import').textContent).toBe('Importing…');
     expect(off('scene-import')).toBe(true);
     expect(off('scene-replace')).toBe(true);
+  });
+});
+
+describe('loading the list', () => {
+  /** Each `GET …/scenes`, answered or refused by the test when it likes. */
+  let asked: { answer: (names: string[]) => void; refuse: () => void }[];
+  beforeEach(() => {
+    asked = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise((resolve, reject) =>
+            asked.push({
+              answer: (names) =>
+                resolve(
+                  new Response(
+                    JSON.stringify({ scenes: names.map((name, i) => ({ id: name, name, sortIndex: i, visibleToPlayers: true, mapId: name, updatedAt: 0 })) }),
+                  ),
+                ),
+              refuse: () => reject(new TypeError('failed')),
+            }),
+          ),
+      ),
+    );
+    useSceneLibrary.setState({ scenes: [], loaded: false, listFailed: false, refresh });
+    useSessionStore.setState({ token: 'tok' });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+  const settle = () => act(async () => void (await new Promise((done) => setTimeout(done))));
+  const names = () => screen.queryAllByTestId('scene-card').map((c) => c.getAttribute('data-scene-id'));
+
+  it('shows the scenes the table already holds at once, then the library', async () => {
+    useSessionStore.setState({ session: { ...session(), scenes: [{ id: 'a', name: 'Web Gallery', mapId: 'm1' }] } });
+    render(<ScenesBody />);
+    expect(names()).toEqual(['a']);
+    expect(screen.queryByText('Hidden')).toBeNull();
+    asked[0]!.answer(['a', 'b']);
+    await settle();
+    expect(names()).toEqual(['a', 'b']);
+  });
+
+  it('says it is loading until the table has answered, and only then that there are none', async () => {
+    render(<ScenesBody />);
+    expect(screen.getByText('Loading scenes…')).toBeTruthy();
+    expect(screen.queryByText(/No scenes yet/)).toBeNull();
+    asked[0]!.answer([]);
+    await settle();
+    expect(screen.getByText('No scenes yet. Import a map file.')).toBeTruthy();
+  });
+
+  it('asks once the session and the pass arrive after the tab did, and again after a reconnect', () => {
+    useSessionStore.setState({ session: null, token: null });
+    render(<ScenesBody />);
+    expect(asked).toHaveLength(0);
+    expect(screen.getByText('Loading scenes…')).toBeTruthy();
+    act(() => useSessionStore.setState({ session: session(), token: 'tok' }));
+    expect(asked).toHaveLength(1);
+    act(() => useSessionStore.setState((s) => ({ reconnects: s.reconnects + 1 })));
+    expect(asked).toHaveLength(2);
+  });
+
+  it('says so after ten seconds without an answer, tries again, and still takes a late one', async () => {
+    vi.useFakeTimers();
+    render(<ScenesBody />);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(9_900)));
+    expect(screen.getByText('Loading scenes…')).toBeTruthy();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+    expect(screen.getByRole('alert').textContent).toContain('The scenes could not be loaded');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(asked).toHaveLength(2);
+    expect(screen.getByText('Loading scenes…')).toBeTruthy();
+    // The first request's answer is out of date by now; the second one's counts.
+    asked[0]!.answer(['old']);
+    asked[1]!.answer(['new']);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10)));
+    expect(names()).toEqual(['new']);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('offers the same when the load is refused, and keeps the scenes it knew', async () => {
+    useSessionStore.setState({ session: { ...session(), scenes: [{ id: 'a', name: 'Web Gallery', mapId: 'm1' }] } });
+    render(<ScenesBody />);
+    asked[0]!.refuse();
+    await settle();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(names()).toEqual(['a']);
   });
 });
 

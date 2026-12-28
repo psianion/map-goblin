@@ -29,6 +29,18 @@ describe('Dock', () => {
     expect(screen.queryByTestId('dock-body-fog')).toBeNull();
   });
 
+  it('marks the Sound tab, with why, while table sound is off', async () => {
+    const sound = (on: boolean) => useSessionStore.setState({ session: { activeSceneId: null, scenes: [], players: [], modules: { sound: { on } } } } as never);
+    sound(true);
+    render(<Dock />);
+    expect(screen.queryByTestId('dock-tab-sound-mark')).toBeNull();
+    act(() => sound(false));
+    expect(screen.getByTestId('dock-tab-sound-mark').getAttribute('aria-label')).toBe('Table sound is off, nobody hears anything');
+    act(() => screen.getByTestId('dock-tab-sound').focus());
+    expect(await screen.findByText('Table sound is off, nobody hears anything')).toBeTruthy();
+    act(() => useSessionStore.setState({ session: null }));
+  });
+
   it('opens a tab body on pick and folds it on the same pick', () => {
     render(<Dock />);
     fireEvent.click(screen.getByTestId('dock-tab-map'));

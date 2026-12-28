@@ -168,8 +168,14 @@ function PickedScene({ scene }: { scene: SceneMeta }) {
   );
 }
 
+/** A scene as the table's own list names it; who sees it is known once the library has answered. */
+type ListedScene = Pick<SceneMeta, 'id' | 'name' | 'mapId' | 'thumbnail'> & { visibleToPlayers?: boolean };
+
+/** One empty list while the session is on its way, so the store never sees a fresh array per read. */
+const NO_SCENES: ListedScene[] = [];
+
 /** One scene: its picture, its name and where it stands, and Switch now and Prepare. */
-function SceneCard({ scene: s }: { scene: SceneMeta }) {
+function SceneCard({ scene: s }: { scene: ListedScene }) {
   const live = useSessionStore((st) => st.session?.activeSceneId === s.id);
   const isReady = usePreparedScenes((st) => st.ready[s.id] === s.mapId);
   const pending = usePreparedScenes((st) => !!st.pending[s.id]);
@@ -182,7 +188,7 @@ function SceneCard({ scene: s }: { scene: SceneMeta }) {
           <span className={cn(CARD_NAME, 'min-w-0 flex-1 truncate')} title={s.name}>
             {s.name}
           </span>
-          {!live && !s.visibleToPlayers && <span className="shrink-0 text-[0.6875rem] text-text-3">Hidden</span>}
+          {!live && s.visibleToPlayers === false && <span className="shrink-0 text-[0.6875rem] text-text-3">Hidden</span>}
           {live && (
             <span className={cn(PILL, 'border-ink text-text')} data-testid="scene-live">
               Live
@@ -219,16 +225,25 @@ const PILL = 'inline-flex h-[1.125rem] shrink-0 items-center rounded-pill border
 
 /** Board 10: import a map, every scene as a card, and the picked one's settings after them. */
 export function ScenesBody() {
-  const scenes = useSceneLibrary((s) => s.scenes);
+  const library = useSceneLibrary((s) => s.scenes);
+  const wire = useSessionStore((s) => s.session?.scenes ?? NO_SCENES);
+  // The table's own list came with the snapshot; it stands in until the library lands.
+  const scenes: readonly ListedScene[] = library.length > 0 ? library : wire;
+  const loaded = useSceneLibrary((s) => s.loaded);
+  const listFailed = useSceneLibrary((s) => s.listFailed);
   const busy = useSceneLibrary((s) => s.busy);
   const uploading = useSceneLibrary((s) => s.uploading);
   const error = useSceneLibrary((s) => s.error);
   const pickedId = usePickedScene((s) => s.id);
-  const picked = scenes.find((s) => s.id === pickedId) ?? null;
+  const picked = library.find((s) => s.id === pickedId) ?? null;
 
+  // Once there is a table and a pass to ask with, and again whenever a dropped link is back.
+  const campaignId = useSessionStore((s) => s.session?.campaignId);
+  const token = useSessionStore((s) => s.token);
+  const reconnects = useSessionStore((s) => s.reconnects);
   useEffect(() => {
     void useSceneLibrary.getState().refresh();
-  }, []);
+  }, [campaignId, token, reconnects]);
 
   return (
     <Zones data-testid="scenes-body">
@@ -241,10 +256,18 @@ export function ScenesBody() {
             disabled={busy}
             onFile={(f) => void useSceneLibrary.getState().upload(f)}
           />
-          {scenes.length === 0 && !error ? (
-            <Reason className="mt-1">No scenes yet. Import a map file.</Reason>
+          {scenes.length === 0 && !error && !listFailed ? (
+            <Reason className="mt-1">{loaded ? 'No scenes yet. Import a map file.' : 'Loading scenes…'}</Reason>
           ) : (
             <CardRow size={SCENE_CARDS.scene} data-testid="scenes-strip">
+              {listFailed && (
+                <li role="alert" className={cn(CARD, 'items-start justify-between')}>
+                  <Reason danger>The scenes could not be loaded</Reason>
+                  <Button variant="outline" size="sm" data-testid="scenes-retry" onClick={() => void useSceneLibrary.getState().refresh()}>
+                    Try again
+                  </Button>
+                </li>
+              )}
               {error && (
                 <li role="alert" className={cn(CARD, 'overflow-hidden')}>
                   <Reason danger>{error}</Reason>

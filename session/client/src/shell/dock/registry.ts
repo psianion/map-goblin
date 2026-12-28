@@ -18,6 +18,8 @@ export interface DockTabDef {
   context?: () => string | null;
   /** The same text as a hook, for a tab whose context lives in a store of its own. */
   useContext?: () => string | null;
+  /** A mark on the tab itself, and its tooltip, while the hook has words for it: something is off that the DM should see from any tab. */
+  mark?: { icon: LucideIcon; useWords: () => string | null };
   /** Overlay or sync loop the tab needs while the role is DM, open or not; returns the teardown. */
   onMap?: () => () => void;
 }

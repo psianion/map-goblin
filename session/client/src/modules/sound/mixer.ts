@@ -24,6 +24,8 @@ const OVERLAP: Record<Bus, number> = { music: 3, sounds: 1 };
 export const MUSIC_FADE_S = 2;
 /** A placed sound's gain follows its listener this smoothly. */
 export const SOUND_EASE_S = 0.15;
+/** A one-shot cut short by Stop all. */
+const SHOT_CUT_S = 0.15;
 /** A placed sound or a table loop starting or stopping. */
 const SOUND_START_S = 0.4;
 /** The player's own levels. */
@@ -67,6 +69,11 @@ class Mixer {
   private allowLoad = false;
   private levels: { master: number; music: number; sounds: number } = { master: 1, music: 0.1, sounds: 0.75 };
   private preview: { src: AudioBufferSourceNode; env: GainNode } | null = null;
+  /** The table's one-shots sounding now, and how many times they were all cut: one still loading then never starts. */
+  private shots = new Set<Copy>();
+  private cuts = 0;
+  /** A one-shot came while the browser was still waiting for a press. */
+  private missed = false;
 
   /** The context, made on first need. Null where the browser has no Web Audio. */
   private context(): AudioContext | null {
@@ -150,11 +157,38 @@ class Mixer {
 
   /** One sound, once, on the sounds bus. */
   playOnce(soundId: string, gain: number, muffled: boolean): void {
+    this.once(soundId, gain, muffled, false);
+  }
+
+  /** A one-shot the DM fired for the whole table: as `playOnce`, but `cutShots` stops it. */
+  playShot(soundId: string, gain: number): void {
+    this.once(soundId, gain, false, true);
+  }
+
+  /** The table's one-shots stop, those sounding and those still loading. */
+  cutShots(): void {
+    this.cuts += 1;
+    const now = this.ctx?.currentTime ?? 0;
+    for (const { src, env } of this.shots) {
+      rampTo(env.gain, 0, SHOT_CUT_S, now);
+      src.stop(now + SHOT_CUT_S + 0.05);
+    }
+    this.shots.clear();
+  }
+
+  /** A one-shot this seat could not hear: the prompt shows until a press, as it does for a loop. */
+  askForPress(): void {
+    this.missed = true;
+    this.sayBlocked();
+  }
+
+  private once(soundId: string, gain: number, muffled: boolean, shot: boolean): void {
     const ctx = this.context();
     if (!ctx || !this.buses || gain <= 0) return;
     const sounds = this.buses.sounds;
+    const cuts = this.cuts;
     void this.buffer(soundId).then((buffer) => {
-      if (!buffer) return;
+      if (!buffer || (shot && cuts !== this.cuts)) return;
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       const filter = ctx.createBiquadFilter();
@@ -163,7 +197,12 @@ class Mixer {
       const env = ctx.createGain();
       env.gain.value = gain;
       src.connect(filter).connect(env).connect(sounds);
-      src.onended = () => env.disconnect();
+      const copy = { src, env };
+      if (shot) this.shots.add(copy);
+      src.onended = () => {
+        env.disconnect();
+        this.shots.delete(copy);
+      };
       src.start();
     });
   }
@@ -348,7 +387,9 @@ class Mixer {
   }
 
   private sayBlocked(): void {
-    const blocked = this.ctx?.state === 'suspended' && this.voices.size > 0;
+    const waiting = this.ctx?.state === 'suspended';
+    if (!waiting) this.missed = false;
+    const blocked = waiting && (this.voices.size > 0 || this.missed);
     if (useSoundBlocked.getState().blocked !== blocked) useSoundBlocked.setState({ blocked });
   }
 }

@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { IconKeyButton, Tile, Tooltip, TooltipContent, TooltipTrigger, cn } from '@dnd/ui';
-import { Ban, Play } from '@dnd/ui/icons';
+import { Ban, Headphones } from '@dnd/ui/icons';
 import { CardRow } from '../../shell/dock/parts';
 import type { CardSize } from '../../shell/dock/rules';
 import type { SoundEntry } from './catalogue';
@@ -23,8 +23,8 @@ const IN_ROW = 'w-full [&>[data-slot=tile-name]]:max-w-full [&>[data-slot=tile-t
 const SAYS_WHY = 'aria-disabled:cursor-default aria-disabled:opacity-[0.38]';
 
 /**
- * Sounds as tiles, never a name list: each tile picks its sound, and its play button lets the
- * DM hear it first. `none` adds a None tile at the front (a music slot left silent). On the
+ * Sounds as tiles, never a name list: each tile picks its sound, and its headphones button lets
+ * the DM hear it first. `none` adds a None tile at the front (a music slot left silent). On the
  * Board `pressed` says which are playing, in place of the one `value`.
  */
 export function SoundTiles({
@@ -37,7 +37,6 @@ export function SoundTiles({
   disabled,
   row,
   rows,
-  playLabel = (s) => `Play ${s.title}`,
   testId,
 }: {
   sounds: readonly SoundEntry[];
@@ -53,8 +52,6 @@ export function SoundTiles({
   row?: CardSize;
   /** That row two tiles high. */
   rows?: 2;
-  /** The play button's name. */
-  playLabel?: (sound: SoundEntry) => string;
   testId?: string;
 }) {
   const wide = row && cn(IN_ROW, rows === 2 ? '[&>[data-slot=tile-thumb]]:h-10' : '[&>[data-slot=tile-thumb]]:h-16');
@@ -80,13 +77,13 @@ export function SoundTiles({
       tile: (
         <>
           {reason ? <Tip label={reason}>{tile}</Tip> : tile}
-          <Tip label={playLabel(s)}>
+          <Tip label="Preview, only you hear it">
             <IconKeyButton
               size={26}
-              icon={Play}
-              label={playLabel(s)}
+              icon={Headphones}
+              label={`Preview ${s.title}, only you hear it`}
               disabled={disabled}
-              data-testid={testId && `${testId}-${s.id}-play`}
+              data-testid={testId && `${testId}-${s.id}-preview`}
               className="absolute top-0.5 right-0.5 size-5 rounded-pill bg-panel/90 [&_svg]:size-3"
               onClick={() => mixer.previewSound(s)}
             />

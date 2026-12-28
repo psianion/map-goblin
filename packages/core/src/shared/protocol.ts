@@ -163,8 +163,9 @@ export type ClientMessage =
   | { type: 'resync'; module: string };
 
 export type ServerMessage =
-  // Full snapshot (join/reconnect).
-  | { type: 'session-state'; state: SessionState; you: PlayerInfo }
+  // Full snapshot (join/reconnect). `catchUp`: sent instead of the updates a seat too slow for them
+  // was not given, map geometry among them.
+  | { type: 'session-state'; state: SessionState; you: PlayerInfo; catchUp?: true }
   // `seq` only to a client that joined with `patches`: the count its patches follow on from.
   | { type: 'state-update'; module: string; state: unknown; seq?: number }
   // Only to a client that joined with `patches`: what changed in a module since the frame

@@ -42,7 +42,7 @@ export function want(input: WantInput): VoiceSpec[] {
   const voices: VoiceSpec[] = [];
   const track = sound.music[musicSlot(input.started, input.combat)];
   if (track) voices.push({ key: `music:${track}`, soundId: track, bus: 'music', gain: 1, muffled: false });
-  if (input.started && !input.ended) {
+  if (!input.ended) {
     for (const loop of sound.loops) voices.push({ key: `loop:${loop.id}`, soundId: loop.soundId, bus: 'sounds', gain: loop.volume, muffled: false });
   }
   if (!input.sceneId || input.listeners.length === 0) return voices;

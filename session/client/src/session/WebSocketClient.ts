@@ -33,12 +33,19 @@ export interface WebSocketClientOptions {
 const BACKOFF_MIN_MS = 500;
 const BACKOFF_MAX_MS = 8000;
 const DEFAULT_PING_MS = 10_000;
+/** No message of any kind for this long, with pings going out: the link is dead whatever the browser says. */
+const SILENT_MS = 25_000;
+const SILENCE_CHECK_MS = 1000;
 
 export class WebSocketClient {
   readonly #opts: WebSocketClientOptions;
   #ws: WebSocket | null = null;
   #retryTimer: ReturnType<typeof setTimeout> | null = null;
   #pingTimer: ReturnType<typeof setInterval> | null = null;
+  #silenceTimer: ReturnType<typeof setInterval> | null = null;
+  /** When the last message of any kind arrived, and whether the link was asked once more since. */
+  #heardAt = 0;
+  #doubted = false;
   #attempt = 0;
   #stopped = false;
   /** Bumped by `close()` and by every socket that opens, so a late refusal answer can tell it is stale. */
@@ -72,12 +79,12 @@ export class WebSocketClient {
     this.#setStatus('closed');
   }
 
-  /** Returns false when the socket is down — S1 drops rather than queues, see below. */
+  /** Whether the message went out: false when the socket is down. Dropped rather than queued, see below. */
   send(msg: ClientMessage): boolean {
     if (!this.#ws || this.#ws.readyState !== WebSocket.OPEN) return false;
     // ponytail: no outbound queue. Reconnect replays nothing because the server
     // answers `join` with a full snapshot (§2.5), so a dropped command is a
-    // no-op the user retries. Add a queue only if a lost command ever matters.
+    // no-op the user is told of (the store's `transmit`) and retries.
     this.#ws.send(JSON.stringify(msg));
     return true;
   }
@@ -152,6 +159,8 @@ export class WebSocketClient {
   }
 
   #receive(data: unknown): void {
+    this.#heardAt = Date.now();
+    this.#doubted = false;
     if (typeof data !== 'string') return; // ponytail: text frames only; no binary protocol exists
     let parsed: unknown;
     try {
@@ -179,12 +188,37 @@ export class WebSocketClient {
   #startPing(): void {
     const period = this.#opts.pingIntervalMs ?? DEFAULT_PING_MS;
     if (period <= 0) return;
+    this.#heardAt = Date.now();
+    this.#doubted = false;
     this.ping();
     this.#pingTimer = setInterval(() => this.ping(), period);
+    this.#silenceTimer = setInterval(() => this.#checkSilence(), SILENCE_CHECK_MS);
+  }
+
+  /**
+   * A dead link can look open for minutes. Past the limit it is asked once more and given one more
+   * check to answer: after a page that itself stood still, or a hidden tab whose timers run once a
+   * minute, the answer is already waiting. Then the socket is replaced without waiting for
+   * its close, which a dead link would never answer; the retry's `join` brings a fresh snapshot.
+   */
+  #checkSilence(): void {
+    if (Date.now() - this.#heardAt < SILENT_MS) return;
+    if (!this.#doubted) {
+      this.#doubted = true;
+      this.ping();
+      return;
+    }
+    const ws = this.#ws;
+    this.#ws = null;
+    this.#stopPing();
+    ws?.close();
+    this.#scheduleRetry();
   }
 
   #stopPing(): void {
     if (this.#pingTimer) clearInterval(this.#pingTimer);
     this.#pingTimer = null;
+    if (this.#silenceTimer) clearInterval(this.#silenceTimer);
+    this.#silenceTimer = null;
   }
 }

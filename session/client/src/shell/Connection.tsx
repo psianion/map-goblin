@@ -41,8 +41,33 @@ function rejoinPath(token: string | null): string {
   return code ? `/join/${code}` : '/join';
 }
 
+/** The link is up but this page runs seconds behind the table: how many, and a way to jump to now. */
+function BehindChip() {
+  const behindMs = useSessionStore((s) => s.behindMs);
+  const catchingUp = useSessionStore((s) => s.catchingUp);
+  if (behindMs === null && !catchingUp) return null;
+  return (
+    <StatusChip
+      role="status"
+      data-testid="behind-chip"
+      className="absolute top-16 right-16 z-40 h-8 rounded-pill border border-line bg-panel pr-1 pl-3 text-danger shadow-e"
+    >
+      {catchingUp ? (
+        <span className="pr-2">Catching up…</span>
+      ) : (
+        <>
+          You are {Math.round(behindMs! / 1000)} s behind
+          <Button variant="outline" size="sm" className="rounded-pill font-sans" onClick={() => useSessionStore.getState().catchUp()}>
+            Catch up
+          </Button>
+        </>
+      )}
+    </StatusChip>
+  );
+}
+
 /**
- * Nothing while the connection is healthy; a chip with a count while it reconnects, a banner
+ * Nothing while the connection is healthy; a chip when the page runs behind the table; a chip with a count while it reconnects, a banner
  * once it has been gone a while (board 5); the end of the table once the DM ends it; a
  * way back in once the server refuses the seat; and a way to take the seat back from another tab.
  */
@@ -94,7 +119,7 @@ export function ConnectionNotice() {
       </FloatBox>
     );
   }
-  if (seconds === null) return null;
+  if (seconds === null) return <BehindChip />;
   if (seconds >= BANNER_AFTER_S) {
     return (
       <FloatBox

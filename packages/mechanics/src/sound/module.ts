@@ -33,6 +33,7 @@ export const soundModule: GameModule<SoundState> = {
     'loop-add': ['dm'],
     'loop-update': ['dm'],
     'loop-stop': ['dm'],
+    'stop-all': ['dm'],
     play: ['dm'],
     place: ['dm'],
     update: ['dm'],
@@ -106,6 +107,10 @@ function run(action: string, p: Payload, ctx: Ctx): void {
       const loop = loopNamed()
       return writeLoops(loops.filter((l) => l !== loop))
     }
+    // An emptied `shots` is what tells every seat to cut the ones still sounding.
+    case 'stop-all':
+      if (loops.length === 0 && shots.length === 0) return
+      return ctx.setState({ ...state, loops: [], shots: [] })
     case 'play': {
       const shot = { id: mint(), soundId: str(p.soundId, 'soundId', ID_MAX), volume: p.volume === undefined ? 0.8 : volume(p.volume), at: Date.now() }
       return ctx.setState({ ...state, shots: [...shots, shot].slice(-TABLE_SHOTS_KEPT) })

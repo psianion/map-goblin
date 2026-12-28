@@ -14,6 +14,31 @@ import './dock.css';
 
 const noContext = (): null => null;
 
+/** One tab's button, with the tab's own mark while it has one; the mark's words show on the whole tab, by pointer and by keyboard. */
+function TabButton({ tab, open }: { tab: DockTabDef; open: boolean }) {
+  const words = (tab.mark?.useWords ?? noContext)();
+  const Mark = tab.mark?.icon;
+  const button = (
+    <Button
+      variant="ghost"
+      size="sm"
+      role="tab"
+      aria-selected={open}
+      data-testid={`dock-tab-${tab.id}`}
+      className={cn('h-8 gap-1.5 px-2.5 text-xs', open && 'text-text ring-1 ring-inset ring-ink')}
+      onClick={() => useTableShell.getState().pickDockTab(tab.id)}
+    >
+      <tab.icon aria-hidden strokeWidth={1.75} className="size-4" />
+      {tab.title}
+      {words && Mark && <Mark role="img" aria-label={words} strokeWidth={1.75} className="size-3.5 text-danger" data-testid={`dock-tab-${tab.id}-mark`} />}
+      <span aria-hidden className="font-mono text-xs text-text-3">
+        {tab.key}
+      </span>
+    </Button>
+  );
+  return words ? <Tip words={words}>{button}</Tip> : button;
+}
+
 /**
  * The text at the right of the tab row: what is armed, then the open tab's context. Keyed by tab
  * in the dock, so each tab's `useContext` hook stays one hook for the life of a component, and a
@@ -64,7 +89,7 @@ export function Dock() {
   const tabs = useDockTabs();
   const open = useTableShell((s) => s.dockTab);
   const tab = tabs.find((t) => t.id === open);
-  const { pickDockTab, toggleDock } = useTableShell.getState();
+  const { toggleDock } = useTableShell.getState();
   const armed = useArmedTool();
   const text = armed?.text ?? null;
   const folds = armed?.folds ?? false;
@@ -99,22 +124,7 @@ export function Dock() {
       )}
       <div className="flex h-11 items-center gap-0.5 px-1.5" role="tablist" aria-label="Dock tabs">
         {tabs.map((t) => (
-          <Button
-            key={t.id}
-            variant="ghost"
-            size="sm"
-            role="tab"
-            aria-selected={open === t.id}
-            data-testid={`dock-tab-${t.id}`}
-            className={cn('h-8 gap-1.5 px-2.5 text-xs', open === t.id && 'text-text ring-1 ring-inset ring-ink')}
-            onClick={() => pickDockTab(t.id)}
-          >
-            <t.icon aria-hidden strokeWidth={1.75} className="size-4" />
-            {t.title}
-            <span aria-hidden className="font-mono text-xs text-text-3">
-              {t.key}
-            </span>
-          </Button>
+          <TabButton key={t.id} tab={t} open={open === t.id} />
         ))}
         <span className="min-w-0 flex-1 truncate px-2 text-right text-xs text-text-3" data-testid="dock-context">
           <ContextText key={tab?.id ?? 'folded'} tab={tab} armed={inline ? (armed?.short ?? null) : null} />

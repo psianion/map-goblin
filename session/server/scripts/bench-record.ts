@@ -95,6 +95,8 @@ function seat(identityId: string, name: string, role: 'dm' | 'player') {
       handler = h
     },
     onClose() {},
+    onDrained() {},
+    fallsBehind: () => false,
     ping() {},
     close() {},
     terminate() {},

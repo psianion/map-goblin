@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import { notify } from '@dnd/ui/toast';
 import type { Polygon } from '@dnd/core/src/geometry/GeometryEngine';
+import { PROTOCOL_VERSION } from '@dnd/core/src/shared/protocol';
 import type {
+  ClientMessage,
   HistoryStep,
   Mark,
   MapDelta,
@@ -17,6 +19,7 @@ import { fogOn, toBytes, type FogState, type RegionMask } from '@dnd/mechanics/f
 import { applyForward, type JournalChange } from '@dnd/mechanics/record';
 import { heldSceneSwap, mergeMapDelta, invalidateSceneDocs } from './sceneDocs';
 import { renewSeat } from './auth';
+import { showToast } from './toasts';
 import { tokenSeat } from './dmTokens';
 import { decodePaintedArea } from './paintedArea';
 import { WebSocketClient } from './WebSocketClient';
@@ -75,6 +78,81 @@ function moduleStateOf(
 /** True while a ServerMessage is being folded into the store. */
 export const isApplyingRemote = (): boolean => applyingRemote;
 
+/** What a seat is told when something it did could not go out. */
+export const NOT_SENT = 'Not sent. Reconnecting…';
+
+/**
+ * The one way out for what a person did: a command, a mark, an undo. Says whether it went; a drop
+ * is never silent. With no link being tried (`closed`: the table ended, the seat was refused or
+ * taken) the connection notice is already on screen saying why, so no toast claims a reconnect.
+ */
+function transmit(msg: ClientMessage): boolean {
+  const { client, connection } = useSessionStore.getState();
+  const went = client?.send(msg) ?? false;
+  if (!went && client && connection !== 'closed') showToast({ message: NOT_SENT });
+  return went;
+}
+
+/**
+ * `sendCommand`, saying whether it went out. False: the link is down and the person has been told
+ * ("Not sent. Reconnecting…"); nothing is kept, so a caller that wants it to go later holds it
+ * itself and sends it from `onReconnected`. Also false, with nothing said, while a server message
+ * is being applied: an inbound change never round-trips back.
+ */
+export function trySendCommand(module: string, action: string, payload: unknown, group?: string, streamed?: boolean): boolean {
+  if (applyingRemote) return false;
+  seq += 1;
+  return transmit({
+    type: 'command',
+    module,
+    action,
+    payload,
+    seq,
+    ...(group ? { group } : {}),
+    ...(streamed ? { streamed: true as const } : {}),
+  });
+}
+
+/** Round trips over this, two in a row, and the seat is told it is behind; over the second it catches up by itself. */
+export const BEHIND_MS = 2000;
+export const CATCH_UP_MS = 8000;
+/** The least time between two catch-ups nobody asked for, so a page that stays slow is not rebuilt over and over. */
+export const CATCH_UP_EVERY_MS = 30_000;
+
+/** The round trip before this one, when both belong to the same stretch (none since a join or a catch-up). */
+let lastTrip = 0;
+/** When this page last asked to catch up, and when it last did so by itself. */
+let caughtUpAt = 0;
+let caughtUpAloneAt = -Infinity;
+
+/** One ping answered after `ms`: how far behind the seat is, from two in a row. */
+function noteRoundTrip(ms: number): void {
+  // Sent before the catch-up: it waited behind the very updates that were skipped.
+  if (Date.now() - ms < caughtUpAt) return;
+  const { behindMs, catchingUp } = useSessionStore.getState();
+  if (catchingUp) return;
+  const behind = Math.min(lastTrip, ms) > BEHIND_MS ? ms : null;
+  lastTrip = ms;
+  if (behind !== behindMs) useSessionStore.setState({ behindMs: behind });
+  if (behind !== null && behind > CATCH_UP_MS && Date.now() - caughtUpAloneAt >= CATCH_UP_EVERY_MS) {
+    caughtUpAloneAt = Date.now();
+    useSessionStore.getState().catchUp();
+  }
+}
+
+/** This client's socket opened again after it had been open before; its snapshot has not landed yet. */
+let reopened = false;
+
+/**
+ * Calls `then` each time a dropped link is back and its fresh snapshot is in the store: what could
+ * not be sent can be sent from inside it. Never for the first join, nor for a snapshot refreshed on
+ * the same socket. In a component, `useSessionStore((s) => s.reconnects)` is the same signal.
+ */
+export const onReconnected = (then: () => void): (() => void) =>
+  useSessionStore.subscribe((s, prev) => {
+    if (s.reconnects > prev.reconnects) then();
+  });
+
 /**
  * The last refusal the server sent. Kept as data rather than turned into UI here: the
  * shell has no idea what `door-locked` means, and the module that issued the command
@@ -124,6 +202,8 @@ export interface SessionStore {
   session: SessionState | null;
   /** Whole snapshots taken in so far: one more is a join, a reconnect or a replay's jump, and all it holds is history. */
   snapshots: number;
+  /** Times this seat's link came back after a drop, each counted once its snapshot landed (`onReconnected`). */
+  reconnects: number;
   /** Roster changes seen this tab's lifetime, oldest first, capped. */
   presence: PresenceEvent[];
   mapData: unknown | null;
@@ -158,6 +238,10 @@ export interface SessionStore {
   /** Bumped by each `prep-changed` for the active scene — the Prep panel refetches on it. */
   prepRevision: number;
   latencyMs: number | null;
+  /** How far this seat runs behind the table, once two pings in a row said so; null while it keeps up. */
+  behindMs: number | null;
+  /** A catch-up was asked for and its snapshot is on the way: updates arriving before it are skipped. */
+  catchingUp: boolean;
   client: WebSocketClient | null;
   /** Session token, kept so REST calls (GET /api/maps/:id) can authorize. */
   token: string | null;
@@ -182,6 +266,8 @@ export interface SessionStore {
   connect: (token: string, url?: string) => void;
   /** After `seatTaken`: reconnect this tab, which takes the seat back from the other. */
   takeSeatBack: () => void;
+  /** Skip what is still waiting to be read and take one fresh snapshot instead. */
+  catchUp: () => void;
   disconnect: () => void;
   setMapData: (
     data: unknown,
@@ -193,6 +279,7 @@ export interface SessionStore {
   /**
    * `group`: commands of one gesture (a drag, a stroke) that the DM's undo takes back as one.
    * `streamed`: a step of a move still in progress; the one that ends it leaves this off.
+   * A drop is said on screen; a caller that has to know whether it went uses `trySendCommand`.
    */
   sendCommand: (module: string, action: string, payload: unknown, group?: string, streamed?: boolean) => void;
   /** v6 — a ping, ruler, template or drawing for every seat; relayed, never stored. */
@@ -315,6 +402,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
   you: null,
   session: null,
   snapshots: 0,
+  reconnects: 0,
   presence: [],
   mapData: null,
   docShown: null,
@@ -324,6 +412,8 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
   lastError: null,
   prepRevision: 0,
   latencyMs: null,
+  behindMs: null,
+  catchingUp: false,
   client: null,
   token: null,
   inviteCode: null,
@@ -334,12 +424,25 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
 
   connect: (token, url) => {
     get().client?.close();
+    reopened = false;
+    let opened = false;
     const client = new WebSocketClient({
       token,
       url,
-      onStatus: (connection) => set({ connection }),
+      onStatus: (connection) => {
+        if (connection === 'open') {
+          reopened = opened;
+          opened = true;
+        }
+        // Whatever the link did, the next word on it is a snapshot: nothing measured before holds.
+        lastTrip = 0;
+        set({ connection, behindMs: null, catchingUp: false });
+      },
       onMessage: (msg) => get().applyServerMessage(msg),
-      onLatency: (latencyMs) => set({ latencyMs }),
+      onLatency: (latencyMs) => {
+        set({ latencyMs });
+        noteRoundTrip(latencyMs);
+      },
       // Only a refusal stops the client; a fresh token or no answer leaves it retrying.
       isRefused: async () => (await renewSeat(token)) === 'refused',
       onRefused: () => {
@@ -357,6 +460,15 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
   takeSeatBack: () => {
     set({ seatTaken: false });
     get().client?.connect();
+  },
+
+  // The same `join` the scene list refreshes with. The backlog sits in the page as often as on
+  // the way to it, and the snapshot queues up behind it: so what is waiting is not applied.
+  catchUp: () => {
+    if (!get().client?.send({ type: 'join', protocolVersion: PROTOCOL_VERSION, patches: true })) return;
+    lastTrip = 0;
+    caughtUpAt = Date.now();
+    set({ behindMs: null, catchingUp: true });
   },
 
   disconnect: () => {
@@ -397,8 +509,12 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
           moduleSeqs.clear();
           resyncing.clear();
           for (const module of Object.keys(msg.state.modules)) moduleSeqs.set(module, 0);
-          const missed = msg.you.role === 'dm' ? [] : missedScenes(get().session, msg.state);
-          set({ session: msg.state, you: msg.you, snapshots: get().snapshots + 1 });
+          // After a catch-up the map geometry the skipped updates carried is gone with them, whether
+          // or not fog or doors ended up different: every held cut goes, and the shown one is fetched.
+          const caughtUp = msg.catchUp === true || get().catchingUp;
+          const missed =
+            msg.you.role === 'dm' ? [] : caughtUp ? msg.state.scenes.map((s) => s.id) : missedScenes(get().session, msg.state);
+          set({ session: msg.state, you: msg.you, snapshots: get().snapshots + 1, catchingUp: false });
           recutScenes(missed);
           break;
         }
@@ -407,6 +523,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
         case 'state-patch': {
           const session = get().session;
           if (!session) break; // update before the snapshot — the snapshot wins
+          if (get().catchingUp) break; // …and so does the one a catch-up asked for
           const state = moduleStateOf(msg, session.modules[msg.module], get().client);
           // D5: a fog update that reveals rooms carries their geometry in the same message,
           // so there is no frame in which this client knows a room is revealed and has
@@ -581,29 +698,24 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
     } finally {
       applyingRemote = false;
     }
+    // After the flag is down, so what waited for the link can be sent from the listener.
+    if (reopened && msg.type === 'session-state') {
+      reopened = false;
+      set({ reconnects: get().reconnects + 1 });
+    }
   },
 
   sendCommand: (module, action, payload, group, streamed) => {
-    if (applyingRemote) return; // inbound-driven change: never round-trips back
-    seq += 1;
-    get().client?.send({
-      type: 'command',
-      module,
-      action,
-      payload,
-      seq,
-      ...(group ? { group } : {}),
-      ...(streamed ? { streamed: true as const } : {}),
-    });
+    trySendCommand(module, action, payload, group, streamed);
   },
 
   sendMark: (mark) => {
     if (applyingRemote) return;
-    get().client?.send({ type: 'mark', mark });
+    transmit({ type: 'mark', mark });
   },
 
   sendHistory: (op) => {
-    get().client?.send({ type: 'history', op });
+    transmit({ type: 'history', op });
   },
 }));
 

@@ -103,6 +103,11 @@ export class Broadcaster {
 
   sendTo(conn: ClientConnection, msg: ServerMessage): void {
     if (!reaches(msg, conn.identity)) return
+    // A seat that cannot keep up is not sent a backlog: no module state, whole or patched, until its
+    // socket has drained and one snapshot replaces the lot. Nothing skipped is numbered, so the
+    // client sees no gap to ask about. A snapshot asked for meanwhile is that same one.
+    if (msg.type === 'state-update' && conn.fallsBehind()) return
+    if (msg.type === 'session-state' && conn.behind) return
     const out = this.redact(msg, conn.identity)
     if (conn.patches && out.type === 'state-update') {
       const frame = patchFrame(conn, out)
@@ -116,7 +121,9 @@ export class Broadcaster {
         conn.sent.set(module, { state, seq: 0, size: JSON.stringify(state ?? null).length })
       }
     }
-    conn.deliver(JSON.stringify(out))
+    const json = JSON.stringify(out)
+    if (out.type === 'session-state') conn.snapshotBytes = Buffer.byteLength(json)
+    conn.deliver(json)
   }
 }
 

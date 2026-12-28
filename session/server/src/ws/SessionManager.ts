@@ -146,6 +146,7 @@ export class SessionManager {
       (msg) => this.handleMessage(conn, msg),
       (reason) => this.broadcaster.sendTo(conn, { type: 'error', code: 'invalid-command', message: reason }),
     )
+    conn.onDrained(() => this.catchUp(conn))
     conn.onClose(() => {
       this.connections.delete(conn)
       this.leave(conn)
@@ -442,6 +443,14 @@ export class SessionManager {
     for (const event of session.templates) this.broadcaster.sendTo(conn, { type: 'mark', event })
     this.broadcaster.broadcast(session.id, { type: 'player-joined', player }, conn)
     if (dmReturning) this.broadcaster.broadcast(session.id, { type: 'dm-reconnected' })
+  }
+
+  /** The one snapshot a seat gets in place of the updates it was too slow for. */
+  private catchUp(conn: ClientConnection): void {
+    const session = this.sessions.get(conn.identity.sessionId)
+    const player = session?.players.get(conn.identity.identityId)
+    if (!session?.clients.has(conn) || !player) return
+    this.broadcaster.sendTo(conn, { type: 'session-state', state: this.snapshot(session, conn.identity), you: player, catchUp: true })
   }
 
   private leave(conn: ClientConnection): void {

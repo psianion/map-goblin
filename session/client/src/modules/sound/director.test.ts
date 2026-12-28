@@ -159,10 +159,14 @@ describe('what the whole table hears', () => {
   let running: ReturnType<typeof vi.spyOn>;
   let applied: ReturnType<typeof vi.spyOn>;
   let once: ReturnType<typeof vi.spyOn>;
+  let cut: ReturnType<typeof vi.spyOn>;
+  let ask: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     applied = vi.spyOn(mixer, 'apply');
-    once = vi.spyOn(mixer, 'playOnce').mockImplementation(() => undefined);
+    once = vi.spyOn(mixer, 'playShot').mockImplementation(() => undefined);
+    cut = vi.spyOn(mixer, 'cutShots').mockImplementation(() => undefined);
+    ask = vi.spyOn(mixer, 'askForPress').mockImplementation(() => undefined);
     running = vi.spyOn(mixer, 'running').mockReturnValue(true);
     seat(6.5);
   });
@@ -188,7 +192,7 @@ describe('what the whole table hears', () => {
   it('plays a fired shot exactly once, at its volume, and the same sound fired again', () => {
     stop = startSoundDirector();
     update({ shots: [shot('a')] });
-    expect(once.mock.calls).toEqual([['woman-scream', 0.8, false]]);
+    expect(once.mock.calls).toEqual([['woman-scream', 0.8]]);
     seat(7.5);
     update({ shots: [shot('a')] });
     update({ shots: [shot('a')], loops: [WHISPERS] });
@@ -217,16 +221,38 @@ describe('what the whole table hears', () => {
     expect(once).not.toHaveBeenCalled();
   });
 
-  it('is silent in the lobby: a loop starts with the table, a shot fired before it is never heard', () => {
+  it('asks a seat whose browser waits for a press for one when a shot arrives, and no other seat', () => {
+    stop = startSoundDirector();
+    update({ shots: [shot('a')] });
+    expect(ask).not.toHaveBeenCalled();
+    running.mockReturnValue(false);
+    update({ shots: [shot('a')], loops: [WHISPERS] });
+    expect(ask).not.toHaveBeenCalled();
+    update({ shots: [shot('a'), shot('b')] });
+    expect(ask).toHaveBeenCalledTimes(1);
+    update({ on: false, shots: [shot('a'), shot('b'), shot('c')] });
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it('sounds in the lobby at once, and goes on as it was when the table starts', () => {
     update({}, false);
     stop = startSoundDirector();
     update({ loops: [WHISPERS], shots: [shot('a')] }, false);
-    expect(loopNow()).toBe(false);
+    expect(loopNow()).toBe(true);
+    expect(once).toHaveBeenCalledTimes(1);
     update({ loops: [WHISPERS], shots: [shot('a')] });
     expect(loopNow()).toBe(true);
-    update({ loops: [WHISPERS], shots: [shot('a')] }, false);
-    expect(loopNow()).toBe(false);
-    expect(once).not.toHaveBeenCalled();
+    expect(once).toHaveBeenCalledTimes(1);
+  });
+
+  it('cuts the shots still sounding when everything is stopped, once, and not as the list rolls on', () => {
+    stop = startSoundDirector();
+    update({ shots: [shot('a')] });
+    update({ shots: [shot('b')] });
+    expect(cut).not.toHaveBeenCalled();
+    update({ shots: [] });
+    update({ shots: [], loops: [WHISPERS] });
+    expect(cut).toHaveBeenCalledTimes(1);
   });
 
   it('stops the loops of a table that has ended, and leaves the music as it is', () => {

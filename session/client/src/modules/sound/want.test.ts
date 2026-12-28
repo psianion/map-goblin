@@ -115,8 +115,11 @@ describe('want', () => {
       expect(loop({ sceneId: null, listeners: [] })).toEqual(heard);
     });
 
-    it('is silent in the lobby, with table sound off, and once the table has ended', () => {
-      expect(loop({ started: false })).toBeUndefined();
+    it('is heard in the lobby as well, before the table starts', () => {
+      expect(loop({ started: false, sceneId: null, listeners: [] })?.gain).toBe(0.5);
+    });
+
+    it('is silent with table sound off, and once the table has ended', () => {
       expect(loop({ sound: { ...sound, on: false } })).toBeUndefined();
       expect(loop({ ended: true })).toBeUndefined();
       expect(music(input({ sound, ended: true }))).toHaveLength(1);

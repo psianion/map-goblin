@@ -45,10 +45,11 @@ export function Zones({ children, className, ...props }: { children: ReactNode; 
   );
 }
 
-/** One zone: its small uppercase name, an optional hint beside it that shortens, and what it holds. */
+/** One zone: its small uppercase name, an optional hint beside it that shortens and a small button at the line's end, and what it holds. */
 export function Zone({
   label,
   hint,
+  action,
   size,
   className,
   children,
@@ -56,6 +57,8 @@ export function Zone({
 }: {
   label: string;
   hint?: ReactNode;
+  /** No taller than 18: it stands out of the 10 px line without moving what is under it. */
+  action?: ReactNode;
   size: ZoneSize;
   className?: string;
   children: ReactNode;
@@ -72,6 +75,7 @@ export function Zone({
       <div className="flex h-2.5 min-w-0 shrink-0 items-center gap-2.5">
         <span className="max-w-full shrink-0 truncate text-[0.59375rem] leading-[0.625rem] font-semibold tracking-[0.07em] text-text-3 uppercase">{label}</span>
         {hint && <span className={cn(NOTE, '-my-0.5 min-w-0 truncate')}>{hint}</span>}
+        {action && <span className="-my-1 ml-auto flex shrink-0">{action}</span>}
       </div>
       {children}
     </section>
