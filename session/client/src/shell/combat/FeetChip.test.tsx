@@ -4,6 +4,7 @@ import type { PlayerInfo } from '@dnd/core/src/shared/protocol';
 import { useDragPoint } from '../../modules/tokens/drag';
 import { BRAM, DM, SCENE, YARA, seat, token, tokensState } from '../../modules/tokens/playTestSeat';
 import { fieldReach } from '../../modules/tokens/reachTestField';
+import { useSessionStore } from '../../session/store';
 import { CombatBar } from './CombatBar';
 import { TurnBar } from './TurnBar';
 
@@ -51,6 +52,21 @@ describe('the feet left', () => {
     expect(chip()).toBe('10 ft left');
     fight(YARA, 24.5);
     expect(chip()).toBeNull();
+  });
+
+  it('is not there for a token at 0 hit points', () => {
+    const at = (current: number) =>
+      act(() => {
+        const s = useSessionStore.getState().session!;
+        const downed = tokensState([token({ id: 'nettle', ownerId: BRAM.identityId, x: 20.5, y: 20.5, hp: { current, max: 12 } })]);
+        useSessionStore.setState({ session: { ...s, modules: { ...s.modules, tokens: { ...downed, reach: { nettle: reach } } } } });
+      });
+    fight(BRAM);
+    render(<TurnBar />);
+    at(0);
+    expect(chip()).toBeNull();
+    at(3);
+    expect(chip()).toBe('30 ft left');
   });
 
   it('is not there while initiative is rolled', () => {

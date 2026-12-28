@@ -29,37 +29,31 @@ const useSound = () => soundOf(useSessionStore((s) => s.session));
 export function SoundBody() {
   const sound = useSound();
   return (
-    <div className="relative h-full min-w-0">
-      <Zones data-testid="sound-body">
-        <Zone label="Table sound" size={SOUND_ZONES.table}>
-          <SwitchRow label="Sound" className="w-full shrink-0" checked={sound.on} onCheckedChange={(on) => sendSound('set-on', { on })} />
-          <PlayingNow />
-        </Zone>
-        <Music />
-        <Board />
-        <Placed />
-      </Zones>
-      {!sound.on && <SoundOffLine />}
-    </div>
+    <Zones data-testid="sound-body">
+      <Zone label="Table sound" size={SOUND_ZONES.table}>
+        <SwitchRow label="Sound" className="w-full shrink-0" checked={sound.on} onCheckedChange={(on) => sendSound('set-on', { on })} />
+        {!sound.on && <SoundOffLine />}
+        <PlayingNow />
+      </Zone>
+      <Music />
+      <Board />
+      <Placed />
+    </Zones>
   );
 }
 
 /**
- * Table sound off, said across every zone it silences, over their dimmed tiles: the body has no
- * height to spare for a line of its own. It starts past the first zone, whose switch and chips work on.
+ * Table sound off, said between its switch and what is playing. The body has no height to spare for
+ * a line of its own across the zones, whose tiles are dimmed.
  */
 function SoundOffLine() {
   return (
-    <div
-      role="status"
-      data-testid="sound-off-line"
-      className="absolute top-1/2 right-0 left-[13.125rem] flex h-8 -translate-y-1/2 items-center justify-center gap-2.5 rounded-control bg-ink px-3 text-xs text-on-ink"
-    >
-      <VolumeX aria-hidden strokeWidth={1.75} className="size-4 shrink-0" />
-      <span className="min-w-0 truncate">Table sound is off. Nobody hears anything.</span>
+    <div role="status" data-testid="sound-off-line" className="-mt-1 w-full shrink-0 rounded-control bg-ink px-1.5 py-0.5 text-[0.6875rem] leading-[0.875rem] text-on-ink">
+      <VolumeX aria-hidden strokeWidth={1.75} className="-mt-0.5 mr-1 inline size-3" />
+      Table sound is off. Nobody hears anything.{' '}
       <button
         type="button"
-        className="shrink-0 rounded-key font-medium underline underline-offset-2 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-on-ink"
+        className="rounded-key font-medium underline underline-offset-2 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-on-ink"
         onClick={() => sendSound('set-on', { on: true })}
       >
         Turn it on

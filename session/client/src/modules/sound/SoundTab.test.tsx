@@ -242,11 +242,15 @@ describe('Sound tab', () => {
     expect(screen.getByRole('switch', { name: 'Sound' }).getAttribute('aria-disabled')).not.toBe('true');
   });
 
-  it('says across the tab that table sound is off, and turns it on from there', () => {
+  it('says in the Table sound zone that it is off, and turns it on from there', () => {
     render(<SoundBody />);
     expect(screen.queryByTestId('sound-off-line')).toBeNull();
     act(() => table({ on: false }));
-    expect(screen.getByTestId('sound-off-line').textContent).toContain('Table sound is off. Nobody hears anything.');
+    const line = screen.getByTestId('sound-off-line');
+    expect(line.textContent).toContain('Table sound is off. Nobody hears anything.');
+    // A row of the zone's own, laid over nothing.
+    expect(screen.getByRole('region', { name: 'Table sound' }).contains(line)).toBe(true);
+    expect(line.className).not.toContain('absolute');
     fireEvent.click(screen.getByRole('button', { name: 'Turn it on' }));
     expect(sent).toEqual([['sound', 'set-on', { on: true }]]);
     act(() => table({}));

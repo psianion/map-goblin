@@ -352,6 +352,9 @@ function deathDots(token: Token, r: number, hasBar: boolean): Graphics | null {
   return g;
 }
 
+/** How far out a picked token is drawn, its outline included: times half its width. */
+export const TOKEN_RIM = 1.22;
+
 function buildView(token: Token, isDm: boolean): View {
   const cells = SIZE_CELLS[token.size] ?? 1;
   const r = cells / 2;
@@ -444,7 +447,7 @@ function buildView(token: Token, isDm: boolean): View {
   const nameplate = token.nameplate ?? 'hover';
   if (nameplate === 'never') label.visible = false;
 
-  const outline = roundCircle(new Graphics(), 0, 0, r * 1.18).stroke({ width: r * 0.08, color: 0xffffff });
+  const outline = roundCircle(new Graphics(), 0, 0, r * (TOKEN_RIM - 0.04)).stroke({ width: r * 0.08, color: 0xffffff });
   outline.visible = false;
   container.addChild(outline);
 

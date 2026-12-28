@@ -25,5 +25,5 @@ export function fieldReach({ held = {}, start, walls = [], known }: Field = {}):
     ...tokensState([mover]),
     turnStart: { [SCENE]: { tokenId: mover.id, x: start?.x ?? mover.x, y: start?.y ?? mover.y, spent: start?.spent ?? 0 } },
   };
-  return module.redact!(state, { role: 'player', identityId: mover.ownerId ?? '' }).reach![mover.id];
+  return module.redact!(state, { role: mover.ownerId ? 'player' : 'dm', identityId: mover.ownerId ?? '' }).reach![mover.id];
 }

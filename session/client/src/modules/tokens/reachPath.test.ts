@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { dragGuide, feetLeft, nextTrail, reachHeld, type Trail } from './reachPath';
+import type { SessionState } from '@dnd/core/src/shared/protocol';
+import { SCENE, token, tokensState } from './playTestSeat';
+import { dragGuide, feetLeft, liveGuide, nextTrail, reachHeld, type Trail } from './reachPath';
 import { fieldReach } from './reachTestField';
 
 const guide = (reach: ReturnType<typeof fieldReach>, x: number, y: number, limited = true) => dragGuide(reach, 'medium', { x, y }, limited)!;
@@ -79,14 +81,31 @@ describe('the feet left', () => {
 });
 
 describe('the reach a drag is measured by', () => {
-  it('is held from the press where the start would follow the token: the DM moving a player’s, or one shut off', () => {
+  it('is held from the press where the start could follow the token: any the DM moves, or one shut off', () => {
     const reach = fieldReach();
-    expect(reachHeld(reach, { ownerId: 'p-bram' }, 'dm')).toBe(reach);
-    expect(reachHeld(reach, { ownerId: null }, 'dm')).toBeNull();
-    expect(reachHeld(reach, { ownerId: 'p-bram' }, 'player')).toBeNull();
+    expect(reachHeld(reach, 'dm')).toBe(reach);
+    expect(reachHeld(reach, 'player')).toBeNull();
     const cut = { ...reach, cutOff: true as const };
-    expect(reachHeld(cut, { ownerId: 'p-bram' }, 'player')).toBe(cut);
-    expect(reachHeld(undefined, { ownerId: null }, 'dm')).toBeNull();
+    expect(reachHeld(cut, 'player')).toBe(cut);
+    expect(reachHeld(undefined, 'dm')).toBeNull();
+  });
+
+  it('keeps the walk’s start and the feet past the Dash for a monster dragged through a wall', () => {
+    const walls = [{ x1: 24, y1: 0, x2: 24, y2: 40, reach: 0.25 }];
+    const pressed = fieldReach({ held: { ownerId: null }, walls });
+    // Behind the wall the table counts on from where the token stands now.
+    const now = fieldReach({ held: { ownerId: null, x: 34.5 }, start: { x: 20.5, y: 20.5 }, walls });
+    expect(now.cutOff).toBe(true);
+    const session = {
+      modules: {
+        initiative: { status: 'running', sceneId: SCENE, round: 1, turn: 0, entries: [{ key: 'a', tokenId: 'nettle' }] },
+        tokens: { ...tokensState([token({ id: 'nettle', ownerId: null, x: 34.5, y: 20.5 })]), reach: { nettle: now } },
+      },
+    } as unknown as SessionState;
+    const drag = { id: 'nettle', x: 36.5, y: 20.5, from: { x: 20.5, y: 20.5 }, pointer: { x: 0, y: 0 }, touch: false, held: reachHeld(pressed, 'dm') };
+    const { guide } = liveGuide(session, SCENE, 'dm', drag)!;
+    expect(guide.walk[0]).toEqual([20.5, 20.5]);
+    expect(guide.tag).toEqual({ big: 'over 60 ft', tone: 'amber' });
   });
 });
 

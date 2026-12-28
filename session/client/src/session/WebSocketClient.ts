@@ -36,6 +36,10 @@ const DEFAULT_PING_MS = 10_000;
 /** No message of any kind for this long, with pings going out: the link is dead whatever the browser says. */
 const SILENT_MS = 25_000;
 const SILENCE_CHECK_MS = 1000;
+/** Nothing at all for this long after something was sent: the link is asked at once… */
+const UNANSWERED_MS = 5000;
+/** …and is dead when this long brings nothing either. */
+const LAST_WORD_MS = 2000;
 
 export class WebSocketClient {
   readonly #opts: WebSocketClientOptions;
@@ -46,6 +50,9 @@ export class WebSocketClient {
   /** When the last message of any kind arrived, and whether the link was asked once more since. */
   #heardAt = 0;
   #doubted = false;
+  /** Runs from something sent to the next word from the server; and whether this socket has said any. */
+  #answerTimer: ReturnType<typeof setTimeout> | null = null;
+  #spoke = false;
   #attempt = 0;
   #stopped = false;
   /** Bumped by `close()` and by every socket that opens, so a late refusal answer can tell it is stale. */
@@ -86,7 +93,29 @@ export class WebSocketClient {
     // answers `join` with a full snapshot (§2.5), so a dropped command is a
     // no-op the user is told of (the store's `transmit`) and retries.
     this.#ws.send(JSON.stringify(msg));
+    if (msg.type !== 'ping' && msg.type !== 'join') this.#expectAnswer();
     return true;
+  }
+
+  /**
+   * Someone at work notices a dead link sooner than a quiet table does. Not before the socket's
+   * first word: the snapshot may be long on its way, and a link dropped for that would never join.
+   */
+  #expectAnswer(): void {
+    if (!this.#spoke || !this.#silenceTimer || this.#answerTimer) return;
+    const after = (ms: number, then: () => void): void => {
+      this.#answerTimer = setTimeout(then, ms);
+    };
+    after(UNANSWERED_MS, () => {
+      this.ping();
+      // In two halves: a page that stood still through the first still reads what was waiting.
+      after(LAST_WORD_MS / 2, () => after(LAST_WORD_MS / 2, () => this.#replace()));
+    });
+  }
+
+  #stopExpecting(): void {
+    if (this.#answerTimer) clearTimeout(this.#answerTimer);
+    this.#answerTimer = null;
   }
 
   ping(): void {
@@ -104,6 +133,7 @@ export class WebSocketClient {
     const ws = new WebSocket(this.#url());
     this.#ws = ws;
     let opened = false;
+    this.#spoke = false;
 
     ws.onopen = () => {
       opened = true;
@@ -161,6 +191,8 @@ export class WebSocketClient {
   #receive(data: unknown): void {
     this.#heardAt = Date.now();
     this.#doubted = false;
+    this.#spoke = true;
+    this.#stopExpecting();
     if (typeof data !== 'string') return; // ponytail: text frames only; no binary protocol exists
     let parsed: unknown;
     try {
@@ -198,8 +230,7 @@ export class WebSocketClient {
   /**
    * A dead link can look open for minutes. Past the limit it is asked once more and given one more
    * check to answer: after a page that itself stood still, or a hidden tab whose timers run once a
-   * minute, the answer is already waiting. Then the socket is replaced without waiting for
-   * its close, which a dead link would never answer; the retry's `join` brings a fresh snapshot.
+   * minute, the answer is already waiting. Then the socket is replaced.
    */
   #checkSilence(): void {
     if (Date.now() - this.#heardAt < SILENT_MS) return;
@@ -208,6 +239,11 @@ export class WebSocketClient {
       this.ping();
       return;
     }
+    this.#replace();
+  }
+
+  /** Without waiting for the close, which a dead link would never answer; the retry's `join` brings a fresh snapshot. */
+  #replace(): void {
     const ws = this.#ws;
     this.#ws = null;
     this.#stopPing();
@@ -220,5 +256,6 @@ export class WebSocketClient {
     this.#pingTimer = null;
     if (this.#silenceTimer) clearInterval(this.#silenceTimer);
     this.#silenceTimer = null;
+    this.#stopExpecting();
   }
 }

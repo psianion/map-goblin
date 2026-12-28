@@ -140,6 +140,35 @@ export function dashLabelSpot(outer: readonly number[][], near: readonly number[
   return best;
 }
 
+/** The arrowhead's tip ahead of the line's end and its back behind it, and the most of a square one pixel of it may take. */
+const TIP = 9;
+const BACK = 4.5;
+const PIXEL_MOST = 0.035;
+
+/**
+ * The walk to a token, `head` taken off its start: it ends in an arrowhead whose tip is on the
+ * token's rim, `rim` from its middle. `px` is a pixel in world units; far out the arrowhead shrinks,
+ * so one step still has room for it. `tail` is how near the end no dot fits beside it. No arrowhead
+ * where the token covers the whole walk.
+ */
+export function walkTo(
+  walk: readonly (readonly [number, number])[],
+  head: number,
+  rim: number,
+  px: number,
+): { points: [number, number][]; dropped: number; arrow: number[]; tail: number } {
+  const k = Math.min(px, PIXEL_MOST);
+  const { points, dropped } = cutLine(walk, head, rim + TIP * k);
+  const tail = rim + (TIP + 2 * BACK) * k;
+  if (points.length < 2) return { points, dropped, arrow: [], tail };
+  const [ax, ay] = points[points.length - 1];
+  const [ex, ey] = walk[walk.length - 1];
+  const d = Math.hypot(ex - ax, ey - ay) || 1;
+  const [ux, uy] = [((ex - ax) / d) * k, ((ey - ay) / d) * k];
+  const arrow = [[TIP, 0], [-BACK, -8.5], [-1.5, 0], [-BACK, 8.5]].flatMap(([a, b]) => [ax + a * ux - b * uy, ay + a * uy + b * ux]);
+  return { points, dropped, arrow, tail };
+}
+
 /** A line of points with `head` taken off its start and `tail` off its end; `dropped` points went from the start. */
 export function cutLine(
   points: readonly (readonly [number, number])[],

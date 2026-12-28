@@ -3,11 +3,12 @@ import { Footprints } from '@dnd/ui/icons';
 import type { TokensState } from '@dnd/mechanics/tokens';
 import { useDragPoint } from '../../modules/tokens/drag';
 import { feetLeft, turnOf } from '../../modules/tokens/reachPath';
+import { isDown } from '../../modules/tokens/tokenMarks';
 import { useSessionStore } from '../../session/store';
 
 /**
  * The feet of its speed left to the token whose turn it is, for the seats that are sent its walk:
- * its owner and the DM. Through this seat's own drag it stays what it was at the press; the tag
+ * its owner and the DM; none at 0 hit points. Through this seat's own drag it stays what it was at the press; the tag
  * by the pointer counts the walk.
  */
 function useFeetLeft(): number | null {
@@ -20,7 +21,7 @@ function useFeetLeft(): number | null {
     const token = id ? tokens?.byScene?.[sceneId!]?.[id] : undefined;
     const held = id && dragged === id ? useDragPoint.getState().drag : null;
     const reach = held?.held ?? (id ? tokens?.reach?.[id] : undefined);
-    return token && reach ? feetLeft(reach, token.size, held?.from ?? token) : null;
+    return token && reach && !isDown(token) ? feetLeft(reach, token.size, held?.from ?? token) : null;
   });
 }
 

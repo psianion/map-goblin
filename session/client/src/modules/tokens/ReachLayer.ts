@@ -13,9 +13,10 @@ import { isReplaying } from '../../replay/replaying';
 import { shownSceneId, useSessionStore } from '../../session/store';
 import { useAsPlayers } from '../fog/asPlayers';
 import { useDragPoint, useTokenInteraction } from './drag';
-import { bendLine, cutLine, dashes, dashLabelSpot, glowStrip } from './reachLines';
+import { bendLine, cutLine, dashes, dashLabelSpot, glowStrip, walkTo } from './reachLines';
 import { liveGuide, nextTrail, turnOf, widthOf, type DragGuide, type Spot, type Trail } from './reachPath';
-import { DISPOSITION_COLOR, ringColour, tokenGhost, tokensOf } from './TokenRenderer';
+import { isDown } from './tokenMarks';
+import { DISPOSITION_COLOR, TOKEN_RIM, ringColour, tokenGhost, tokensOf } from './TokenRenderer';
 
 /** The secret doors' amber (`doors.ts`): past the speed. */
 const AMBER = 0xe0b252;
@@ -74,7 +75,8 @@ export function zoneOutline(cells: readonly number[]): number[][] {
 
 /**
  * The reach shown on the scene on screen: the selected token's, else that of the player's own
- * token on its turn (`ownTurn`). Null with no fight, for a token not in it, or not this seat's to see.
+ * token on its turn (`ownTurn`). Null with no fight, for a token not in it or at 0 hit points, or
+ * not this seat's to see.
  */
 export function shownReach(
   tokens: TokensState | undefined,
@@ -83,7 +85,7 @@ export function shownReach(
   ownTurn: string | null = null,
 ): TokenReach | null {
   const on = (id: string | null): TokenReach | undefined =>
-    id && tokensOf(tokens, sceneId).some((t) => t.id === id) ? tokens?.reach?.[id] : undefined;
+    id && tokensOf(tokens, sceneId).some((t) => t.id === id && !isDown(t)) ? tokens?.reach?.[id] : undefined;
   return on(selectedId) ?? on(ownTurn) ?? null;
 }
 
@@ -135,15 +137,16 @@ function drawWalk(g: Graphics, guide: DragGuide, limited: boolean, to: Spot, wid
   const short = kind === 'short';
   const color = last > near ? AMBER : OVERLAY_WHITE;
   if (last > 0 || short) {
-    const half = width / 2 - 1.5 / zoom;
+    // Under the token it shows all round it; the last square in reach is marked to its own sides.
+    const half = short ? width / 2 - 1.5 / zoom : (width / 2) * TOKEN_RIM + 2.5 / zoom;
     g.roundRect(ex - half, ey - half, half * 2, half * 2, 0.16)
       .fill({ color, alpha: short ? 0.34 : 0.24 })
       .stroke({ color, width: (short ? 2.5 : 1.5) / zoom });
   }
   if (last > 0) {
-    // Clear of the copy at the start and of the token at the end; one step has no room for both.
-    const [head, tail] = [last > 1 ? width / 2 + 0.06 : 0, short ? 0 : width / 2 + 0.12];
-    const { points, dropped } = cutLine(walk, head, tail);
+    // Clear of the copy at the start, unless the walk is one step; at the end the arrowhead stands on the token's rim.
+    const head = last > 1 ? width / 2 + 0.06 : 0;
+    const { points, dropped, arrow, tail } = short ? { ...cutLine(walk, head, 0), arrow: [], tail: 0 } : walkTo(walk, head, (width / 2) * TOKEN_RIM, 1 / zoom);
     const turnsAt = near - dropped;
     if (turnsAt > 0) inked(g, [bendLine(flat(points.slice(0, turnsAt + 1)), WALK_TURN, false)], OVERLAY_WHITE, 3, zoom);
     if (turnsAt < points.length - 1) {
@@ -153,17 +156,12 @@ function drawWalk(g: Graphics, guide: DragGuide, limited: boolean, to: Spot, wid
     const [sx, sy] = walk[0];
     for (let i = 1; i <= last; i++) {
       const [x, y] = walk[i];
-      if (Math.hypot(x - sx, y - sy) < head || (!short && Math.hypot(x - ex, y - ey) < tail)) continue;
+      if (Math.hypot(x - sx, y - sy) < head || Math.hypot(x - ex, y - ey) < tail) continue;
       g.circle(x, y, 4 / zoom)
         .fill({ color: i > near ? AMBER : OVERLAY_WHITE })
         .stroke({ color: OVERLAY_INK, width: 1.25 / zoom, alpha: 0.65 });
     }
-    if (!short) {
-      const [ax, ay] = points[points.length - 1];
-      const [px, py] = walk[last - 1];
-      const d = Math.hypot(ex - px, ey - py) || 1;
-      const [ux, uy] = [(ex - px) / d / zoom, (ey - py) / d / zoom];
-      const arrow = [[9, 0], [-4.5, -8.5], [-1.5, 0], [-4.5, 8.5]].flatMap(([a, b]) => [ax + a * ux - b * uy, ay + a * uy + b * ux]);
+    if (arrow.length > 0) {
       g.poly(arrow, true).stroke({ color: OVERLAY_INK, width: 3 / zoom, alpha: 0.7, join: 'round' });
       g.poly(arrow, true).fill({ color });
     }

@@ -110,6 +110,57 @@ describe('a silent link', () => {
   });
 });
 
+describe('a command nothing answers', () => {
+  const asks = (s: FakeSocket) => s.sent.filter((m) => m.type === 'ping').length;
+  /** Joined, the table quiet for a second, then a command. */
+  const act = () => {
+    const [first] = FakeSocket.all;
+    first!.join();
+    first!.pong();
+    vi.advanceTimersByTime(1000);
+    trySendCommand('tokens', 'move', { id: 't' });
+    return first!;
+  };
+
+  it('has the link asked after 5 seconds, and replaced 2 seconds on', () => {
+    const first = act();
+    const before = asks(first);
+    vi.advanceTimersByTime(4900);
+    expect(asks(first)).toBe(before);
+    vi.advanceTimersByTime(100);
+    expect(asks(first)).toBe(before + 1);
+    vi.advanceTimersByTime(1900);
+    expect(store().connection).toBe('open');
+    vi.advanceTimersByTime(100);
+    expect(first.readyState).toBe(2);
+    expect(store().connection).toBe('reconnecting');
+    expect(trySendCommand('tokens', 'move', { id: 't' })).toBe(false);
+    expect(useToasts.getState().toast?.message).toBe(NOT_SENT);
+  });
+
+  it('counts from the first of several, and keeps the link once anything arrives', () => {
+    const first = act();
+    vi.advanceTimersByTime(3000);
+    trySendCommand('tokens', 'move', { id: 't' });
+    const before = asks(first);
+    vi.advanceTimersByTime(2000);
+    expect(asks(first)).toBe(before + 1);
+    first.say({ type: 'state-update', module: 'ping', state: {}, seq: 1 });
+    vi.advanceTimersByTime(20_000);
+    expect(store().connection).toBe('open');
+    expect(FakeSocket.all).toHaveLength(1);
+  });
+
+  it('waits for the first word on a new link, whose snapshot may be long on its way', () => {
+    const [first] = FakeSocket.all;
+    first!.open();
+    trySendCommand('tokens', 'move', { id: 't' });
+    vi.advanceTimersByTime(20_000);
+    expect(store().connection).toBe('open');
+    expect(FakeSocket.all).toHaveLength(1);
+  });
+});
+
 describe('a command that could not be sent', () => {
   it('goes out and says so while the link is up', () => {
     FakeSocket.all[0]!.join();

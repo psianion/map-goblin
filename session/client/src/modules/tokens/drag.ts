@@ -468,7 +468,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     }
     const group = gestureGroup();
     const reach = (session?.modules?.tokens as TokensState | undefined)?.reach?.[token.id];
-    drag = { id: token.id, held: reachHeld(reach, token, you?.role), from: { x: token.x, y: token.y }, size: token.size, dx: x - token.x, dy: y - token.y, x: token.x, y: token.y, moved: false, group };
+    drag = { id: token.id, held: reachHeld(reach, you?.role), from: { x: token.x, y: token.y }, size: token.size, dx: x - token.x, dy: y - token.y, x: token.x, y: token.y, moved: false, group };
     // `endedAt: 0` is "the pointer is still down" — nothing can be this gesture's verdict yet.
     gesture = { id: token.id, from: { x: token.x, y: token.y }, to: { x: token.x, y: token.y }, endedAt: 0, group };
     layer.setDragging(token.id, true);

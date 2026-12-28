@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bendLine, cutLine, dashes, dashLabelSpot, glowStrip } from './reachLines';
+import { bendLine, cutLine, dashes, dashLabelSpot, glowStrip, walkTo } from './reachLines';
 import { zoneOutline } from './ReachLayer';
 
 const block = (x0: number, y0: number, w: number, h: number): number[] =>
@@ -58,6 +58,22 @@ describe('the reach outline', () => {
     // The top runs along y = 4 with the near ground in its middle: a stretch beside it, or the foot.
     expect(spot.y === 4 ? spot.x < 4 || spot.x > 7 : spot.y === 11 || spot.x === 0 || spot.x === 11).toBe(true);
     expect(dashLabelSpot(zoneOutline(near), near)).toBeNull();
+  });
+});
+
+describe('the arrowhead', () => {
+  it('has its tip on the rim and all of it outside, for a short walk and a far zoom too', () => {
+    for (const zoom of [50, 28, 14]) {
+      const { points, arrow } = walkTo([[20.5, 20.5], [21.5, 20.5]], 0, 0.61, 1 / zoom);
+      const xs = arrow.filter((_, i) => i % 2 === 0);
+      expect(Math.max(...xs)).toBeCloseTo(21.5 - 0.61, 5);
+      expect(points.at(-1)![0]).toBeGreaterThan(20.5);
+      expect(points.at(-1)![0]).toBeLessThan(21.5 - 0.61);
+    }
+  });
+
+  it('is not drawn where the whole walk is under the token', () => {
+    expect(walkTo([[20, 20], [21, 20]], 0, 1.25, 1 / 50).arrow).toEqual([]);
   });
 });
 

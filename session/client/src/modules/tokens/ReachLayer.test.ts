@@ -1,5 +1,5 @@
 import { act } from '@testing-library/react';
-import { Container, type Ticker } from 'pixi.js';
+import { Container, type Graphics, type Point, type Ticker } from 'pixi.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import { clearEngineSingleton, setEngineSingleton } from '@dnd/core/src/engine/engineSingleton';
@@ -9,6 +9,7 @@ import { useDragPoint, useTokenInteraction } from './drag';
 import { mountReachLayerWhenReady, shownReach, zoneOutline } from './ReachLayer';
 import { BRAM, SCENE, seat, token, tokensState } from './playTestSeat';
 import { fieldReach } from './reachTestField';
+import { TOKEN_RIM } from './TokenRenderer';
 
 // jsdom has no 2D canvas: the labels are plain containers, and the glow's ramp is painted on nothing.
 vi.mock('pixi.js', async (importOriginal) => {
@@ -62,6 +63,13 @@ describe('the reach highlight', () => {
     expect(shownReach(tokens, SCENE, null, 'bram')).toBe(reach.bram);
     expect(shownReach(tokens, SCENE, 'owl', 'bram')).toBe(reach.owl);
     expect(shownReach(tokens, SCENE, 'ogre', 'bram')).toBe(reach.bram);
+  });
+
+  it('shows none for a token at 0 hit points, selected or on its turn', () => {
+    const reach = { bram: { tokenId: 'bram', near: [1, 1], far: [], speed: 5, cellFeet: 5, feet: [0], from: [0] } };
+    const at = (current: number) => ({ ...tokensState([token({ id: 'bram', hp: { current, max: 12 } })]), reach });
+    expect(shownReach(at(0), SCENE, 'bram', 'bram')).toBeNull();
+    expect(shownReach(at(1), SCENE, 'bram')).toBe(reach.bram);
   });
 });
 
@@ -118,6 +126,11 @@ describe('the reach layer on a player’s turn', () => {
     m.frame();
     expect([m.inked(m.walk), m.ghosts.visible, m.ghosts.children.length]).toEqual([true, true, 1]);
     expect([m.ghosts.x, m.ghosts.y]).toEqual([20.5, 20.5]);
+    // The arrowhead is clear of the token, its tip on the rim, and the lit square shows all round it.
+    const drawn = m.walk as unknown as Graphics;
+    const rim = 0.5 * TOKEN_RIM;
+    expect(drawn.containsPoint({ x: 24.5 - rim - 0.22, y: 20.5 + 0.08 } as Point)).toBe(true);
+    for (const [dx, dy] of [[1, 0], [0, 1], [0, -1]]) expect(drawn.containsPoint({ x: 24.5 + dx * (rim + 0.03), y: 20.5 + dy * (rim + 0.03) } as Point)).toBe(true);
     // Past the Dash the red line runs on toward the token.
     hold(36.5, 20.5);
     m.frame();

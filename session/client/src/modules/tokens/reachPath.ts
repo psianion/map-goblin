@@ -128,11 +128,12 @@ export function feetLeft(reach: TokenReach, size: TokenSize, at: { x: number; y:
 
 /**
  * The reach a drag goes by from its press to its drop, where the walk's start would else follow
- * the token about: the DM moving a player's token (the turn's start goes with it), or a token
- * shut off from its start. Null for the rest, which go by the one the table has now.
+ * the token about: any the DM moves (a player's token takes the turn's start with it, and one
+ * dragged through a wall is shut off from it), or a token shut off already. Null for the rest,
+ * which go by the one the table has now.
  */
-export function reachHeld(reach: TokenReach | undefined, token: Pick<Token, 'ownerId'>, role: Role | undefined): TokenReach | null {
-  return reach && ((role === 'dm' && token.ownerId) || reach.cutOff) ? reach : null;
+export function reachHeld(reach: TokenReach | undefined, role: Role | undefined): TokenReach | null {
+  return reach && (role === 'dm' || reach.cutOff) ? reach : null;
 }
 
 /** The token whose turn it is in a fight running on a scene, and the round. */

@@ -453,15 +453,20 @@ describe('commands', () => {
     })
   })
 
-  it('logs what was refused and why, never the payload, and not a drag’s streamed steps', async () => {
+  it('says and logs what was refused and why, never the payload, and not for a drag’s streamed steps', async () => {
     const logged = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const refusals = () => logged.mock.calls.map((c) => String(c[0])).filter((line) => line.startsWith('[command]'))
     try {
       await withServer({}, async (server) => {
         const [, player] = await joinedPair(server, 'WHY')
         const step = { type: 'command', module: 'tokens', action: 'move', payload: { sceneId: 'sc-1', id: 'canary', x: 1, y: 1 }, seq: 1 }
+        const heard: string[] = []
+        record(player, heard)
         player.send(JSON.stringify({ ...step, streamed: true }))
-        await next(player, 'error')
+        // Messages are answered in order: by the pong, the step's refusal would have come.
+        player.send(JSON.stringify({ type: 'ping', t: 1 }))
+        await next(player, 'pong')
+        expect(heard).not.toContain('error')
         expect(refusals()).toEqual([])
         player.send(JSON.stringify(step))
         const error = await next(player, 'error')
