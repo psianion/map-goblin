@@ -1,5 +1,5 @@
-// What should be playing, as a pure function of the table: the music slot the table is in, and
-// each placed sound at the gain its best-placed listener hears it. One function for the lobby
+// What should be playing, as a pure function of the table: the music slot the table is in, the
+// loops the whole table hears, and each placed sound at the gain its best-placed listener hears it. One function for the lobby
 // and the table (and, later, replay). Reach fields come in through `fieldOf`, so the caller
 // decides when one is worked out; a listener moving never asks for a new one.
 
@@ -12,6 +12,8 @@ export interface WantInput {
   sound: SoundState;
   /** The `table` slice says Start has been pressed. */
   started: boolean;
+  /** The DM has closed the table this seat still shows. */
+  ended: boolean;
   /** Initiative is running on the scene on screen. */
   combat: boolean;
   /** The scene on screen; null in the lobby. */
@@ -31,7 +33,8 @@ export function musicSlot(started: boolean, combat: boolean): MusicSlot {
 
 /**
  * The music voice is keyed by its track, so a slot change to the same track keeps it playing
- * and a change to another crossfades. Placed sounds no listener hears are left out.
+ * and a change to another crossfades. A table loop is at its volume for every seat, wherever its
+ * tokens stand, from Start until the table ends. Placed sounds no listener hears are left out.
  */
 export function want(input: WantInput): VoiceSpec[] {
   const { sound } = input;
@@ -39,6 +42,9 @@ export function want(input: WantInput): VoiceSpec[] {
   const voices: VoiceSpec[] = [];
   const track = sound.music[musicSlot(input.started, input.combat)];
   if (track) voices.push({ key: `music:${track}`, soundId: track, bus: 'music', gain: 1, muffled: false });
+  if (input.started && !input.ended) {
+    for (const loop of sound.loops) voices.push({ key: `loop:${loop.id}`, soundId: loop.soundId, bus: 'sounds', gain: loop.volume, muffled: false });
+  }
   if (!input.sceneId || input.listeners.length === 0) return voices;
   for (const placed of sound.byScene[input.sceneId] ?? []) {
     if (!placed.on) continue;

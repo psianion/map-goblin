@@ -33,6 +33,10 @@ export class CommandRouter {
       error = dm
         ? this.modules.dispatchRecorded(msg.module, msg.action, msg.payload, ctx, typeof msg.group === 'string' ? msg.group : undefined)
         : this.modules.dispatch(msg.module, msg.action, msg.payload, ctx)
+      // What was refused and why, never what was in it. A drag's steps are left out: ten a second.
+      if (error && msg.streamed !== true) {
+        console.warn(`[command] ${msg.module}.${msg.action} refused (${error.code}): ${error.message}`)
+      }
     } catch (err) {
       // A module refuses by *returning* a CommandError; anything that throws past that is a
       // server-side bug. This is a `ws` 'message' listener, so an escaping throw is an

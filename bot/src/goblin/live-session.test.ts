@@ -39,6 +39,8 @@ function harness(
     createThread?: (channelId: string, name: string) => Promise<{ threadId: string } | undefined>
     /** What the DM's tab answers when asked for a picture. Not available when left out. */
     requestView?: GoblinRest['requestView']
+    /** The picture the table closed with. None when left out. */
+    closingPicture?: GoblinRest['closingPicture']
     /** Holds a board edit open after it was sent, to model Discord's round-trip. */
     editGate?: (files: AttachedFile[] | undefined) => Promise<void> | undefined
     /** The replay card's picture. The parchment tile when left out, as for a campaign with no cover. */
@@ -91,6 +93,7 @@ function harness(
       linkDiscord: unused,
       dmLink: unused,
       requestView: over.requestView ?? (async () => 'not-available'),
+      closingPicture: over.closingPicture ?? (async () => null),
       getCover: unused,
       setCover: unused,
       baseUrl: 'http://goblin.test',
@@ -939,30 +942,42 @@ describe('session runner — the map picture', () => {
     expect(sceneCards(posted)).toHaveLength(0)
   })
 
-  it('ends with a fresh picture when the DM tab has one, before telling the server', async () => {
-    const order: string[] = []
-    const { requestView } = pictures(shot('old'), shot('fresh'))
-    const { runner, campaign, observers, posted } = harness({
-      requestView: async (...args) => {
-        order.push('picture')
-        return requestView(...args)
-      },
-    })
-    await runner.start(campaign)
-    observers[0].emit(twoScenes)
-    await settle()
-    vi.advanceTimersByTime(1_000)
-    await runner.end(campaign)
-
-    const card = replayCards(posted)[0]
-    expect(card.files!.some((f) => f.data.toString() === 'fresh')).toBe(true)
-    expect(card.files!.some((f) => f.data.toString() === 'old')).toBe(false)
-    expect(order).toEqual(['picture', 'picture'])
+  it('ends with the picture the table closed with, asked for once, after the table ended, whoever ended it', async () => {
+    for (const from of ['discord', 'table', 'reset'] as const) {
+      const { requestView, asked } = pictures(shot('old'))
+      const closing = vi.fn(async (_token: string, _sessionId: string) => ({ bytes: Buffer.from('party'), mime: 'image/webp', sceneId: 'scene-1' }))
+      const { runner, campaign, observers, posted, endCalls } = harness({ requestView, closingPicture: closing })
+      await runner.start(campaign)
+      observers[0].emit(twoScenes)
+      await settle()
+      closing.mockImplementationOnce(async () => {
+        expect(endCalls).toHaveLength(from === 'discord' ? 1 : 0)
+        return { bytes: Buffer.from('party'), mime: 'image/webp', sceneId: 'scene-1' }
+      })
+      if (from === 'discord') await runner.end(campaign)
+      else {
+        observers[0].emit({ type: 'session-ended', ...(from === 'reset' ? { next: { sessionId: 'sess-2', inviteCode: 'ZZ9' } } : {}) })
+        await settle()
+      }
+      const card = replayCards(posted)[0]
+      expect(card.files!.some((f) => f.data.toString() === 'party')).toBe(true)
+      expect(card.files!.some((f) => f.data.toString() === 'old')).toBe(false)
+      expect(card.spec.media).toHaveLength(1)
+      expect(closing).toHaveBeenCalledTimes(1)
+      expect(closing.mock.calls[0]![1]).toBe('sess-1')
+      // The board's own picture was the only one the bot asked the DM's tab for.
+      expect(asked).toHaveBeenCalledTimes(1)
+    }
   })
 
-  it('falls back to the last picture it kept when the table cannot give a fresh one', async () => {
+  it('falls back to the last picture it kept when the closing one cannot be read', async () => {
     const { requestView } = pictures(shot('kept'))
-    const { runner, campaign, observers, posted } = harness({ requestView })
+    const { runner, campaign, observers, posted } = harness({
+      requestView,
+      closingPicture: async () => {
+        throw new Error('gone')
+      },
+    })
     await runner.start(campaign)
     observers[0].emit(twoScenes)
     await settle()

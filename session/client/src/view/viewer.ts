@@ -15,6 +15,7 @@ import type { PlayerInfo, SessionState } from '@dnd/core/src/shared/protocol';
 import { FADE_MS } from '@dnd/core/src/shared/sky';
 import { useStore } from '@dnd/core/src/store/store';
 import type { Token, TokensState } from '@dnd/mechanics/tokens';
+import { sceneTriggersOf, type TriggersState } from '@dnd/mechanics/triggers';
 import { initTheme } from '@dnd/ui';
 import { endpoints } from '../endpoints';
 import { mountDoorLayerWhenReady } from '../modules/doors/DoorRenderer';
@@ -45,10 +46,31 @@ const JOB_MS = 9_000;
 /** Between looks at the drawing for art that has not come in yet. */
 const RECHECK_MS = 150;
 
-/** `GET /api/sessions/:id/view-state`. */
+/** What a picture of the party is drawn of: one level, and a rectangle of its cells. */
+export interface PartyView {
+  levelId: string;
+  frame: { x: number; y: number; w: number; h: number };
+}
+
+/** `GET /api/sessions/:id/view-state`. `view`: the picture is of the party; absent, the whole map. */
 interface ViewState {
   state: SessionState;
   you: PlayerInfo;
+  view?: PartyView;
+}
+
+/** The state with this page's seat pinned to a level, as the DM pins a player's: the level it draws. */
+export function pinnedTo(state: SessionState, sceneId: string, identityId: string, levelId: string): SessionState {
+  const triggers = (state.modules.triggers as TriggersState | undefined) ?? { byScene: {} };
+  const scene = sceneTriggersOf(triggers, sceneId);
+  const pinned = { ...scene, seatLevel: { ...scene.seatLevel, [identityId]: levelId } };
+  return { ...state, modules: { ...state.modules, triggers: { ...triggers, byScene: { ...triggers.byScene, [sceneId]: pinned } } } };
+}
+
+/** The camera that fits `frame` in the picture, centred. */
+export function cameraOn(frame: PartyView['frame']): { zoom: number; x: number; y: number } {
+  const zoom = Math.min(VIEW_WIDTH / frame.w, VIEW_HEIGHT / frame.h);
+  return { zoom, x: VIEW_WIDTH / 2 - (frame.x + frame.w / 2) * zoom, y: VIEW_HEIGHT / 2 - (frame.y + frame.h / 2) * zoom };
 }
 
 /**
@@ -93,13 +115,14 @@ function until(ready: () => boolean, ms: number, what: string): Promise<void> {
 /**
  * The table into this page's stores as the server shows it to a player. Resolves once the map
  * the snapshot names is in hand. The same scene is cut again (fog may have opened ground since the
- * last drawing); a new one is swapped in by `GameRenderer`, as on any seat.
+ * last drawing); a new one is swapped in by `GameRenderer`, as on any seat. Answers what the
+ * picture is framed on when it is of the party.
  */
-export async function loadView(job: ViewJob): Promise<void> {
+export async function loadView(job: ViewJob): Promise<PartyView | undefined> {
   const headers = { Authorization: `Bearer ${job.token}` };
   const res = await fetch(`${endpoints.httpBase}/api/sessions/${encodeURIComponent(job.sessionId)}/view-state`, { headers });
   if (!res.ok) throw new Error(`the table could not be read (${res.status})`);
-  const { state, you } = (await res.json()) as ViewState;
+  const { state, you, view } = (await res.json()) as ViewState;
   // Only ever a player's view: anything else is not drawn at all.
   if (you?.role !== 'player') throw new Error('not a player view');
   const sceneId = state.activeSceneId;
@@ -113,7 +136,8 @@ export async function loadView(job: ViewJob): Promise<void> {
   const held = store.loadedScene;
   invalidateSceneDocs(sceneId);
   useSessionStore.setState({ token: job.token });
-  store.applyServerMessage({ type: 'session-state', state: withoutHiddenTokens(state), you });
+  const shown = withoutHiddenTokens(state);
+  store.applyServerMessage({ type: 'session-state', state: view ? pinnedTo(shown, sceneId, you.identityId, view.levelId) : shown, you });
   const landed = until(
     () => {
       const now = useSessionStore.getState();
@@ -124,6 +148,7 @@ export async function loadView(job: ViewJob): Promise<void> {
   );
   if (held?.sceneId === sceneId && held.mapId === mapId) await swapSceneMap(sceneId, mapId, job.token, true);
   await landed;
+  return view;
 }
 
 let layersMounted = false;
@@ -229,14 +254,21 @@ export async function encodePicture(pixels: Uint8Array, width: number, height: n
   throw new Error('the picture would not fit under the size cap');
 }
 
-/** One frame of the players' view, the whole map fitted in, read back and encoded. Refused past `deadline`. */
-async function capture(deadline: number): Promise<Blob> {
+/** One frame of the players' view, the whole map or `frame` fitted in, read back and encoded. Refused past `deadline`. */
+async function capture(deadline: number, frame?: PartyView['frame']): Promise<Blob> {
   const singleton = getEngineSingleton();
   if (!singleton) throw new Error('no renderer');
   const { engine, sceneGraph } = singleton;
   // Frames are drawn here, by hand, and only when asked.
   engine.stopRenderLoop();
-  if (!fitMap(engine)) throw new Error('nothing to draw yet');
+  const aim = (): boolean => {
+    if (!frame) return fitMap(engine);
+    const { zoom, x, y } = cameraOn(frame);
+    engine.stage().scale.set(zoom);
+    engine.stage().position.set(x, y);
+    return true;
+  };
+  if (!aim()) throw new Error('nothing to draw yet');
   const ticker = engine.ticker();
   ticker.update(performance.now());
   await settle();
@@ -244,7 +276,7 @@ async function capture(deadline: number): Promise<Blob> {
   if (!sceneGraph.overlayContainer.children.some((child) => child.label === 'playerFog')) {
     throw new Error('the fog is not drawn yet');
   }
-  fitMap(engine);
+  aim();
   ticker.update(performance.now());
   // A layer that drew before its art was decoded redraws once it hears the art came in.
   const root = engine.stage().parent ?? engine.stage();
@@ -269,14 +301,14 @@ async function draw(job: ViewJob): Promise<Blob> {
   const deadline = performance.now() + JOB_MS;
   // `loadFromFile` bumps it, so a change means the engine has taken this drawing's map.
   const rev = useStore.getState().terrainSplats.rev;
-  await loadView(job);
+  const view = await loadView(job);
   await waitDrawn(rev);
   mountPlayerLayers();
   const { mapData, session } = useSessionStore.getState();
   const tokens = sceneTokens(session?.modules.tokens as TokensState | undefined, job.sceneId);
   const pictures = [...new Set(tokens.flatMap((t) => (!t.packAsset && t.imageAssetId ? [t.imageAssetId] : [])))];
   await waitForArt(sceneArtIds(mapData as MapTextureSource, tokens), pictures, deadline);
-  return capture(deadline);
+  return capture(deadline, view?.frame);
 }
 
 /** Take jobs from the table that framed this page, one at a time, and answer each. */

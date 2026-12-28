@@ -4,7 +4,7 @@
 // backs with its map store — the shape `scenesModule(stores)` already uses.
 
 import { ANY_ROLE, dropScene, type GameModule, type ModuleContext } from '../contract'
-import { actorOf, logged, type LogAction } from '../log'
+import { actorOf, logged, sentLog, shareLine, type LogAction } from '../log'
 import { ID_MAX, Reject, bad, bool, denied, obj, str } from '../tokens/validate'
 import {
   DOORS_DM_ONLY,
@@ -57,6 +57,7 @@ export function doorsModule(
       unlock: ['dm'],
       'reveal-secret': ['dm'],
       [SET_PLAYERS_OPEN]: ['dm'],
+      'share-line': ['dm'],
     },
     initialState: { byScene: {} },
     forgetScene: dropScene,
@@ -89,14 +90,14 @@ export function doorsModule(
         }
         byScene[sceneId] = known
       }
-      // The log is cut by the cut above, not by a second rule: a seat reads the line about
-      // a door exactly when it holds that door. So a secret revealed three rooms away, or
+      // A line reaches the players once the DM sends it, and then by the cut above: a seat
+      // reads the line about a door only when it holds that door. So a secret revealed three rooms away, or
       // anything at all in a room nobody has entered, is not merely nameless on this wire —
       // it is absent, and the *count* of what the DM has been doing goes with it.
       return {
         ...state,
         byScene,
-        log: state.log?.filter(
+        log: sentLog(state.log)?.filter(
           (e) => e.targetId !== undefined && byScene[e.sceneId]?.[e.targetId] !== undefined,
         ),
       }
@@ -115,6 +116,11 @@ function run(
   // The DM's switch is campaign-wide and names no door.
   if (action === SET_PLAYERS_OPEN) {
     ctx.setState({ ...ctx.state, playersOpen: bool(p.open, 'open') })
+    return
+  }
+  // Names a line of the log, not a door.
+  if (action === 'share-line') {
+    ctx.setState({ ...ctx.state, log: shareLine(ctx.state.log, str(p.lineId, 'lineId', ID_MAX)) })
     return
   }
   const sceneId = p.sceneId === undefined ? ctx.activeSceneId : str(p.sceneId, 'sceneId', ID_MAX)

@@ -25,6 +25,7 @@ import {
   createThrottle,
   drawOrder,
   hitTest,
+  pickToken,
   tableRefusal,
   tokenRefusal,
   useTokenInteraction,
@@ -152,6 +153,17 @@ describe('hitTest', () => {
     expect(hitTest([low, high, flying], 0.5, 0.5)?.id).toBe('high');
     expect(hitTest([low, flying], 0.5, 0.5)?.id).toBe('flying');
     expect(drawOrder(high)).toBeGreaterThan(drawOrder(flying));
+  });
+
+  it('means the seat its own token under another one in the same cell, else the topmost', () => {
+    const mine = token({ id: 'mine', ownerId: 'p-1' });
+    const theirs = token({ id: 'theirs', ownerId: 'p-2' });
+    const all = [mine, theirs];
+    expect(pickToken(all, 0.5, 0.5, 'player', 'p-1')?.id).toBe('mine');
+    expect(pickToken(all, 0.5, 0.5, 'player', 'p-2')?.id).toBe('theirs');
+    expect(pickToken(all, 0.5, 0.5, 'player', 'p-3')?.id).toBe('theirs');
+    expect(pickToken(all, 0.5, 0.5, 'dm', 'dm')?.id).toBe('theirs');
+    expect(pickToken(all, 5, 5, 'player', 'p-1')).toBeUndefined();
   });
 });
 

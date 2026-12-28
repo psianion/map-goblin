@@ -122,6 +122,8 @@ export interface SessionStore {
   tableUpdated: boolean;
   you: PlayerInfo | null;
   session: SessionState | null;
+  /** Whole snapshots taken in so far: one more is a join, a reconnect or a replay's jump, and all it holds is history. */
+  snapshots: number;
   /** Roster changes seen this tab's lifetime, oldest first, capped. */
   presence: PresenceEvent[];
   mapData: unknown | null;
@@ -224,11 +226,12 @@ function clearSeat(): void {
 
 /**
  * 4.3 Republish notice: the live scene stayed the same and its map changed under it, so the
- * canvas published over it. Said once per (scene, map), whichever message carries it first.
+ * canvas published over it. Said to the DM alone, once per (scene, map), whichever message
+ * carries it first.
  */
 let announcedMap: string | null = null;
 function announceRepublish(prev: SessionState | null, sceneId: string, mapId: string): void {
-  if (!prev || prev.activeSceneId !== sceneId) return;
+  if (!prev || prev.activeSceneId !== sceneId || useSessionStore.getState().you?.role !== 'dm') return;
   const before = prev.scenes.find((s) => s.id === sceneId)?.mapId;
   if (!before || before === mapId || announcedMap === `${sceneId}:${mapId}`) return;
   announcedMap = `${sceneId}:${mapId}`;
@@ -311,6 +314,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
   tableUpdated: false,
   you: null,
   session: null,
+  snapshots: 0,
   presence: [],
   mapData: null,
   docShown: null,
@@ -394,7 +398,7 @@ export const useSessionStore = create<SessionStore>()((set, get) => ({
           resyncing.clear();
           for (const module of Object.keys(msg.state.modules)) moduleSeqs.set(module, 0);
           const missed = msg.you.role === 'dm' ? [] : missedScenes(get().session, msg.state);
-          set({ session: msg.state, you: msg.you });
+          set({ session: msg.state, you: msg.you, snapshots: get().snapshots + 1 });
           recutScenes(missed);
           break;
         }

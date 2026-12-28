@@ -12,11 +12,13 @@
 import { ANY_ROLE, dropScene, type GameModule, type ModuleContext } from '../contract'
 import { roll, type RollResult } from '../dice/roll'
 import { isOutdoorsId } from '../fog/types'
+import { asSent, shareLine } from '../log'
 import { ringOffsets } from '../tokens/fan'
 import { highestNumber, numberedName } from '../tokens/names'
 import { COLOR_MAX, ID_MAX, Reject, bad, bool, denied, num, obj, oneOf, str } from '../tokens/validate'
 import {
   darknessLevel,
+  isHeldLine,
   JOURNAL_KICKERS,
   journalOf,
   roomEditsOf,
@@ -77,6 +79,8 @@ export interface EncounterEffects {
   spawn: {
     id: string
     name: string
+    /** The name without its number: what a token type of the library is matched by. */
+    base: string
     x: number
     y: number
     size: MonsterEntry['size'] & string
@@ -145,6 +149,7 @@ export function triggersModule(deps: TriggerDeps): GameModule<TriggersState> {
       'share-note': ['dm'],
       'share-card': ['dm'],
       'spawn-encounter': ['dm'],
+      'share-line': ['dm'],
       // no 'event' entry — see the file header.
     },
     initialState: { byScene: {} },
@@ -198,7 +203,9 @@ export function triggersModule(deps: TriggerDeps): GameModule<TriggersState> {
           ...(scene.startLevelId ? { startLevelId: scene.startLevelId } : {}),
           ...(scene.darkness !== undefined ? { darkness: scene.darkness } : {}),
           prompts: scene.prompts.filter((p) => p.targetIdentityId === viewer.identityId),
-          log: scene.log.filter((e) => e.toPlayers || e.forIdentityId === viewer.identityId),
+          log: scene.log
+            .filter((e) => (isHeldLine(e) ? e.sharedAt !== undefined : e.toPlayers || e.forIdentityId === viewer.identityId))
+            .map(asSent),
         }
       }
       return { byScene, world: state.world, journal: state.journal }
@@ -268,6 +275,8 @@ function run(action: string, p: Payload, ctx: Ctx, deps: TriggerDeps): void {
       return shareCard(p, ctx, deps)
     case 'spawn-encounter':
       return spawnEncounter(p, ctx, deps)
+    case 'share-line':
+      return sendLine(p, ctx)
     case 'event':
       return event(p, ctx, deps)
     default:
@@ -383,6 +392,15 @@ function setDarkness(p: Payload, ctx: Ctx): void {
     pushLog(next, { kind: 'environment', text: `${darknessText(value)}.`, toPlayers: true }, Date.now())
   }
   setScene(ctx, sceneId, next)
+}
+
+/** DM-only: a held line, sent to the players. Every other line goes to whom it is for as it is written. */
+function sendLine(p: Payload, ctx: Ctx): void {
+  const sceneId = sceneOf(p, ctx)
+  const scene = sceneTriggersOf(ctx.state, sceneId)
+  const lineId = str(p.lineId, 'lineId', ID_MAX)
+  if (scene.log.some((e) => e.id === lineId && !isHeldLine(e))) bad('that line is not held')
+  setScene(ctx, sceneId, { ...scene, log: shareLine(scene.log, lineId) })
 }
 
 function setEnabled(p: Payload, ctx: Ctx): void {
@@ -1295,6 +1313,7 @@ function runEncounter(
         spawn.push({
           id,
           name,
+          base,
           x,
           y,
           size: monster.size ?? 'medium',

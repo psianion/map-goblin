@@ -202,4 +202,20 @@ describe('the table log (§2.4.3)', () => {
   it('says nothing about a fog-look change either', () => {
     expect(fire(empty, 'set-fog-look', { look: { wind: 6 } }).log ?? []).toEqual([])
   })
+
+  it('holds every line back from the players until the DM sends it, and cuts nothing but the log', () => {
+    const line = { id: 'l1', at: 5, actor: 'Ilsa', action: 'cleared-all' as const, sceneId: SCENE }
+    const state: FogState = { byScene: { [SCENE]: { on: true } }, log: [line, { ...line, id: 'l2' }] }
+    const P1 = { role: 'player' as const, identityId: 'p-1' }
+    const redact = fog.redact!
+    expect(redact(state, DM)).toBe(state)
+    expect(redact(state, P1)).toEqual({ ...state, log: [] })
+    expect(redact(state, P1).byScene).toBe(state.byScene)
+    const sent = fire(state, 'share-line', { lineId: 'l2' })
+    const at = sent.log![1]!.sharedAt!
+    const seen = redact(sent, P1)
+    expect(seen.log).toEqual([{ ...line, id: 'l2', at, sharedAt: at }])
+    expect(redact(seen, P1)).toEqual(seen)
+    expect(fog.commands['share-line']).toEqual(['dm'])
+  })
 })

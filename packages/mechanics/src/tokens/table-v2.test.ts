@@ -139,6 +139,31 @@ describe('TokenDef table v2 fields', () => {
     expect(tok(s, id).hp).toEqual({ current: 50, max: 60 })
   })
 
+  it('a type edit that leaves the hit points alone leaves the placed tokens’ alone', () => {
+    const { run } = harness()
+    const light = { dim: 8, bright: 4, color: '#ffbb66', angle: 360 }
+    const def = (over: Partial<TokenDef>): TokenDef => ({ id: 'd1', name: 'Ghoul', imageAssetId: null, size: 'medium', disposition: 'hostile', sight: null, light: null, ...over })
+    const rolled = token({ defId: 'd1', hp: { current: 17, max: 27 } })
+    for (const type of [def({}), def({ hp: { current: 22, max: 22 } })]) {
+      const state = { ...stateWith(rolled), library: { d1: type } }
+      expect(tok(run(state, DM, 'library-upsert', { id: 'd1', light }).next)).toMatchObject({ light, hp: { current: 17, max: 27 } })
+    }
+    // Taking the type's own hit points away still takes the placed token's.
+    const state = { ...stateWith(rolled), library: { d1: def({ hp: { current: 22, max: 22 } }) } }
+    expect(tok(run(state, DM, 'library-upsert', { id: 'd1', hp: null }).next).hp).toBeUndefined()
+  })
+
+  it('a type edit that leaves the player alone leaves a re-assigned token with its new seat', () => {
+    const { run } = harness()
+    const type: TokenDef = { id: 'd1', name: 'Bram', imageAssetId: null, size: 'medium', disposition: 'friendly', sight: null, light: null, kind: 'pc', ownerIdentityId: 'p-1', ownerName: 'Borin' }
+    const held = token({ defId: 'd1', kind: 'pc', ownerId: 'p-1', ownerIdentityId: 'p-1', ownerName: 'Borin' })
+    const lent = run({ ...stateWith(held), library: { d1: type } }, DM, 'assign', { id: 't1', identityId: 'p-2' }).next
+    const lit = run(lent, DM, 'library-upsert', { id: 'd1', light: { dim: 8, bright: 4, color: '#ffbb66', angle: 360 } }).next
+    expect(tok(lit)).toMatchObject({ ownerId: 'p-2', ownerName: 'Cass', light: { dim: 8 } })
+    // Handing the type to a player still hands its token over.
+    expect(tok(run(lit, DM, 'library-upsert', { id: 'd1', ownerIdentityId: 'dm-1', ownerName: 'Ayla' }).next)).toMatchObject({ ownerId: 'dm-1', ownerName: 'Ayla' })
+  })
+
   it('spawn carries the room key HP as the pool and marks the token a monster', () => {
     const { run } = harness()
     const { next } = run({ library: {}, byScene: {} }, DM, 'spawn', {

@@ -9,6 +9,7 @@
 
 import { isValidFormula } from '@dnd/mechanics/dice'
 import { sceneFogOf, type FogState } from '@dnd/mechanics/fog'
+import type { InitiativeState } from '@dnd/mechanics/initiative'
 import type { TokensState } from '@dnd/mechanics/tokens'
 import {
   normalizePrep,
@@ -27,7 +28,7 @@ import type {
   TriggerDef,
 } from '@dnd/core/src/shared/prep'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the Lighting pass's level rules, pure
-import { levelIdOf } from '@dnd/core/src/shared/visionGate'
+import { levelIdOf, onLevel } from '@dnd/core/src/shared/visionGate'
 import type { Stores } from '../db/stores'
 import { clearedRooms } from '../fog/redactMap'
 import { childrenOf, isDungeon, roomAnchor, roomRing, type SceneMap, type SceneMapOf } from '../fog/sceneMap'
@@ -115,24 +116,37 @@ export function createTriggerDeps(
     applyEncounter(effects, ctx) {
       if (!registry) return
       if (effects.spawn.length > 0) {
+        // Shown when their fight begins. With no fight, or one already under way, they stay hidden
+        // until the DM shows them.
+        const fight = stores.moduleState.get(ctx.campaignId, 'initiative') as InitiativeState | undefined
+        const revealOnBegin = effects.seed.length > 0 && fight?.status !== 'running'
         const error = registry.dispatchInternal(
           'tokens',
           'spawn',
-          { sceneId: effects.sceneId, ...(effects.levelId ? { levelId: effects.levelId } : {}), tokens: effects.spawn },
+          { sceneId: effects.sceneId, ...(effects.levelId ? { levelId: effects.levelId } : {}), revealOnBegin, tokens: effects.spawn },
           ctx,
         )
         if (error) console.warn(`[triggers] encounter '${effects.name}' spawn refused: ${error.message}`)
       }
       if (effects.seed.length > 0) {
-        // The scene's claimed tokens join too, so every player is asked for initiative (D1).
+        // The claimed tokens on the encounter's level join too, so each of their players is asked
+        // for initiative (D1). A map of one level names none, and the whole scene joins.
         const tokens = (stores.moduleState.get(ctx.campaignId, 'tokens') as TokensState | undefined) ?? NO_TOKENS
-        const party = Object.values(tokens.byScene[effects.sceneId] ?? {}).flatMap((t) =>
-          t.ownerId ? [{ tokenId: t.id, name: t.name || 'Unnamed', identityId: t.ownerId }] : [],
+        const onScene = tokens.byScene[effects.sceneId] ?? {}
+        const { levelId } = effects
+        const map = levelId === undefined ? null : sceneMapOf(effects.sceneId)
+        const party = Object.values(onScene).flatMap((t) =>
+          t.ownerId && (!map || onLevel(map.data, t, levelId!)) ? [{ tokenId: t.id, name: t.name || 'Unnamed', identityId: t.ownerId }] : [],
         )
+        // A pool the token took from its type is its row's too.
+        const entries = effects.seed.map((s) => {
+          const hp = s.hp ?? (s.tokenId ? onScene[s.tokenId]?.hp?.max : undefined)
+          return hp === undefined ? s : { ...s, hp }
+        })
         const error = registry.dispatchInternal(
           'initiative',
           'seed',
-          { sceneId: effects.sceneId, entries: effects.seed, party },
+          { sceneId: effects.sceneId, entries, party },
           ctx,
         )
         if (error) console.warn(`[triggers] encounter '${effects.name}' seed refused: ${error.message}`)

@@ -356,6 +356,8 @@ function run(
       return update(p, ctx, terrainOf)
     case 'hide':
       return hide(p, ctx)
+    case 'reveal':
+      return reveal(p, ctx)
     case 'delete':
       return remove(p, ctx)
     case 'claim':
@@ -480,15 +482,19 @@ const DEF_FIELDS = [
   'speed',
   'passive',
   'ring',
+  'ownerIdentityId',
+  'ownerName',
 ] as const
 
 /** Carry an edit from `was` to `def` onto every instance placed from it: the def-owned fields whose
- *  value changed, so what was set on one token stays set. The pool and the owner follow the def on
- *  every edit; instance-only fields (position, elevation, z, hidden, sharesSightWith, sheet) stay. */
+ *  value changed, so what was set on one token stays set: the pool and who holds the token too.
+ *  Instance-only fields (position, elevation, z, hidden, sharesSightWith, sheet) stay. */
 function propagateDefEdit(byScene: TokensState['byScene'], def: TokenDef, was: TokenDef): TokensState['byScene'] {
   // A row from before table v2 lacks fields the edit fills with their defaults: no change.
   const before = normalizeTokenDef(was)
-  const carried = [...DEF_FIELDS.filter((key) => !sameValue(before[key], def[key])), 'ownerIdentityId', 'ownerName'] as const
+  const carried = DEF_FIELDS.filter((key) => !sameValue(before[key], def[key]))
+  const poolChanged = before.hp?.max !== def.hp?.max
+  const ownerChanged = before.ownerIdentityId !== def.ownerIdentityId
   const out: TokensState['byScene'] = {}
   for (const [sceneId, tokens] of Object.entries(byScene)) {
     const nextTokens: Record<string, Token> = {}
@@ -504,8 +510,8 @@ function propagateDefEdit(byScene: TokensState['byScene'], def: TokenDef, was: T
         else (next as Record<string, unknown>)[key] = def[key]
       }
       // A new pool size reaches the placed copy; the damage it has taken does not heal.
-      if (!def.hp) delete next.hp
-      else if (next.hp?.max !== def.hp.max) {
+      if (poolChanged && !def.hp) delete next.hp
+      else if (poolChanged && def.hp && next.hp?.max !== def.hp.max) {
         const taken = next.hp ? next.hp.max - next.hp.current : 0
         const temp = next.hp?.temp
         next.hp = { max: def.hp.max, current: Math.max(0, def.hp.max - taken), ...(temp ? { temp } : {}) }
@@ -513,9 +519,9 @@ function propagateDefEdit(byScene: TokensState['byScene'], def: TokenDef, was: T
         if (next.hp.current > 0) delete next.deathSaves
       }
       // A PC def handed to a player hands its placed tokens over too.
-      if (def.ownerIdentityId) next.ownerId = def.ownerIdentityId
+      if (ownerChanged && def.ownerIdentityId) next.ownerId = def.ownerIdentityId
       // A PC taken back takes back the tokens its old seat held.
-      else if (was.ownerIdentityId && next.ownerId === was.ownerIdentityId) next.ownerId = null
+      else if (ownerChanged && was.ownerIdentityId && next.ownerId === was.ownerIdentityId) next.ownerId = null
       nextTokens[tokenId] = next
     }
     out[sceneId] = nextTokens
@@ -600,6 +606,10 @@ function place(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf): 
  * reference the same tokens. A full scene clamps — spawn what fits, never break the
  * cascade that fired the trigger. A `levelId` stands every token on that level (the
  * encounter's room's); absent leaves them on Level 1.
+ *
+ * Every token is spawned hidden; `revealOnBegin` marks them to be shown when the fight begins
+ * (`reveal`). A monster whose `base` name is a library type's is placed from that type, with the
+ * key's own art and HP first; it stays hostile, a monster, and under its numbered name.
  */
 function spawn(p: Payload, ctx: Ctx): void {
   const { state } = ctx
@@ -612,40 +622,30 @@ function spawn(p: Payload, ctx: Ctx): void {
   for (const raw of p.tokens) {
     if (room <= 0) break
     const t = obj(raw, 'tokens[]')
-    const size = t.size === undefined ? 'medium' : oneOf(t.size, SIZES, 'tokens[].size')
-    const packAssetRaw = t.packAsset === undefined ? undefined : obj(t.packAsset, 'tokens[].packAsset')
-    // Table v2: the room key's rolled HP (`MonsterEntry.hp`) is the token's pool. A bad
-    // number is dropped rather than refused, like the rest of this trusted path's clamps.
+    const name = str(t.name, 'tokens[].name', NAME_MAX)
+    const type = typeNamed(state.library, t.base === undefined ? name : str(t.base, 'tokens[].base', NAME_MAX))
+    // Table v2: the room key's rolled HP (`MonsterEntry.hp`) is the token's pool, else its type's
+    // whole pool. A bad number is dropped rather than refused, like the rest of this trusted
+    // path's clamps.
     const hp =
-      typeof t.hp === 'number' && Number.isInteger(t.hp) && t.hp >= 1 && t.hp <= HP_MAX ? t.hp : undefined
+      typeof t.hp === 'number' && Number.isInteger(t.hp) && t.hp >= 1 && t.hp <= HP_MAX ? t.hp : type?.hp?.max
+    // What `place` takes from a type, less its pool and any seat that held it.
+    const { hp: _pool, ownerIdentityId: _seat, ownerName: _seatName, ...fields } = parseDefFields(
+      { name, size: type?.size ?? t.size, disposition: 'hostile', kind: 'monster', packAsset: t.packAsset },
+      type,
+    )
     const token: Token = {
       id: str(t.id, 'tokens[].id', ID_MAX),
-      name: str(t.name, 'tokens[].name', NAME_MAX),
-      imageAssetId: null,
-      size,
-      disposition: 'hostile',
-      sight: null,
-      light: null,
-      kind: 'monster',
-      nameplate: 'hover',
-      showHp: 'dm',
-      conditions: [],
-      effects: [],
+      ...fields,
+      ...(t.packAsset === undefined ? {} : { imageAssetId: null }),
       ...(hp !== undefined ? { hp: { current: hp, max: hp } } : {}),
-      ...(packAssetRaw
-        ? {
-            packAsset: {
-              packId: str(packAssetRaw.packId, 'tokens[].packAsset.packId', ID_MAX),
-              assetId: str(packAssetRaw.assetId, 'tokens[].packAsset.assetId', ID_MAX),
-            },
-          }
-        : {}),
-      defId: null,
-      x: snap(num(t.x, 'tokens[].x'), size),
-      y: snap(num(t.y, 'tokens[].y'), size),
+      defId: type?.id ?? null,
+      x: snap(num(t.x, 'tokens[].x'), fields.size),
+      y: snap(num(t.y, 'tokens[].y'), fields.size),
       elevation: 0,
       z: 0,
-      hidden: false,
+      hidden: true,
+      ...(p.revealOnBegin === true ? { revealOnBegin: true as const } : {}),
       ...(levelId ? { levelId } : {}),
       ownerId: null,
     }
@@ -653,6 +653,13 @@ function spawn(p: Payload, ctx: Ctx): void {
     room--
   }
   ctx.setState({ ...state, byScene: { ...state.byScene, [sceneId]: existing } })
+}
+
+/** The library type of that name, in any case: never a character, a monster before an NPC. */
+function typeNamed(library: TokensState['library'], name: string): TokenDef | undefined {
+  const wanted = name.trim().toLowerCase()
+  const named = Object.values(library).filter((def) => def.kind !== 'pc' && def.name.trim().toLowerCase() === wanted)
+  return named.find((def) => def.kind === 'monster') ?? named[0]
 }
 
 function move(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf, tableOf: TableOf): void {
@@ -729,6 +736,8 @@ function update(p: Payload, ctx: Ctx, terrainOf: TerrainOf): void {
   // Table v2. `null` clears the optional numbers; the enums always hold a value.
   if (p.imageAssetId !== undefined) {
     next.imageAssetId = p.imageAssetId === null ? null : str(p.imageAssetId, 'imageAssetId', ID_MAX)
+    // Pack art is drawn over a picture: a picture chosen for the token replaces it.
+    if (next.imageAssetId !== null) delete next.packAsset
   }
   if (p.nameplate !== undefined) next.nameplate = oneOf(p.nameplate, NAMEPLATES, 'nameplate')
   if (p.ring !== undefined) {
@@ -958,7 +967,30 @@ function hide(p: Payload, ctx: Ctx): void {
   const { sceneId, token } = find(p, ctx)
   // Explicit rather than a toggle: two DMs clicking at once must not race back to visible.
   const hidden = p.hidden === undefined ? true : bool(p.hidden, 'hidden')
-  put(ctx, sceneId, { ...token, hidden })
+  const next = { ...token, hidden }
+  delete next.revealOnBegin
+  put(ctx, sceneId, next)
+}
+
+/**
+ * Internal only, like `spawn`: a fight begins (`InitiativeDeps.onBegin`), and of its tokens (`ids`) those an encounter
+ * spawned to be shown then are shown. One write; nothing at all when none is marked.
+ */
+function reveal(p: Payload, ctx: Ctx): void {
+  const { state } = ctx
+  const ids = new Set(Array.isArray(p.ids) ? p.ids : [])
+  let shown = false
+  const byScene = { ...state.byScene }
+  for (const [sceneId, tokens] of Object.entries(state.byScene)) {
+    for (const token of Object.values(tokens)) {
+      if (!token.revealOnBegin || !ids.has(token.id)) continue
+      const next = { ...token, hidden: false }
+      delete next.revealOnBegin
+      byScene[sceneId] = { ...byScene[sceneId], [token.id]: next }
+      shown = true
+    }
+  }
+  if (shown) ctx.setState({ ...state, byScene })
 }
 
 function remove(p: Payload, ctx: Ctx): void {

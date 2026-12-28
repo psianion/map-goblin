@@ -156,6 +156,8 @@ export interface Token extends TokenDef {
   z: number
   /** DM-only visibility — redacted out of every non-DM view (D4). */
   hidden: boolean
+  /** Spawned hidden by an encounter: shown when its fight begins. The DM's own Hide or Show clears it. */
+  revealOnBegin?: true
   /** identityId of the claiming player. */
   ownerId: string | null
   /**

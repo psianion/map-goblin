@@ -22,6 +22,7 @@ import { openSheetNow } from '../../shell/sheets/registry';
 import { useTableShell } from '../../shell/tableShell';
 import { useTokenInteraction } from './drag';
 import { PartyRail } from './PartyRail';
+import { DEFAULT_LIGHT } from './sight';
 import { useTokensTab } from './tokensTabState';
 import { BRAM, DM, YARA, def, seat, sent, token, tokensState } from './playTestSeat';
 import './sheets';
@@ -188,6 +189,36 @@ describe('the party rail, for the DM', () => {
     fireEvent.click(screen.getByTestId('rail-card-place'));
     expect(sent(spy)).toContainEqual(['tokens', 'place-pc', { defId: 'd-yara' }]);
     expect((screen.getByTestId('rail-card-sheet') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('turns a character’s light on and off through its type, on the map or off it', () => {
+    const light = () => fireEvent.click(screen.getByTestId('rail-card-light'));
+    const spy = dmTable();
+    render(<PartyRail />);
+    fireEvent.click(seatOf(BRAM.identityId));
+    light();
+    fireEvent.click(seatOf(YARA.identityId));
+    light();
+    const lit = dmTable({ tokens: tokensState([{ ...nettle, light: DEFAULT_LIGHT }], [{ ...nettleDef, light: DEFAULT_LIGHT }]) });
+    act(() => useTokenInteraction.getState().setRailOpen(BRAM.identityId));
+    light();
+    expect([...sent(spy), ...sent(lit)]).toEqual([
+      ['tokens', 'library-upsert', { id: 'd-nettle', light: DEFAULT_LIGHT }],
+      ['tokens', 'library-upsert', { id: 'd-yara', light: DEFAULT_LIGHT }],
+      ['tokens', 'library-upsert', { id: 'd-nettle', light: null }],
+    ]);
+  });
+
+  it('turns the light on the token itself when it has no type left, or when only it is lit', () => {
+    const lit = { ...nettle, light: DEFAULT_LIGHT };
+    for (const library of [[], [nettleDef]]) {
+      const spy = dmTable({ tokens: tokensState([lit], library) });
+      render(<PartyRail />);
+      act(() => useTokenInteraction.getState().setRailOpen(BRAM.identityId));
+      fireEvent.click(screen.getByTestId('rail-card-light'));
+      expect(sent(spy)).toEqual([['tokens', 'update', { id: 'nettle', light: null }]]);
+      cleanup();
+    }
   });
 
   it('says a card without a sheet holds the token’s own numbers', () => {

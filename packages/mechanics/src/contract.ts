@@ -14,6 +14,8 @@ export interface Viewer {
   identityId: string
   /** One of the bot's own seats (the identity row's service mark), never inferred from a name. */
   service?: true
+  /** A picture's own viewer: the level it is drawn on, over the one the seat looks at. */
+  viewLevelId?: string
 }
 
 /** A typed refusal delivered to the sender alone; the connection stays open. */
@@ -58,6 +60,11 @@ export interface GameModule<S = unknown> {
    * as published again. Pure. Absent = nothing on a scene is play (placed sounds are setup).
    */
   resetScene?(state: S, sceneId: string): S
+  /**
+   * The state as a closing table leaves it for the next one. Pure; the same object back when
+   * nothing goes. Absent = all of it is kept.
+   */
+  closeTable?(state: S): S
 }
 
 export const ANY_ROLE: readonly Role[] = ['dm', 'player']

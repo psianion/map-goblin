@@ -6,7 +6,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Chip, IconKeyButton, Input, SecondaryButton, SwitchRow, cn } from '@dnd/ui';
 import { notify } from '@dnd/ui/toast';
-import { Eye, EyeOff, Pencil, SlidersHorizontal, Swords, Trash2, Users, X } from '@dnd/ui/icons';
+import { Eye, EyeOff, ImagePlus, Pencil, SlidersHorizontal, Swords, Trash2, Users, X } from '@dnd/ui/icons';
 import { HP_MAX, type InitiativeState } from '@dnd/mechanics/initiative';
 import { SIZE_CELLS, type Token, type TokensState } from '@dnd/mechanics/tokens';
 import { worldToScreen } from '../../renderer/camera';
@@ -18,11 +18,13 @@ import { CATALOGUE, conditionLabel, conditionsOn, parseWhole, sceneTokens, sendT
 import { countOf } from '../../shell/dock/count';
 import { seatColour } from '../../shell/seatColour';
 import { BADGE_ICON } from './badgeIcons';
-import { CardAction, ConditionsSection, HeadText, HpSection, Sec } from './cardParts';
+import { CardAction, ConditionsSection, HeadText, HpSection, LightSection, Sec } from './cardParts';
 import { classLine } from './railData';
+import { DEFAULT_LIGHT } from './sight';
 import type { BadgeKey } from './tokenMarks';
 import { TokenArtEditor } from './TokenArtEditor';
 import { TokenPortrait } from './TokenPortrait';
+import { DISPOSITION_COLOR } from './TokenRenderer';
 import { openTokensTab } from './tokensTabState';
 import { useEnter } from './useEnter';
 
@@ -196,12 +198,48 @@ const Body = ({ children }: { children: ReactNode }) => (
 
 const shut = () => useTokenInteraction.getState().setCardOpen(false);
 
-/** The DM's card for an NPC or a monster (plan 5.2): play actions only; settings are the Tokens tab's. */
+/**
+ * The DM's card for an NPC or a monster (plan 5.2): play actions only; settings are the Tokens tab's.
+ * A token with no type in the library has no type editor to take its picture from: the card's body
+ * turns into the picture editor for it.
+ */
 export function TokenCard({ token }: { token: Token }) {
   const sceneId = useSessionStore((s) => s.session?.activeSceneId ?? null);
   const initiative = useModuleState<InitiativeState>('initiative');
   const select = useTokenInteraction((s) => s.select);
   const inFight = notInCombat([token], initiative).length === 0;
+  const typed = !!useModuleState<TokensState>('tokens')?.library?.[token.defId ?? ''];
+  const [picturing, setPicturing] = useState(false);
+  const plainRing = `#${DISPOSITION_COLOR[token.disposition].toString(16).padStart(6, '0')}`;
+
+  if (picturing) {
+    return (
+      <CardFrame token={token} width="w-[360px]" testId="token-card">
+        <Pill portrait={<TokenPortrait name={token.name} assetId={token.imageAssetId} ring={token.ring} className="size-10" />} onClose={shut}>
+          <HeadText token={token} kindTestId="token-card-kind" />
+        </Pill>
+        <Body>
+          <Sec>
+            <div className="[&_[data-testid=token-art-editor]]:max-w-none">
+              <TokenArtEditor
+                name={token.name}
+                imageAssetId={token.imageAssetId}
+                ring={token.ring}
+                defaultRing={plainRing}
+                onCancel={() => setPicturing(false)}
+                onSave={({ imageAssetId, ring }) => {
+                  // A ring nobody touched stays absent, so it follows the disposition.
+                  const kept = token.ring === undefined && ring === plainRing;
+                  sendTokens('update', { id: token.id, imageAssetId, ...(kept ? {} : { ring }) });
+                  setPicturing(false);
+                }}
+              />
+            </div>
+          </Sec>
+        </Body>
+      </CardFrame>
+    );
+  }
 
   return (
     <CardFrame token={token} width="w-[308px]" testId="token-card">
@@ -211,6 +249,7 @@ export function TokenCard({ token }: { token: Token }) {
       <Body>
         <HpSection token={token} targets={[token]} testId="token-card" />
         <ConditionsSection token={token} targets={[token]} defId={token.defId} testId="token-card" />
+        <LightSection on={!!token.light} onChange={(on) => sendTokens('update', { id: token.id, light: on ? DEFAULT_LIGHT : null })} testId="token-card" />
         <Sec>
           <div className="grid grid-cols-2 gap-1.5">
             <CardAction icon={token.hidden ? Eye : EyeOff} data-testid="token-card-hide" onClick={() => sendTokens('hide', { id: token.id, hidden: !token.hidden })}>
@@ -222,6 +261,11 @@ export function TokenCard({ token }: { token: Token }) {
             <CardAction icon={SlidersHorizontal} data-testid="token-card-settings" onClick={() => openTokensTab('map', { tokenId: token.id })}>
               Token settings
             </CardAction>
+            {!typed && (
+              <CardAction icon={ImagePlus} data-testid="token-card-picture" onClick={() => setPicturing(true)}>
+                Change picture
+              </CardAction>
+            )}
             <CardAction
               icon={Trash2}
               danger

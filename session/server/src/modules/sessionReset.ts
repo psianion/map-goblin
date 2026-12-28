@@ -2,6 +2,7 @@
 // back over the campaign's modules.
 
 import { INITIAL_STATE } from '@dnd/mechanics/initiative'
+import { withoutTableSounds, type SoundState } from '@dnd/mechanics/sound'
 import type { StoryState } from '@dnd/mechanics/story'
 import type { Token, TokensState } from '@dnd/mechanics/tokens'
 import type { StartState } from '../db/stores'
@@ -10,8 +11,8 @@ import { releaseSeats } from '../party'
 /**
  * Every module as it stood at Start, except: no PC token on any scene, with today's library kept
  * so no character is lost, but every character and token freed from its seat, since the reset
- * clears the saved seats; no fight; nothing on show; and no `table` slice, which the new session
- * syncs from its own row.
+ * clears the saved seats; no fight; nothing on show; no loop or shot left playing; and no `table`
+ * slice, which the new session syncs from its own row.
  */
 export function startStates(start: StartState, tokensNow: TokensState | undefined): Record<string, unknown> {
   const modules = start.modules
@@ -30,6 +31,8 @@ export function startStates(start: StartState, tokensNow: TokensState | undefine
   }
   const story = modules.story as StoryState | undefined
   if (story) states.story = { ...story, shown: null, titleCard: null }
+  const sound = modules.sound as SoundState | undefined
+  if (sound) states.sound = withoutTableSounds(sound)
   return states
 }
 

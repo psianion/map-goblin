@@ -56,11 +56,13 @@ import { roomAnchor, sceneMapOfRow, type SceneMap } from './fog/sceneMap'
 import { parseMapFile, unwrapMapFile } from './mapImport'
 import type { ScenePrep, StoredScenePrep, SerializedMapData } from '@dnd/core/src/store/types'
 // D3 — the value comes through mechanics (pure), never a runtime @dnd/core import.
-import { journalOf, normalizePrep, roomKeysOf, type TriggersState } from '@dnd/mechanics/triggers'
+import { journalOf, normalizePrep, roomKeysOf, sceneTriggersOf, viewedLevel, type TriggersState } from '@dnd/mechanics/triggers'
 import { reauthoredDoors, type DoorsState } from '@dnd/mechanics/doors'
 import { carryDismissals, type Handout, type StoryState } from '@dnd/mechanics/story'
 import type { TokensState } from '@dnd/mechanics/tokens'
 import type { DoorChild } from '@dnd/core/src/shared/types'
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports -- pixi-free by design: the Lighting pass's level rules, pure
+import { groundLevelId } from '@dnd/core/src/shared/visionGate'
 import type { PlayerInfo } from '@dnd/core/src/shared/protocol'
 import { takeLineage } from './fog/roomLineage'
 import { playedMs, sittingsOf, type Journal } from './modules/journal'
@@ -68,7 +70,7 @@ import { recordBeats } from './modules/recordBeats'
 import type { ModuleRegistry } from './modules/registry'
 import { scenesNamed, startStates } from './modules/sessionReset'
 import type { SessionManager, ViewPicture } from './ws/SessionManager'
-import { VIEW_TOKEN_TTL_MS, createViewDesk, type ViewDesk } from './view'
+import { VIEW_TOKEN_TTL_MS, createViewDesk, partyView, type PartyView, type ViewDesk, type ViewKind } from './view'
 
 export interface HttpDeps {
   hmacSecret: string
@@ -94,6 +96,8 @@ export interface HttpDeps {
   sheetFetch?: FetchLike
   /** How the sheet portrait copy resolves a host; absent = the real lookup. Tests pass a fake. */
   sheetLookup?: LookupLike
+  /** How long an ask for the players' view waits; absent = `VIEW_WAIT_MS`. Tests pass a short one. */
+  viewWaitMs?: number
 }
 
 /** Everything but a map upload is a handful of fields. */
@@ -119,7 +123,7 @@ export function createRequestHandler(deps: HttpDeps) {
   const handoffs = createHandoffStore()
   const signIns = createSignInStore()
   // Bot step B: the asks waiting for a DM's tab, and the drawing passes. Memory, per handler.
-  const views = createViewDesk()
+  const views = createViewDesk(deps.viewWaitMs)
   // A server makes its handler once, at boot, so this is the startup pass: map rows no
   // scene points at go, then every scene gets its file and no gone scene keeps one.
   const swept = deps.stores.maps.deleteUnreferenced()
@@ -237,6 +241,8 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
     return putView(deps, req, res, id, sub2)
   if (method === 'GET' && resource === 'sessions' && id && sub === 'view-state' && !sub2)
     return getViewState(deps, req, res, id)
+  if (method === 'GET' && resource === 'sessions' && id && sub === 'closing-picture' && !sub2)
+    return getClosingPicture(deps, req, res, id)
   if (method === 'POST' && resource === 'identities' && id && sub === 'ban')
     return banIdentity(deps, req, res, id)
   if (method === 'DELETE' && resource === 'identities' && id && !sub) return removeSeat(deps, req, res, id)
@@ -2084,13 +2090,16 @@ async function openSession(deps: HttpDeps, req: IncomingMessage, res: ServerResp
   })
 }
 
-/** DELETE /api/sessions/:id (or POST .../end) — DM closes the table. */
-function closeSession(
-  deps: HttpDeps,
+/**
+ * DELETE /api/sessions/:id (or POST .../end) — DM closes the table, once the closing card's picture
+ * is taken (`keepClosingPicture`). The loops playing for the whole table stop with it.
+ */
+async function closeSession(
+  deps: RouteDeps,
   req: IncomingMessage,
   res: ServerResponse,
   sessionId: string,
-): void {
+): Promise<void> {
   // Authentication first, existence second. The other order answered 404 to an anonymous
   // caller for an id that does not exist and 401 for one that does, which is a free oracle
   // for walking session ids.
@@ -2104,8 +2113,13 @@ function closeSession(
   }
   if (identity.role !== 'dm') return json(res, 403, { error: 'dm only' })
 
-  deps.stores.sessions.endSession(sessionId)
-  deps.sessionManager.endSession(sessionId)
+  await keepClosingPicture(deps, session)
+  // Someone else may have closed or reset it during the wait: it is closed either way.
+  if (deps.stores.sessions.get(sessionId)?.active === 1) {
+    deps.modules.closeTable({ campaignId: session.campaign_id, sessionId, sender: { role: 'dm', identityId: identity.id } })
+    deps.stores.sessions.endSession(sessionId)
+    deps.sessionManager.endSession(sessionId)
+  }
   json(res, 200, { sessionId, active: false })
 }
 
@@ -2114,10 +2128,11 @@ function closeSession(
  * snapshot, PCs off the maps, then this session ends and a new one opens in the lobby under a
  * new invite code, on the scene Start was on. Every saved player seat goes too, so the next group
  * starts with none and every character is free to pick; a banned seat stays banned, and the DM's
- * and the bot's seats stay. 409 when the table never started. The states, the seats, the end and
- * the new session land in one transaction; the sockets are told after it.
+ * and the bot's seats stay. 409 when the table never started. The closing card's picture is taken
+ * first (`keepClosingPicture`); the states, the seats, the end and the new session then land in one
+ * transaction; the sockets are told after it.
  */
-function resetSession(deps: HttpDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): void {
+async function resetSession(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): Promise<void> {
   const identity = requireSession(deps, req, res)
   if (!identity) return
   const session = deps.stores.sessions.get(sessionId)
@@ -2127,6 +2142,10 @@ function resetSession(deps: HttpDeps, req: IncomingMessage, res: ServerResponse,
   if (identity.role !== 'dm') return json(res, 403, { error: 'dm only' })
   const start = deps.stores.sessionStart.get(sessionId)
   if (!start) return json(res, 409, { error: 'not started' })
+
+  await keepClosingPicture(deps, session)
+  // Closed or reset by someone else during the wait: there is no table left to reset.
+  if (deps.stores.sessions.get(sessionId)?.active !== 1) return json(res, 404, { error: 'no such session' })
 
   const campaignId = session.campaign_id
   // Scenes deleted since Start are skipped; a republished one needs nothing, since the overlays
@@ -2173,17 +2192,26 @@ async function askView(deps: RouteDeps, req: IncomingMessage, res: ServerRespons
   const sceneId = liveSceneOf(deps, session)
   if (session.active !== 1 || session.started !== 1 || !sceneId) return notAvailable(res)
 
-  const campaignId = session.campaign_id
-  const picture = await deps.views.ask(sessionId, (requestId) => {
+  const picture = await drawView(deps, session, sceneId, 'table')
+  if (!picture) return notAvailable(res)
+  sendPicture(res, picture)
+}
+
+/** Ask the DM's tab to draw the live table, and wait for it; null when no tab is open or it does not answer in time. */
+function drawView(deps: RouteDeps, session: SessionRow, sceneId: string, kind: ViewKind): Promise<ViewPicture | null> {
+  const { id: sessionId, campaign_id: campaignId } = session
+  return deps.views.ask(sessionId, kind, (requestId) => {
     // The drawing loads the table as the bot's player seat: the server's own player cut is all it is handed.
     const viewer = serviceIdentity(deps, campaignId, 'player')
     const viewToken = issueToken(deps.hmacSecret, viewer.id, campaignId, 'player', sessionId, VIEW_TOKEN_TTL_MS)
     const dmIdentityId = deps.sessionManager.requestView(sessionId, { requestId, sceneId, viewToken })
     if (!dmIdentityId) return null
-    deps.views.issue(viewToken, sessionId, sceneId, Date.now() + VIEW_TOKEN_TTL_MS)
+    deps.views.issue(viewToken, sessionId, sceneId, kind, Date.now() + VIEW_TOKEN_TTL_MS)
     return { dmIdentityId, sceneId }
   })
-  if (!picture) return notAvailable(res)
+}
+
+function sendPicture(res: ServerResponse, picture: ViewPicture): void {
   res.writeHead(200, {
     'content-type': picture.mime,
     'content-length': picture.bytes.length,
@@ -2191,6 +2219,28 @@ async function askView(deps: RouteDeps, req: IncomingMessage, res: ServerRespons
     'x-scene-id': picture.sceneId,
   })
   res.end(picture.bytes)
+}
+
+/**
+ * Before a table ends: where the party stands now, drawn by the DM's tab and kept for the bot's
+ * closing card. Only for a started table of a campaign that has the bot, since nobody else reads
+ * it; every other table closes at once.
+ */
+async function keepClosingPicture(deps: RouteDeps, session: SessionRow): Promise<void> {
+  const sceneId = liveSceneOf(deps, session)
+  if (session.active !== 1 || session.started !== 1 || !sceneId) return
+  if (!deps.stores.identities.findService(session.campaign_id, 'dm')) return
+  const picture = await drawView(deps, session, sceneId, 'party')
+  if (picture) deps.views.keep(session.id, picture)
+}
+
+/** GET /api/sessions/:id/closing-picture — DM only. The picture the table closed with; 404 when there is none. */
+function getClosingPicture(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): void {
+  const session = recordSession(deps, req, res, sessionId)
+  if (!session) return
+  const picture = deps.views.kept(sessionId)
+  if (!picture) return json(res, 404, { error: 'no picture' })
+  sendPicture(res, picture)
 }
 
 /**
@@ -2227,7 +2277,8 @@ async function putView(
  * GET /api/sessions/:id/view-state — a drawing pass minted by `askView` for this session, and
  * nothing else. The live table as the bot's player seat is shown it: the same snapshot, cut by
  * the same redaction, a player's `join` gets. 409 when the live scene is no longer the one the
- * pass was minted for, so a picture is never labelled with the wrong scene.
+ * pass was minted for, so a picture is never labelled with the wrong scene. A `party` pass is
+ * answered on the party's level, with that level and the cells to frame as `view`.
  */
 function getViewState(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, sessionId: string): void {
   const token = credential(req)
@@ -2244,10 +2295,23 @@ function getViewState(deps: RouteDeps, req: IncomingMessage, res: ServerResponse
   if (!live || liveSceneOf(deps, live) !== pass.sceneId) {
     return json(res, 409, { error: 'the scene changed' })
   }
-  const state = deps.sessionManager.viewSnapshot(sessionId, { role: 'player', identityId: identity.id })
+  const view = pass.kind === 'party' ? partyViewOf(deps, live.campaign_id, pass.sceneId) : null
+  const state = deps.sessionManager.viewSnapshot(sessionId, {
+    role: 'player',
+    identityId: identity.id,
+    ...(view ? { viewLevelId: view.levelId } : {}),
+  })
   if (!state) return notAvailable(res)
   const you: PlayerInfo = { identityId: identity.id, name: identity.name, role: 'player', connected: false, service: true }
-  json(res, 200, { state, you })
+  json(res, 200, { state, you, ...(view ? { view } : {}) })
+}
+
+/** Where the party stands on the scene now (`partyView`). */
+function partyViewOf(deps: RouteDeps, campaignId: string, sceneId: string): PartyView | null {
+  const levels = deps.vision.sceneMapOf(sceneId)?.data.levels ?? []
+  const tokens = Object.values((deps.modules.readState(campaignId, 'tokens') as TokensState | undefined)?.byScene[sceneId] ?? {})
+  const triggers = sceneTriggersOf((deps.modules.readState(campaignId, 'triggers') as TriggersState | undefined) ?? { byScene: {} }, sceneId)
+  return partyView(levels, tokens, viewedLevel(triggers, tokens, { role: 'dm', identityId: '' }, groundLevelId({ levels })))
 }
 
 // ─── Session record (session-replay plan §4) ──────────────

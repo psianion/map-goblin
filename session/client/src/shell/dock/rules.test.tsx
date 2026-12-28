@@ -68,7 +68,7 @@ const ROWS: Record<string, ZoneSize[]> = {
   'Map, Labels': [MAP_ZONES.show, MAP_ZONES.labels],
   'Map, Lights with groups': [MAP_ZONES.show, MAP_ZONES.lightsAll, MAP_ZONES.lightsByGroup, MAP_ZONES.lightsByRoom, MAP_ZONES.lights],
   Scenes: [SCENE_ZONES.scenes, SCENE_ZONES.picked],
-  Sound: [SOUND_ZONES.table, SOUND_ZONES.music, SOUND_ZONES.placed],
+  Sound: [SOUND_ZONES.table, SOUND_ZONES.music, SOUND_ZONES.board, SOUND_ZONES.placed],
   'Tokens, on the map with every kind and one picked': [
     TOKEN_ZONES.party,
     TOKEN_ZONES.npcs,
@@ -117,7 +117,12 @@ describe('the width rules', () => {
     expect(MAP_COLUMNS.lightSwitches).toMatchObject({ rows: 4, height: 28 });
     expect(SCENE_ZONES).toEqual({ scenes: { min: 330, max: 'content', first: true }, picked: { min: 380, max: 480 } });
     expect(SCENE_CARDS.scene).toEqual({ min: 200, max: 260 });
-    expect(SOUND_ZONES).toEqual({ table: { min: 110, max: 130 }, music: { min: 564, max: 744 }, placed: { min: 270, max: 'content', first: true } });
+    expect(SOUND_ZONES).toEqual({
+      table: { min: 150, max: 180 },
+      music: { min: 312, max: 392 },
+      board: { min: 376, max: 472 },
+      placed: { min: 270, max: 'content', first: true },
+    });
     expect(SOUND_CARDS).toEqual({ track: { min: 52, max: 72 }, sound: { min: 132, max: 190 } });
   });
 
@@ -181,8 +186,9 @@ describe('the width rules', () => {
     ]);
   });
 
-  it('leave the tightest rows this much at 1280: the type of a player character, and every kind of token with one picked', () => {
+  it('leave the tightest rows this much at 1280: Sound, the type of a player character, and every kind of token with one picked', () => {
     expect(zonesIn(1280)).toBe(1178);
+    expect(least(1280, ROWS.Sound!)).toBe(1177);
     expect(least(1280, ROWS['Tokens, a player character’s type']!)).toBe(1158);
     expect(least(1280, ROWS['Tokens, on the map with every kind and one picked']!)).toBe(1157);
     // Asking about a delete moves nothing before it.

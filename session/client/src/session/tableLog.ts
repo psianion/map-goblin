@@ -21,6 +21,10 @@ export interface TableLogLine {
   who: string;
   /** What they did, ready to print after the actor. */
   text: string;
+  /** The module whose log holds the line. */
+  module: 'doors' | 'fog';
+  /** The DM has sent it to the players. */
+  sent: boolean;
 }
 
 const DOOR_ACTIONS: readonly LogAction[] = [
@@ -94,7 +98,7 @@ export function tableLogLines(
   );
 
   return [...doorEntries, ...fogEntries]
-    .map((e) => {
+    .map((e, i) => {
       // A fog line names no target: it is about the whole map or a stroke of the brush.
       const named = DOOR_ACTIONS.includes(e.action) && e.targetId ? doorNames.get(e.targetId) : undefined;
       return {
@@ -102,6 +106,8 @@ export function tableLogLines(
         at: typeof e.at === 'number' ? e.at : 0,
         who: e.actor || 'Someone',
         text: logSentence(e.action, named || undefined),
+        module: i < doorEntries.length ? ('doors' as const) : ('fog' as const),
+        sent: e.sharedAt !== undefined,
       };
     })
     .filter((line) => line.text !== '')

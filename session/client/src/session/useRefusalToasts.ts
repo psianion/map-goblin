@@ -54,6 +54,9 @@ const DOCK_SENTENCES: readonly (readonly [RegExp, string | ((m: RegExpExecArray)
   // Sound.
   [/^a scene holds at most (\d+) sounds$/, (m) => `This scene already has ${m[1]} sounds, the most it can hold. Delete one first.`],
   [/^no such sound$/, 'That sound is no longer on this scene.'],
+  [/^a table plays at most (\d+) loops$/, (m) => `The table already plays ${m[1]} sounds, the most at once. Stop one first.`],
+  [/^that loop is already playing$/, 'That sound is already playing.'],
+  [/^no such loop$/, 'That sound has already stopped.'],
   // Tokens. A tile dropped where its character stands already, a full scene, a full library.
   [/^(.+) is already on the map$/, (m) => `${m[1]} is already on the map.`],
   [/^this scene is full$/, 'This scene has as many tokens as it can hold. Take one off the map first.'],

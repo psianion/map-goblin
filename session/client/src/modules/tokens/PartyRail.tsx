@@ -25,7 +25,7 @@ import { useSeatPill, type Pill, type PillSeat } from '../rolls/rollPills';
 import { prefersReducedMotion } from '../../session/motion';
 import { useTableShell } from '../../shell/tableShell';
 import { BADGE_ICON } from './badgeIcons';
-import { CardAction, ConditionsSection, HeadText, HpShort, HpSection, Sec } from './cardParts';
+import { CardAction, ConditionsSection, HeadText, HpShort, HpSection, LightSection, Sec } from './cardParts';
 import { useTokenInteraction } from './drag';
 import { pickCombatant } from './opener';
 import {
@@ -45,6 +45,7 @@ import {
 } from './railData';
 import { railMotion } from './railMotion';
 import { sendTokens } from './play';
+import { DEFAULT_LIGHT } from './sight';
 import { ConditionMarks, Mark, RowButton } from './SheetMarks';
 import { badgeTip, deathSavesOf, deathSaveTip, isDown, overflowTip } from './tokenMarks';
 import { TokenPortrait } from './TokenPortrait';
@@ -183,7 +184,19 @@ function Tile({ value, label }: { value: ReactNode; label: string }) {
   );
 }
 
-/** The DM's card body (plan 6.3), top to bottom: who, hit points, numbers, abilities, conditions, rolls, actions. */
+/**
+ * A character's light goes through its type, so it follows them to other scenes. The token itself
+ * is written when it has no type, or when only it disagrees with its type.
+ */
+function setCarriedLight(entry: RailEntry, defId: string | null | undefined, on: boolean): void {
+  const tokens = useSessionStore.getState().session?.modules.tokens as TokensState | undefined;
+  const def = defId ? tokens?.library?.[defId] : undefined;
+  const light = on ? DEFAULT_LIGHT : null;
+  if (def && !!def.light !== on) sendTokens('library-upsert', { id: def.id, light });
+  else if (entry.token) sendTokens('update', { id: entry.token.id, light });
+}
+
+/** The DM's card body (plan 6.3), top to bottom: who, hit points, numbers, abilities, conditions, rolls, light, actions. */
 function RailCardBody({ entry }: { entry: RailEntry }) {
   const t = railSubject(entry)!;
   const rolls = useModuleState<RollsState>('rolls');
@@ -285,6 +298,7 @@ function RailCardBody({ entry }: { entry: RailEntry }) {
           )}
         </Sec>
       )}
+      <LightSection on={!!t.light} onChange={(on) => setCarriedLight(entry, defId, on)} testId="rail-card" />
       <Sec>
         <div className="grid grid-cols-2 gap-1.5">
           {token ? (

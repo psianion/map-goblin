@@ -28,9 +28,9 @@ export function PreppedNotice({ loading, error, retry, none }: { loading: boolea
 const PRESS_MS = 1000;
 
 /**
- * A prepared encounter: its name, who is in it, and Spawn. Once it has been spawned the button
- * reads "Spawn again" and asks first, in place of the roster. A press is good for one spawn: until
- * the server's stamp arrives, or a second passes, another does nothing.
+ * A prepared encounter: its name, where it is, who is in it, and Spawn. Once it has been spawned
+ * the button reads "Spawn again" and asks first, in place of the roster. A press is good for one
+ * spawn: until the server's stamp arrives, or a second passes, another does nothing.
  */
 export function PreppedCard({ encounter, testId, spawnTestId }: { encounter: PreppedEncounter; testId: string; spawnTestId: string }) {
   const spawnedAt = useSpawnedAt(encounter.roomId);
@@ -44,6 +44,9 @@ export function PreppedCard({ encounter, testId, spawnTestId }: { encounter: Pre
     setAsking(false);
     spawnEncounter(encounter.roomId);
   };
+  // One that cannot spawn gives its second line to the reason: where and who share the first.
+  const place = encounter.inert ? '' : encounter.place;
+  const roster = encounter.inert && encounter.place ? `${encounter.place} · ${encounter.roster}` : encounter.roster;
   const name = (
     <span className={cn(CARD_NAME, 'truncate')} title={encounter.label}>
       {encounter.label}
@@ -73,8 +76,13 @@ export function PreppedCard({ encounter, testId, spawnTestId }: { encounter: Pre
     <li className={cn(CARD, 'justify-between')} data-testid={testId}>
       <span className="flex min-w-0 flex-col gap-0.5">
         {name}
-        <span className={cn(NOTE, encounter.inert ? 'truncate' : 'line-clamp-2')} title={encounter.roster}>
-          {encounter.roster}
+        {place && (
+          <span className={cn(NOTE, 'truncate')} title={place} data-testid={`${testId}-place`}>
+            {place}
+          </span>
+        )}
+        <span className={cn(NOTE, encounter.inert ? 'truncate' : 'line-clamp-2', place && 'text-text-2')} title={roster}>
+          {roster}
         </span>
         {encounter.inert && <Reason data-testid={`${spawnTestId}-why`}>{spawnRefusal(encounter.inert)}</Reason>}
       </span>

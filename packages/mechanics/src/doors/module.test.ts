@@ -439,23 +439,50 @@ describe('the table log (§2.4.3)', () => {
   describe('per-seat cut', () => {
     const fogged = (...ids: string[]) => doorsModule(() => AUTHORED, () => new Set(ids)).redact!
 
-    it('keeps a line only for a seat that holds the door it names', () => {
-      const state = fire(fire(empty, DM, 'toggle', { id: 'oak' }), DM, 'lock', { id: 'iron' })
+    /** Every line of the log, sent to the players. */
+    const sendAll = (state: DoorsState) =>
+      state.log!.reduce((s, e) => fire(s, DM, 'share-line', { lineId: e.id }), state)
+
+    it('holds every line back from the players, the DM’s and their own, until the DM sends it', () => {
+      const state = fire(fire(empty, DM, 'toggle', { id: 'oak' }), P1, 'toggle', { id: 'oak' })
+      const redact = fogged('oak')
+      expect(redact(state, P1).log).toEqual([])
+      expect(redact(state, DM).log).toHaveLength(2)
+      const [opened, closed] = state.log!
+      const sent = fire({ ...state, log: [{ ...opened!, at: 5 }, closed!] }, DM, 'share-line', { lineId: opened!.id })
+      // The players read it at the time it was sent; the DM keeps the time it happened.
+      const at = sent.log![0]!.sharedAt!
+      expect(at).toBeGreaterThan(5)
+      expect(sent.log![0]!.at).toBe(5)
+      expect(redact(sent, P1).log).toEqual([{ ...opened, at, sharedAt: at }])
+      // The same line objects every time, so an unchanged log is not sent again.
+      expect(redact(sent, P1).log![0]).toBe(redact(sent, P1).log![0])
+      expect(fire(sent, DM, 'share-line', { lineId: opened!.id }).log![0]!.sharedAt).toBe(at)
+    })
+
+    it('is the DM’s to send, and refuses a line the log does not hold', () => {
+      expect(run(empty, P1, 'share-line', { lineId: 'x' }).error?.code).toBe('unauthorized')
+      expect(run(empty, DM, 'share-line', { lineId: 'x' }).error?.code).toBe('invalid-command')
+    })
+
+    it('keeps a sent line only for a seat that holds the door it names', () => {
+      const state = sendAll(fire(fire(empty, DM, 'toggle', { id: 'oak' }), DM, 'lock', { id: 'iron' }))
       expect(fogged('oak')(state, P1).log?.map((e) => e.targetId)).toEqual(['oak'])
       expect(fogged()(state, P1).log).toEqual([])
       expect(fogged('oak')(state, DM).log).toHaveLength(2)
     })
 
     it('withholds a secret reveal until the seat holds the door', () => {
-      const state = fire(empty, DM, 'reveal-secret', { id: 'bookcase' })
+      const state = sendAll(fire(empty, DM, 'reveal-secret', { id: 'bookcase' }))
       // The room is unexplored: the reveal is not merely nameless, it is absent.
       expect(fogged()(state, P1).log).toEqual([])
       expect(fogged('bookcase')(state, P1).log?.[0]).toMatchObject({ action: 'revealed-secret' })
     })
 
     it('stays idempotent', () => {
-      const state = fire(empty, DM, 'toggle', { id: 'oak' })
+      const state = sendAll(fire(empty, DM, 'toggle', { id: 'oak' }))
       const once = fogged('oak')(state, P1)
+      expect(once.log).toHaveLength(1)
       expect(fogged('oak')(once, P1)).toEqual(once)
     })
   })

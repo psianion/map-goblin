@@ -29,7 +29,7 @@ import { log as defaultLog } from '../lib/log'
 import type { AttachedFile, ContainerSpec } from '../lib/ui'
 import { placeholderThumb } from '../render/placeholder'
 import type { GoblinEvent, InitiativeState, Observer, StoryWire } from './observer'
-import type { GoblinRest } from './rest'
+import type { GoblinRest, GoblinView } from './rest'
 import { chunkLines, createSessionLog, mapNames, type LogLine } from './session-log'
 import { createSessionStats, type SeatView, type SessionStats } from './session-stats'
 
@@ -52,6 +52,12 @@ export interface MapPicture {
 
 const pictureExt = (mime: string): string =>
   mime.includes('png') ? 'png' : mime.includes('jpeg') || mime.includes('jpg') ? 'jpg' : 'webp'
+
+/** A picture the table gave, named for the card it goes on. */
+const pictureOf = (view: GoblinView, sceneId: string): MapPicture => {
+  const at = Date.now()
+  return { bytes: view.bytes, mime: view.mime, sceneId: view.sceneId ?? sceneId, at, name: `map-${at}.${pictureExt(view.mime)}` }
+}
 
 const fileOf = (picture: MapPicture): AttachedFile => ({ name: picture.name, data: picture.bytes })
 
@@ -429,14 +435,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       try {
         const view = await deps.rest.requestView(tokenOf(campaign), entry.sessionId)
         if (view === 'not-available') return undefined
-        const at = Date.now()
-        const picture: MapPicture = {
-          bytes: view.bytes,
-          mime: view.mime,
-          sceneId: view.sceneId ?? wanted,
-          at,
-          name: `map-${at}.${pictureExt(view.mime)}`,
-        }
+        const picture = pictureOf(view, wanted)
         entry.picture = picture
         // The table answered with another scene than the one asked for: it is kept under its own
         // scene, but never handed out as this one.
@@ -450,6 +449,18 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     })()
     entry.capturing = { promise, scene: wanted }
     return promise
+  }
+
+  /** The picture the server took of the party as the table closed, whoever closed it; none when it
+   * took none, and a failure is logged and reads as none. */
+  async function closingPicture(campaign: Campaign, sessionId: string): Promise<MapPicture | undefined> {
+    try {
+      const view = await deps.rest.closingPicture(tokenOf(campaign), sessionId)
+      return view ? pictureOf(view, '') : undefined
+    } catch (error) {
+      logger.warn('closing picture request failed', { error: String(error) })
+      return undefined
+    }
   }
 
   const sceneNameOf = (entry: Running): string | null => {
@@ -566,8 +577,8 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
 
   async function finalizeOnce(campaign: Campaign, sessionId: string): Promise<SessionRecap> {
     const entry = running.get(sessionId)
-    // Taken before the entry goes: the end card carries the last picture the table gave.
-    const picture = entry?.picture
+    // Taken before the entry goes: the end card carries it when the table closed without a picture.
+    const last = entry?.picture
     entry?.refresh.cancel()
     entry?.logFlush.cancel()
     entry?.stopLog()
@@ -619,6 +630,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     }
 
     // One card, in the DM channel only: the replay is the DM's, so the players' board just closes.
+    const picture = (await closingPicture(campaign, sessionId)) ?? last
     const banner = await deps.campaignBanner(campaign)
     await deps
       .announce(
@@ -696,10 +708,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     end: async (campaign) => {
       const row = deps.sessions.live().find((s) => s.campaignId === campaign.goblinCampaignId)
       if (!row) throw userInput("There's no session running for this campaign.")
-      // A fresh picture before the table closes: after that there is no DM tab to ask. Not
-      // available leaves the last one cached, which is what the card then carries.
-      const entry = running.get(row.goblinSessionId)
-      if (entry) await capture(entry, campaign)
+      // The server takes the closing picture before it ends the table, so this can take some seconds.
       // Told to the server first: it is the authority, and its `session-ended` broadcast is
       // what tells the players' clients. Finalizing anyway means a server that already
       // closed the table (or never heard) still closes the board.

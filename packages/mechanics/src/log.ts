@@ -12,6 +12,7 @@
 // says "a door" when it holds nothing — the same rule `doorRefusal` follows.
 
 import type { ModuleContext } from './contract'
+import { bad } from './tokens/validate'
 
 export type LogAction =
   // doors
@@ -39,7 +40,12 @@ export interface LogEntry {
   sceneId: string
   /** Door or room the line is about. Absent for a whole-scene action. */
   targetId?: string
+  /** When the DM sent the line to the players, server time. Absent: held, the DM's alone. */
+  sharedAt?: number
 }
+
+/** A log line the DM may send to the players. */
+type Sendable = Pick<LogEntry, 'id' | 'at' | 'sharedAt'>
 
 /** A state slice that carries log lines. Optional: campaigns predate the log. */
 export interface Logged {
@@ -72,6 +78,29 @@ export function logged(
   }
   return [...(log ?? []), line].slice(-MAX_LOG_ENTRIES)
 }
+
+/** The log with one line sent to the players. A line already sent keeps the time it was sent. */
+export function shareLine<T extends Sendable>(log: readonly T[] | undefined, lineId: string): T[] {
+  if (!log?.some((line) => line.id === lineId)) bad('no such line in the log')
+  return log.map((line) => (line.id === lineId && line.sharedAt === undefined ? { ...line, sharedAt: Date.now() } : line))
+}
+
+const sentLines = new WeakMap<object, unknown>()
+
+/**
+ * A sent line as the players read it: at the time it was sent. One object per line, so the frame
+ * diff, which compares lines by reference, does not send an unchanged log again.
+ */
+export function asSent<T extends Sendable>(line: T): T {
+  if (line.sharedAt === undefined || line.at === line.sharedAt) return line
+  let sent = sentLines.get(line) as T | undefined
+  if (!sent) sentLines.set(line, (sent = { ...line, at: line.sharedAt }))
+  return sent
+}
+
+/** The lines the DM sent, as the players read them. */
+export const sentLog = (log: readonly LogEntry[] | undefined): LogEntry[] | undefined =>
+  log?.filter((line) => line.sharedAt !== undefined).map(asSent)
 
 /** Who ran the command, by the roster's own name for them — null if no roster knows them. */
 export function actorOf(ctx: Pick<ModuleContext<unknown>, 'sender' | 'players'>): string | null {

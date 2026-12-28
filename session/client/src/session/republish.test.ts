@@ -43,6 +43,12 @@ describe('republish notice', () => {
     expect(info).toHaveBeenCalledTimes(1);
   });
 
+  it('tells the DM only: a player gets the new map with no notice', () => {
+    useSessionStore.setState({ you: { ...dm, role: 'player' } });
+    useSessionStore.getState().applyServerMessage({ type: 'scene-changed', sceneId: 'a', mapId: 'm4' });
+    expect(info).not.toHaveBeenCalled();
+  });
+
   it('stays quiet on a switch to another scene', () => {
     useSessionStore.getState().applyServerMessage({ type: 'scene-changed', sceneId: 'b', mapId: 'mb' });
     expect(info).not.toHaveBeenCalled();

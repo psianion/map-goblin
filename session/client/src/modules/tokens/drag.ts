@@ -265,6 +265,20 @@ export function hitTest(tokens: readonly Token[], x: number, y: number): Token |
   return best;
 }
 
+/**
+ * The token a pointer means: the topmost one this seat may drag, else the topmost. Tokens may
+ * share a cell, and the one on top may be somebody else's.
+ */
+export function pickToken(
+  tokens: readonly Token[],
+  x: number,
+  y: number,
+  role: Role | undefined,
+  identityId: string | undefined,
+): Token | undefined {
+  return hitTest(tokens.filter((t) => canDrag(t, role, identityId)), x, y) ?? hitTest(tokens, x, y);
+}
+
 const send = (action: string, payload: unknown, group?: string, streamed?: boolean): void =>
   useSessionStore.getState().sendCommand('tokens', action, payload, group, streamed);
 
@@ -344,6 +358,10 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     const rect = canvas.getBoundingClientRect();
     return engine.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
   };
+  const tokenAt = (x: number, y: number): Token | undefined => {
+    const { you } = useSessionStore.getState();
+    return pickToken(layer.tokens(), x, y, you?.role, you?.identityId);
+  };
   /**
    * Claiming the gesture. The camera pan listener sits on the canvas's parent, so
    * `stopPropagation` is what tells it "I grabbed a token" — but the door overlay listens
@@ -380,7 +398,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
       return;
     }
 
-    const token = hitTest(layer.tokens(), x, y);
+    const token = tokenAt(x, y);
     if (!token) {
       // A press on the bare map shuts the rail card too.
       if (!e.shiftKey) {
@@ -431,7 +449,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
         const { x, y } = worldOf(e);
         if (!lastPoint) useTokenInteraction.setState({ pointed: true });
         lastPoint = { x, y };
-        useTokenInteraction.getState().setHovered(hitTest(layer.tokens(), x, y)?.id ?? null);
+        useTokenInteraction.getState().setHovered(tokenAt(x, y)?.id ?? null);
       }
       return;
     }
@@ -480,7 +498,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     press = null;
     if (pressed && !drag?.moved) {
       const { x, y } = worldOf(e);
-      const token = hitTest(layer.tokens(), x, y);
+      const token = tokenAt(x, y);
       if (token?.id === pressed) openTokenCard(token);
     }
     if (!drag) return;

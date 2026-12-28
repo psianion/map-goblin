@@ -232,6 +232,14 @@ async function table(server: RunningServer) {
     expect(state<InitiativeState>('initiative')).toMatchObject({ status: 'gathering', sceneId: SCENE })
     expect(onScene().filter((tok) => tok.name.startsWith('Goblin'))).toHaveLength(2)
   }
+  /** Two loops over the table and a one-shot fired. */
+  const makeNoise = async () => {
+    dm.command('sound', 'loop-add', { soundId: 'ghost-whispers' })
+    dm.command('sound', 'loop-add', { soundId: 'creaking-floor' })
+    dm.command('sound', 'play', { soundId: 'woman-scream' })
+    await dm.until(() => (state<SoundState>('sound')?.shots ?? []).length === 1)
+    expect(state<SoundState>('sound').loops).toHaveLength(2)
+  }
   const writes = (id: string) => {
     server.journal.flush()
     return server.stores.journal
@@ -244,7 +252,7 @@ async function table(server: RunningServer) {
   const home = async () =>
     (await call(server, 'POST', '/api/home', { body: { dm: [{ campaignId, token: dmToken }], seats: [{ campaignId, token: playerToken }] } }))
       .body as unknown as HomeResponse
-  return { server, campaignId, dmToken, playerToken, playerId, sessionId, opened, dm, player, state, onScene, start, setUp, play, writes, home }
+  return { server, campaignId, dmToken, playerToken, playerId, sessionId, opened, dm, player, state, onScene, start, setUp, play, makeNoise, writes, home }
 }
 
 // ── Reset map ──────────────────────────────────────────────────────────────────
@@ -415,6 +423,28 @@ describe('Reset session (POST /api/sessions/:id/reset)', () => {
     })
   })
 
+  it('brings back no loop or shot, even one playing at Start', async () => {
+    await withTable(async (t) => {
+      await t.setUp()
+      await t.makeNoise()
+      await t.start()
+      expect((t.server.stores.sessionStart.get(t.sessionId)!.modules.sound as SoundState).loops).toHaveLength(2)
+      expect((await call(t.server, 'POST', `/api/sessions/${t.sessionId}/reset`, { token: t.dmToken })).status).toBe(200)
+      expect(t.state<SoundState>('sound')).toMatchObject({ loops: [], shots: [] })
+      expect(t.state<SoundState>('sound').byScene[SCENE]).toHaveLength(1)
+    })
+  })
+
+  it('asks for no closing picture in a campaign without the bot, and mints the bot no seat', async () => {
+    await withTable(async (t) => {
+      await t.start()
+      expect((await call(t.server, 'POST', `/api/sessions/${t.sessionId}/reset`, { token: t.dmToken })).status).toBe(200)
+      expect(t.dm.frames.some((m) => m.type === 'view-request')).toBe(false)
+      expect(t.server.stores.identities.findService(t.campaignId, 'dm')).toBeUndefined()
+      expect(t.server.stores.identities.findService(t.campaignId, 'player')).toBeUndefined()
+    })
+  })
+
   it('a republished map and a deleted scene come through it', async () => {
     await withTable(async (t) => {
       // State on the second scene before Start, so the snapshot holds it.
@@ -459,6 +489,35 @@ describe('Reset session (POST /api/sessions/:id/reset)', () => {
       expect(pcs).toHaveLength(1)
       expect(pcs[0]!.ownerIdentityId).toBeUndefined()
       expect(pcs[0]!.ownerName).toBeUndefined()
+    })
+  })
+})
+
+// ── Close ──────────────────────────────────────────────────────────────────────
+
+describe('Close (POST /api/sessions/:id/end)', () => {
+  it('stops the loops and shots, keeps the placed sounds, and tells the record before it closes', async () => {
+    await withTable(async (t) => {
+      await t.setUp()
+      await t.start()
+      await t.makeNoise()
+      const { music } = t.state<SoundState>('sound')
+      expect((await call(t.server, 'POST', `/api/sessions/${t.sessionId}/end`, { token: t.dmToken })).status).toBe(200)
+      expect(t.state<SoundState>('sound')).toMatchObject({ on: true, music, loops: [], shots: [] })
+      expect(t.state<SoundState>('sound').byScene[SCENE]).toHaveLength(1)
+      expect(t.writes(t.sessionId).at(-1)).toMatchObject({ module: 'sound', action: 'close' })
+      expect(t.server.stores.journal.rows(t.sessionId).at(-1)!.kind).toBe('close')
+    })
+  })
+
+  it('writes nothing when no loop or shot was played', async () => {
+    await withTable(async (t) => {
+      await t.setUp()
+      await t.start()
+      const before = t.state<SoundState>('sound')
+      expect((await call(t.server, 'POST', `/api/sessions/${t.sessionId}/end`, { token: t.dmToken })).status).toBe(200)
+      expect(t.state<SoundState>('sound')).toEqual(before)
+      expect(t.writes(t.sessionId).some((w) => w.action === 'close')).toBe(false)
     })
   })
 })

@@ -87,9 +87,9 @@ describe('moving, selecting, opening (plan 4)', () => {
     const engine = { canvas: () => canvas, screenToWorld: (x: number, y: number) => ({ x, y }) } as unknown as RenderEngine;
     const layer: TokenLayer = { tokens: () => tokens, placeAt: () => {}, setDragging: () => {}, settleAt: () => {} };
     const detach = attachTokenInput(engine, layer);
-    const fire = (type: string, x: number, y: number, shiftKey = false) => {
+    const fire = (type: string, x: number, y: number, shiftKey = false, buttons = 1) => {
       for (const fn of listeners[type] ?? []) {
-        fn({ button: 0, clientX: x, clientY: y, pointerId: 1, shiftKey, buttons: 1, stopPropagation() {}, stopImmediatePropagation() {}, preventDefault() {} });
+        fn({ button: 0, clientX: x, clientY: y, pointerId: 1, shiftKey, buttons, stopPropagation() {}, stopImmediatePropagation() {}, preventDefault() {} });
       }
     };
     return { fire, detach };
@@ -125,6 +125,24 @@ describe('moving, selecting, opening (plan 4)', () => {
     h.fire('pointerup', 8.5, 0.5);
     expect(useTokenInteraction.getState().railPeek).toBe(YARA.identityId);
     h.detach();
+  });
+
+  it('two players in one cell: each presses, hovers and opens their own token, whichever is on top', () => {
+    const under = { ...bram, x: 8.5 };
+    for (const [me, id] of [[BRAM, 'bram'], [YARA, 'yara']] as const) {
+      for (const order of [[under, yara], [yara, under]]) {
+        reset();
+        seat({ tokens: tokensState(order, library) }, me);
+        const h = harness(order);
+        h.fire('pointermove', 8.5, 0.5, false, 0);
+        expect(useTokenInteraction.getState().hoveredId).toBe(id);
+        h.fire('pointerdown', 8.5, 0.5);
+        expect(useTokenInteraction.getState()).toMatchObject({ selectedId: id, draggingId: id });
+        h.fire('pointerup', 8.5, 0.5);
+        expect(useTokenInteraction.getState()).toMatchObject({ selectedId: id, draggingId: null, cardOpen: true });
+        h.detach();
+      }
+    }
   });
 
   it('a cancelled press, or one that ends off the token, opens nothing', () => {

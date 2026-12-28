@@ -75,6 +75,39 @@ describe('a click on a line', () => {
   });
 });
 
+describe('a line the players get only from the DM', () => {
+  const held = (over: Record<string, unknown> = {}) => ({ doors: { byScene: {}, log: [{ id: 'd1', at: AT, sceneId: 'scene-1', actor: 'Deb', action: 'opened', ...over }] } });
+
+  it('carries a Send to players button for the DM, named on focus', async () => {
+    const spy = open([], DM, held());
+    const button = screen.getByRole('button', { name: 'Send to players' });
+    fireEvent.click(button);
+    expect(sent(spy)).toEqual([['doors', 'share-line', { sceneId: 'scene-1', lineId: 'd1' }]]);
+    await act(async () => {
+      button.focus();
+      fireEvent.focus(button);
+    });
+    expect((await screen.findAllByText('Send to players')).some((el) => el.getAttribute('data-slot') === 'tooltip-content')).toBe(true);
+  });
+
+  it('shows a sent mark in the button’s place once sent', () => {
+    open([], DM, held({ sharedAt: AT + 5 }));
+    expect(screen.queryByTestId('log-send')).toBeNull();
+    expect(screen.getByTestId('log-sent').textContent).toBe('sent');
+  });
+
+  it('shows a player the line alone, and no button in a replay', () => {
+    open([], BRAM, held({ sharedAt: AT }));
+    expect(screen.getByTestId('game-log').textContent).toContain('Deb opened a door');
+    expect(screen.queryByTestId('log-sent')).toBeNull();
+    cleanup();
+    setReplaying(true, 0, vi.fn());
+    open([], DM, held());
+    expect(screen.queryByTestId('log-send')).toBeNull();
+    setReplaying(false);
+  });
+});
+
 describe('a log line without a kind', () => {
   it('reads exactly as it did before kinds existed', () => {
     open([row({ title: 'Stealth', total: 17, formula: '2d20kh1+5', breakdown: '12 + 5' })]);

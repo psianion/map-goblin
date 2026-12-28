@@ -1,6 +1,7 @@
 // @sound — table sound, read through `window.__soundProbe()`: the lobby track in the lobby, the
 // table track after Start, the combat track while initiative runs, and a placed sound whose gain
-// rises as a player's token walks toward it and drops to nothing behind a closed door. Nothing
+// rises as a player's token walks toward it and drops to nothing behind a closed door. Then the
+// Board: a loop under the music and a one-shot over both, for every seat. Nothing
 // here listens; the probe reports what each tab's mixer is playing and at what gain.
 import type { Page } from '@playwright/test';
 import { expect, startTable, test } from './fixtures';
@@ -13,7 +14,7 @@ interface ProbeVoice {
   muffled: boolean;
 }
 
-type SoundSlice = { music: Record<'lobby' | 'table' | 'combat', string | null>; byScene: Record<string, { id: string }[]> };
+type SoundSlice = { music: Record<'lobby' | 'table' | 'combat', string | null>; byScene: Record<string, { id: string }[]>; loops: { id: string; soundId: string }[]; shots: { soundId: string }[] };
 
 interface TablePage {
   __soundProbe?: () => { state: string; voices: ProbeVoice[] };
@@ -137,5 +138,37 @@ test.describe('@sound table sound', () => {
     await send(dm, 'doors', 'toggle', { sceneId, id: door.id });
     await expect.poll(() => doorOpen(dm, door.id)).toBe(false);
     await expect.poll(() => placedGain(sam, placedId), { timeout: 15_000 }).toBe(0);
+  });
+
+  test('whispers under the music for every seat, then a scream, one press each', async ({ hostSession, joinAsPlayer }) => {
+    const dm = hostSession.page;
+    const sam = await joinAsPlayer('Sam');
+    await expect(sam.getByTestId('lobby')).toBeVisible();
+    await startTable(dm, sam, 'Bram');
+    const music = (await soundSlice(dm))!.music.table;
+    for (const page of [dm, sam]) await expect.poll(() => musicNow(page), { timeout: 30_000 }).toBe(music);
+
+    await dm.getByTestId('dock-tab-sound').click();
+    const whispers = dm.getByTestId('sound-board-ghost-whispers');
+    await whispers.click();
+    await expect(whispers).toHaveAttribute('aria-pressed', 'true');
+    const loopId = (await soundSlice(dm))!.loops[0]!.id;
+    const loopOf = async (page: Page) => (await voices(page)).find((v) => v.key === `loop:${loopId}`);
+    for (const page of [dm, sam]) {
+      await expect.poll(() => loopOf(page), { timeout: 15_000 }).toMatchObject({ soundId: 'ghost-whispers', bus: 'sounds', gain: 0.5, muffled: false });
+      expect(await musicNow(page)).toBe(music);
+    }
+
+    // A one-shot is no voice of its own in the probe: its file is fetched to be played, once.
+    const fetched = sam.waitForResponse((r) => r.url().includes('/sounds/woman-scream') && r.ok());
+    await dm.getByTestId('sound-board-woman-scream').click();
+    await fetched;
+    await expect.poll(async () => (await soundSlice(sam))?.shots.map((s) => s.soundId)).toEqual(['woman-scream']);
+    expect(await musicNow(sam)).toBe(music);
+    expect(await loopOf(sam)).toBeDefined();
+
+    await dm.getByRole('button', { name: 'Stop Whispers' }).click();
+    for (const page of [dm, sam]) await expect.poll(() => loopOf(page)).toBeUndefined();
+    expect(await musicNow(sam)).toBe(music);
   });
 });

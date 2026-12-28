@@ -84,6 +84,12 @@ export interface InitiativeDeps {
    * a DM seat, keeps those out of Discord. Asked once per redact for a DM, only while a fight is on.
    */
   tokensUnseenOf?(sceneId: string): ReadonlySet<string> | null
+  /**
+   * The fight is about to begin, with these tokens in it. The server shows the ones an encounter
+   * spawned hidden (internal `tokens.reveal`), before the order is written, so the first running
+   * state anyone is sent already lists them; one undo takes both back.
+   */
+  onBegin?(tokenIds: readonly string[], ctx: Omit<Ctx, 'state' | 'setState'>): void
 }
 
 export function createInitiativeModule(deps: InitiativeDeps = {}): GameModule<InitiativeState> {
@@ -187,7 +193,7 @@ function run(action: string, p: Payload, ctx: Ctx, deps: InitiativeDeps): void {
     case 'set':
       return set(p, ctx)
     case 'begin':
-      return begin(ctx)
+      return begin(ctx, deps)
     case 'next':
       return next(ctx)
     case 'previous':
@@ -338,10 +344,11 @@ function set(p: Payload, ctx: Ctx): void {
   ctx.setState({ ...state, entries, log: note(state.log, `${entry.name} rolls initiative: ${rolled}`, [entry]) })
 }
 
-function begin(ctx: Ctx): void {
+function begin(ctx: Ctx, deps: InitiativeDeps): void {
   const state = ctx.state
   if (state.status !== 'gathering') bad('this encounter is not gathering initiative')
   const entries = ordered(state.entries)
+  deps.onBegin?.(entries.flatMap((e) => (e.tokenId ? [e.tokenId] : [])), ctx)
   ctx.setState({
     ...state,
     status: 'running',

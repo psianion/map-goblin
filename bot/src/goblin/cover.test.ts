@@ -44,6 +44,7 @@ function harness(getCover: GoblinRest['getCover'], tokens: 'fresh' | 'none' = 'f
     linkDiscord: unused,
     dmLink: unused,
     requestView: unused,
+    closingPicture: unused,
     getCover: async (token, campaignId) => {
       asked.push(`${token.split('.')[1]}/${campaignId}`)
       return getCover(token, campaignId)

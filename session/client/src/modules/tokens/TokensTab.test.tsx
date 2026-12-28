@@ -368,6 +368,26 @@ describe('Prepped encounters in the Library', () => {
     expect(screen.getByText('No prepared encounter matches the search.')).toBeTruthy();
   });
 
+  it('says the room and floor each is in, and lists the floor the DM looks at first', async () => {
+    const layer = (levelId: string, rooms: object[]) => ({ id: levelId, type: 'dungeon', levelId, children: [], rooms });
+    const levels = [{ id: 'up', name: 'Third Floor' }, { id: 'ground', name: 'Level 1' }];
+    const before = useStore.getState().layers;
+    useStore.setState({ levels, layers: [layer('up', [{ id: 'r2', name: 'Armory', number: 11 }]), layer('ground', [{ id: 'r1', name: 'Hall' }])] } as never);
+    prep.answer = () => Promise.resolve({ ...prepared, resolvedRooms: [{ roomId: 'r1' }, { roomId: 'r2' }] });
+    const looking = (dmLevelId: string) => ({ tokens: tokensState([], library), triggers: { byScene: { 'scene-1': { dmLevelId, lightEdits: {}, lightOverrides: {}, fired: {} } } } });
+    const places = () => screen.getAllByTestId('prepped-encounter-place').map((p) => p.textContent);
+    seat(looking('up'));
+    render(<TokensTab />);
+    await screen.findAllByTestId('prepped-encounter');
+    expect(places()).toEqual(['11 · Armory · Third Floor', 'Hall · Level 1']);
+    act(() => void seat(looking('ground')));
+    expect(places()).toEqual(['Hall · Level 1', '11 · Armory · Third Floor']);
+    // One floor: the room alone.
+    act(() => useStore.setState({ levels: [levels[1]] } as never));
+    expect(places()).toEqual(['Hall', '11 · Armory']);
+    act(() => useStore.setState({ levels: [], layers: before } as never));
+  });
+
   it('spawns once per press, and asks before a second wave', async () => {
     prep.answer = () => Promise.resolve(prepared);
     const spy = seat({ tokens: tokensState([], library) });
