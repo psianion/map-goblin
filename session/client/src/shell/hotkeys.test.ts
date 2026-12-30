@@ -353,6 +353,14 @@ describe('table hotkeys', () => {
     expect(shortcutTable('player').find((s) => s.title === 'Undo')).toBeUndefined();
   });
 
+  it('gives a player the four walk keys, in the list and claimed, and the DM neither', () => {
+    const walk = (role: 'dm' | 'player') => shortcutTable(role).flatMap((s) => s.rows).find((r) => r.id === 'walk');
+    expect(walk('player')).toEqual({ id: 'walk', label: 'Walk your token', keys: ['W', 'A', 'S', 'D'] });
+    expect(walk('dm')).toBeUndefined();
+    for (const key of ['w', 'a', 's', 'd']) expect(keyClaims('player').get(key)).toEqual(['walk']);
+    expect(keyClaims('dm').get('w')).toEqual(['shell:Clear fog']);
+  });
+
   it('has no key claimed twice for either role', () => {
     for (const role of ['dm', 'player'] as const) {
       const doubles = [...keyClaims(role)].filter(([, by]) => by.length > 1);

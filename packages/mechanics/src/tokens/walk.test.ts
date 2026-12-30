@@ -276,6 +276,62 @@ describe('a square at least half clear of the walls', () => {
   })
 })
 
+describe('one step of the walk keys', () => {
+  const go = (v: WalkView, from: [number, number], to: [number, number], step = true, cells = 1) =>
+    walkRefusal(v, { x: from[0], y: from[1] }, { x: to[0], y: to[1] }, cells, step)
+  // A wall down x = 2 from the top to y = 2, with open floor under it.
+  const wall = view([{ x1: 2, y1: 0, x2: 2, y2: 2, reach: 0.25 }], 5, 5)
+  const door = view(
+    [
+      { x1: 2, y1: 0, x2: 2, y2: 2, reach: 0.25 },
+      { x1: 2, y1: 2, x2: 2, y2: 3, doorId: 'd1' },
+    ],
+    5,
+    5,
+  )
+
+  it('refuses the far side of a wall, either way, though a way round exists', () => {
+    expect(go(wall, [1.5, 0.5], [2.5, 0.5])).toBe('move-blocked: that space cannot be occupied')
+    expect(go(wall, [2.5, 0.5], [1.5, 0.5])).toMatch(/^move-blocked/)
+    expect(go(wall, [1.5, 0.5], [2.5, 0.5], false)).toBeNull()
+    expect(go(wall, [1.5, 0.5], [1.5, 1.5])).toBeNull()
+    expect(go(wall, [1.5, 2.5], [2.5, 2.5])).toBeNull()
+  })
+
+  it('takes a diagonal past the wall’s end only where the grid does', () => {
+    expect(go(wall, [1.5, 1.5], [2.5, 2.5])).toMatch(/^move-blocked/)
+    expect(go(wall, [2.5, 1.5], [1.5, 2.5])).toMatch(/^move-blocked/)
+    expect(go(wall, [1.5, 2.5], [2.5, 3.5])).toBeNull()
+    expect(go(wall, [2.5, 2.5], [1.5, 3.5])).toBeNull()
+  })
+
+  it('names the shut or locked door it meets, and never one the seat does not hold', () => {
+    expect(go(door, [1.5, 2.5], [2.5, 2.5])).toBe('door-closed d1: that space cannot be occupied')
+    expect(go({ ...door, doorLocked: () => true }, [1.5, 2.5], [2.5, 2.5])).toBe('door-locked d1: that space cannot be occupied')
+    expect(go({ ...door, heldDoor: () => false }, [1.5, 2.5], [2.5, 2.5])).toBe('move-blocked: that space cannot be occupied')
+  })
+
+  it('gives a refusing crossing its own words', () => {
+    const cliff = view([{ x1: 2, y1: 0, x2: 2, y2: 3, crossing: 'CROSSING_BLOCKED impassable: Impassable' }], 5, 5)
+    expect(go(cliff, [1.5, 0.5], [2.5, 0.5])).toBe('CROSSING_BLOCKED impassable: Impassable')
+  })
+
+  it('refuses no ground, solid ground and unknown ground as a move does', () => {
+    expect(go(view([], 5, 5, (x) => x < 2), [1.5, 0.5], [2.5, 0.5])).toMatch(/^outside-map/)
+    expect(go(wall, [0.5, 0.5], [-0.5, 0.5])).toMatch(/^outside-map/)
+    const rock = view([{ x1: 2, y1: 0, x2: 2, y2: 5, reach: 0.6 }], 5, 5)
+    expect(go(rock, [0.5, 0.5], [1.5, 0.5])).toMatch(/^solid-ground/)
+    const near = (i: number): boolean => i % 5 < 2
+    expect(go({ ...view([], 5, 5), known: near }, [1.5, 2.5], [2.5, 2.5])).toMatch(/^room-unexplored/)
+    expect(go({ ...door, known: near }, [1.5, 2.5], [2.5, 2.5])).toMatch(/^door-closed d1/)
+  })
+
+  it('steps a large token from its own anchor square', () => {
+    expect(go(view([], 5, 5), [2, 2], [3, 3], true, 2)).toBeNull()
+    expect(go(view([], 5, 5), [4, 2], [5, 2], true, 2)).toMatch(/^outside-map/)
+  })
+})
+
 describe('floodReach (the speed limit)', () => {
   // A room 6 wide with a wall down x = 3, a shut door in it at y 2..3.
   const room: WalkBlocker[] = [

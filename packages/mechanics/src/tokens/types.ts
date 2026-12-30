@@ -288,9 +288,10 @@ export interface SceneVision {
    * Table fix pass §2.3 — solid things decide. Why a player's token may not stand at `to`, or
    * walk there from `from` (null = a place, no walk), on the walk grid of its level; null when
    * it may. Present wherever the scene has a map frame; it is the whole move rule there, the
-   * straight-line crossing test included.
+   * straight-line crossing test included. `step`: `to` is one step from `from`, which has to cross
+   * the edge between the two cells; a way round does not count.
    */
-  walkRefusal?(token: Token, to: { x: number; y: number }, from: { x: number; y: number } | null): string | null
+  walkRefusal?(token: Token, to: { x: number; y: number }, from: { x: number; y: number } | null, step?: boolean): string | null
   /**
    * Fog rework — is this spot ground the players have, on this level (absent = the map's first)?
    * With fog off it answers true everywhere; on, only for cleared cells. It is the whole of the

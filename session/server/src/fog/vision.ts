@@ -360,7 +360,7 @@ export function createVision(stores: Stores): Vision {
         known: (levelId, x, y) => computed.clearedAt(levelOf(levelId))(x, y),
         levelOf,
         walkRefusal: map.frame
-          ? (token, to, from) => {
+          ? (token, to, from, step) => {
               const levelId = levelOfToken(map, token)
               const grid = walks.gridFor(
                 map,
@@ -380,6 +380,7 @@ export function createVision(stores: Stores): Vision {
                 from,
                 to,
                 SIZE_CELLS[token.size] ?? 1,
+                step,
               )
             }
           : undefined,

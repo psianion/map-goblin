@@ -6,7 +6,7 @@ import { Container } from 'pixi.js';
 import { clearEngineSingleton, setEngineSingleton } from '@dnd/core/src/engine/engineSingleton';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { SceneGraph } from '@dnd/core/src/engine/sceneGraph';
-import { FRAME_MS, easeOutExpo, frameWorldPoint } from './camera';
+import { FRAME_MS, easeOutExpo, frameWorldPoint, keepInView } from './camera';
 
 const VIEWPORT = { x: 0, y: 0, width: 800, height: 600 };
 
@@ -85,5 +85,38 @@ describe('frameWorldPoint', () => {
     expect(easeOutExpo(0)).toBe(0);
     expect(easeOutExpo(1)).toBe(1);
     expect(easeOutExpo(0.5)).toBeGreaterThan(0.9);
+  });
+});
+
+describe('keepInView', () => {
+  // 800 by 600 at zoom 40: two squares are 80 px, so a point rests between 80 and 720, 80 and 520.
+  it('leaves the camera alone while the point is well inside', () => {
+    withReducedMotion();
+    const stage = mountStage(40);
+    keepInView(10, 5);
+    keepInView(2, 13);
+    expect([stage.position.x, stage.position.y]).toEqual([0, 0]);
+  });
+
+  it('slides by the overshoot past two squares from the edge, and never zooms', () => {
+    withReducedMotion();
+    const stage = mountStage(40);
+    keepInView(18.5, 5); // 740 across: 20 past
+    expect([stage.position.x, stage.position.y]).toEqual([-20, 0]);
+    keepInView(1.5, 0.5); // 40 across and 20 down: 40 and 60 short
+    expect([stage.position.x, stage.position.y]).toEqual([20, 60]);
+    expect(stage.scale.x).toBe(40);
+  });
+
+  it('brings the point to the middle where the area is too small for both margins', () => {
+    withReducedMotion();
+    const stage = mountStage(400);
+    keepInView(10, 5);
+    expect([stage.position.x, stage.position.y]).toEqual([400 - 4000, 300 - 2000]);
+    expect(stage.scale.x).toBe(400);
+  });
+
+  it('is a no-op before the engine has booted', () => {
+    expect(() => keepInView(1, 1)).not.toThrow();
   });
 });
