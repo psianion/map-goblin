@@ -2274,3 +2274,15 @@ describe('the card a link preview reads', () => {
     })
   })
 })
+
+describe('search engines', () => {
+  it('are told on every answer to list nothing', async () => {
+    await withServer(async ({ base }) => {
+      for (const [method, path] of [['GET', '/api/health'], ['GET', '/api/nowhere'], ['GET', '/api/campaigns'], ['OPTIONS', '/api/campaigns']] as const) {
+        const res = await fetch(`${base}${path}`, { method })
+        await res.text()
+        expect(res.headers.get('x-robots-tag'), `${method} ${path}`).toBe('noindex, nofollow')
+      }
+    })
+  })
+})

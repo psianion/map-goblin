@@ -144,6 +144,8 @@ export function createRequestHandler(deps: HttpDeps) {
   }
   return (req: IncomingMessage, res: ServerResponse): void => {
     cors(res)
+    // Nothing a game server answers belongs in a search engine.
+    res.setHeader('x-robots-tag', 'noindex, nofollow')
     if (req.method === 'OPTIONS') {
       res.writeHead(204).end()
       return
