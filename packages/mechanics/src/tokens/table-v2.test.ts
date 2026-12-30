@@ -371,6 +371,13 @@ describe('move while the DM holds the table', () => {
     expect(locked.error?.message.startsWith(MOVEMENT_LOCKED)).toBe(true)
   })
 
+  it('refuses a walk key’s step the same way', () => {
+    const step = (paused: boolean, movementLocked: boolean) => harness({ paused, movementLocked }).run(s, P1, 'move', { id: 'mine', step: [1, 0] }).error
+    expect(step(true, false)?.message.startsWith(TABLE_PAUSED)).toBe(true)
+    expect(step(false, true)?.message.startsWith(MOVEMENT_LOCKED)).toBe(true)
+    expect(step(false, false)).toBeUndefined()
+  })
+
   it('never refuses the DM, and lets the player go once both are off', () => {
     expect(harness({ paused: true, movementLocked: true }).run(s, DM, 'move', { id: 'mine', x: 4, y: 4 }).error).toBeUndefined()
     expect(harness({ paused: false, movementLocked: false }).run(s, P1, 'move', { id: 'mine', x: 4, y: 4 }).error).toBeUndefined()

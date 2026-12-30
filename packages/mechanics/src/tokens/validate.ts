@@ -98,6 +98,14 @@ export function snap(v: number, size: TokenSize): number {
   return cells % 2 === 1 ? Math.floor(v) + 0.5 : Math.round(v)
 }
 
+/** One step of the walk keys: `[dx, dy]`, each -1, 0 or 1, and not both 0. */
+export function parseStep(v: unknown): [number, number] {
+  if (!Array.isArray(v) || v.length !== 2 || !v.every((n) => n === -1 || n === 0 || n === 1) || (v[0] === 0 && v[1] === 0)) {
+    bad('step must be [dx, dy], each -1, 0 or 1, and not both 0')
+  }
+  return [v[0], v[1]]
+}
+
 /**
  * S3 D8 — where a player token may stand: what the walk grid allows, or with no walk grid,
  * ground the players have. The DM is fenced by none of it, and a scene with no map
@@ -134,10 +142,11 @@ export function occupyRefusal(
   scene: SceneVision | null,
   role: Viewer['role'],
   from: { x: number; y: number } | null = null,
+  step = false,
 ): string | null {
   if (role === 'dm' || !scene) return null
   // Table fix pass §2.3: where the scene has a walk grid, it is the whole answer.
-  if (scene.walkRefusal) return scene.walkRefusal(token, pos, from)
+  if (scene.walkRefusal) return scene.walkRefusal(token, pos, from, step)
   // Fog rework: with no walk grid to ask, ground the players have is where a token may stand.
   return scene.known(token.levelId, pos.x, pos.y) ? null : refusal(ROOM_UNEXPLORED, null, 'that space cannot be occupied')
 }

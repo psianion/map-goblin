@@ -84,6 +84,7 @@ import {
   normalizeTokenDef,
   parseSight,
   parseSpeed,
+  parseStep,
   parseTypedBonus,
   parsePassive,
   parseRing,
@@ -731,14 +732,18 @@ function move(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf, ta
     if (table?.movementLocked) denied(refusalText(MOVEMENT_LOCKED, null, 'the DM has locked token movement'))
     speedLimit = table?.speedLimit === true
   }
-  const pos = { x: snap(num(p.x, 'x'), token.size), y: snap(num(p.y, 'y'), token.size) }
+  // `step` in place of `x` and `y`: one square on from where the token stands here, so steps sent
+  // one after another are each judged from its real place.
+  const step = p.step === undefined ? null : parseStep(p.step)
+  const to = step ? { x: token.x + step[0], y: token.y + step[1] } : { x: num(p.x, 'x'), y: num(p.y, 'y') }
+  const pos = { x: snap(to.x, token.size), y: snap(to.y, token.size) }
   // The mover's own seat: in individual share, what this seat knows is what it may walk on.
   const scene = visionOf(sceneId, ctx.sender)
   // The speed limit, for a token in the turn order of a running fight, where there is a walk to count.
   const fight = speedLimit ? fightOf(sceneId) : null
   const ground = fight?.tokenIds.has(token.id) ? scene?.walkGround?.(token) : null
   if (ground && fight!.turnTokenId !== token.id) denied(refusalText(NOT_YOUR_TURN, null, notYourTurn(token.name)))
-  const refusal = occupyRefusal(token, pos, scene, ctx.sender.role, token)
+  const refusal = occupyRefusal(token, pos, scene, ctx.sender.role, token, step !== null)
   if (refusal) bad(refusal)
   // A raised edge whose crossing kind refuses (Impassable, or whatever the DM switched on)
   // stops a player's move; the DM's own drags are never refused (plan §7). The walk grid

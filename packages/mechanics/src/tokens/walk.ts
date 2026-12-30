@@ -593,6 +593,15 @@ function eachStep(grid: WalkGrid, i: number, visit: (j: number, e: number) => vo
   }
 }
 
+/** The edge index between two neighbouring cells. */
+function edgeBetween(grid: WalkGrid, a: number, b: number): number {
+  let between = -1
+  eachStep(grid, a, (j, e) => {
+    if (j === b) between = e
+  })
+  return between
+}
+
 const EPS = 1e-9
 
 /** Whether segment p→q touches blocker a→b, end points included. */
@@ -874,12 +883,16 @@ const say = (code: string, subjectId: string | null = null): string =>
  * the way when the seat holds it, else it is unexplored. An unreached spot is flooded again with
  * the doors open, to name the first door on the way the seat holds; then with the crossings
  * open as well, to give the crossing's refusal; else it is plain blocked.
+ *
+ * `step`: one step to a neighbouring cell, as the walk keys send. It crosses the one edge between
+ * the two cells or is refused; a way round does not count.
  */
 export function walkRefusal(
   view: WalkView,
   from: { x: number; y: number } | null,
   to: { x: number; y: number },
   cells: number,
+  step = false,
 ): string | null {
   const { grid, known } = view
   const covered = coveredCells(grid, to.x, to.y, cells)
@@ -896,6 +909,7 @@ export function walkRefusal(
   if (!from) return null
   // Off the grid entirely (a token the DM left outside the frame): nothing to walk from.
   if (start < 0) return null
+  if (step) return edgeRefusal(view, edgeBetween(grid, start, target))
   if (floodPath(grid, start, target, known)) return null
   const withDoors = floodPath(grid, start, target, known, { doors: true })
   if (withDoors) {
@@ -908,6 +922,20 @@ export function walkRefusal(
     if (crossing) return crossing
   }
   return say(MOVE_BLOCKED)
+}
+
+/** Why one edge may not be crossed, or null: a wall, then a shut door (named when the seat holds it), then a refusing crossing. */
+function edgeRefusal(view: WalkView, e: number): string | null {
+  const { grid } = view
+  // Not neighbours: no edge to cross.
+  if (e < 0) return say(MOVE_BLOCKED)
+  if ((grid.edge[e] & BY_WALL) !== 0) return say(MOVE_BLOCKED)
+  if ((grid.edge[e] & BY_DOOR) !== 0) {
+    const door = firstDoorOn(grid, [e], view.heldDoor)
+    return door ? say(view.doorLocked(door) ? DOOR_LOCKED : DOOR_CLOSED, door) : say(MOVE_BLOCKED)
+  }
+  if ((grid.edge[e] & BY_CROSSING) !== 0) return firstCrossingOn(grid, [e]) ?? say(MOVE_BLOCKED)
+  return null
 }
 
 /**

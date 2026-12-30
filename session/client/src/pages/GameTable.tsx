@@ -6,6 +6,7 @@ import { DoorCard } from '../modules/doors/DoorCard';
 import { LightCard } from '../modules/lights/LightCard';
 import { useRollInTitle } from '../modules/rolls/rollInTitle';
 import { StoryOverlay } from '../modules/story/StoryOverlay';
+import { useKeyWalk } from '../modules/tokens/keyWalk';
 import { PartyRail } from '../modules/tokens/PartyRail';
 import { TokenMenu } from '../modules/tokens/TokenMenu';
 import { GameRenderer } from '../renderer/GameRenderer';
@@ -79,6 +80,8 @@ export default function GameTable() {
   useMapLayers(role);
   useDockMounts(role);
 
+  // A player's W, A, S and D, ahead of the hotkeys: the listener added first has the key first.
+  useKeyWalk();
   // One shell-wide keydown listener (registries plus board 9's fixed keys): see hotkeys.ts.
   useHotkeys();
 

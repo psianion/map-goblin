@@ -8,7 +8,7 @@
 import { getEngineSingleton } from '@dnd/core/src/engine/engineSingleton';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import { prefersReducedMotion } from '../session/motion';
-import { clearCentre } from './clearArea';
+import { clearArea, clearCentre } from './clearArea';
 
 /** Long enough to read as travel, short enough that nobody waits for it (PRODUCT §motion). */
 export const FRAME_MS = 200;
@@ -46,6 +46,50 @@ export function frameWorldPoint(x: number, y: number): void {
     const middle = clearCentre(engine);
     stage.scale.set(zoom);
     stage.position.set(middle.x - (fromX + (x - fromX) * e) * zoom, middle.y - (fromY + (y - fromY) * e) * zoom);
+  };
+
+  cancelAnimationFrame(pending);
+  if (prefersReducedMotion()) {
+    at(1);
+    return;
+  }
+
+  const started = performance.now();
+  const step = (): void => {
+    const t = (performance.now() - started) / FRAME_MS;
+    at(easeOutExpo(Math.min(t, 1)));
+    if (t < 1) pending = requestAnimationFrame(step);
+  };
+  step();
+}
+
+/** A walking token this close to the edge of the clear area, in squares, brings the camera along. */
+const EDGE_CELLS = 2;
+
+/**
+ * Slide just far enough that a world point is not within two squares of the clear area's edge.
+ * The zoom stays as it is, and a point well inside moves nothing.
+ */
+export function keepInView(x: number, y: number): void {
+  const engine = getEngineSingleton()?.engine;
+  if (!engine) return;
+
+  const stage = engine.stage();
+  const { top, width, height } = clearArea(engine);
+  const zoom = stage.scale.x;
+  const fromX = stage.position.x;
+  const fromY = stage.position.y;
+  /** How far a screen position is past the margin; an area too small for both margins has its middle for one. */
+  const past = (at: number, start: number, size: number): number => {
+    const margin = Math.min(EDGE_CELLS * zoom, size / 2);
+    return at - Math.min(start + size - margin, Math.max(start + margin, at));
+  };
+  const dx = past(fromX + x * zoom, 0, width);
+  const dy = past(fromY + y * zoom, top, height);
+  if (dx === 0 && dy === 0) return;
+
+  const at = (e: number): void => {
+    stage.position.set(fromX - dx * e, fromY - dy * e);
   };
 
   cancelAnimationFrame(pending);

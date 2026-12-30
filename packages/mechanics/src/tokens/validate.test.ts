@@ -2,7 +2,7 @@
 // rule itself is exercised here, where nothing is mocked.
 
 import { describe, expect, it } from 'vitest'
-import { canOccupy, occupyRefusal, snap } from './validate'
+import { canOccupy, occupyRefusal, parseStep, snap } from './validate'
 import { refusalSubject } from '../doors/types'
 import { ROOM_UNEXPLORED, type SceneVision, type Token } from './types'
 
@@ -44,6 +44,24 @@ describe('canOccupy (D8)', () => {
  * prefix, because that is the part the client matches on — the sentence after it is for a
  * human and may be reworded.
  */
+describe('a walk key’s step', () => {
+  it('reads a step of one square, and refuses anything else', () => {
+    expect(parseStep([1, 0])).toEqual([1, 0])
+    expect(parseStep([-1, 1])).toEqual([-1, 1])
+    for (const v of [[0, 0], [2, 0], [0.5, 0], ['1', 0], [1], [1, 0, 0], [], null, 'right', { 0: 1, 1: 0 }]) {
+      expect(() => parseStep(v)).toThrow(/^step must be/)
+    }
+  })
+
+  it('hands the walk grid the step, and says when a move is not one', () => {
+    const asked: unknown[] = []
+    const gridded: SceneVision = { ...scene, walkRefusal: (_token, _to, _from, step) => (asked.push(step), null) }
+    occupyRefusal(token, { x: 2.5, y: 1.5 }, gridded, 'player', { x: 1.5, y: 1.5 }, true)
+    occupyRefusal(token, { x: 2.5, y: 1.5 }, gridded, 'player', { x: 1.5, y: 1.5 })
+    expect(asked).toEqual([true, false])
+  })
+})
+
 describe('occupyRefusal — why a space refused', () => {
   const why = (x: number, vision: SceneVision = scene) =>
     occupyRefusal(token, { x, y: 1.5 }, vision, 'player')

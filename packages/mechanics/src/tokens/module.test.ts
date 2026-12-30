@@ -307,6 +307,36 @@ describe('move', () => {
   })
 })
 
+describe('move by one step (the walk keys)', () => {
+  const mine = stateWith(token({ ownerId: 'p-1' }))
+
+  it('goes one square on from where the token stands, each step from the last', () => {
+    const one = run(mine, P1, 'move', { id: 't1', step: [1, -1] })
+    expect(one.error).toBeNull()
+    expect(only(one.next)).toMatchObject({ x: 2.5, y: 1.5 })
+    expect(only(run(one.next, P1, 'move', { id: 't1', step: [1, 0] }).next)).toMatchObject({ x: 3.5, y: 1.5 })
+  })
+
+  it('says it is a step, which a plain move is not', () => {
+    canOccupySpy.mockClear()
+    run(mine, P1, 'move', { id: 't1', step: [0, 1] })
+    run(mine, P1, 'move', { id: 't1', x: 1.5, y: 3.5 })
+    expect(canOccupySpy.mock.calls.map((c: unknown[]) => [c[1], c[5]])).toEqual([
+      [{ x: 1.5, y: 3.5 }, true],
+      [{ x: 1.5, y: 3.5 }, false],
+    ])
+  })
+
+  it('refuses a step of no squares or more than one, and another seat’s token', () => {
+    for (const step of [[0, 0], [2, 0], [1], 'right', null]) {
+      const { error, next } = run(mine, P1, 'move', { id: 't1', step })
+      expect(error?.code).toBe('invalid-command')
+      expect(next).toBe(mine)
+    }
+    expect(run(mine, P2, 'move', { id: 't1', step: [1, 0] }).error?.code).toBe('unauthorized')
+  })
+})
+
 describe('canOccupy seam (D10)', () => {
   it('is consulted on every move', () => {
     canOccupySpy.mockClear()
@@ -1353,6 +1383,16 @@ describe('the speed limit', () => {
     // Back past the start and out the other way: the steps already walked are not held against it.
     expect(t.step(four.next, 1.5).message).toBeNull()
     expect(t.step(begun({ speedOverride: 5 }), 8.5).message).toContain(TOO_FAR)
+  })
+
+  it('holds a walk key’s step to the turn and to the Dash', () => {
+    const key = { id: 'mine', step: [1, 0] }
+    expect(limited({ turn: 'ogre' }).go(begun(), P1, 'move', key).message).toBe(`${NOT_YOUR_TURN}: It is not Bram's turn.`)
+    const t = limited()
+    let state = begun()
+    for (let i = 0; i < 4; i++) state = t.go(state, P1, 'move', key).next
+    expect(state.byScene[SCENE].mine.x).toBe(9.5)
+    expect(t.go(state, P1, 'move', key).message).toBe(`${TOO_FAR}: That is farther than Bram can move this turn.`)
   })
 
   it('lets a player go outside a fight, off the turn order, with the switch off, and where there is no walk grid', () => {

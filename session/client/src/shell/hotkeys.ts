@@ -21,7 +21,7 @@ import { closeSheet, openSheetNow, toggleSheet } from './sheets/registry';
 import { useTableShell } from './tableShell';
 
 /** Keys belong to whoever is typing, not to the shell. Same guard as `cameraInput.ts`'s. */
-const isTyping = (t: EventTarget | null): boolean =>
+export const isTyping = (t: EventTarget | null): boolean =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 /**
@@ -187,6 +187,9 @@ export const CAMERA_KEYS: readonly { key: string; label: string }[] = [
   { key: '0', label: 'Fit the map' },
 ];
 
+/** Keys that walk a player's token (`modules/tokens/keyWalk.ts`), by their place on the board. */
+export const WALK_KEYS: readonly string[] = ['W', 'A', 'S', 'D'];
+
 /**
  * Esc, one step per press: the armed tool back to Select, then the on-map card, the rail card or
  * a token's card, the sheet, the dock body, and last the selection (door, light, token, combat row).
@@ -270,9 +273,9 @@ function onKeyDown(e: KeyboardEvent): void {
 }
 
 /**
- * Every key this shell answers to for a role, and who claims it: the fixed bindings, then the
- * rail tools, then (DM) the dock tabs, then the camera's own keys. `onKeyDown` resolves a press
- * in that order, so a second claim on a key is simply never reached. Exported for the
+ * Every key this shell answers to for a role, and who claims it: (player) the walk keys, then the
+ * fixed bindings, then the rail tools, then (DM) the dock tabs, then the camera's own keys. A press
+ * is resolved in that order, so a second claim on a key is simply never reached. Exported for the
  * collision test.
  */
 export function keyClaims(role: Role): Map<string, string[]> {
@@ -281,6 +284,7 @@ export function keyClaims(role: Role): Map<string, string[]> {
     const k = key.toLowerCase();
     claims.set(k, [...(claims.get(k) ?? []), by]);
   };
+  if (role === 'player') for (const k of WALK_KEYS) claim(k, 'walk');
   for (const b of BINDINGS) if (b.roles.includes(role)) claim(b.shift ? `shift+${b.key}` : b.key, `shell:${b.label}`);
   for (const t of railToolsFor(role)) claim(t.key, `rail:${t.id}`);
   if (role === 'dm') for (const t of dockTabs()) claim(t.key, `dock:${t.id}`);
