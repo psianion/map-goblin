@@ -6,6 +6,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Draw dungeon and battle maps in your browser: rooms, caves, walls and doors, dynamic lighting and multi-level maps. Free and open source." />
     <link rel="canonical" href="https://canvas.goodgobl.in/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Good Goblin" />
+    <meta property="og:url" content="https://canvas.goodgobl.in/" />
+    <meta property="og:title" content="Good Goblin Canvas: free battle map editor" />
+    <meta property="og:description" content="Draw dungeon and battle maps in your browser: rooms, caves, walls and doors, dynamic lighting and multi-level maps. Free and open source." />
+    <meta property="og:image" content="https://goodgobl.in/og.jpg" />
+    <meta property="og:image:alt" content="Good Goblin" />
+    <meta name="twitter:card" content="summary_large_image" />
     <!--
       `data:` is in connect-src as well as img-src because an imported image is kept
       as a data URL in the store, and Pixi loads a texture by *fetching* its source.
@@ -23,6 +31,12 @@
     <title>Good Goblin Canvas — free battle map editor for D&amp;D</title>
   </head>
   <body>
+    <noscript>
+      <div style="max-width: 60ch; margin: 48px auto; padding: 0 20px; font: 16px/1.6 system-ui, sans-serif">
+        <p>Good Goblin Canvas is a free, open-source battle map editor for tabletop role-playing games. Draw rooms, caves, walls and doors, light them, put several floors in one map and send the map to a live table. It runs in the browser.</p>
+        <p>What it is: <a href="https://goodgobl.in">https://goodgobl.in</a>. A first map, step by step: <a href="https://goodgobl.in/docs/your-first-map">https://goodgobl.in/docs/your-first-map</a>. This page needs JavaScript to run.</p>
+      </div>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
