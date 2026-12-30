@@ -164,6 +164,9 @@ const ManifestEntrySchema = z.object({
   door: DoorSchema.optional(),
   // One straight piece of a stair kit the pack declares (core's `StairsMeasure`).
   stairs: StairsSchema.optional(),
+  // The design a prop is within its set, shared by its colours and variants, and its colour in words.
+  design: z.string().min(1).optional(),
+  colour: z.string().min(1).optional(),
 })
   // Keys the schema does not name are kept: a tool that rewrites a pack must never
   // delete what the pack carries.

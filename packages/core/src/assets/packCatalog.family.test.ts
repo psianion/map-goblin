@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { getAssetPackManager, resetAssetPackManager } from '../engine/assetPackInstance';
 import type { ManifestEntry, PackManifest } from '../engine/assetPackManager';
-import { familyKeyOf, familyMembers, familyPosition, nextAssetName, propEntries, siblingOf } from './packCatalog';
+import { familyKeyOf, familyMembers, familyPosition, getCatalogEntry, nextAssetName, propEntries, siblingOf } from './packCatalog';
 
 const entry = (material: string, over: Partial<ManifestEntry> = {}): ManifestEntry => ({
   type: 'object',
@@ -48,8 +48,17 @@ beforeAll(() => {
     }),
   );
   // The same set and family names in another pack are another family.
-  cache.set('q', manifest({ crate_1: entry('crate_1', { family: 'crate' }) }));
+  cache.set('q', manifest({ crate_1: entry('crate_1', { family: 'crate', design: 'crate', colour: 'Ashen' }) }));
   manager.catalogVersion++;
+});
+
+describe('design and colour', () => {
+  it('come through from the manifest, and are absent where the pack names none', () => {
+    expect(getCatalogEntry('q:crate_1')).toMatchObject({ design: 'crate', colour: 'Ashen' });
+    const plain = getCatalogEntry('p:crate_1')!;
+    expect(plain.design).toBeUndefined();
+    expect(plain.colour).toBeUndefined();
+  });
 });
 
 describe('variant families', () => {

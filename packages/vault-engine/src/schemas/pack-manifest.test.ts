@@ -51,6 +51,15 @@ describe('PackManifestSchema', () => {
     expect(parsed.entries['crate_1_1x1_object_A']!.family).toBe('crate');
   });
 
+  it('keeps the design and colour of an entry', () => {
+    const base = Object.values(VALID_MANIFEST.entries)[0];
+    const parsed = PackManifestSchema.parse({
+      ...VALID_MANIFEST,
+      entries: { door_oak: { ...base, type: 'object', design: 'door_leaf', colour: 'Ashen' } },
+    });
+    expect(parsed.entries['door_oak']).toMatchObject({ design: 'door_leaf', colour: 'Ashen' });
+  });
+
   it('keeps door and stairs kit pieces, and keys the schema does not name', () => {
     const base = Object.values(VALID_MANIFEST.entries)[0];
     const leaf = { kit: 'oak', label: 'Oak', part: 'leaf', walls: ['GG_Fieldstone', 'GG_Brick'] };
