@@ -9,6 +9,9 @@
          product. Ship CSP from the serving host once bases are known. -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Good Goblin — table</title>
+    <!-- On `/join/<code>` nginx swaps these tags for the campaign's own (see nginx.conf); the
+         block is what it falls back to. Everywhere else the three marks are plain comments. -->
+    <!--# block name="card" -->
     <meta name="description" content="A live game table for tabletop role-playing games, run by a Game Master on their own computer. Players join from an invite link, in the browser." />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Good Goblin" />
@@ -17,6 +20,8 @@
     <meta property="og:image" content="https://goodgobl.in/og.jpg" />
     <meta property="og:image:alt" content="Good Goblin" />
     <meta name="twitter:card" content="summary_large_image" />
+    <!--# endblock -->
+    <!--# include virtual="/api/resolve/$invite/card" stub="card" -->
   </head>
   <body class="h-full">
     <noscript>
