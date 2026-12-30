@@ -519,6 +519,27 @@ const WALL_GROUPS: readonly (readonly [tag: string, heading: string])[] = [
   ['group-plaster', 'Plaster and wood'],
 ];
 
+/** The shelves the library groups its prop sets on, by their entries' `group-*` tag, in the order they show. */
+const PROP_SHELVES: readonly (readonly [tag: string, heading: string])[] = [
+  ['group-furniture', 'Furniture'],
+  ['group-light', 'Light and fire'],
+  ['group-ways', 'Doors and stairs'],
+  ['group-cave', 'Cave and pillars'],
+  ['group-outdoors', 'Outdoors'],
+  ['group-grim', 'Grim'],
+];
+
+/** The shelf of the prop sets their pack tags no group, after every other. */
+export const OTHER_SHELF = 'Other';
+
+/** Every shelf's heading, in the order the library shows them. */
+export const SHELF_ORDER: readonly string[] = [...PROP_SHELVES.map(([, heading]) => heading), OTHER_SHELF];
+
+/** The shelf an entry's tags put it on, or undefined for one with no shelf tag. */
+export function propShelf(tags: readonly string[]): string | undefined {
+  return PROP_SHELVES.find(([tag]) => tags.includes(tag))?.[1];
+}
+
 /** The heading the cave and cliff kits (band sets) stand under, after every wall group. */
 export const BAND_GROUP = 'Cave and cliff';
 
@@ -583,6 +604,14 @@ export function wallSetForAsset(id: string): string | undefined {
   return entry?.set && isBandSet(entry.set) ? entry.set : undefined;
 }
 
+/** The wall sets among the recent picks, newest first; a path's unit is a path picked, not its wall set. */
+export function recentWallSets(recent: readonly string[]): string[] {
+  return recent
+    .filter((id) => getCatalogEntry(id)?.pieceType !== 'path')
+    .map(wallSetForAsset)
+    .filter((set): set is string => !!set);
+}
+
 /** Every set a layer's walls can take: the composed stone sets, then the cave kits. */
 export function installedWallSets(): string[] {
   return [...getWallSetIds(), ...getBandSetIds()];
@@ -600,7 +629,7 @@ export function wallWidthMin(setId: string | undefined): number {
 export function wallSetCandidates(recent: readonly string[], current: string | undefined): string[] {
   const installed = installedWallSets();
   const usable = (s: string | undefined): s is string => !!s && installed.includes(s) && !!wallSetThumb(s);
-  return orderStripCandidates(recent.map(wallSetForAsset).filter(usable), [current, ...installed].filter(usable));
+  return orderStripCandidates(recentWallSets(recent).filter(usable), [current, ...installed].filter(usable));
 }
 
 /**
@@ -749,6 +778,7 @@ export function pickAssetForTool(assetId: string): void {
     useStore.setState((s) => {
       s.tools.settings.path.pieceId = assetId;
     });
+    store.trackRecentUse(assetId);
     return;
   }
   const target = selectedLookTarget(store);

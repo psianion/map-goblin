@@ -497,7 +497,7 @@ export function useLightIcons(): boolean {
   return useSyncExternalStore(subscribeLightIcons, getLightIcons, () => true);
 }
 
-// ── Art pickers: folded headings, a style's last colour ───
+// ── Art pickers: folded headings, a style's last colour, the library's open set ───
 
 export const FOLDED_HEADINGS_KEY = 'mapbuilder-folded-headings';
 export const STYLE_COLOURS_KEY = 'mapbuilder-style-colours';
@@ -578,12 +578,47 @@ export function rememberStyleColour(styleKey: string, colour: string): void {
   }
 }
 
+export const OPEN_ASSET_ROWS_KEY = 'mapbuilder-open-asset-rows';
+
+let openAssetRows: Record<string, string> | null = null;
+
+function readOpenAssetRows(): Record<string, string> {
+  if (openAssetRows === null) {
+    try {
+      const raw: unknown = JSON.parse(localStorage.getItem(OPEN_ASSET_ROWS_KEY) ?? '{}');
+      openAssetRows = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, string>) : {};
+    } catch {
+      openAssetRows = {};
+    }
+  }
+  return openAssetRows;
+}
+
+/** The set left open in the asset library for a kind of art, or null while every set is folded. */
+export function openAssetRow(kind: string): string | null {
+  const v = readOpenAssetRows()[kind];
+  return typeof v === 'string' ? v : null;
+}
+
+export function rememberOpenAssetRow(kind: string, row: string | null): void {
+  const next = { ...readOpenAssetRows() };
+  if (row === null) delete next[kind];
+  else next[kind] = row;
+  openAssetRows = next;
+  try {
+    localStorage.setItem(OPEN_ASSET_ROWS_KEY, JSON.stringify(next));
+  } catch {
+    /* private mode: remembered for the session */
+  }
+}
+
 /** Tests only: forget the cached values so the next read goes back to storage. */
 export function resetViewPrefsForTests(): void {
   preview = null;
   lightIcons = null;
   folded = null;
   styleColours = null;
+  openAssetRows = null;
   lastTime = 'day';
   stopFocusMode?.();
   stopFocusMode = null;

@@ -479,6 +479,16 @@ describe('pickAssetForTool', () => {
     expect(useStore.getState().tools.activeTool).toBe('scatterBrush');
     expect(brush().assetIds).toEqual(['p:crate']);
   });
+
+  it('a path unit picked for the next path counts as a recent pick, but not as its wall set', () => {
+    EXTRA.push({ id: 'p:wood_path', type: 'wall', set: 'GG_Wood', pieceType: 'path', packId: 'p', label: 'wood path', tags: [] });
+    useStore.getState().setActiveTool('path');
+    pickAssetForTool('p:wood_path');
+
+    expect(useStore.getState().tools.settings.path.pieceId).toBe('p:wood_path');
+    expect(useStore.getState().assets.recentlyUsed).toEqual(['p:wood_path']);
+    expect(wallSetCandidates(['p:wood_path', 'p:stone_corner'], undefined)[0]).toBe('GG_Stone');
+  });
 });
 
 describe('assetBrowserHint', () => {

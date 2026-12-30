@@ -39,6 +39,13 @@ export interface CatalogEntry {
   tags: string[];
   /** Variant family within `set` (written by the pack build); absent = a family of one. */
   family?: string;
+  /**
+   * The design the entry is within `set`: a slug shared by all its colours and variants. Absent =
+   * its `family`, else the entry itself.
+   */
+  design?: string;
+  /** Its colour in words ('Earthy'), when its design comes in several. */
+  colour?: string;
   /** A band kit piece's own measurements, when its set carries its kit (see `isMeasuredBandSet`). */
   band?: BandMeasure;
   /** A prop that blocks on a round footprint or its painted outline rather than its square frame. */
@@ -125,6 +132,8 @@ function build(): CatalogState {
         label: e.material.replace(/_/g, ' '),
         tags: e.tags,
         family: e.family,
+        ...(e.design && { design: e.design }),
+        ...(e.colour && { colour: e.colour }),
         band: e.band,
         ...(e.footprint && { footprint: e.footprint }),
         ...(e.door && { door: e.door }),

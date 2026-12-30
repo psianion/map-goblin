@@ -29,6 +29,13 @@ export interface ManifestEntry {
   set?: string
   /** Variant family within `set` ('storage_barrel_dark'); absent = a family of one. */
   family?: string
+  /**
+   * The design a prop is within `set`: a slug shared by all its colours and variants, naming no
+   * colour, size or variant. Absent = its `family`, else the entry itself.
+   */
+  design?: string
+  /** The prop's colour in words ('Earthy'), when its design comes in several. */
+  colour?: string
   tags: string[]
   /** A band kit piece's own measurements (see caveWallKit's bandPiecesFor). */
   band?: BandMeasure
