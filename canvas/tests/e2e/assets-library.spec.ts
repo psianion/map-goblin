@@ -21,6 +21,17 @@ async function expectPlaced(page: Page, width: number) {
   expect(dock.y - (p.y + p.height)).toBe(12)
 }
 
+/** One of the panel's views: All, Favourites, Recent, Used. */
+const view = (page: Page, id: 'all' | 'favourites' | 'recent' | 'used') => panel(page).locator(`[data-view="${id}"]`)
+
+/** Opens the first set where the kind is long enough to open folded; a short one's tiles already show. */
+async function openFirstSet(page: Page) {
+  const row = panel(page).getByTestId('shell-assets-row').first()
+  if ((await row.count()) === 0) return
+  if ((await row.getAttribute('aria-expanded')) === 'false') await row.click()
+  await expect(row).toHaveAttribute('aria-expanded', 'true')
+}
+
 /** Closes with X and stays closed. */
 async function closeWithX(page: Page) {
   await panel(page).getByRole('button', { name: 'Close assets' }).click()
@@ -71,7 +82,7 @@ for (const size of [
       'Paths',
       'Lights',
     ])
-    await expect(panel(page).getByRole('button', { name: 'Used' })).toBeVisible()
+    await expect(panel(page).getByTestId('shell-assets-views').getByRole('button')).toHaveText(['All', 'Recent', 'Used'])
     expect(Number(await page.getByTestId('shell-assets-count').textContent())).toBeGreaterThan(0)
     await expectPlaced(page, size.width)
     await closeWithX(page)
@@ -92,8 +103,11 @@ for (const size of [
     await expect(panel(page)).toHaveAttribute('data-chip', 'props')
     await expectPlaced(page, size.width)
 
+    await expect(panel(page).getByTestId('shell-assets-views').getByRole('button')).toHaveText(['All', 'Favourites', 'Recent', 'Used'])
+
     if (size.width === 1400) {
       // A prop picked from the library goes to the stamp.
+      await openFirstSet(page)
       const tile = panel(page).locator('[data-composite="tile"]').first()
       const assetId = await tile.getAttribute('data-asset')
       await tile.click()
@@ -103,9 +117,10 @@ for (const size of [
       await panel(page).getByRole('textbox', { name: 'Search assets' }).fill('box')
       expect(Number(await page.getByTestId('shell-assets-count').textContent())).toBeLessThan(before)
       await panel(page).getByRole('textbox', { name: 'Search assets' }).fill('')
-      await panel(page).getByRole('button', { name: 'Used' }).click()
+      await view(page, 'used').click()
       expect(Number(await page.getByTestId('shell-assets-count').textContent())).toBeLessThan(before)
-      await panel(page).getByRole('button', { name: 'Used' }).click()
+      await view(page, 'all').click()
+      expect(Number(await page.getByTestId('shell-assets-count').textContent())).toBe(before)
       await shot(page, '08-assets')
     }
     await closeWithX(page)
@@ -379,6 +394,31 @@ test('asset search narrows the tiles and clearing it brings them back', { tag: '
 
   await search(page).fill('')
   await expect.poll(() => count(page)).toBe(all)
+})
+
+test('a design is one tile: its variants open under it, the one picked is stamped, starred and kept in the views', { tag: '@assets' }, async ({ page }) => {
+  await openBlank(page)
+  await pickFromFlyout(page, 'Objects', 'Stamp')
+  await search(page).fill('box')
+  const tile = panel(page).locator('[data-swatch-style="prop:test-props:test-boxes:box"]')
+  await tile.click()
+  const second = 'test-props:box_2_1x1_object_A'
+  await panel(page).locator(`[data-style-colours] [data-swatch="${second}"]`).click()
+  await expect(tile).toHaveAttribute('data-asset', second)
+  expect(await page.evaluate(() => (window as Any).__store.getState().tools.settings.scatterBrush.assetIds)).toEqual([second])
+
+  await tile.hover()
+  // The star stands beside the tile, in the wrapper that is the tile's parent.
+  const place = tile.locator('..')
+  await place.getByRole('button', { name: 'Add to favourites' }).click()
+  await expect(place.getByRole('button', { name: 'Remove from favourites' })).toBeVisible()
+  await search(page).fill('')
+  for (const id of ['favourites', 'recent'] as const) {
+    await view(page, id).click()
+    await expect(panel(page).locator(`[data-asset="${second}"]`)).toBeVisible()
+  }
+  await view(page, 'used').click()
+  await expect(page.getByTestId('shell-assets-empty')).toHaveText('Nothing of this kind is on the map yet.')
 })
 
 test('a search with no matches says so', { tag: '@assets' }, async ({ page }) => {

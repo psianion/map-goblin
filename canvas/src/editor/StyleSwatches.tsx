@@ -3,9 +3,11 @@
 // The tile and the row sit in a dense grid, so a row spanning the grid's width lands directly
 // under the tile's own row and the tiles after it close up around it.
 
+import type { ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Caption, Tile } from '@dnd/ui';
 import { PackThumbnailCanvas } from './PackThumbnailCanvas';
+import type { ThumbnailFit } from './thumbnailCrop';
 
 /** The grid a run of tiles with styles in it lays out on: 56 wide columns, packed densely. */
 export const STYLE_GRID = 'grid grid-flow-row-dense grid-cols-[repeat(auto-fill,3.5rem)] gap-1.5';
@@ -20,7 +22,12 @@ export interface StyleColour {
   colour: string;
   /** The pack texture that pictures it. */
   art?: string;
+  /** Its full name, where that is not the style and the colour. */
+  name?: string;
 }
+
+/** What a style's members are: its colours, or its variants where a prop differs in more than colour. */
+export type StyleNoun = 'colours' | 'variants';
 
 /**
  * A style's tile: the picture of the colour it shows, its name under it (wrapping, the words its
@@ -36,6 +43,10 @@ export function StyleTile({
   active,
   expanded,
   onClick,
+  noun = 'colours',
+  fit = 'cover',
+  assetId,
+  children,
 }: {
   styleKey: string;
   style: string;
@@ -46,19 +57,28 @@ export function StyleTile({
   active: boolean;
   expanded: boolean;
   onClick: () => void;
+  noun?: StyleNoun;
+  /** A floor or a wall fills the tile; a prop shows whole. */
+  fit?: ThumbnailFit;
+  /** The asset a click picks, in the library. */
+  assetId?: string;
+  /** Drawn over the picture: a light prop's bulb. */
+  children?: ReactNode;
 }) {
   return (
     <Tile
       name={name}
-      title={`${style}: ${count} colours`}
-      aria-label={`${style}, ${count} colours`}
+      title={`${style}: ${count} ${noun}`}
+      aria-label={`${style}, ${count} ${noun}`}
       aria-expanded={expanded}
       active={active}
       className={WRAP_NAMES}
       data-swatch-style={styleKey}
+      data-asset={assetId}
       onClick={onClick}
     >
-      {art ? <PackThumbnailCanvas textureId={art} fit="cover" /> : null}
+      {art ? <PackThumbnailCanvas textureId={art} fit={fit} /> : null}
+      {children}
       <span aria-hidden className="absolute right-[3px] bottom-[3px] rounded-[3px] bg-panel/85 px-[3px] font-mono text-[9px] leading-[12px] text-text-2 tabular-nums">
         {count}
       </span>
@@ -68,14 +88,38 @@ export function StyleTile({
 
 /**
  * The row of a style's colours, under its tile: a small picture each, named for a reader and on
- * hover and focus, the picked one ringed, and the picked colour's name after them.
+ * hover and focus, the picked one ringed, and the picked colour's name after them. With `columns`
+ * (a prop's members) they stand eight across, two to a tile, and the picked one's name has a line
+ * of its own, so a design with five and one with forty-eight read alike.
  */
-export function StyleColours({ style, colours, value, onPick }: { style: string; colours: readonly StyleColour[]; value: string | undefined; onPick: (value: string) => void }) {
+export function StyleColours({
+  style,
+  colours,
+  value,
+  onPick,
+  noun = 'colours',
+  // Cropped to the art itself: a cliff or cave piece is mostly clear, and its rock would be a sliver.
+  fit = 'content',
+  columns = false,
+}: {
+  style: string;
+  colours: readonly StyleColour[];
+  value: string | undefined;
+  onPick: (value: string) => void;
+  noun?: StyleNoun;
+  fit?: ThumbnailFit;
+  columns?: boolean;
+}) {
   const picked = colours.find((c) => c.value === value);
   return (
-    <div role="group" aria-label={`${style} colours`} data-style-colours={style} className="col-span-full flex flex-wrap items-center gap-1 rounded-control border border-line bg-panel-2 p-1">
+    <div
+      role="group"
+      aria-label={`${style} ${noun}`}
+      data-style-colours={style}
+      className={`col-span-full gap-1 rounded-control border border-line bg-panel-2 p-1 ${columns ? 'grid grid-cols-8' : 'flex flex-wrap items-center'}`}
+    >
       {colours.map((c) => {
-        const name = `${style}, ${c.colour}`;
+        const name = c.name ?? `${style}, ${c.colour}`;
         const on = c.value === value;
         return (
           <button
@@ -86,17 +130,16 @@ export function StyleColours({ style, colours, value, onPick }: { style: string;
             data-tip={name}
             data-swatch={c.value}
             data-colour={c.colour}
-            className={`relative block h-[22px] w-7 shrink-0 overflow-hidden rounded-[4px] border border-line bg-panel outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus ${
+            className={`relative block ${columns ? 'h-7 w-full' : 'h-[22px] w-7'} shrink-0 overflow-hidden rounded-[4px] border border-line bg-panel outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus ${
               on ? 'after:pointer-events-none after:absolute after:inset-0 after:rounded-[3px] after:ring-[1.5px] after:ring-ink after:ring-inset' : ''
             }`}
             onClick={() => onPick(c.value)}
           >
-            {/* Cropped to the art itself: a cliff or cave piece is mostly clear, and its rock would be a sliver. */}
-            {c.art ? <PackThumbnailCanvas textureId={c.art} fit="content" /> : null}
+            {c.art ? <PackThumbnailCanvas textureId={c.art} fit={fit} /> : null}
           </button>
         );
       })}
-      {picked ? <span className="ml-1 truncate text-[10px] text-text-2">{picked.colour}</span> : null}
+      {picked ? <span className={`truncate text-[10px] text-text-2 ${columns ? 'col-span-full px-0.5' : 'ml-1'}`}>{picked.colour}</span> : null}
     </div>
   );
 }

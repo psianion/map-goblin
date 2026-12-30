@@ -1,9 +1,8 @@
-// The props browser's model: categories from the packs' sets, one tile per family, what
-// the map already uses, and a fuzzy search of our own (no dependency). Pure: no store, no
-// React, no catalogue reads, so the sheet and its tests share it.
+// The library's props: what the map already uses, and a fuzzy search of our own (no
+// dependency). Pure: no store, no React, no catalogue reads.
 import type { Layer } from '@/store/types';
 
-/** The catalogue fields the browser reads (a `CatalogEntry` has them all). */
+/** The catalogue fields the search reads (a `CatalogEntry` has them all). */
 export interface PropEntryLike {
   id: string;
   packId: string;
@@ -16,17 +15,6 @@ export interface PropEntryLike {
   family?: string;
 }
 
-/* ── Categories ─────────────────────────────────────────── */
-
-export interface PropCategory {
-  /** The pack set the category is made of. */
-  id: string;
-  label: string;
-  count: number;
-  /** The tags its entries carry, most used first: chips when there is more than one. */
-  tags: string[];
-}
-
 /** A set's name as a DM reads it: `demo-door-props` → Door Props, `GG_Cave_Ink` → Cave Ink. */
 export function categoryLabel(set: string): string {
   return set
@@ -36,86 +24,6 @@ export function categoryLabel(set: string): string {
     .filter(Boolean)
     .map((w) => w[0].toUpperCase() + w.slice(1))
     .join(' ');
-}
-
-/** One category per set, biggest first (ties by label). Entries with no set share "Other". */
-export function propCategories(entries: readonly PropEntryLike[]): PropCategory[] {
-  const bySet = new Map<string, { count: number; tags: Map<string, number> }>();
-  for (const e of entries) {
-    const set = e.set ?? '';
-    const cat = bySet.get(set) ?? { count: 0, tags: new Map<string, number>() };
-    cat.count += 1;
-    for (const t of e.tags) cat.tags.set(t, (cat.tags.get(t) ?? 0) + 1);
-    bySet.set(set, cat);
-  }
-  return [...bySet]
-    .map(([id, c]) => ({
-      id,
-      label: id ? categoryLabel(id) : 'Other',
-      count: c.count,
-      tags: [...c.tags].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t]) => t),
-    }))
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
-}
-
-/* ── Packs ──────────────────────────────────────────────── */
-
-/** One row per pack the entries come from, biggest first (ties by id). */
-export function propPacks(entries: readonly PropEntryLike[]): { id: string; count: number }[] {
-  const byPack = new Map<string, number>();
-  for (const e of entries) byPack.set(e.packId, (byPack.get(e.packId) ?? 0) + 1);
-  return [...byPack]
-    .map(([id, count]) => ({ id, count }))
-    .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
-}
-
-/* ── Families ───────────────────────────────────────────── */
-
-/** The key one family shares: pack, set and family name; an entry with no family is its own. */
-export function entryFamilyKey(e: PropEntryLike): string {
-  return e.family ? `${e.packId}:${e.set ?? ''}:${e.family}` : e.id;
-}
-
-export interface FamilyTile<E extends PropEntryLike = PropEntryLike> {
-  key: string;
-  /** What a click on the tile picks: the family's first member here. */
-  rep: E;
-  members: E[];
-  /** The family's name, or the entry's own label for a family of one. */
-  label: string;
-}
-
-/** One tile per family, in the order each family first appears in `entries`. */
-export function familyTiles<E extends PropEntryLike>(entries: readonly E[]): FamilyTile<E>[] {
-  const byKey = new Map<string, FamilyTile<E>>();
-  for (const e of entries) {
-    const key = entryFamilyKey(e);
-    const tile = byKey.get(key);
-    if (tile) tile.members.push(e);
-    else byKey.set(key, { key, rep: e, members: [e], label: e.label });
-  }
-  for (const tile of byKey.values()) {
-    if (tile.members.length > 1 && tile.rep.family) tile.label = tile.rep.family.replace(/_/g, ' ');
-  }
-  return [...byKey.values()];
-}
-
-/**
- * The Favourites view's tiles, in starring order. A star holds a family key (a family tile
- * was starred: the whole family, with its ×N) or one entry's id (a member starred inside
- * its open family). Stars naming nothing installed are skipped.
- */
-export function favouriteTiles<E extends PropEntryLike>(favourites: readonly string[], entries: readonly E[]): FamilyTile<E>[] {
-  const families = new Map(familyTiles(entries).map((t) => [t.key, t]));
-  const byId = new Map(entries.map((e) => [e.id, e]));
-  const out: FamilyTile<E>[] = [];
-  for (const star of favourites) {
-    const family = families.get(star);
-    const e = byId.get(star);
-    if (family) out.push(family);
-    else if (e) out.push({ key: e.id, rep: e, members: [e], label: e.label });
-  }
-  return out;
 }
 
 /* ── Used on this map ───────────────────────────────────── */
@@ -155,12 +63,14 @@ const isWordChar = (ch: string | undefined): boolean => {
   return (c >= 97 && c <= 122) || (c >= 48 && c <= 57);
 };
 
-/** The best score of one token as a subsequence of `text` (both lower case), or null. */
-function tokenScore(token: string, text: string): number | null {
+/** The best score of one token as a subsequence of `text` (both lower case), or null. `atWords`: only where it starts a word. */
+function tokenScore(token: string, text: string, atWords = false): number | null {
   let best: number | null = null;
   for (let start = text.indexOf(token[0]); start !== -1; start = text.indexOf(token[0], start + 1)) {
+    const startsWord = start === 0 || !isWordChar(text[start - 1]);
+    if (atWords && !startsWord) continue;
     let score = start === 0 ? TEXT_START : 0;
-    if (start === 0 || !isWordChar(text[start - 1])) score += WORD_START;
+    if (startsWord) score += WORD_START;
     let prev = -1;
     let at = start;
     let ok = true;
@@ -186,7 +96,8 @@ function tokenScore(token: string, text: string): number | null {
 /**
  * How well `query` matches `text`: every space-separated token must appear in order as a
  * subsequence; runs of contiguous letters and whole words score up, skipped letters score down.
- * 0 when any token is missing. `label` (the start of `text`) is preferred over the rest.
+ * 0 when any token is missing. `label` (the start of `text`) is preferred over the rest, where a
+ * token counts only at the start of a word: "door" finds the tag `door`, not `indoor`.
  */
 export function fuzzyScore(query: string, text: string, label = text): number {
   return tokensScore(queryTokens(query), text.toLowerCase(), label.toLowerCase());
@@ -203,16 +114,19 @@ function tokensScore(tokens: readonly string[], lowText: string, lowLabel: strin
   let total = 0;
   for (const t of tokens) {
     const inLabel = tokenScore(t, lowLabel);
-    const inText = inLabel === null ? tokenScore(t, lowText) : null;
+    const inText = inLabel === null ? tokenScore(t, lowText, true) : null;
     if (inLabel === null && inText === null) return 0;
     total += inLabel ?? (inText as number) - OFF_LABEL;
   }
   return Math.max(total, 0.01);
 }
 
-/** What a search reads of an entry: its label first, then family, set and tags. */
+/**
+ * What a search reads of an entry: its label first, then family, set and tags. A shelf's tag
+ * (`group-light`) is left out: it would find every prop on the shelf for one of its words.
+ */
 export function searchText(e: PropEntryLike): string {
-  return [e.label, e.family?.replace(/_/g, ' ') ?? '', e.set ?? '', ...e.tags].join(' ');
+  return [e.label, e.family?.replace(/_/g, ' ') ?? '', e.set ?? '', ...e.tags.filter((t) => !t.startsWith('group-'))].join(' ');
 }
 
 /**

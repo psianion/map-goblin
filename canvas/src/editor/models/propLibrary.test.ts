@@ -3,11 +3,7 @@ import { createDungeonLayer } from '@dnd/core/src/store/factories';
 import type { AnyChild, Layer } from '@/store/types';
 import {
   categoryLabel,
-  familyTiles,
-  favouriteTiles,
   fuzzyScore,
-  propCategories,
-  propPacks,
   searchProps,
   searchText,
   usedOnMap,
@@ -52,89 +48,11 @@ const entry = (id: string, over: Partial<PropEntryLike> = {}): PropEntryLike => 
   ...over,
 });
 
-describe('categories', () => {
+describe('set names', () => {
   it('names a set the way a DM reads it', () => {
     expect(categoryLabel('demo-door-props')).toBe('Door Props');
     expect(categoryLabel('demo-furniture')).toBe('Furniture');
     expect(categoryLabel('GG_Cave_Ink')).toBe('Cave Ink');
-  });
-
-  it('gives a library\'s prop categories with their counts, biggest first', () => {
-    const cats = propCategories(libraryProps());
-    expect(cats.map((c) => [c.label, c.count])).toEqual([
-      ['Furniture', 144],
-      ['Storage', 132],
-      ['Gear', 120],
-      ['Nature', 108],
-      ['Clutter', 96],
-      ['Lighting', 84],
-      ['Kitchen', 72],
-      ['Door Props', 60],
-      ['Camp', 48],
-    ]);
-    expect(cats.reduce((n, c) => n + c.count, 0)).toBe(864);
-  });
-
-  it('lists each set\'s tags, most used first', () => {
-    const cats = propCategories([
-      entry('a', { tags: ['wood', 'storage'] }),
-      entry('b', { tags: ['storage'] }),
-      entry('c', { set: undefined, tags: [] }),
-    ]);
-    expect(cats[0]).toMatchObject({ label: 'Storage', count: 2, tags: ['storage', 'wood'] });
-    expect(cats[1]).toMatchObject({ label: 'Other', count: 1, tags: [] });
-  });
-});
-
-describe('packs', () => {
-  it('gives one row per pack, biggest first, ties by id', () => {
-    const packs = propPacks([
-      entry('a', { packId: 'b' }),
-      entry('b', { packId: 'a' }),
-      entry('c', { packId: 'z' }),
-      entry('d', { packId: 'z' }),
-    ]);
-    expect(packs).toEqual([
-      { id: 'z', count: 2 },
-      { id: 'a', count: 1 },
-      { id: 'b', count: 1 },
-    ]);
-  });
-});
-
-describe('family tiles', () => {
-  it('folds a family into one tile named after it, in first-seen order, singletons as themselves', () => {
-    const tiles = familyTiles([
-      entry('barrel_1', { family: 'barrel', gridSize: '2x2' }),
-      entry('crate_1'),
-      entry('barrel_2', { family: 'barrel', gridSize: '2x2' }),
-      entry('storage_barrel_2_dark', { family: 'storage_barrel_dark' }),
-    ]);
-    expect(tiles.map((t) => [t.label, t.members.length, t.rep.id])).toEqual([
-      ['barrel', 2, 'p:barrel_1'],
-      ['crate 1', 1, 'p:crate_1'],
-      ['storage barrel 2 dark', 1, 'p:storage_barrel_2_dark'],
-    ]);
-  });
-
-  it('favourites: a starred family is its whole tile, a starred member its own, in starring order', () => {
-    const entries = [
-      entry('barrel_1', { family: 'barrel' }),
-      entry('barrel_2', { family: 'barrel' }),
-      entry('barrel_3', { family: 'barrel' }),
-      entry('crate_1'),
-    ];
-    const tiles = favouriteTiles(['p:barrel_2', 'p:demo-storage:barrel', 'p:crate_1', 'p:gone'], entries);
-    expect(tiles.map((t) => [t.label, t.members.length, t.rep.id])).toEqual([
-      ['barrel 2', 1, 'p:barrel_2'],
-      ['barrel', 3, 'p:barrel_1'],
-      ['crate 1', 1, 'p:crate_1'],
-    ]);
-  });
-
-  it('keeps the same family name in two sets apart', () => {
-    const tiles = familyTiles([entry('rock_1', { family: 'rock' }), entry('rock_2', { family: 'rock', set: 'demo-nature' })]);
-    expect(tiles).toHaveLength(2);
   });
 });
 
@@ -208,6 +126,25 @@ describe('fuzzy search', () => {
     expect(searchProps(list, 'wood').map((e) => e.id)).toEqual(['p:crate']);
   });
 
+  it('finds a word outside the label only where it starts a word, and anywhere inside the label', () => {
+    const list = [
+      entry('trapdoor', { set: 'demo-ways', tags: ['indoor'] }),
+      entry('oak', { set: 'FA_Doors', tags: [] }),
+      entry('gate', { set: 'demo-ways', tags: ['door'] }),
+      entry('hatch', { set: 'demo-ways', tags: [], family: 'cellar_door' }),
+      entry('rug', { set: 'demo-camp', tags: ['prop', 'indoor'] }),
+      entry('bush', { set: 'demo-camp', tags: ['prop', 'outdoor'] }),
+    ];
+    expect(searchProps(list, 'door').map((e) => e.id).sort()).toEqual(['p:gate', 'p:hatch', 'p:oak', 'p:trapdoor']);
+    expect(searchProps(list, 'indoor').map((e) => e.id).sort()).toEqual(['p:rug', 'p:trapdoor']);
+  });
+
+  it('never finds a prop by the words of its shelf tag', () => {
+    const list = [entry('brazier', { set: 'demo-camp', tags: ['light', 'group-light'] }), entry('rug', { set: 'demo-camp', tags: ['group-light'] })];
+    expect(searchProps(list, 'light').map((e) => e.id)).toEqual(['p:brazier']);
+    expect(searchProps(list, 'group')).toEqual([]);
+  });
+
   it('searches a whole library in well under the 5 ms keystroke budget', () => {
     const props = libraryProps();
     // Warmed as a session is by the time anyone types: enough searches for the engine to have compiled it.
@@ -223,7 +160,7 @@ describe('fuzzy search', () => {
     expect(batches[4]).toBeLessThan(5);
   });
 
-  it('finds exactly what the search found before its texts were kept, in the same order', () => {
+  it('finds exactly what a search that keeps no texts finds, in the same order', () => {
     const props = libraryProps();
     const queries = ['barrel', 'barrel dark', 'brl', 'barel', 'chest', 'cr', 'wood', 'storage', 'door', 'a', 'zz', 'Table Round', 'bones skull', 'tree large', 'demo', 'x1', '  lamp  '];
     for (const q of queries) expect(searchProps(props, q).map((e) => e.id), q).toEqual(searchBefore(props, q).map((e) => e.id));
@@ -232,12 +169,13 @@ describe('fuzzy search', () => {
   });
 });
 
-/** The search as it was written before each entry's texts were kept (propLibrary.ts), for comparison. */
+/** The search written without keeping each entry's texts (propLibrary.ts), for comparison. */
 function searchBefore<E extends PropEntryLike>(entries: readonly E[], query: string): E[] {
   const isWordChar = (ch: string) => /[a-z0-9]/.test(ch);
-  const tokenScore = (token: string, text: string): number | null => {
+  const tokenScore = (token: string, text: string, atWords = false): number | null => {
     let best: number | null = null;
     for (let start = text.indexOf(token[0]); start !== -1; start = text.indexOf(token[0], start + 1)) {
+      if (atWords && start > 0 && isWordChar(text[start - 1])) continue;
       let score = start === 0 ? 1 : 0;
       if (start === 0 || !isWordChar(text[start - 1])) score += 2;
       let prev = -1;
@@ -266,7 +204,7 @@ function searchBefore<E extends PropEntryLike>(entries: readonly E[], query: str
     let total = 0;
     for (const t of tokens) {
       const inLabel = tokenScore(t, label.toLowerCase());
-      const inText = inLabel === null ? tokenScore(t, text.toLowerCase()) : null;
+      const inText = inLabel === null ? tokenScore(t, text.toLowerCase(), true) : null;
       if (inLabel === null && inText === null) return 0;
       total += inLabel ?? (inText as number) - 3;
     }
