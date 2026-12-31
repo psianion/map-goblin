@@ -18,7 +18,7 @@ import {
   WALL_SET_DEFAULTS,
 } from '@dnd/core/src/assets/packCatalog';
 import { isFaceTile, isWaterMaterial } from '@dnd/core/src/assets/materialKit';
-import { startingWaterFor } from '@dnd/core/src/engine/tools/newFloor';
+import { newWaterLook, startingWaterFor } from '@dnd/core/src/engine/tools/newFloor';
 import { blockedLayerReason } from '@dnd/core/src/engine/tools/layerGuard';
 import { pickAsset } from '@dnd/core/src/store/pickAsset';
 import { notify } from '@dnd/ui/toast';
@@ -238,7 +238,8 @@ export function clearWaterPicked(t: FloorTargets, inHand: boolean | undefined): 
 /**
  * Clear water picked in the Floor strip: the next floor drawn is a clear water ground piece
  * (Walls read None, as it has none), and picked floors turn into clear water, one undo step,
- * each starting as the ground under it gives (`startingWaterFor`: a pond outdoors, else a pool).
+ * each taking the look new water does (`newWaterLook`: the preset and shore in hand, else as the
+ * ground under it gives).
  * Only the picked ones: with nothing picked no floor already placed changes.
  */
 export function pickClearWater(): void {
@@ -253,13 +254,13 @@ export function pickClearWater(): void {
     shapes
       .filter((s) => !s.clearWater)
       .map((s) => {
-        const start = startingWaterFor(layer, s);
+        const look = newWaterLook(store.tools.settings.material, () => startingWaterFor(layer, s));
         return new UpdateChildCommand(
           'Clear water',
           layer.id,
           s.id,
-          { clearWater: s.clearWater, ground: s.ground, textureId: s.textureId, shore: s.shore },
-          { clearWater: start.clearWater, ground: true, textureId: undefined, shore: start.shore },
+          { clearWater: s.clearWater, ground: s.ground, textureId: s.textureId, shore: s.shore, shoreWidth: s.shoreWidth, shallowLine: s.shallowLine },
+          { clearWater: look.clearWater, ground: true, textureId: undefined, shore: look.shore, shoreWidth: look.shoreWidth, shallowLine: look.shallowLine },
         );
       }),
   );

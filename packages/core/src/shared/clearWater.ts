@@ -6,6 +6,9 @@
 // body colour of its own. engine/clearWaterRenderer.ts draws it, over every floor piece and the
 // Elevation tops and edges. Always ground: never walled, never a room.
 //
+// Waters that touch are one body: they stand at one level and draw as one surface, though each
+// stays a piece of its own. Nothing of it is stored; it is worked out from the pieces here.
+//
 // The stored look keeps only what was set; every reader takes it through `clearWaterLook`, so
 // a value out of range (a hand-edited file) draws as its nearest good one.
 
@@ -205,7 +208,10 @@ export interface GroundPart {
 export interface WaterGround {
   /** The piece's own region (`pieceOutline`). */
   outline: Polygon[];
-  /** The surface height: the stored level, else the lowest ground along its edge, half a square over that where nothing under it lies lower. */
+  /**
+   * The surface height: the stored level, else the lowest ground along its edge, half a square
+   * over that where nothing under it lies lower; for water touching other water, the group's (`groupLevel`).
+   */
   level: number;
   /** The ground under the outline in parts, each at one height. */
   parts: GroundPart[];
@@ -303,38 +309,73 @@ function brimOf(outline: Polygon[], parts: readonly GroundPart[]): number {
   return brim === Infinity ? Math.min(...parts.map((p) => p.ground)) : brim;
 }
 
-/** Kept per piece's contours (immer keeps them while the outline is the same). */
-const grounds = new WeakMap<object, { deps: readonly unknown[]; value: WaterGround }>();
+/** One value kept per object (a piece's contours, which immer keeps while the outline is the same), with what it was worked out from. */
+type Kept<T> = WeakMap<object, { deps: readonly unknown[]; value: T }>;
+
+/** The value kept on `key` while `deps` are the same, else worked out again. */
+function keptWhile<T>(kept: Kept<T>, key: object, deps: readonly unknown[], make: () => T): T {
+  const hit = kept.get(key);
+  if (hit && hit.deps.length === deps.length && hit.deps.every((d, i) => d === deps[i])) return hit.value;
+  const value = make();
+  kept.set(key, { deps, value });
+  return value;
+}
+
+const partsKept: Kept<GroundPart[]> = new WeakMap();
+const grounds: Kept<WaterGround> = new WeakMap();
+const ownLevels: Kept<number> = new WeakMap();
+
+/** What the ground under a water is worked out from, besides its contours: its outline and Height, the Elevation and `reliefs`. */
+function groundDeps(layer: GroundLayer, water: ShapeChild, reliefs: readonly ShapeChild[]): unknown[] {
+  const plateaus = hasPlateaus(layer) ? plateausOf(layer) : [];
+  return [water.tangents, water.transform, water.height, ...plateaus, ...reliefs, reliefs.some((c) => c.keptToFloors) ? layer.mergedFloor : null];
+}
+
+function partsUnder(layer: GroundLayer, water: ShapeChild, reliefs: readonly ShapeChild[], deps: readonly unknown[]): GroundPart[] {
+  return keptWhile(partsKept, water.contours, deps, () => {
+    const outline = pieceOutline(water);
+    const parts = outline.length > 0 ? groundParts(layer, water, outline, reliefs) : [];
+    // Without Clipper nothing splits: the ground under the piece's middle stands for all of it.
+    if (parts.length === 0 && outline.length > 0) parts.push({ rings: outline, ground: groundHeightOf(water.height) });
+    return parts;
+  });
+}
+
+/** Fill to the brim: the lowest ground along its own edge, where it would spill, or half a square over that where nothing under it lies lower. */
+function levelOver(outline: Polygon[], parts: readonly GroundPart[]): number {
+  if (parts.length === 0) return PLAIN_DEPTH;
+  const lo = Math.min(...parts.map((p) => p.ground));
+  const brim = parts.length > 1 ? brimOf(outline, parts) : lo;
+  return lo < brim ? brim : brim + PLAIN_DEPTH;
+}
+
+/** The ground under `water` with its surface at `set`, or at its automatic level. */
+function groundOf(layer: GroundLayer, water: ShapeChild, set: number | undefined): WaterGround {
+  const reliefs = reliefsUnder(layer, water);
+  const deps = groundDeps(layer, water, reliefs);
+  return keptWhile(grounds, water.contours, [set, ...deps], () => {
+    const outline = pieceOutline(water);
+    const parts = partsUnder(layer, water, reliefs, deps);
+    const level = set ?? levelOver(outline, parts);
+    const wetParts = parts.filter((p) => p.ground < level);
+    const wet =
+      wetParts.length === parts.length ? outline : wetParts.length === 0 ? [] : wetParts.length === 1 ? wetParts[0].rings : clipper2Engine.union(wetParts.flatMap((p) => p.rings), []);
+    const depth = wetParts.length > 0 && wetParts.every((p) => p.ground === wetParts[0].ground) ? level - wetParts[0].ground : null;
+    return { outline, level, parts, wet, depth };
+  });
+}
+
+const storedLevel = (water: ShapeChild): number | undefined => (water.clearWater ? clearWaterLook(water.clearWater).level : undefined);
 
 /**
  * The ground under a clear water piece, its level and where it is wet. Kept per piece and
- * worked out again only when its outline, Height or level, the Elevation or a piece with a
- * height near it changes: a change of its colour or lines keeps it.
+ * worked out again only when its outline, Height or level, the Elevation, a piece with a
+ * height near it or the level of the water it touches changes: a change of its colour or lines
+ * keeps it.
  */
 export function waterGround(layer: GroundLayer, water: ShapeChild): WaterGround {
-  const reliefs = reliefsUnder(layer, water);
-  const plateaus = hasPlateaus(layer) ? plateausOf(layer) : [];
-  const stored = water.clearWater ? clearWaterLook(water.clearWater).level : undefined;
-  const deps = [water.tangents, water.transform, water.height, stored, ...plateaus, ...reliefs, reliefs.some((c) => c.keptToFloors) ? layer.mergedFloor : null];
-  const hit = grounds.get(water.contours);
-  if (hit && hit.deps.length === deps.length && hit.deps.every((d, i) => d === deps[i])) return hit.value;
-
-  const outline = pieceOutline(water);
-  const parts = outline.length > 0 ? groundParts(layer, water, outline, reliefs) : [];
-  // Without Clipper nothing splits: the ground under the piece's middle stands for all of it.
-  if (parts.length === 0 && outline.length > 0) parts.push({ rings: outline, ground: groundHeightOf(water.height) });
-  let lo = Infinity;
-  for (const p of parts) lo = Math.min(lo, p.ground);
-  // Fill to the brim: the lowest ground along its own edge, where it would spill, or half a square over that where nothing under it lies lower.
-  const brim = parts.length > 1 && stored === undefined ? brimOf(outline, parts) : lo;
-  const level = stored ?? (parts.length === 0 ? PLAIN_DEPTH : lo < brim ? brim : brim + PLAIN_DEPTH);
-  const wetParts = parts.filter((p) => p.ground < level);
-  const wet =
-    wetParts.length === parts.length ? outline : wetParts.length === 0 ? [] : wetParts.length === 1 ? wetParts[0].rings : clipper2Engine.union(wetParts.flatMap((p) => p.rings), []);
-  const depth = wetParts.length > 0 && wetParts.every((p) => p.ground === wetParts[0].ground) ? level - wetParts[0].ground : null;
-  const value: WaterGround = { outline, level, parts, wet, depth };
-  grounds.set(water.contours, { deps, value });
-  return value;
+  const group = groupsOf(layer.children).get(water);
+  return groundOf(layer, water, storedLevel(water) ?? (group ? groupLevel(layer, group) : undefined));
 }
 
 /** A layer's clear water pieces that draw, topmost first; kept per children array (immer hands out a new one on any change). */
@@ -346,6 +387,145 @@ export function clearWatersOf(children: readonly AnyChild[]): ShapeChild[] {
     watersByChildren.set(children, hit);
   }
   return hit;
+}
+
+// ─── Water bodies ──────────────────────────────────────────
+
+/** How far a water's outline reaches, cells, to touch another's: two that share an edge have no area in common. */
+const TOUCH_REACH = 0.02;
+/** Two outlines sharing less edge than this, cells, meet at a corner and do not touch. */
+const TOUCH_EDGE = 0.1;
+
+/** Clear waters that touch, directly or through one another. */
+interface WaterGroup {
+  /** Topmost first. */
+  waters: ShapeChild[];
+  /** The waters each one touches itself. */
+  near: Map<ShapeChild, ShapeChild[]>;
+  /** `groupLevel` as last worked out, for the floor it was worked out over. */
+  level?: { floor: GroundLayer['mergedFloor']; value: number };
+}
+
+/** How many times the waters of a layer have been grouped since the module loaded, for the speed guard. */
+let groupings = 0;
+export function waterGroupingsMade(): number {
+  return groupings;
+}
+
+/** Which waters touch which, by their place in the list; kept on the first one's contours. */
+const touchesKept: Kept<number[][]> = new WeakMap();
+
+/** The waters each of `waters` overlaps or shares an edge with. Worked out again only when an outline changes. */
+function touchesOf(waters: readonly ShapeChild[]): number[][] {
+  return keptWhile(touchesKept, waters[0].contours, waters.flatMap((w) => [w.contours, w.tangents, w.transform]), () => {
+    groupings++;
+    const near: number[][] = waters.map(() => []);
+    for (let i = 0; i < waters.length; i++) {
+      let grown: Polygon[] | null = null;
+      for (let j = i + 1; j < waters.length; j++) {
+        if (!meets(boxOf(waters[i]), boxOf(waters[j]))) continue;
+        grown ??= clipper2Engine.inflate(pieceOutline(waters[i]), TOUCH_REACH);
+        if (patchArea(clipper2Engine.intersection(grown, pieceOutline(waters[j]))) <= TOUCH_REACH * TOUCH_EDGE) continue;
+        near[i].push(j);
+        near[j].push(i);
+      }
+    }
+    return near;
+  });
+}
+
+/** `waters` in runs, each reached from its first through `next`; in the order given. */
+function connected(waters: readonly ShapeChild[], next: (w: ShapeChild) => readonly ShapeChild[]): ShapeChild[][] {
+  const seen = new Set<ShapeChild>();
+  const out: ShapeChild[][] = [];
+  for (const first of waters) {
+    if (seen.has(first)) continue;
+    const run = new Set([first]);
+    for (const w of run) for (const n of next(w)) run.add(n);
+    for (const w of run) seen.add(w);
+    out.push(waters.filter((w) => run.has(w)));
+  }
+  return out;
+}
+
+const groupsByChildren = new WeakMap<readonly AnyChild[], ReadonlyMap<ShapeChild, WaterGroup>>();
+
+/** The group of each clear water that touches another; a water alone is in none. */
+function groupsOf(children: readonly AnyChild[]): ReadonlyMap<ShapeChild, WaterGroup> {
+  let groups = groupsByChildren.get(children);
+  if (!groups) {
+    const waters = clearWatersOf(children);
+    const made = new Map<ShapeChild, WaterGroup>();
+    if (waters.length > 1) {
+      const touches = touchesOf(waters);
+      const near = new Map(waters.map((w, i) => [w, touches[i].map((j) => waters[j])]));
+      for (const run of connected(waters.filter((_, i) => touches[i].length > 0), (w) => near.get(w)!)) {
+        const group: WaterGroup = { waters: run, near };
+        for (const w of run) made.set(w, group);
+      }
+    }
+    groupsByChildren.set(children, (groups = made));
+  }
+  return groups;
+}
+
+/**
+ * The level the automatic waters of a group stand at: the one level set by hand among them (water
+ * added to hand-levelled water is the same water), else, with none or several, the highest of the
+ * automatic ones' own. A water's own level here leaves the Heights of the group's other waters
+ * out of its ground: a sunk water beside or in it is more of the same water, not a pit to spill into.
+ */
+function groupLevel(layer: GroundLayer, group: WaterGroup): number {
+  if (group.level && group.level.floor === layer.mergedFloor) return group.level.value;
+  const set = new Set(group.waters.map(storedLevel).filter((l) => l !== undefined));
+  const value = set.size === 1 ? [...set][0] : Math.max(...group.waters.filter((w) => storedLevel(w) === undefined).map((w) => ownLevel(layer, w, group)));
+  group.level = { floor: layer.mergedFloor, value };
+  return value;
+}
+
+function ownLevel(layer: GroundLayer, water: ShapeChild, group: WaterGroup): number {
+  const reliefs = reliefsUnder(layer, water).filter((c) => !group.waters.includes(c));
+  const deps = groundDeps(layer, water, reliefs);
+  return keptWhile(ownLevels, water.contours, deps, () => levelOver(pieceOutline(water), partsUnder(layer, water, reliefs, deps)));
+}
+
+/** How a water draws as part of a body of several. */
+export interface BodyPart {
+  /** The whole body's wet region: its rim and edge lines run along this, never between two of its waters. */
+  edge: Polygon[];
+  /** Where this water shows: where it is wet and no crisp, solid water of the body lies over it. */
+  shown: Polygon[];
+}
+
+const edgesKept: Kept<Polygon[]> = new WeakMap();
+const shownKept: Kept<Polygon[]> = new WeakMap();
+
+/** Hides what is under it in its body. One that is soft, faded, see-through or shown only on the floors does not. */
+const covers = (w: ShapeChild): boolean => !(w.soft && w.soft > 0) && !w.fades?.length && (w.opacity ?? 1) >= 1 && !w.keptToFloors;
+
+/**
+ * The layer's water bodies of more than one water: touching waters at one level, each with its
+ * part. A water that is a body by itself is left out. The regions are the same arrays while
+ * the wet regions they come from are.
+ */
+export function waterBodies(layer: GroundLayer): Map<ShapeChild, BodyPart> {
+  const out = new Map<ShapeChild, BodyPart>();
+  for (const group of new Set(groupsOf(layer.children).values())) {
+    const at = new Map(group.waters.map((w) => [w, waterGround(layer, w)]));
+    const wet = group.waters.filter((w) => at.get(w)!.wet.length > 0);
+    const joins = (w: ShapeChild) => group.near.get(w)!.filter((n) => at.get(n)!.wet.length > 0 && at.get(n)!.level === at.get(w)!.level);
+    for (const body of connected(wet, joins)) {
+      if (body.length < 2) continue;
+      const wets = body.map((w) => at.get(w)!.wet);
+      const edge = keptWhile(edgesKept, wets[0], wets, () => clipper2Engine.union(wets.flat(), []));
+      body.forEach((w, i) => {
+        const near = joins(w);
+        const over = body.slice(0, i).filter((o) => covers(o) && near.includes(o)).map((o) => at.get(o)!.wet);
+        out.set(w, { edge, shown: over.length === 0 ? wets[i] : keptWhile(shownKept, wets[i], over, () => clipper2Engine.difference(wets[i], over.flat())) });
+      });
+    }
+  }
+  return out;
 }
 
 /** Whether `water` is wet at a point: inside its outline, over ground below its level. */

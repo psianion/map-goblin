@@ -352,10 +352,13 @@ const waterPreset = defineCardField<'shape', string>({
 
 const waterClarity = waterSlider('clarity', 'Clarity', CLEAR_WATER_CLARITY);
 
-/** The level the water stands at with none set: the highest ground under it (half a square over flat ground). */
+/** The level the water stands at with none set, among the water it touches. */
 const autoLevel = (o: ShapeChild): number => {
   const layer = dungeonLayerOf(o);
-  return layer ? waterGround(layer, { ...o, clearWater: { ...o.clearWater!, level: undefined } }).level : 0;
+  if (!layer) return 0;
+  // Read off the layer as it would be with this water on Auto, so what it touches is counted.
+  const auto: ShapeChild = o.clearWater?.level === undefined ? o : { ...o, clearWater: { ...o.clearWater, level: undefined } };
+  return waterGround(auto === o ? layer : { ...layer, children: layer.children.map((c) => (c.id === o.id ? auto : c)) }, auto).level;
 };
 
 /** The surface height, squares, on the ground's scale: set by the slider, or the automatic level while Auto is on. */

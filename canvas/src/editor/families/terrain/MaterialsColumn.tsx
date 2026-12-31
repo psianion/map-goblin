@@ -99,7 +99,7 @@ export function GroundColumn() {
   return <Swatches kind="terrain" />;
 }
 
-/** The Water entry's presets. With none picked the next water starts as the ground under it gives (a pond outdoors, a pool on a floor). */
+/** The Water entry's presets, and the Floor tool's with Clear water in hand. With none picked the next water starts as the ground under it gives (a pond outdoors, a pool on a floor). */
 export function WaterColumn() {
   const picked = useStore((s) => shownWaterPreset(s as MapBuilderStore));
   return (

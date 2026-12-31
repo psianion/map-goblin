@@ -38,6 +38,7 @@ import { PackThumbnailCanvas } from '@/editor/PackThumbnailCanvas';
 import { notify } from '@dnd/ui/toast';
 import { MIXED_SWATCH } from '@/editor/models/selectionModel';
 import { ClearWaterSwatch } from '@/editor/ClearWaterSwatch';
+import { WaterColumn } from '@/editor/families/terrain/MaterialsColumn';
 import {
   clearWaterPicked,
   floorCandidates,
@@ -260,6 +261,12 @@ export function FloorLook({ tool }: Partial<DockColumnProps>) {
       <AddTile name="From library" onClick={() => openAssets('floor')} />
     </DockColumn>
   );
+}
+
+/** The Water brush's preset tiles, while Clear water is in hand. */
+export function FloorWater() {
+  const inHand = useStore((s) => s.tools.settings.floorClearWater);
+  return inHand ? <WaterColumn /> : null;
 }
 
 /* ── Wall ──────────────────────────────────────────────── */

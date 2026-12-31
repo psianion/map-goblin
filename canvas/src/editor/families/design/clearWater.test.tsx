@@ -22,7 +22,7 @@ import type { CardFieldDef } from '@/editor/registry/types';
 import { cards, families } from '@/editor/families';
 import { DESIGN_CARDS } from './index';
 import { floorTool } from './floor';
-import { FloorLook } from './LookColumn';
+import { FloorLook, FloorWater } from './LookColumn';
 import { WaterColumn } from '@/editor/families/terrain/MaterialsColumn';
 import { commitNewFloor, presetWater, startingWater } from '@dnd/core/src/engine/tools/newFloor';
 import { paintGroundPiece, pieceLook } from '@dnd/core/src/engine/tools/MaterialTool';
@@ -149,6 +149,81 @@ describe('the Clear water swatch', () => {
     expect(piece('f1').ground).toBeUndefined();
   });
 
+  it('gives the picked floors the preset, shore, shore width and shallow line in hand', () => {
+    seed([shape('f1', { textureId: 'p:stone' })], ['f1']);
+    useStore.setState((s) => {
+      Object.assign(s.tools.settings.material, { waterPreset: 'sea', shore: GRASS, shoreWidth: 1, shallowLine: true });
+    });
+    render(<FloorLook tool={floorTool} />).getByRole('button', { name: 'Clear water' }).click();
+    expect(piece('f1')).toMatchObject({ ground: true, clearWater: presetLook('sea'), shore: GRASS, shoreWidth: 1, shallowLine: true });
+    undoManager.undo();
+    expect(piece('f1')).toMatchObject({ textureId: 'p:stone' });
+    for (const key of ['clearWater', 'shore', 'shoreWidth', 'shallowLine'] as const) expect(piece('f1')[key], key).toBeUndefined();
+  });
+});
+
+describe('the Floor tool with Clear water in hand', () => {
+  const SHORE_ROWS = ['material.shore', 'material.shoreWidth', 'material.shallowLine'];
+  const inHand = (on: boolean) =>
+    useStore.setState((s) => {
+      s.tools.activeTool = 'rectangle';
+      s.tools.settings.floorClearWater = on ? true : undefined;
+    });
+  const shown = () => reg.settingsByHome('floor', 'panel').filter((d) => !d.visibleWhen || d.visibleWhen((id) => settings.getSetting(id))).map((d) => d.id);
+
+  it('shows the Water brush’s five preset tiles and its three shore rows, and neither without it', () => {
+    seed([]);
+    expect(floorTool.dock.map((c) => c.render)).toContain(FloorWater);
+    inHand(false);
+    expect(render(<FloorWater />).queryAllByRole('button')).toHaveLength(0);
+    for (const id of SHORE_ROWS) expect(shown(), id).not.toContain(id);
+    cleanup();
+    inHand(true);
+    const tiles = render(<FloorWater />).getAllByRole('button');
+    expect(tiles.map((t) => t.getAttribute('aria-label'))).toEqual(['Pool', 'Pond', 'River', 'Swamp', 'Sea']);
+    for (const t of tiles) expect(t.getAttribute('data-tip')).toBeTruthy();
+    for (const id of SHORE_ROWS) expect(shown(), id).toContain(id);
+    // The brush with a plain material in hand still shows none, whatever the Floor tool holds.
+    useStore.setState((s) => {
+      s.tools.activeTool = 'material';
+    });
+    for (const id of SHORE_ROWS) expect(shown(), id).not.toContain(id);
+  });
+
+  it('draws water with the preset, shore, shore width and shallow line in hand, and by the ground with no preset', () => {
+    seed([shape('g1', { ground: true, textureId: GRASS, contours: [[[0, 0], [60, 0], [60, 30], [0, 30]]] })]);
+    inHand(true);
+    const drawn = (x: number) => {
+      const have = new Set(layer().children.map((c) => c.id));
+      commitNewFloor('Draw rectangle', 'l1', shape(`new-${x}`, { contours: [square(x)], textureId: 'p:stone' }));
+      return layer().children.find((c) => !have.has(c.id)) as ShapeChild;
+    };
+    const byGround = drawn(10);
+    expect(byGround).toMatchObject({ clearWater: presetLook('pond'), shore: 'default' });
+    expect(byGround.shoreWidth).toBeUndefined();
+
+    render(<FloorWater />).getByRole('button', { name: 'Swamp' }).click();
+    expect(drawn(20)).toMatchObject({ ground: true, clearWater: presetLook('swamp') });
+    expect(drawn(30).shore).toBeUndefined();
+    settings.setSetting('material.shore', GRASS);
+    settings.setSetting('material.shoreWidth', 1);
+    settings.setSetting('material.shallowLine', true);
+    expect(drawn(40)).toMatchObject({ clearWater: presetLook('swamp'), shore: GRASS, shoreWidth: 1, shallowLine: true });
+    // Water already placed keeps its look.
+    expect(piece(byGround.id).clearWater).toEqual(presetLook('pond'));
+  });
+
+  it('shares its preset with the Water brush, both ways', () => {
+    seed([]);
+    inHand(true);
+    render(<FloorWater />).getByRole('button', { name: 'River' }).click();
+    cleanup();
+    const brush = render(<WaterColumn />);
+    expect(brush.getByRole('button', { name: 'River' }).getAttribute('aria-pressed')).toBe('true');
+    brush.getByRole('button', { name: 'Sea' }).click();
+    cleanup();
+    expect(render(<FloorWater />).getByRole('button', { name: 'Sea' }).getAttribute('aria-pressed')).toBe('true');
+  });
 });
 
 describe('the Water brush’s presets', () => {
@@ -254,6 +329,19 @@ describe('the Floor card’s Water rows', () => {
     expect(piece('w1').clearWater?.level).toBe(0.5);
     field('card.floor.water.levelAuto').write(useStore, ['w1'], true);
     expect(piece('w1').clearWater).not.toHaveProperty('level');
+  });
+
+  it('show the level the water would have on Auto among the water it touches, its own set level aside', () => {
+    const flat = shape('w1', { ground: true, clearWater: { tint: CLEAR_WATER_TINT } });
+    const sunk = shape('w2', { ground: true, contours: [square(2)], height: -1, clearWater: { tint: CLEAR_WATER_TINT } });
+    seed([flat, sunk], ['w2']);
+    const level = () => field('card.floor.water.level').read(piece('w2'));
+    expect(level()).toBe(0.5);
+    field('card.floor.water.level').write(useStore, ['w2'], 3);
+    expect(level()).toBe(3);
+    // Turned off again while it is set: the level Auto would give, not a lone sunk bed's -0.5.
+    field('card.floor.water.levelAuto').write(useStore, ['w2'], false);
+    expect(level()).toBe(0.5);
   });
 
   it('pick a preset by its tile and show it, and write the shore as clear water stores it', () => {
