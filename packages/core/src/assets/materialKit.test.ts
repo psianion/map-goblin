@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { getAssetPackManager, resetAssetPackManager } from '../engine/assetPackInstance';
 import type { ManifestEntry, PackManifest } from '../engine/assetPackManager';
-import { isTextureMaterial, materialFillId, materialIds, materialLabel } from './materialKit';
+import { clearWaterShoreOf, isTextureMaterial, materialFillId, materialIds, materialLabel } from './materialKit';
 
 const entry = (material: string, over: Partial<ManifestEntry> = {}): ManifestEntry => ({
   type: 'object',
@@ -40,6 +40,26 @@ beforeAll(() => {
       wild_water_deep_8x8_floor_A: entry('wild_water_deep', { type: 'floor', set: 'GG_Wild_Ground', tags: ['outdoor', 'water'] }),
       floor_small_8x8_floor_A: entry('floor_small', { type: 'floor', set: 'GG_Dungeon', tags: ['dungeon'] }),
     },
+  });
+});
+
+describe('the default shore', () => {
+  it('is one texture whatever order the packs came in: as their downloads end on a first visit, by name out of storage after', () => {
+    const manager = getAssetPackManager();
+    const cache = (manager as unknown as { manifestCache: Map<string, PackManifest> }).manifestCache;
+    const before = [...cache];
+    const pack = (name: string): PackManifest => ({ ...before[0][1], name, entries: { dirt: entry('dirt', { type: 'floor', tags: ['outdoor', 'dirt'] }) } });
+    const shoreWith = (...packs: string[]) => {
+      cache.clear();
+      for (const p of packs) cache.set(p, pack(p));
+      manager.catalogVersion++;
+      return clearWaterShoreOf('default');
+    };
+    const [first, later] = [shoreWith('zeta', 'alpha'), shoreWith('alpha', 'zeta')];
+    cache.clear();
+    for (const [id, manifest] of before) cache.set(id, manifest);
+    manager.catalogVersion++;
+    expect(first).toBe(later);
   });
 });
 

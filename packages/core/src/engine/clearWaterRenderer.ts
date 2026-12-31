@@ -46,7 +46,7 @@ import { armLateTextureRebuild, fillPolygonsWithHoles, paintTiled } from './floo
 import { bankShadeRamp, clearWaterEdge, drawShore, drawWaterEdge, WATERLINE_WIDTH } from './material/materialRenderer';
 import { paintNet, paintRamp, paintSoftPiece, softPieceReady, texelTexture, type SoftPieceKey } from './softPiece';
 import { distanceInside, ease, insideTexels, maskGridFor, type MaskGrid } from './softMask';
-import { bodyField, bodyWeights, keptOf, shadeBody, type BodyField, type BodyWater } from './waterBlend';
+import { bodyField, bodyPaint, bodyWeights, keptOf, netsOf, shadeColours, shadeNet, shadeRim, type BodyField, type BodyPaint, type BodyWater } from './waterBlend';
 import { resolveTexture } from '../assets/textureLoader';
 import { clipper2Engine } from '../geometry/Clipper2Engine';
 import { pieceFades } from './pieceRenderer';
@@ -322,52 +322,86 @@ function pruneDepthTextures(layerId: string, drawn: ReadonlySet<string>): void {
   if (byPiece.size === 0) tinted.delete(layerId);
 }
 
-/** A mixed body's colours as textures over its field's grid, and what they were worked out from. */
+/** One picture of a mixed body: its bytes, the texture they are uploaded to, and what they show. */
+interface Picture {
+  key: string;
+  pixels: Uint8Array;
+  texture: Texture;
+}
+
+/** A mixed body's pictures, and what they were worked out from. */
 interface MixedBody {
   field: BodyField;
   waters: readonly BodyWater[];
   kept: (Float32Array | null)[];
   weights: Float32Array[];
-  lookKey: string;
-  multiply: Texture;
-  body: Texture | null;
-  rim: Texture | null;
-  nets: { look: ClearWaterLook; colours: Texture }[];
+  paint: BodyPaint;
+  multiply: Picture;
+  body: Picture;
+  /** Whether any of the body colour shows. */
+  murky: boolean;
+  rim: Picture | null;
+  nets: Picture[];
 }
 
 /** Per layer, per body: the ids of its waters, topmost first. */
 const mixed = new Map<string, Map<string, MixedBody>>();
 
-function dropMixed(m: MixedBody): void {
-  for (const t of [m.multiply, m.body, m.rim, ...m.nets.map((net) => net.colours)]) t?.destroy(true);
+const picturesOf = (m: MixedBody): Picture[] => [m.multiply, m.body, ...(m.rim ? [m.rim] : []), ...m.nets];
+
+/** `last` where it fits `grid`, to be written over and uploaded in place; else a new picture. */
+function pictureFor(last: Picture | null | undefined, grid: MaskGrid, key: string): Picture {
+  const source = last?.texture.destroyed ? undefined : last?.texture.source;
+  if (last && source?.width === grid.width && source.height === grid.height) return { ...last, key };
+  const pixels = new Uint8Array(grid.width * grid.height * 4);
+  return { key, pixels, texture: texelTexture(pixels, grid, true) };
 }
 
 /**
- * The textures of a mixed body, its waters topmost first. Worked out again only as far as what
- * changed asks: a look, only the colours; a strength, the weights too; a soft edge or a fade,
- * what that water keeps; and the field when it is new (`bodyField`).
+ * The pictures of a mixed body, its waters topmost first. Each is worked out again only when
+ * what it shows changed: the colours for a tint, Depth or Clarity, the rim for its own settings
+ * or a tint, a net for its waters' strength of lines or tint; all of them, with the weights, for
+ * a change of strength, soft edge or fade, or a new field (`bodyField`).
  */
-function mixedTextures(layerId: string, id: string, field: BodyField, waters: readonly BodyWater[]): MixedBody {
+function mixedPictures(layerId: string, id: string, field: BodyField, waters: readonly BodyWater[]): MixedBody {
   let byBody = mixed.get(layerId);
   if (!byBody) mixed.set(layerId, (byBody = new Map()));
-  const lookKey = JSON.stringify(waters.map((w) => ({ ...w.look, level: undefined })));
   const last = byBody.get(id);
-  const was = last?.field === field && !last.multiply.destroyed ? last : undefined;
+  const was = last?.field === field ? last : undefined;
   const keeps = waters.map((w, i) => !!was && was.waters[i].soft === w.soft && sameFades(was.waters[i].fades, w.fades));
-  const strong = !!was && keeps.every((same, i) => same && was.waters[i].opacity === waters[i].opacity);
-  if (was && strong && was.lookKey === lookKey) return was;
-  const { grid } = field;
-  const kept = waters.map((w, i) => (keeps[i] ? was!.kept[i] : keptOf(w, grid)));
-  const weights = strong ? was!.weights : bodyWeights(field, waters.map((w) => w.opacity), kept);
-  const shades = shadeBody(field, weights, waters.map((w) => w.look));
-  if (last) dropMixed(last);
-  const entry: MixedBody = {
-    field, waters, kept, weights, lookKey,
-    multiply: texelTexture(shades.multiply, grid, true),
-    body: shades.body && texelTexture(shades.body, grid, true),
-    rim: shades.rim && texelTexture(shades.rim, grid, true),
-    nets: shades.nets.map((net) => ({ look: net.look, colours: texelTexture(net.pixels, grid, true) })),
+  const same = !!was && keeps.every((k, i) => k && was.waters[i].opacity === waters[i].opacity);
+  const kept = waters.map((w, i) => (keeps[i] ? was!.kept[i] : keptOf(w, field.grid)));
+  const weights = same ? was!.weights : bodyWeights(field, waters.map((w) => w.opacity), kept);
+  const paint = same ? was!.paint : bodyPaint(field, weights, kept);
+  const looks = waters.map((w) => w.look);
+
+  /** `old` as it is while it shows `key`, else written again by `shade` and uploaded. */
+  const redo = (old: Picture | null | undefined, grid: MaskGrid, key: string, shade: (pixels: Uint8Array) => void): Picture => {
+    if (same && old?.key === key && !old.texture.destroyed) return old;
+    const next = pictureFor(old, grid, key);
+    shade(next.pixels);
+    next.texture.source.update();
+    return next;
   };
+  let murky = last?.murky ?? false;
+  const colourKey = JSON.stringify(looks.map((l) => [l.tint, l.depth, l.clarity]));
+  let body = last?.body;
+  const multiply = redo(last?.multiply, paint.grid, colourKey, (pixels) => {
+    body = pictureFor(last?.body, paint.grid, colourKey);
+    murky = shadeColours(paint, looks, pixels, body.pixels);
+    body.texture.source.update();
+  });
+  const rim = looks.some((l) => l.rimShade > 0)
+    ? redo(last?.rim, field.grid, JSON.stringify(looks.map((l) => l.rimShade > 0 && [l.tint, l.rimShade, l.rimWidth])), (pixels) => shadeRim(field, weights, looks, pixels))
+    : null;
+  const nets = netsOf(looks).map((net, n) =>
+    redo(last?.nets[n], paint.grid, JSON.stringify(net.map((i) => [i, looks[i].tint, looks[i].lines])), (pixels) => shadeNet(paint, looks, net, pixels)),
+  );
+  const entry: MixedBody = { field, waters, kept, weights, paint, multiply, body: body!, murky, rim, nets };
+  if (last) {
+    const live = new Set(picturesOf(entry).map((p) => p.texture));
+    for (const p of picturesOf(last)) if (!live.has(p.texture)) p.texture.destroy(true);
+  }
   byBody.set(id, entry);
   return entry;
 }
@@ -378,7 +412,7 @@ function pruneMixed(layerId: string, drawn: ReadonlySet<string>): void {
   if (!byBody) return;
   for (const [id, entry] of byBody) {
     if (drawn.has(id)) continue;
-    dropMixed(entry);
+    for (const p of picturesOf(entry)) p.texture.destroy(true);
     byBody.delete(id);
   }
   if (byBody.size === 0) mixed.delete(layerId);
@@ -473,31 +507,32 @@ function drawMixedBody(into: Container, layerId: string, part: BodyPart, grounds
   for (let i = waters.length - 1; i >= 0; i--) if (opacityOf(waters[i]) > 0 && shoreInto(into, waters[i], grounds[i].wet, water, layerId)) shored.add(waters[i]);
 
   const id = waters.map((w) => w.id).join(',');
-  const colours = mixedTextures(layerId, id, field, waters.map((w, i) => ({
+  const drawn = mixedPictures(layerId, id, field, waters.map((w, i) => ({
     outline: grounds[i].outline,
     look: clearWaterLook(w.clearWater!),
     opacity: opacityOf(w),
     soft: Math.max(0, w.soft ?? 0),
     fades: w.fades && w.fades.length > 0 ? pieceFades(w) : [],
   })));
-  const layDown = (label: string, texture: Texture, blend?: 'multiply') => {
+  const layDown = (label: string, picture: Picture, grid: MaskGrid, blend?: 'multiply') => {
     const holder = new Container();
     holder.label = label;
     if (blend) holder.blendMode = blend;
-    holder.addChild(cutTo(gridSprite(texture, field.grid, 1), edge));
+    holder.addChild(cutTo(gridSprite(picture.texture, grid, 1), edge));
     into.addChild(holder);
   };
-  layDown('clear-water-tint', colours.multiply, 'multiply');
-  if (colours.body) layDown('clear-water-body', colours.body);
-  if (colours.rim) layDown('clear-water-rim', colours.rim);
-  if (colours.nets.length > 0) {
+  layDown('clear-water-tint', drawn.multiply, drawn.paint.grid, 'multiply');
+  if (drawn.murky) layDown('clear-water-body', drawn.body, drawn.paint.grid);
+  if (drawn.rim) layDown('clear-water-rim', drawn.rim, field.grid);
+  if (drawn.nets.length > 0) {
     const lines = new Container();
     lines.label = 'clear-water-lines';
     lines.blendMode = 'screen';
-    for (const net of colours.nets) {
-      const { texture, texelCells } = lineTexture(net.look.lineSize, net.look.lineSoftness, net.look.lineSeed);
-      paintNet(lines, texture, { scale: PX_PER_GRID_CELL * texelCells }, net.colours, field.grid, edge);
-    }
+    netsOf(drawn.waters.map((w) => w.look)).forEach(([first], n) => {
+      const { lineSize, lineSoftness, lineSeed } = drawn.waters[first].look;
+      const { texture, texelCells } = lineTexture(lineSize, lineSoftness, lineSeed);
+      paintNet(lines, texture, { scale: PX_PER_GRID_CELL * texelCells }, drawn.nets[n].texture, drawn.paint.grid, edge);
+    });
     into.addChild(lines);
   }
   return { id, shored };

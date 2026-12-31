@@ -125,8 +125,7 @@ export function migrateToLatest(data: V2Data | SerializedMapData, caveKit?: Cave
 
   const retired = dropRetiredBodies((result as SerializedMapData).layers)
   if (retired.removed > 0) result = { ...result, layers: retired.layers } as SerializedMapData
-  const plateaus = plateausFromShapes((result as SerializedMapData).layers)
-  if (plateaus !== (result as SerializedMapData).layers) result = { ...result, layers: plateaus } as SerializedMapData
+  if (holdsFloorPlateaus(result as SerializedMapData)) result = { ...result, layers: plateausFromShapes((result as SerializedMapData).layers) } as SerializedMapData
   // The settings dropped in the editor rework go too (removedFields.ts).
   const migrated = withPlateauSettings(neutralizeLegacyTint(dropRetiredFields(dropRemovedFields(result as SerializedMapData))))
   let layers = migrated.layers
@@ -347,6 +346,14 @@ function hasShapePlateauKey(child: unknown): boolean {
 
 /** The id a 3.2 floor's height moves to. */
 export const plateauIdFor = (shapeId: string): string => `${shapeId}-plateau`
+
+/** The versions from before 3.3, whose floors' `height` meant a plateau. A later one's is the floor's own Height, and stays. */
+const FLOOR_PLATEAU_VERSIONS: readonly string[] = ['2.0', '3.0', '3.1', '3.2']
+
+/** Whether a map still holds plateaus as floor heights, for `plateausFromShapes` to move. */
+export function holdsFloorPlateaus(data: Pick<SerializedMapData, 'version' | 'layers'>): boolean {
+  return FLOOR_PLATEAU_VERSIONS.includes(data.version) && plateausFromShapes(data.layers) !== data.layers
+}
 
 /**
  * 3.2 → 3.3: height lived on floor shapes; it lives on plateau children now. Every shape with a

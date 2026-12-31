@@ -21,7 +21,7 @@ import { DEPTH_EASE, depthField, depthFieldsMade, drawLayerWater } from './clear
 import { sampleRamp } from './rampMask';
 import { setSoftPieceEngine } from './softPiece';
 import { insideTexels } from './softMask';
-import { bodyField, bodyFieldsBuilt, bodyShadesMade, bodyWeights, JOIN_FADE, keptOf, shadeBody } from './waterBlend';
+import { bodyField, bodyFieldsBuilt, bodyPaint, bodyPicturesShaded, bodyWeights, JOIN_FADE, keptOf, netsOf, shadeColours, shadeRim, type BodyPaint } from './waterBlend';
 
 beforeAll(async () => {
   const { readFileSync } = await import('node:fs' as string);
@@ -66,10 +66,18 @@ function bodyOf(...children: ShapeChild[]) {
   const { grid } = field;
   const kept = waters.map((w, i) => keptOf({ outline: grounds[i].outline, soft: w.soft ?? 0, fades: [] }, grid));
   const weights = bodyWeights(field, waters.map((w) => w.opacity ?? 1), kept);
-  const shades = shadeBody(field, weights, waters.map((w) => clearWaterLook(w.clearWater!)));
-  const inside = (rings: Polygon[]) => insideTexels(rings, grid.x, grid.y, grid.res, grid.width, grid.height);
+  const looks = waters.map((w) => clearWaterLook(w.clearWater!));
+  const paint = bodyPaint(field, weights, kept);
+  const multiplyOn = (p: BodyPaint) => {
+    const out = new Uint8Array(p.depth.length * 4);
+    shadeColours(p, looks, out, new Uint8Array(out.length));
+    return out;
+  };
+  const rim = new Uint8Array(field.depth.length * 4);
+  shadeRim(field, weights, looks, rim);
+  const inside = (rings: Polygon[], g = grid) => insideTexels(rings, g.x, g.y, g.res, g.width, g.height);
   const sum = weights[0].map((_, k) => weights.reduce((n, w) => n + w[k], 0));
-  return { field, grid, weights, shades, sum, wet: inside(edge), inside, at: (values: Float32Array, x: number, y: number) => sampleRamp({ grid, alpha: values }, x, y) };
+  return { field, grid, weights, paint, multiply: multiplyOn(paint), multiplyOn, rim, nets: netsOf(looks), edge, sum, wet: inside(edge), inside, at: (values: Float32Array, x: number, y: number) => sampleRamp({ grid, alpha: values }, x, y) };
 }
 
 /** A look's multiply colour at a depth, as bytes. */
@@ -114,14 +122,15 @@ describe('the shares of a mixed body', () => {
 describe('see-through water over water', () => {
   it('is the same water: the lone colour at every spot of the full-strength one, its edge included, paler outside it', () => {
     const under = rect(0, 0, 10, 10);
-    const { shades, sum, inside, wet, grid } = bodyOf(water('pool', under), water('pool', rect(6, 3, 16, 7), { opacity: 0.5 }));
+    const { multiply, paint, sum, inside, wet, grid } = bodyOf(water('pool', under), water('pool', rect(6, 3, 16, 7), { opacity: 0.5 }));
     const full = lone('pool', 0.5);
     const own = inside([under]);
     for (let k = 0; k < own.length; k++) {
       if (!own[k]) continue;
       expect(sum[k]).toBeCloseTo(1, 5);
-      if (texel(shades.multiply, k).some((c, i) => c !== full[i])) expect.fail(`texel ${k} is ${texel(shades.multiply, k)}, not ${full}`);
     }
+    const painted = inside([under], paint.grid);
+    for (let k = 0; k < painted.length; k++) if (painted[k] && texel(multiply, k).some((c, i) => c !== full[i])) expect.fail(`texel ${k} is ${texel(multiply, k)}, not ${full}`);
     // Past the band outside the lower water: half as strong.
     for (let k = 0; k < wet.length; k++) if (wet[k] && grid.x + ((k % grid.width) + 0.5) / grid.res > 10 + JOIN_FADE / 2 + 0.1) expect(sum[k]).toBeCloseTo(0.5, 5);
   });
@@ -140,13 +149,14 @@ describe('the colours of a mixed body', () => {
   it('are the lone water’s where two of one look lie at one depth, mid-joint too, and the mean of two looks on an overlap’s edge', () => {
     const same = bodyOf(water('sea', rect(0, 0, 10, 10)), water('sea', rect(10, 0, 20, 10)));
     const sea = lone('sea', 0.5);
-    for (let k = 0; k < same.wet.length; k++) if (same.wet[k] && texel(same.shades.multiply, k).some((c, i) => c !== sea[i])) expect.fail(`texel ${k}`);
+    const painted = same.inside(same.edge, same.paint.grid);
+    for (let k = 0; k < painted.length; k++) if (painted[k] && texel(same.multiply, k).some((c, i) => c !== sea[i])) expect.fail(`texel ${k}`);
 
     const two = bodyOf(water('pool', rect(0, 0, 10, 10)), water('swamp', rect(6, 0, 16, 10)));
     const [a, b] = [lone('pool', 0.5), lone('swamp', 0.5)];
     for (let c = 0; c < 3; c++) {
-      const channel = Float32Array.from({ length: two.wet.length }, (_, k) => two.shades.multiply[k * 4 + c]);
-      expect(Math.abs(two.at(channel, 6, 5) - (a[c] + b[c]) / 2)).toBeLessThan(3);
+      const channel = Float32Array.from({ length: two.multiply.length / 4 }, (_, k) => two.multiply[k * 4 + c]);
+      expect(Math.abs(sampleRamp({ grid: two.paint.grid, alpha: channel }, 6, 5) - (a[c] + b[c]) / 2)).toBeLessThan(3);
     }
   });
 
@@ -159,16 +169,39 @@ describe('the colours of a mixed body', () => {
   });
 
   it('ease a dark rim out along the bank into water with none, and lay waters of one net as one', () => {
-    const { shades, grid } = bodyOf(water('pool', rect(0, 0, 10, 10)), water('pond', rect(10, 0, 20, 10)));
-    const rim = Float32Array.from({ length: grid.width * grid.height }, (_, k) => shades.rim![k * 4 + 3] / 255);
-    const bank = (x: number) => sampleRamp({ grid, alpha: rim }, x, 0.05);
+    const { rim, nets, grid } = bodyOf(water('pool', rect(0, 0, 10, 10)), water('pond', rect(10, 0, 20, 10)));
+    const shade = Float32Array.from({ length: grid.width * grid.height }, (_, k) => rim[k * 4 + 3] / 255);
+    const bank = (x: number) => sampleRamp({ grid, alpha: shade }, x, 0.05);
     expect(bank(5)).toBeGreaterThan(0.45);
     expect(bank(15)).toBe(0);
     const run = along(bank, 8, 12);
     for (let i = 1; i < run.length; i++) expect(run[i]).toBeLessThanOrEqual(run[i - 1] + 1 / 255);
-    expect(shades.nets).toHaveLength(2);
+    expect(nets).toHaveLength(2);
     const retinted = water('pool', rect(10, 0, 20, 10), { clearWater: { tint: '#336699' } });
-    expect(bodyOf(water('pool', rect(0, 0, 10, 10)), retinted).shades.nets).toHaveLength(1);
+    expect(bodyOf(water('pool', rect(0, 0, 10, 10)), retinted).nets).toHaveLength(1);
+  });
+
+  it('are the same painted on every other texel, as on all of them, across joints and a step in depth', () => {
+    const { field, weights, paint, multiply, multiplyOn, grid, wet } = bodyOf(water('pool', rect(0, 0, 14, 20)), water('pond', rect(8, 0, 20, 14), { height: -1 }), water('swamp', rect(6, 6, 20, 20)));
+    expect(paint.grid.res).toBe(grid.res / 2);
+    const all = multiplyOn({ grid, depth: field.depth, weights });
+    let most = 0;
+    let [off, of] = [0, 0];
+    for (let c = 0; c < 3; c++) {
+      const half = Float32Array.from({ length: multiply.length / 4 }, (_, k) => multiply[k * 4 + c]);
+      for (let k = 0; k < wet.length; k++) {
+        if (!wet[k]) continue;
+        const x = grid.x + ((k % grid.width) + 0.5) / grid.res;
+        const y = grid.y + (Math.floor(k / grid.width) + 0.5) / grid.res;
+        const by = Math.abs(sampleRamp({ grid: paint.grid, alpha: half }, x, y) - all[k * 4 + c]);
+        most = Math.max(most, by);
+        of++;
+        if (by >= 2) off++;
+      }
+    }
+    // Of 255: under 2 but for a few texels in the inner corner of a step in depth.
+    expect(off / of).toBeLessThan(0.0005);
+    expect(most).toBeLessThan(5);
   });
 });
 
@@ -221,33 +254,54 @@ describe('what is drawn', () => {
 });
 
 describe('the work a mixed body adds', () => {
-  it('is a field once, only a shade for a change of look or strength, and nothing for a prop moved or a piece elsewhere', () => {
+  it('is a field once, only the pictures a changed look or strength shows in, and nothing for a prop moved or a piece elsewhere', () => {
     const lower = water('pool', rect(0, 0, 10, 10));
     const upper = water('pond', rect(8, 0, 18, 10));
     const prop = { id: 'o1', childType: 'object', visible: true, x: 1, y: 1 } as unknown as ShapeChild;
-    const count = () => [bodyFieldsBuilt(), depthFieldsMade(), bodyShadesMade()];
+    const count = () => [bodyFieldsBuilt(), depthFieldsMade(), bodyPicturesShaded()];
     const added = (...children: ShapeChild[]) => {
       const before = count();
       draw(...children);
       return count().map((n, i) => n - before[i]);
     };
-    expect(added(lower, upper, prop)).toEqual([1, 1, 1]);
+    // Its colours, its rim and two nets of lines.
+    expect(added(lower, upper, prop)).toEqual([1, 1, 4]);
     expect(added(lower, upper, { ...prop, x: 5 } as ShapeChild)).toEqual([0, 0, 0]);
     expect(added(lower, upper, prop, { ...pit(rect(40, 40, 50, 50)) })).toEqual([0, 0, 0]);
     // Colour, Clarity, rim, lines and strength: new piece objects, the same regions.
-    for (const cw of [{ tint: '#336699' }, { clarity: 0.2 }, { rimShade: 0.9 }, { lines: 0.6 }]) {
-      expect(added(lower, { ...upper, clearWater: { ...upper.clearWater!, ...cw } })).toEqual([0, 0, 1]);
+    for (const [cw, pictures] of [[{ clarity: 0.2 }, 1], [{ rimShade: 0.9 }, 1], [{ rimShade: 0.9, rimWidth: 2 }, 1], [{ lines: 0.6 }, 1], [{ tint: '#336699' }, 2]] as const) {
+      draw(lower, upper);
+      expect(added(lower, { ...upper, clearWater: { ...upper.clearWater!, ...cw } }), JSON.stringify(cw)).toEqual([0, 0, pictures]);
     }
-    expect(added(lower, { ...upper, opacity: 0.5 })).toEqual([0, 0, 1]);
+    draw(lower, upper);
+    expect(added(lower, { ...upper, opacity: 0.5 })).toEqual([0, 0, 4]);
     // An outline changed.
-    expect(added(lower, { ...upper, contours: [rect(9, 0, 19, 10)] })).toEqual([1, 1, 1]);
+    expect(added(lower, { ...upper, contours: [rect(9, 0, 19, 10)] })).toEqual([1, 1, 4]);
+  });
+
+  it('writes a slider’s steps into the textures it has: none made, none let go, only the changed ones uploaded', () => {
+    const lower = water('pool', rect(0, 0, 10, 10));
+    const upper = water('pond', rect(8, 0, 18, 10));
+    const host = new Container();
+    const at = (clarity: number) => {
+      drawLayerWater(host, layerOf([lower, { ...upper, clearWater: { ...upper.clearWater!, clarity } }]), new Set());
+      return sprites(host.children[0] as Container).map((s) => s.texture);
+    };
+    const first = at(0.6);
+    const uploads = first.map((texture) => vi.spyOn(texture.source, 'update'));
+    const bytes = [...(first[1].source.resource as Uint8Array)];
+    for (const clarity of [0.5, 0.4, 0.3]) expect(at(clarity)).toEqual(first);
+    // The tint and the body colour (which this deep is all Clarity changes), and not the rim.
+    expect(uploads.map((u) => u.mock.calls.length)).toEqual([3, 3, 0]);
+    expect([...(first[1].source.resource as Uint8Array)]).not.toEqual(bytes);
+    for (const texture of first) expect(texture.destroyed).toBe(false);
   });
 
   it('is none for one look at one depth, a water alone, or no water', () => {
-    const before = [bodyFieldsBuilt(), bodyShadesMade()];
+    const before = [bodyFieldsBuilt(), bodyPicturesShaded()];
     draw(water('pool', rect(0, 0, 10, 10)), water('pool', rect(8, 0, 18, 10)));
     draw(water('pond', rect(0, 0, 10, 10)));
     draw(pit(rect(0, 0, 10, 10)));
-    expect([bodyFieldsBuilt(), bodyShadesMade()]).toEqual(before);
+    expect([bodyFieldsBuilt(), bodyPicturesShaded()]).toEqual(before);
   });
 });

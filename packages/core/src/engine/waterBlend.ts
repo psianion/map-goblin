@@ -10,8 +10,9 @@
 //    distance transforms are here.
 // 2. The weights (`bodyWeights`): the shares with each water's strength (its opacity, soft edge
 //    and fades) taken in. See-through water lets the water under it through, not twice over.
-// 3. The colours (`shadeBody`): every water's own colour at the depth there, mixed by the
-//    weights and only then laid on the ground, once.
+// 3. The pictures: every water's own colour at the depth there, mixed by the weights and only
+//    then laid on the ground, once (`shadeColours`); the rim (`shadeRim`); and each net of lines
+//    (`shadeNet`). Each is written into the bytes it is given, and only when what it shows changed.
 
 import type { Polygon } from '../types/geometry';
 import type { PieceFade } from '../store/types';
@@ -45,13 +46,13 @@ export interface BodyWater {
   fades: readonly PieceFade[];
 }
 
-/** How many body fields have been worked out, and how many times one has been coloured, since the module loaded: for the speed guard. */
+/** How many body fields and how many pictures of one (colours, rim, a net) have been worked out since the module loaded: for the speed guard. */
 let fieldsBuilt = 0;
 let shades = 0;
 export function bodyFieldsBuilt(): number {
   return fieldsBuilt;
 }
-export function bodyShadesMade(): number {
+export function bodyPicturesShaded(): number {
   return shades;
 }
 
@@ -189,21 +190,39 @@ export function bodyWeights(field: BodyField, opacities: readonly number[], kept
   return weights;
 }
 
-/** One net of lines over a body, and its colour and strength at each texel, premultiplied. */
-export interface BodyNet {
-  look: ClearWaterLook;
-  pixels: Uint8Array;
+/** What a body's colours and lines are painted on. */
+export interface BodyPaint {
+  grid: MaskGrid;
+  depth: Float32Array;
+  weights: readonly Float32Array[];
 }
 
-/** A body's colours over its field's grid, as RGBA bytes: null for what it has none of. */
-export interface BodyShades {
-  /** What the ground is multiplied by. */
-  multiply: Uint8Array;
-  /** The body colour over that, premultiplied. */
-  body: Uint8Array | null;
-  /** The rim, premultiplied. */
-  rim: Uint8Array | null;
-  nets: BodyNet[];
+/** The mean of each two by two texels of `grid`. */
+function halved(values: Float32Array, grid: MaskGrid): Float32Array {
+  const { width: W, height: H } = grid;
+  const w = Math.ceil(W / 2);
+  const out = new Float32Array(w * Math.ceil(H / 2));
+  for (let k = 0, j = 0; j < H; j += 2) {
+    const a = j * W;
+    const b = Math.min(H - 1, j + 1) * W;
+    for (let i = 0; i < W; i += 2, k++) {
+      const i1 = Math.min(W - 1, i + 1);
+      out[k] = (values[a + i] + values[a + i1] + values[b + i] + values[b + i1]) / 4;
+    }
+  }
+  return out;
+}
+
+/**
+ * A field with its weights as its colours are painted: on every other texel, for the shares
+ * and the depth ease slowly and the bank is cut by the body's own outline. With a soft edge or
+ * a fade in it (`kept`), which may be sharper, on all of them.
+ */
+export function bodyPaint(field: BodyField, weights: readonly Float32Array[], kept: readonly (Float32Array | null)[]): BodyPaint {
+  const { grid, depth } = field;
+  if (kept.some((k) => k)) return { grid, depth, weights };
+  const half = { ...grid, res: grid.res / 2, width: Math.ceil(grid.width / 2), height: Math.ceil(grid.height / 2) };
+  return { grid: half, depth: halved(depth, grid), weights: weights.map((x) => halved(x, grid)) };
 }
 
 const rgb = (c: number): [number, number, number] => [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
@@ -213,45 +232,43 @@ interface Layer {
   weight: Float32Array;
   colour: readonly number[];
   alpha: number;
-  /** How wide it eases out from the bank, cells; none for all over. */
-  width?: number;
+  /** With a bank, how wide it eases out from it, cells. */
+  width: number;
 }
 
-/** `layers` laid together, each texel their weighted sum, as premultiplied RGBA bytes. */
-function pictureOf(layers: readonly Layer[], bank: Float32Array): Uint8Array {
-  const n = bank.length;
-  const out = new Uint8Array(n * 4);
-  for (let k = 0; k < n; k++) {
+/** `layers` laid together into `out`, each texel their weighted sum, as premultiplied RGBA bytes. */
+function layInto(out: Uint8Array, layers: readonly Layer[], bank: Float32Array | null): void {
+  shades++;
+  for (let k = 0; k < out.length / 4; k++) {
     let [r, g, b, a] = [0, 0, 0, 0];
     for (const l of layers) {
       const w = l.weight[k];
-      if (w === 0 || (l.width !== undefined && bank[k] >= l.width)) continue;
-      const by = w * l.alpha * (l.width !== undefined ? fallOff(bank[k], 0, l.width) : 1);
+      if (w === 0 || (bank && bank[k] >= l.width)) continue;
+      const by = w * l.alpha * (bank ? fallOff(bank[k], 0, l.width) : 1);
       r += by * l.colour[0];
       g += by * l.colour[1];
       b += by * l.colour[2];
       a += by;
     }
-    if (a === 0) continue;
     const p = k * 4;
     out[p] = Math.round(255 * r);
     out[p + 1] = Math.round(255 * g);
     out[p + 2] = Math.round(255 * b);
     out[p + 3] = Math.round(255 * a);
   }
-  return out;
 }
 
-/** The body's colours: each water's own at the depth there, mixed by the weights. Waters of one line size, softness and seed share one net. */
-export function shadeBody(field: BodyField, weights: readonly Float32Array[], looks: readonly ClearWaterLook[]): BodyShades {
+/**
+ * What the ground is multiplied by (`multiply`) and the body colour over that (`body`,
+ * premultiplied), as RGBA bytes: each water's own at the depth there, mixed by the weights.
+ * False when there is no body colour at all.
+ */
+export function shadeColours(paint: BodyPaint, looks: readonly ClearWaterLook[], multiply: Uint8Array, body: Uint8Array): boolean {
   shades++;
-  const { depth, bank } = field;
-  const n = depth.length;
-  const multiply = new Uint8Array(n * 4).fill(255);
-  const body = new Uint8Array(n * 4);
+  const { depth, weights } = paint;
   const waters = looks.map((look, i) => ({ weight: weights[i], shade: waterShader(look), at: NaN, out: new Float32Array(7) }));
   let murky = false;
-  for (let k = 0; k < n; k++) {
+  for (let k = 0; k < depth.length; k++) {
     let [mr, mg, mb, br, bg, bb, ba] = [1, 1, 1, 0, 0, 0, 0];
     for (const w of waters) {
       const by = w.weight[k];
@@ -272,28 +289,33 @@ export function shadeBody(field: BodyField, weights: readonly Float32Array[], lo
     multiply[p] = Math.round(255 * mr);
     multiply[p + 1] = Math.round(255 * mg);
     multiply[p + 2] = Math.round(255 * mb);
-    if (ba > 0) {
-      murky = true;
-      body[p] = Math.round(255 * br);
-      body[p + 1] = Math.round(255 * bg);
-      body[p + 2] = Math.round(255 * bb);
-      body[p + 3] = Math.round(255 * ba);
-    }
+    multiply[p + 3] = 255;
+    body[p] = Math.round(255 * br);
+    body[p + 1] = Math.round(255 * bg);
+    body[p + 2] = Math.round(255 * bb);
+    body[p + 3] = Math.round(255 * ba);
+    if (ba > 0) murky = true;
   }
+  return murky;
+}
 
-  const rims = looks.map((look, i): Layer => ({ weight: weights[i], colour: rgb(rimColor(look.tint)), alpha: look.rimShade, width: look.rimWidth })).filter((l) => l.alpha > 0);
-  const nets = new Map<string, { look: ClearWaterLook; layers: Layer[] }>();
+/** The rim along the body's bank into `out`, premultiplied: on the field's own grid, for it may be as narrow as a quarter cell. */
+export function shadeRim(field: BodyField, weights: readonly Float32Array[], looks: readonly ClearWaterLook[], out: Uint8Array): void {
+  layInto(out, looks.map((look, i) => ({ weight: weights[i], colour: rgb(rimColor(look.tint)), alpha: look.rimShade, width: look.rimWidth })).filter((l) => l.alpha > 0), field.bank);
+}
+
+/** The waters that lay each net of lines, by their place: those of one line size, softness and seed share one. */
+export function netsOf(looks: readonly ClearWaterLook[]): number[][] {
+  const nets = new Map<string, number[]>();
   looks.forEach((look, i) => {
     if (look.lines <= 0) return;
     const key = `${look.lineSize}|${look.lineSoftness}|${look.lineSeed}`;
-    const net = nets.get(key) ?? { look, layers: [] };
-    nets.set(key, net);
-    net.layers.push({ weight: weights[i], colour: rgb(lineColor(look.tint)), alpha: look.lines });
+    nets.set(key, [...(nets.get(key) ?? []), i]);
   });
-  return {
-    multiply,
-    body: murky ? body : null,
-    rim: rims.length > 0 ? pictureOf(rims, bank) : null,
-    nets: [...nets.values()].map((net) => ({ look: net.look, pixels: pictureOf(net.layers, bank) })),
-  };
+  return [...nets.values()];
+}
+
+/** The colour and strength of the net the waters `net` share, into `out`, premultiplied. */
+export function shadeNet(paint: BodyPaint, looks: readonly ClearWaterLook[], net: readonly number[], out: Uint8Array): void {
+  layInto(out, net.map((i) => ({ weight: paint.weights[i], colour: rgb(lineColor(looks[i].tint)), alpha: looks[i].lines, width: 0 })), null);
 }
