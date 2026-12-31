@@ -7,7 +7,7 @@
 // Water entry shows the clear water presets instead (WaterPresets.tsx): a click sets the next
 // water painted, and the picked waters.
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useStore } from '@/store/store';
 import type { BrushKind, MapBuilderStore } from '@/store/types';
 import { pickMaterial, pickWaterPreset, shownMaterial, shownWaterPreset } from './materialPick';
@@ -58,7 +58,7 @@ function Swatches({ kind }: { kind: Exclude<BrushKind, 'water'> }) {
       title={TITLES[kind]}
       data-column="materials"
       data-testid="terrain-materials"
-      className={ids.length > 3 ? 'min-w-[201px] shrink' : undefined}
+      className={ids.length > 3 ? 'min-w-[201px] shrink-[999]' : undefined}
     >
       <div
         ref={row}
@@ -99,22 +99,31 @@ export function GroundColumn() {
   return <Swatches kind="terrain" />;
 }
 
+/** A dock column's tiles in one row that scrolls sideways, by its bar or the wheel, when the column gives way. */
+export function TileStrip({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="flex gap-1.5 overflow-x-auto [scrollbar-color:var(--line-strong)_transparent] [scrollbar-width:thin]"
+      onWheel={(e) => {
+        if (!e.shiftKey && e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 /** The Water entry's presets, and the Floor tool's with Clear water in hand. With none picked the next water starts as the ground under it gives (a pond outdoors, a pool on a floor). */
 export function WaterColumn() {
   const picked = useStore((s) => shownWaterPreset(s as MapBuilderStore));
   return (
     // Five tiles: past three the column gives way when the dock runs out of room, and scrolls.
-    <DockColumn title="Water" data-column="materials" data-testid="terrain-materials" className="min-w-[201px] shrink">
-      <div
-        role="group"
-        aria-label="Water"
-        className="flex gap-1.5 overflow-x-auto [scrollbar-color:var(--line-strong)_transparent] [scrollbar-width:thin]"
-        onWheel={(e) => {
-          if (!e.shiftKey && e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
-        }}
-      >
+    <DockColumn title="Water" data-column="materials" data-testid="terrain-materials" className="min-w-[201px] shrink-[999]">
+      <TileStrip label="Water">
         <WaterPresetTiles value={picked} onPick={pickWaterPreset} />
-      </div>
+      </TileStrip>
     </DockColumn>
   );
 }

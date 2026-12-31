@@ -28,7 +28,7 @@ import { commitNewFloor, presetWater, startingWater } from '@dnd/core/src/engine
 import { paintGroundPiece, pieceLook } from '@dnd/core/src/engine/tools/MaterialTool';
 import { brushMaterial, brushMaterialIds, CLEAR_WATER_MATERIAL, floorTextureEntries } from '@dnd/core/src/assets/materialKit';
 import { CLEAR_WATER_TINT, presetLook } from '@dnd/core/src/shared/clearWater';
-import { floorCandidates } from '@/editor/models/assetStrip';
+import { floorCandidates, pickFloorTexture } from '@/editor/models/assetStrip';
 import { getAssetPackManager } from '@dnd/core/src/engine/assetPackInstance';
 
 beforeAll(async () => {
@@ -188,6 +188,18 @@ describe('the Floor tool with Clear water in hand', () => {
       s.tools.activeTool = 'material';
     });
     for (const id of SHORE_ROWS) expect(shown(), id).not.toContain(id);
+  });
+
+  it('leaves Walls, Steps and Step width out of the dock until a texture is picked', () => {
+    seed([]);
+    settings.setSetting('floor.steps', 2);
+    const dock = () => reg.settingsByHome('floor', 'dock').filter((d) => !d.visibleWhen || d.visibleWhen((id) => settings.getSetting(id))).map((d) => d.id);
+    const without = ['floor.shape', 'edit.curve', 'edit.nodeMode', 'floor.height'];
+    inHand(true);
+    expect(dock()).toEqual(without);
+    pickFloorTexture(GRASS);
+    expect(st().tools.settings.floorClearWater).toBeUndefined();
+    expect(dock()).toEqual(['floor.shape', 'floor.walls', 'edit.curve', 'edit.nodeMode', 'floor.height', 'floor.steps', 'floor.stepWidth']);
   });
 
   it('draws water with the preset, shore, shore width and shallow line in hand, and by the ground with no preset', () => {

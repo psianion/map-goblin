@@ -153,6 +153,9 @@ export const floorBlend = defineSetting<boolean>({
   },
 });
 
+/** Clear water in hand has no walls and shows no steps: their controls are left out until a texture is picked. */
+const noWaterInHand = () => !useStore.getState().tools.settings.floorClearWater;
+
 /**
  * Walls: what a new floor is walled with. None, the default, draws a floor with no wall and
  * no room (a ground piece); a wall set draws a walled floor with that set pinned on it.
@@ -167,6 +170,7 @@ export const floorWalls = defineSetting<string | null>({
   control: 'custom',
   section: 'Walls',
   render: WallsField,
+  visibleWhen: noWaterInHand,
   bind: {
     read: (s) => s.tools.settings.floorWalls ?? null,
     write: (store, v) =>
@@ -268,6 +272,7 @@ export const floorSteps = defineSetting<number>({
   control: 'stepper',
   section: 'Steps',
   range: { min: 0, max: STEP_COUNT_MAX, step: 1 },
+  visibleWhen: noWaterInHand,
   // It reads the picked floors' too, so it is not saved as the tool's own.
   persist: false,
   bind: {
@@ -296,7 +301,7 @@ export const floorStepWidth = defineSetting<number>({
   section: 'Steps',
   range: { min: STEP_WIDTH_RANGE.min, max: STEP_WIDTH_RANGE.max, step: 0.25, unit: 'sq' },
   persist: false,
-  visibleWhen: (get) => (get('floor.steps') as number) > 0,
+  visibleWhen: (get) => noWaterInHand() && (get('floor.steps') as number) > 0,
   bind: {
     read: (s) => (pickedFloorIds(s).length > 0 ? (firstPickedSteps(s)?.width ?? STEP_WIDTH_DEFAULT) : (s.tools.settings.floorStepWidth ?? STEP_WIDTH_DEFAULT)),
     write: (store, w) => {
