@@ -2217,3 +2217,72 @@ describe('map images — externalized JSON and the binary image route', () => {
     })
   })
 })
+
+describe('the card a link preview reads', () => {
+  const card = async (base: string, code: string) => {
+    const res = await fetch(`${base}/api/resolve/${code}/card`)
+    return { status: res.status, type: res.headers.get('content-type'), html: await res.text() }
+  }
+  const named = async (base: string, adminPass: string, name: string) => {
+    const { campaignId, token } = (await api(base, 'POST', '/api/campaigns', { token: adminPass, body: { name } })).body
+    const opened = await api(base, 'POST', '/api/sessions', { token: token as string, body: { campaignId } })
+    return { campaignId: campaignId as string, dmToken: token as string, inviteCode: opened.body.inviteCode as string }
+  }
+  const image = (html: string) => /property="og:image" content="([^"]*)"/.exec(html)?.[1]
+
+  it('names the campaign and shows its cover when it has one and the public address is set', async () => {
+    process.env.PUBLIC_TABLE_URL = 'https://table.example/'
+    try {
+      await withServer(async ({ base, adminPass }) => {
+        const { campaignId, dmToken, inviteCode } = await named(base, adminPass, 'Emberhold')
+        const bare = await card(base, inviteCode)
+        expect(bare).toMatchObject({ status: 200, type: 'text/html; charset=utf-8' })
+        expect(bare.html).toContain('<meta property="og:title" content="Emberhold" />')
+        expect(bare.html.match(/You are invited to this table\. Open the link to take your seat\./g)).toHaveLength(2)
+        expect(image(bare.html)).toBe('https://goodgobl.in/og.jpg')
+
+        await api(base, 'PUT', `/api/campaigns/${campaignId}/cover`, { token: dmToken, bytes: PNG })
+        expect(image((await card(base, inviteCode)).html)).toBe(`https://table.example/api/resolve/${inviteCode}/cover`)
+
+        delete process.env.PUBLIC_TABLE_URL
+        expect(image((await card(base, inviteCode)).html)).toBe('https://goodgobl.in/og.jpg')
+      })
+    } finally {
+      delete process.env.PUBLIC_TABLE_URL
+    }
+  })
+
+  it('escapes the name a GM typed', async () => {
+    await withServer(async ({ base, adminPass }) => {
+      const { inviteCode } = await named(base, adminPass, `"><script>alert('x')</script>&amp;`)
+      const { html } = await card(base, inviteCode)
+      expect(html).toContain('content="&quot;&gt;&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;&amp;amp;" />')
+      expect(html).not.toContain('<script')
+    })
+  })
+
+  it('answers an unknown code with nothing, spending a miss, and everything with nothing once over budget', async () => {
+    await withServer(async ({ base, adminPass }) => {
+      const { inviteCode } = await named(base, adminPass, 'Emberhold')
+      for (let attempt = 0; attempt < 10; attempt++) {
+        expect((await card(base, inviteCode)).html).not.toBe('')
+        expect(await card(base, 'ZZZZZZ')).toMatchObject({ status: 200, html: '' })
+      }
+      expect(await card(base, inviteCode)).toMatchObject({ status: 200, html: '' })
+      // One budget with the resolve route.
+      expect((await api(base, 'GET', `/api/resolve/${inviteCode}`)).status).toBe(429)
+    })
+  })
+})
+
+describe('search engines', () => {
+  it('are told on every answer to list nothing', async () => {
+    await withServer(async ({ base }) => {
+      for (const [method, path] of [['GET', '/api/health'], ['GET', '/api/nowhere'], ['GET', '/api/campaigns'], ['OPTIONS', '/api/campaigns']] as const) {
+        const res = await fetch(`${base}${path}`, { method })
+        await res.text()
+        expect(res.headers.get('x-robots-tag'), `${method} ${path}`).toBe('noindex, nofollow')
+      }
+    })
+  })
+})

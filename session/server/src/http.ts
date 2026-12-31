@@ -144,6 +144,8 @@ export function createRequestHandler(deps: HttpDeps) {
   }
   return (req: IncomingMessage, res: ServerResponse): void => {
     cors(res)
+    // Nothing a game server answers belongs in a search engine.
+    res.setHeader('x-robots-tag', 'noindex, nofollow')
     if (req.method === 'OPTIONS') {
       res.writeHead(204).end()
       return
@@ -231,6 +233,7 @@ async function route(deps: RouteDeps, req: IncomingMessage, res: ServerResponse)
     return getBackdrop(deps, req, res, id)
   if (method === 'GET' && resource === 'assets' && id && !sub) return getAsset(deps, req, res, id)
   if (method === 'GET' && resource === 'resolve' && id && sub === 'cover' && !sub2) return resolveCover(deps, req, res, id)
+  if (method === 'GET' && resource === 'resolve' && id && sub === 'card' && !sub2) return resolveCard(deps, req, res, id)
   if (method === 'GET' && resource === 'resolve' && id) return resolveCode(deps, req, res, id)
   if (method === 'POST' && resource === 'home' && !id) return homeStatus(deps, req, res)
   if (method === 'POST' && resource === 'waitlist' && !id) return joinWaitlist(deps, req, res)
@@ -1886,7 +1889,53 @@ function resolveCover(deps: RouteDeps, req: IncomingMessage, res: ServerResponse
 }
 
 /**
- * POST /api/home — public; the table's home page sends every DM token and seat this browser
+ * GET /api/resolve/:code/card — public; the head tags a link preview of `/join/:code` reads.
+ * The table's nginx includes them in the page it serves there, and prints the page's own tags
+ * instead when this answers nothing. So every refusal is an empty 200: a body, a 404's or a
+ * 429's included, would be printed into the page. On the invite budget like `resolveCode`.
+ */
+function resolveCard(deps: RouteDeps, req: IncomingMessage, res: ServerResponse, code: string): void {
+  const answer = (tags: string): void => {
+    res.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-length': Buffer.byteLength(tags),
+      'cache-control': 'no-store',
+    })
+    res.end(tags)
+  }
+  if (deps.budgets.invite.wait(clientAddress(req, deps.trusted)) > 0) return answer('')
+  const session = resolveInviteCode(deps.stores.sessions, code)
+  if (!session) {
+    miss(deps, req, deps.budgets.invite, 'resolve')
+    return answer('')
+  }
+  const campaign = deps.stores.campaigns.get(session.campaign_id)
+  const name = text(campaign?.name)
+  if (!name) return answer('')
+  const base = publicTableUrl()
+  const image =
+    base && campaign?.cover_asset_id ? `${base}/api/resolve/${session.invite_code}/cover` : 'https://goodgobl.in/og.jpg'
+  const invitation = 'You are invited to this table. Open the link to take your seat.'
+  answer(
+    [
+      `<meta name="description" content="${invitation}" />`,
+      '<meta property="og:type" content="website" />',
+      '<meta property="og:site_name" content="Good Goblin" />',
+      `<meta property="og:title" content="${escapeAttribute(name)}" />`,
+      `<meta property="og:description" content="${invitation}" />`,
+      `<meta property="og:image" content="${escapeAttribute(image)}" />`,
+      '<meta name="twitter:card" content="summary_large_image" />',
+    ].join('\n'),
+  )
+}
+
+const ATTRIBUTE_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+
+/** Text a person typed, made safe inside a quoted HTML attribute. */
+const escapeAttribute = (value: string): string => value.replace(/[&<>"']/g, (c) => ATTRIBUTE_ESCAPES[c]!)
+
+/**
+ * POST /api/home— public; the table's home page sends every DM token and seat this browser
  * holds for this server, in the body and never in the address, and learns how each is doing
  * (home.ts). A refused token is answered `expired` and nothing more. On the invite budget: a
  * call with any refused token spends one miss, a call whose tokens all hold spends nothing.

@@ -87,6 +87,52 @@ for port in "$DOCKER_EDITOR_PORT" "$DOCKER_TABLE_PORT" "$DOCKER_HANDOUTS_PORT"; 
 done
 pass "hashed assets are immutable and gzipped, index.html and packs/index.json are no-cache"
 
+# ─── Pages, wrong addresses, and what every answer says about itself ─────────
+editor="http://127.0.0.1:$DOCKER_EDITOR_PORT"
+table="http://127.0.0.1:$DOCKER_TABLE_PORT"
+handouts="http://127.0.0.1:$DOCKER_HANDOUTS_PORT"
+answers() { [ "$(curl -s -o /dev/null -w '%{http_code}' "$2")" = "$1" ] || fail "$2 is not a $1"; }
+for base in "$editor" "$table" "$handouts"; do
+  answers 200 "$base/"
+  answers 404 "$base/zz-not-a-page"
+  answers 404 "$base/llms.txt"
+  case "$(curl -s "$base/zz-not-a-page")" in *'Page not found'*) ;; *) fail "$base has no page for a wrong address" ;; esac
+done
+answers 200 "$editor/v2"
+for path in /join /join/ZZZZZZ /replay/x /watch/x /campaign/x /host /table /view.html; do answers 200 "$table$path"; done
+pass "the apps' own addresses answer, wrong ones are 404"
+
+# The table's build carries canvas's public folder; its own files must have gone over it.
+case "$(curl -s "$table/robots.txt")" in *search=no*) ;; *) fail "the table serves another app's robots.txt" ;; esac
+case "$(curl -s "$handouts/robots.txt")" in *search=no*) ;; *) fail "handouts robots.txt" ;; esac
+case "$(curl -s "$editor/robots.txt")" in *search=yes*) ;; *) fail "editor robots.txt" ;; esac
+case "$(curl -s "$table/zz-not-a-page")" in *'Good Goblin Table'*) ;; *) fail "the table serves another app's 404.html" ;; esac
+pass "each app serves its own robots.txt and 404.html"
+
+# A code nobody holds: the page falls back to its own preview tags, once, with no trace of the include.
+invite=$(curl -s "$table/join/ZZZZZZ")
+[ "$(echo "$invite" | grep -o 'og:title' | wc -l)" -eq 1 ] || fail "/join/ZZZZZZ does not carry exactly one og:title"
+case "$invite" in *'<!--# include'* | *'an error occurred'*) fail "/join/ZZZZZZ shows its server-side include" ;; esac
+pass "an unknown invite falls back to the table's own preview"
+
+# Exactly one of each: the game server sets X-Robots-Tag too, and the proxy must not double it.
+one() {
+  [ "$(curl -s -o /dev/null -D - "$1" | tr -d '\r' | grep -ic "^$2: $3$")" -eq 1 ] || fail "$1 does not carry one '$2: $3'"
+}
+for path in / /zz-not-a-page /api/health /robots.txt; do
+  for base in "$table" "$handouts"; do one "$base$path" x-robots-tag 'noindex, nofollow'; done
+  one "$table$path" x-frame-options SAMEORIGIN
+  one "$table$path" content-security-policy "frame-ancestors 'self'"
+  one "$handouts$path" x-frame-options DENY
+  one "$handouts$path" content-security-policy "frame-ancestors 'none'"
+done
+one "$table/view.html" x-frame-options SAMEORIGIN
+one "$table/join/ZZZZZZ" x-robots-tag 'noindex, nofollow'
+for name in x-robots-tag x-frame-options content-security-policy; do
+  [ -z "$(header "$editor/" "$name")" ] || fail "editor / carries $name"
+done
+pass "table and handouts are unlisted and unframed, the editor is neither"
+
 # ─── Inside the Docker network ────────────────────────────────────────────────
 # One long-lived probe container rather than one per request: its address must stay the
 # same across the whole run, since that is the address :80 counts against.

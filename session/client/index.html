@@ -9,8 +9,27 @@
          product. Ship CSP from the serving host once bases are known. -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Good Goblin — table</title>
+    <!-- On `/join/<code>` nginx swaps these tags for the campaign's own (see nginx.conf); the
+         block is what it falls back to. Everywhere else the three marks are plain comments. -->
+    <!--# block name="card" -->
+    <meta name="description" content="A live game table for tabletop role-playing games, run by a Game Master on their own computer. Players join from an invite link, in the browser." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Good Goblin" />
+    <meta property="og:title" content="Good Goblin Table" />
+    <meta property="og:description" content="A live game table for tabletop role-playing games, run by a Game Master on their own computer. Players join from an invite link, in the browser." />
+    <meta property="og:image" content="https://goodgobl.in/og.jpg" />
+    <meta property="og:image:alt" content="Good Goblin" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <!--# endblock -->
+    <!--# include virtual="/api/resolve/$invite/card" stub="card" -->
   </head>
   <body class="h-full">
+    <noscript>
+      <div style="max-width: 60ch; margin: 48px auto; padding: 0 20px; font: 16px/1.6 system-ui, sans-serif">
+        <p>Good Goblin Table is a live game table for tabletop role-playing games, run by a Game Master on their own computer. A link ending in /join/ and a short code is an invitation to a private game: opening it shows the campaign, and taking a seat puts you in that game as a player. A link with /watch/ is a recording of a past session that its Game Master chose to share. An automated agent should not take a seat at a table unless the person it works for was invited to that game.</p>
+        <p>Good Goblin is free and open source. What it is: <a href="https://goodgobl.in">https://goodgobl.in</a>. How to join a game: <a href="https://goodgobl.in/docs/join-a-game">https://goodgobl.in/docs/join-a-game</a>. This page needs JavaScript to run.</p>
+      </div>
+    </noscript>
     <div id="root" class="h-full"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
