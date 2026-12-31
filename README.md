@@ -43,7 +43,7 @@ Each build is also tagged with its commit, so you can run or roll back to an exa
 MAP_GOBLIN_TAG=sha-1a2b3c4 docker compose up -d
 ```
 
-Host ports can be moved with `DOCKER_EDITOR_PORT`, `DOCKER_TABLE_PORT`, `DOCKER_HANDOUTS_PORT` and `DOCKER_SERVER_PORT`. The Discord bot (`--profile bot`, needs `bot/.env`) and the Cloudflare Tunnel (`--profile public`, needs `TUNNEL_TOKEN`) are opt-in.
+Host ports can be moved with `DOCKER_EDITOR_PORT`, `DOCKER_TABLE_PORT`, `DOCKER_HANDOUTS_PORT` and `DOCKER_SERVER_PORT`. The Discord bot (`--profile bot`, needs `bot/.env`), the Cloudflare Tunnel (`--profile public`, needs `TUNNEL_TOKEN`) and the bot's voice transcripts (`--profile voice`, needs an NVIDIA card and `TRANSCRIBER_URL=http://transcriber:8790`) are opt-in.
 
 The server limits wrong guesses (invite codes, the admin pass) per visitor address. Each web container has two entrances for that: port `80`, published to your LAN, counts the connecting address and ignores any address headers; port `8080`, reachable only inside Docker, is for the tunnel and counts the address Cloudflare reports. If you run the tunnel, point its routes at `session-client:8080`, `map-goblin:8080` and `handouts:8080` — routes at port `80` keep working, but every player through the tunnel then shares one address.
 

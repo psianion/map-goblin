@@ -121,6 +121,16 @@ export function campaignSetupConfirmation(campaign: CampaignInput, options: Conf
   }
 }
 
+/** What the settings reply says of the Transcript switch, `on` being what it is now. */
+export function transcriptLine(on: boolean, dmChannelId: string): string {
+  return on
+    ? `**Transcript** is on. When the DM is in a voice channel during a session, I join, and what was said goes to <#${dmChannelId}> after the call. Players see a notice.`
+    : '**Transcript** is off.'
+}
+
+/** What it says instead to a DM who asked for one where there is no speech service. */
+export const NO_TRANSCRIPTS = "**Transcript** stays off: transcripts are not set up on this server."
+
 // ── /campaign invite: the DM's invitation card in the players' channel ───────────────────
 // "Invitation", never "invite": in this codebase an invite is a session's join code.
 

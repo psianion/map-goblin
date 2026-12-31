@@ -15,6 +15,8 @@ COPY canvas/package.json ./canvas/
 COPY session/client/package.json ./session/client/
 COPY session/server/package.json ./session/server/
 COPY handouts/package.json ./handouts/
+# The install reads every patch the root package.json lists, whichever package it is for.
+COPY patches ./patches
 RUN pnpm install --frozen-lockfile --filter @dnd/handouts...
 
 # @dnd/ui ships its sources (package exports point at src), so vite builds them with the app.

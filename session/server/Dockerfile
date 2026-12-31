@@ -18,6 +18,8 @@ COPY packages/ui/package.json ./packages/ui/
 COPY canvas/package.json ./canvas/
 COPY session/client/package.json ./session/client/
 COPY session/server/package.json ./session/server/
+# The install reads every patch the root package.json lists, whichever package it is for.
+COPY patches ./patches
 RUN pnpm install --frozen-lockfile --filter @dnd/game-server...
 
 # The server runs from source under tsx; core is a type-only import (D3) that esbuild

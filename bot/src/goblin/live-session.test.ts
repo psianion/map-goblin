@@ -45,6 +45,7 @@ function harness(
     editGate?: (files: AttachedFile[] | undefined) => Promise<void> | undefined
     /** The replay card's picture. The parchment tile when left out, as for a campaign with no cover. */
     campaignBanner?: (campaign: Campaign) => Promise<{ file: AttachedFile; url: string }>
+    watcher?: Parameters<typeof createSessionRunner>[0]['watcher']
   } = {},
 ) {
   const warn = vi.fn()
@@ -148,6 +149,7 @@ function harness(
     },
     campaignById: campaigns.byId,
     campaignBanner: over.campaignBanner ?? (async () => placeholderThumb('campaign')),
+    watcher: over.watcher,
     logger: { warn, info: vi.fn() },
   })
 
@@ -179,6 +181,24 @@ const settle = (): Promise<void> => vi.advanceTimersByTimeAsync(0).then(() => {}
 
 /** The session-end card — the only message that carries the replay link. */
 const replayCards = (posted: Posted[]): Posted[] => posted.filter((p) => p.spec.action?.label === 'Watch the replay')
+
+describe('the watcher', () => {
+  it('is told every frame of a live table and its end, once', async () => {
+    const seen: string[] = []
+    const { runner, campaign, observers } = harness({
+      watcher: {
+        event: (row, event) => seen.push(`${row.goblinSessionId} ${event.type}`),
+        ended: (id) => seen.push(`${id} over`),
+      },
+    })
+    await runner.start(campaign)
+    observers[0].emit({ type: 'closed', fatal: false }) // a dropped socket is not a frame
+    observers[0].emit(snapshot)
+    observers[0].emit(doorsEvent(true))
+    await runner.end(campaign)
+    expect(seen).toEqual(['sess-1 session-state', 'sess-1 doors', 'sess-1 over'])
+  })
+})
 
 describe('throttle', () => {
   it('runs the first call at once and the last one at the end of the window', () => {

@@ -231,9 +231,10 @@ const CAMPAIGN_ROUTING_FIELDS: readonly ModalField[] = [
   },
 ]
 
-/** The two `/campaign setup` had to leave behind, and the campaign's cover. `ddbUrl` is
- * prefilled so reopening the form shows what is set rather than a blank that looks unset. */
-export function campaignSettingsFields(ddbUrl?: string | null): ModalField[] {
+/** The two `/campaign setup` had to leave behind, the campaign's cover, and whether its sessions
+ * are transcribed. `ddbUrl` and the switch are prefilled, so reopening the form shows what is
+ * set rather than a blank that looks unset. */
+export function campaignSettingsFields(ddbUrl?: string | null, transcript?: boolean): ModalField[] {
   return [
     {
       id: 'role',
@@ -250,6 +251,14 @@ export function campaignSettingsFields(ddbUrl?: string | null): ModalField[] {
       placeholder: 'https://www.dndbeyond.com/campaigns/1234567',
       maxLength: 200,
       ...(ddbUrl ? { value: ddbUrl } : {}),
+    },
+    {
+      id: 'transcript',
+      label: 'Transcript',
+      description: "Join the DM's voice channel during sessions and send the DM what was said.",
+      kind: 'radio',
+      options: ['Off', 'On'],
+      value: transcript ? 'On' : 'Off',
     },
     {
       id: 'cover',

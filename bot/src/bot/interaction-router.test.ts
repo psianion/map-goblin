@@ -30,6 +30,9 @@ function depsFor(registry: Registry, overrides: Partial<RouterDeps> = {}): Route
       setNextSession: () => {
         throw new Error('not used in this test')
       },
+      setTranscript: () => {
+        throw new Error('not used in this test')
+      },
       setTokens: () => {
         throw new Error('not used in this test')
       },

@@ -22,6 +22,7 @@ import {
   createRolls,
   createSchedulePolls,
   createSessions,
+  createSittings,
 } from './db/stores'
 import { parseEnv } from './env'
 import { welcomeMessage } from './features/welcome'
@@ -33,6 +34,7 @@ import { freshSeats } from './goblin/seat'
 import { createChannelLog, installExitFlush } from './lib/channel-log'
 import { log, subscribe } from './lib/log'
 import { container, type AttachedFile, type ContainerSpec } from './lib/ui'
+import { createTranscripts } from './voice/transcripts'
 
 const env = parseEnv()
 const db = openDb(join(env.BOT_DATA, 'bot.db'))
@@ -112,6 +114,16 @@ const archiveThread = async (threadId: string): Promise<void> => {
   if (channel?.isThread()) await channel.setArchived(true)
 }
 
+const transcripts = await createTranscripts(env.TRANSCRIBER_URL, {
+  botData: env.BOT_DATA,
+  sittings: createSittings(db),
+  sessions,
+  campaignById: campaigns.byId,
+  announce,
+  openDoor: async () => (await import('./voice/discord-voice')).createDiscordVoice(client, env.DISCORD_GUILD_ID),
+  logger: log,
+})
+
 const sessionRunner = createSessionRunner({
   publicTableUrl: env.PUBLIC_TABLE_URL,
   rest: goblin,
@@ -130,6 +142,7 @@ const sessionRunner = createSessionRunner({
     }),
   campaignById: campaigns.byId,
   campaignBanner: (campaign) => campaignBanner(campaign, { goblin, goblinAdminPass: env.GOBLIN_ADMIN_PASS, campaigns }),
+  watcher: transcripts,
 })
 
 /** Filled once the gateway is up; until then a card prints its commands as code. */
@@ -156,6 +169,7 @@ const deps: RouterDeps = {
   goblin,
   goblinAdminPass: env.GOBLIN_ADMIN_PASS,
   sessionRunner,
+  transcripts,
   db,
   registry,
   audit: channelLog.audit,
@@ -168,6 +182,9 @@ client.on(Events.GuildMemberAdd, (member) => {
   if (!env.WELCOME_CHANNEL_ID) return
   void deps.announce(env.WELCOME_CHANNEL_ID, welcomeMessage(member.toString(), member.displayAvatarURL({ size: 256 })))
 })
+client.on(Events.VoiceStateUpdate, (before, after) => {
+  if (before.channelId !== after.channelId) void transcripts?.check()
+})
 client.once(Events.ClientReady, (ready) => {
   log.info('bot ready', { user: ready.user.tag, guild: env.DISCORD_GUILD_ID })
   // One line in the log channel per boot, so a restart is visible from Discord itself.
@@ -176,6 +193,7 @@ client.once(Events.ClientReady, (ready) => {
   void deployedCommandIds(env)
     .then((ids) => ids.forEach((id, name) => commandIds.set(name, id)))
     .catch((error: unknown) => log.warn('command id lookup failed', { error: String(error) }))
+  void transcripts?.resume()
   // A table the bot was watching when it went down is still running — or was closed while
   // it was away, which the runner discovers and finalizes. Either way it is picked back up
   // here, after the gateway is live, because resuming edits a message.

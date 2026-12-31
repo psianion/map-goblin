@@ -111,10 +111,33 @@ services:
       # What the bot puts in invite links — must be reachable from the players' machines,
       # so on a LAN this is the host's address, not localhost.
       PUBLIC_TABLE_URL: "${PUBLIC_TABLE_URL:-http://localhost:5622}"
+      # Voice transcripts: http://transcriber:8790 with the `voice` profile below. Empty = off.
+      TRANSCRIBER_URL: "${TRANSCRIBER_URL:-}"
     volumes:
       - bot-data:/data
     depends_on:
       - game-server
+    restart: unless-stopped
+
+  # Speech to text for the bot's voice transcripts. Opt-in (`docker compose --profile bot
+  # --profile voice up -d`, with TRANSCRIBER_URL=http://transcriber:8790 for the bot). The first
+  # start downloads and converts the speech model into its volume, a few GB; `docker compose logs
+  # transcriber` says when it is ready. No port: only the bot talks to it, over this network.
+  transcriber:
+    build: ./transcriber
+    image: ghcr.io/psianion/map-goblin-transcriber:${MAP_GOBLIN_TAG:-latest}
+    profiles: [voice]
+    volumes:
+      - transcriber-models:/models
+    # Needs an NVIDIA card. On a machine without one, delete this block: it then runs on the
+    # processor, slower.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     restart: unless-stopped
 
   # Public HTTPS for a self-hosted box: a Cloudflare Tunnel dials out, so no router port
@@ -138,3 +161,4 @@ services:
 volumes:
   game-server-data:
   bot-data:
+  transcriber-models:

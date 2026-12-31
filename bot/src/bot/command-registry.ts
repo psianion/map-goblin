@@ -36,8 +36,10 @@ import {
   campaignSetupConfirmation,
   campaignSetupTokenFailure,
   NEW_CAMPAIGN,
+  NO_TRANSCRIPTS,
   readCampaignDraft,
   readCampaignInvitationMessage,
+  transcriptLine,
 } from '../features/campaign'
 import {
   characterCreatedReply,
@@ -103,6 +105,7 @@ import { container, type AttachedFile, type ContainerSpec } from '../lib/ui'
 import { freshSeats, seatExpiresAt } from '../goblin/seat'
 import { campaignBanner, coverBanner, MAX_COVER_BYTES, type CampaignBanner } from '../goblin/cover'
 import { BOOT_AT, COMMIT } from '../lib/build-info'
+import type { Transcripts } from '../voice/transcripts'
 import { fetchPortraitDataUri, renderCharacterCard } from '../render/card-kit'
 import { placeholderThumb } from '../render/placeholder'
 import {
@@ -201,6 +204,8 @@ export interface Deps {
   goblinAdminPass: string
   /** Owns the live table: observer, board edits, session end (plan §11 M5). */
   sessionRunner: SessionRunner
+  /** The voice transcript. Undefined when this bot has no speech service. */
+  transcripts?: Pick<Transcripts, 'check' | 'dmInVoice'>
   /** Sends a container to a specific channel — the seam that keeps features Discord-free.
    * Used for CBAC posts (level-up to the player channel, welcome to the welcome channel).
    * Resolves the sent message's ref, or undefined if the channel wasn't sendable — schedule
@@ -419,7 +424,7 @@ export const registry: Registry = {
           modal(
             build('campaign', 'settings', interaction.user.id),
             'Campaign settings',
-            campaignSettingsFields(campaign.ddbUrl),
+            campaignSettingsFields(campaign.ddbUrl, campaign.transcript),
           ),
         )
         return
@@ -847,7 +852,15 @@ export const registry: Registry = {
           })
           .catch(() => deps.publicTableUrl)
         await interaction.editReply(
-          card(sessionStartedReply(campaign.name, campaign.channelId, campaign.dmChannelId, tableUrl)),
+          card(
+            sessionStartedReply(
+              campaign.name,
+              campaign.channelId,
+              campaign.dmChannelId,
+              tableUrl,
+              !!campaign.transcript && deps.transcripts?.dmInVoice(campaign) === false,
+            ),
+          ),
         )
         return
       }
@@ -1588,6 +1601,18 @@ async function campaignSettings(interaction: ModalSubmitInteraction, deps: Deps)
     // A blank link keeps the stored one (the upsert coalesces) rather than clearing it.
     ddbUrl: readDdbUrl(values.dndbeyond),
   })
+  // Without a speech service the switch has nothing to turn on, and is not saved: it would
+  // otherwise start listening by itself the day one is set up.
+  const wantsTranscript = values.transcript === 'On'
+  if (deps.transcripts) {
+    deps.campaigns.setTranscript(campaign.goblinCampaignId, wantsTranscript)
+    void deps.transcripts.check() // a table may be live right now
+  }
+  const transcript = deps.transcripts
+    ? [transcriptLine(wantsTranscript, campaign.dmChannelId)]
+    : wantsTranscript
+      ? [NO_TRANSCRIPTS]
+      : []
 
   // The role and link are saved whatever happens here; how the cover went is said plainly.
   let coverOutcome: 'saved' | 'refused' | 'no-answer' | 'failed' | undefined
@@ -1604,12 +1629,13 @@ async function campaignSettings(interaction: ModalSubmitInteraction, deps: Deps)
   }
   const notSaved = coverOutcome === 'saved' ? undefined : coverOutcome
 
-  const confirmation = campaignSetupConfirmation(campaign, {
+  const base = campaignSetupConfirmation(campaign, {
     commandIds: deps.commandIds,
     guildId: interaction.guildId,
     headline: `${campaign.name} is set`,
     viewerId: interaction.user.id,
   })
+  const confirmation = { ...base, blocks: [...transcript, ...(base.blocks ?? [])] }
   if (cover && coverOutcome === 'saved') {
     await interaction.editReply(
       card({ ...confirmation, media: [{ url: cover.url, alt: `${campaign.name} cover` }] }, [cover.file]),

@@ -141,6 +141,18 @@ describe('the prefilled update form', () => {
   })
 })
 
+describe('the transcript switch', () => {
+  it('shows what is set now, off to begin with', () => {
+    const picked = (transcript?: boolean): string[] => {
+      const field = labels(campaignSettingsFields(null, transcript)).find((f) => f.label === 'Transcript')!
+      const options = (field.component as { options: { value: string; default?: boolean }[] }).options
+      return options.filter((o) => o.default).map((o) => o.value)
+    }
+    expect(picked()).toEqual(['Off'])
+    expect(picked(true)).toEqual(['On'])
+  })
+})
+
 describe('the campaign cover and invitation forms', () => {
   it('ends settings on one optional cover upload, and stays inside the five', () => {
     const fields = labels(campaignSettingsFields())

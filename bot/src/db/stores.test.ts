@@ -30,7 +30,7 @@ describe('createCampaigns', () => {
   it('resolves a campaign by either the player or DM channel', () => {
     const campaigns = createCampaigns(openDb(':memory:'))
     campaigns.upsert(campaignInput)
-    const stored = { ...campaignInput, nextSessionAt: null, serviceToken: null, playerToken: null, ddbUrl: null }
+    const stored = { ...campaignInput, nextSessionAt: null, serviceToken: null, playerToken: null, ddbUrl: null, transcript: false }
     expect(campaigns.byChannel('player-chan')).toEqual(stored)
     expect(campaigns.byChannel('dm-chan')).toEqual(stored)
     expect(campaigns.byChannel('random')).toBeUndefined()

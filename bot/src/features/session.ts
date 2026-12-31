@@ -313,6 +313,8 @@ export function sessionStartedReply(
   playerChannelId: string,
   dmChannelId: string,
   tableUrl: string,
+  /** The transcript is on and waits for the DM to join a voice channel. */
+  transcriptWaits = false,
 ): ContainerSpec {
   return {
     accent: TONE.live,
@@ -320,6 +322,7 @@ export function sessionStartedReply(
     header: 'The table is open',
     blocks: [
       `Players join from the board in <#${playerChannelId}> and sign in with Discord.\nEverything that happens at the table is written to a thread in <#${dmChannelId}>.`,
+      ...(transcriptWaits ? ['The transcript starts when you join a voice channel.'] : []),
     ],
     action: { label: 'Open the table', url: tableUrl },
   }

@@ -55,6 +55,9 @@ const deps = (byChannel: (id: string) => Campaign | undefined): Deps => ({
     setNextSession: () => {
       throw new Error('not used in this test')
     },
+    setTranscript: () => {
+      throw new Error('not used in this test')
+    },
     setTokens: () => {
       throw new Error('not used in this test')
     },
@@ -818,6 +821,34 @@ describe('/campaign settings — the two setup had to leave behind', () => {
       submitCampaign('settings', { role: 'role-2', dndbeyond: 'https://evil.example/campaigns/1' }, deps),
     ).rejects.toThrowError(/dndbeyond\.com/)
     expect(deps.campaigns.byId('camp-1')).toMatchObject({ roleId: 'role-1' })
+  })
+})
+
+describe('/campaign settings — the Transcript switch', () => {
+  const submit = async (deps: Deps, transcript: string): Promise<string> => {
+    const interaction = modalInteraction({ values: { role: 'role-2', dndbeyond: '', transcript } })
+    await registry.campaign.modal!(interaction as never, modalId('settings') as never, deps)
+    return payloadText(interaction.calls[0][1])
+  }
+
+  it('turns on and off, says so, and has the bot look at once whether to join', async () => {
+    const check = vi.fn(async () => {})
+    const { deps } = seededDeps({ transcripts: { check, dmInVoice: () => true } })
+    const on = await submit(deps, 'On')
+    expect(on).toContain('**Transcript** is on.')
+    expect(on).toContain('<#dm-chan>')
+    expect(deps.campaigns.byId('camp-1')).toMatchObject({ transcript: true, roleId: 'role-2' })
+    expect(check).toHaveBeenCalledOnce()
+
+    expect(await submit(deps, 'Off')).toContain('**Transcript** is off.')
+    expect(deps.campaigns.byId('camp-1')?.transcript).toBe(false)
+  })
+
+  it('says transcripts are not set up where they are not, and saves nothing of it', async () => {
+    const { deps } = seededDeps()
+    expect(await submit(deps, 'On')).toContain('transcripts are not set up on this server')
+    expect(deps.campaigns.byId('camp-1')).toMatchObject({ transcript: false, roleId: 'role-2' })
+    expect(await submit(deps, 'Off')).not.toMatch(/transcript/i)
   })
 })
 
@@ -2063,6 +2094,22 @@ describe('/session start — card 4', () => {
     const json = JSON.stringify((interaction.calls[0][1] as { components: { toJSON: () => unknown }[] }).components[0].toJSON())
     expect(json).toContain('"label":"Open the table"')
     expect(json).toContain('https://table.example/host?signin=abc')
+  })
+
+  it('says the transcript waits, only when it is on and the DM is not in a voice channel', async () => {
+    const reply = async (switchOn: boolean, transcripts: Deps['transcripts']): Promise<string> => {
+      const { deps } = started(async () => 'https://table.example/host?signin=abc')
+      deps.campaigns.setTranscript('camp-1', switchOn)
+      const interaction = chatInteraction({ subcommand: 'start', userId: 'dm-1' })
+      await registry.session.execute(interaction as never, { ...deps, transcripts })
+      return payloadText(interaction.calls[0][1])
+    }
+    const voice = (dmInVoice: boolean): Deps['transcripts'] => ({ check: async () => {}, dmInVoice: () => dmInVoice })
+    const line = 'The transcript starts when you join a voice channel.'
+    expect(await reply(true, voice(false))).toContain(line)
+    expect(await reply(true, voice(true))).not.toContain(line)
+    expect(await reply(false, voice(false))).not.toContain(line)
+    expect(await reply(true, undefined)).not.toContain(line)
   })
 
   it('names the DM by their Discord account when the server member cannot be fetched', async () => {

@@ -18,6 +18,8 @@ COPY canvas/package.json ./canvas/
 COPY session/client/package.json ./session/client/
 COPY session/server/package.json ./session/server/
 COPY bot/package.json ./bot/
+# The voice library's fix: the install applies it, and refuses to run without the file.
+COPY patches ./patches
 RUN pnpm install --frozen-lockfile --filter @dnd/bot...
 
 COPY bot ./bot
