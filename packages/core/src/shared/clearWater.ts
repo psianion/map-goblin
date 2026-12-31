@@ -491,6 +491,8 @@ function ownLevel(layer: GroundLayer, water: ShapeChild, group: WaterGroup): num
 
 /** How a water draws as part of a body of several. */
 export interface BodyPart {
+  /** The body's waters, topmost first: one array for all of them. */
+  waters: readonly ShapeChild[];
   /** The whole body's wet region: its rim and edge lines run along this, never between two of its waters. */
   edge: Polygon[];
   /** Where this water shows: where it is wet and no crisp, solid water of the body lies over it. */
@@ -501,7 +503,7 @@ const edgesKept: Kept<Polygon[]> = new WeakMap();
 const shownKept: Kept<Polygon[]> = new WeakMap();
 
 /** Hides what is under it in its body. One that is soft, faded, see-through or shown only on the floors does not. */
-const covers = (w: ShapeChild): boolean => !(w.soft && w.soft > 0) && !w.fades?.length && (w.opacity ?? 1) >= 1 && !w.keptToFloors;
+export const coversWater = (w: ShapeChild): boolean => !(w.soft && w.soft > 0) && !w.fades?.length && (w.opacity ?? 1) >= 1 && !w.keptToFloors;
 
 /**
  * The layer's water bodies of more than one water: touching waters at one level, each with its
@@ -520,8 +522,8 @@ export function waterBodies(layer: GroundLayer): Map<ShapeChild, BodyPart> {
       const edge = keptWhile(edgesKept, wets[0], wets, () => clipper2Engine.union(wets.flat(), []));
       body.forEach((w, i) => {
         const near = joins(w);
-        const over = body.slice(0, i).filter((o) => covers(o) && near.includes(o)).map((o) => at.get(o)!.wet);
-        out.set(w, { edge, shown: over.length === 0 ? wets[i] : keptWhile(shownKept, wets[i], over, () => clipper2Engine.difference(wets[i], over.flat())) });
+        const over = body.slice(0, i).filter((o) => coversWater(o) && near.includes(o)).map((o) => at.get(o)!.wet);
+        out.set(w, { waters: body, edge, shown: over.length === 0 ? wets[i] : keptWhile(shownKept, wets[i], over, () => clipper2Engine.difference(wets[i], over.flat())) });
       });
     }
   }
