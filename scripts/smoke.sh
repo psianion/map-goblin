@@ -107,7 +107,10 @@ case "$(curl -s "$table/robots.txt")" in *search=no*) ;; *) fail "the table serv
 case "$(curl -s "$handouts/robots.txt")" in *search=no*) ;; *) fail "handouts robots.txt" ;; esac
 case "$(curl -s "$editor/robots.txt")" in *search=yes*) ;; *) fail "editor robots.txt" ;; esac
 case "$(curl -s "$table/zz-not-a-page")" in *'Good Goblin Table'*) ;; *) fail "the table serves another app's 404.html" ;; esac
-pass "each app serves its own robots.txt and 404.html"
+for base in "$editor" "$table" "$handouts"; do
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/fonts/ibm-plex-sans-latin-500.woff2")" = 200 ] || fail "$base has no typeface for its 404.html"
+done
+pass "each app serves its own robots.txt and 404.html, and the typeface the 404 is set in"
 
 # A code nobody holds: the page falls back to its own preview tags, once, with no trace of the include.
 invite=$(curl -s "$table/join/ZZZZZZ")
