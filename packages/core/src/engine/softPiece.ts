@@ -59,8 +59,9 @@ const VERTEX = `
 
 // The alpha is the terrain shader's: a ramp steepest at nothing, then `ragged`, which lets
 // the bright texels through first. Full inside for any texel, nothing at the outline. Then
-// times the fades' channel as it is: no luminance, no curve. A plain ramp (`uPlain`) is the
-// edge channel as it is.
+// times the fades' channel as it is: no luminance, no curve. A plain ramp (`uPlain` 1) is the
+// edge channel as it is. A net in colour (`uPlain` 2) reads the mask as the net's own colour,
+// premultiplied, and the texture as how much of it shows.
 const FRAGMENT = `
   in vec2 vWorld;
   out vec4 finalColor;
@@ -73,21 +74,29 @@ const FRAGMENT = `
   uniform vec4 uColor;
   uniform vec4 uWorldColorAlpha;
 
+  vec3 tileAt(vec2 world) {
+    vec2 p = world - uTile.zw;
+    float c = cos(uRot);
+    float s = sin(uRot);
+    vec2 q = vec2(c * p.x + s * p.y, c * p.y - s * p.x);
+    return texture(uTexture, fract(q / uTile.xy)).rgb;
+  }
+
   float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 
   void main() {
     vec4 mask = texture(uMask, (vWorld - uMaskRect.xy) / uMaskRect.zw);
+    if (uPlain > 1.5) {
+      finalColor = mask * tileAt(vWorld).r * uColor * uWorldColorAlpha;
+      return;
+    }
     float edge = mask.r;
     float fade = mask.g;
     if (edge < 0.004 || fade < 0.004) {
       finalColor = vec4(0.0);
       return;
     }
-    vec2 p = vWorld - uTile.zw;
-    float c = cos(uRot);
-    float s = sin(uRot);
-    vec2 q = vec2(c * p.x + s * p.y, c * p.y - s * p.x);
-    vec3 col = texture(uTexture, fract(q / uTile.xy)).rgb;
+    vec3 col = tileAt(vWorld);
     float r = 1.0 - min(edge, 1.0);
     float ramp = 1.0 - r * r;
     float ragged = clamp((ramp - (1.0 - lum(col)) * 0.5) * 2.0, 0.0, 1.0);
@@ -283,7 +292,7 @@ export function paintSoftPiece(
     return false;
   }
   if (!mask) return true;
-  const mesh = maskedMesh(mask.texture, mask.rect, tile, texture, look, false);
+  const mesh = maskedMesh(mask.texture, mask.rect, tile, texture, look, 0);
   mesh.label = 'piece-soft';
   if (soft > 0) {
     parent.addChild(mesh);
@@ -296,10 +305,10 @@ export function paintSoftPiece(
 
 /**
  * A mesh over `rect` (cells) that tiles `texture` (its tile on a target of its own, `tile`) as
- * `look` lays a floor's and shows it through `mask`: shaped by the texture's luminance, or with
- * `plain`, by the mask's ramp as it is.
+ * `look` lays a floor's and shows it through `mask`: shaped by the texture's luminance (`plain`
+ * 0), by the mask's ramp as it is (1), or as a net in the mask's own colours (2).
  */
-function maskedMesh(mask: Texture, rect: { x: number; y: number; w: number; h: number }, tile: RenderTexture, texture: Texture, look: TiledLook, plain: boolean): Mesh<MeshGeometry, Shader> {
+function maskedMesh(mask: Texture, rect: { x: number; y: number; w: number; h: number }, tile: RenderTexture, texture: Texture, look: TiledLook, plain: 0 | 1 | 2): Mesh<MeshGeometry, Shader> {
   const { x, y, w, h } = rect;
   const geometry = new MeshGeometry({
     positions: new Float32Array([x, y, x + w, y, x + w, y + h, x, y + h]),
@@ -314,7 +323,7 @@ function maskedMesh(mask: Texture, rect: { x: number; y: number; w: number; h: n
         uMaskRect: { value: new Float32Array([x, y, w, h]), type: 'vec4<f32>' },
         uTile: { value: new Float32Array([texture.width * scale, texture.height * scale, look.offsetX ?? 0, look.offsetY ?? 0]), type: 'vec4<f32>' },
         uRot: { value: look.rotation ?? 0, type: 'f32' },
-        uPlain: { value: plain ? 1 : 0, type: 'f32' },
+        uPlain: { value: plain, type: 'f32' },
       },
       uTexture: tile.source,
       uMask: mask.source,
@@ -328,6 +337,17 @@ function maskedMesh(mask: Texture, rect: { x: number; y: number; w: number; h: n
     shader.destroy();
   });
   return mesh;
+}
+
+/**
+ * Paints a tiling `net` (its strength in every channel) into `parent`, laid as `look` lays a
+ * floor's and cut to `clip`, in `colours`: its colour and opacity at each texel of `grid`,
+ * premultiplied. The mesh keeps the parent's blend. Only with GL (`softPieceReady`).
+ */
+export function paintNet(parent: Container, net: Texture, look: TiledLook, colours: Texture, grid: MaskGrid, clip: Polygon[]): void {
+  const mesh = maskedMesh(colours, rectOf(grid), tileOf(net), net, look, 2);
+  mesh.label = 'net';
+  clipped(parent, clip, mesh);
 }
 
 /** `child` into `parent`, cut to `rings` (Clipper rings: holes cut out) by a crisp mask. */
@@ -410,7 +430,7 @@ export function paintRamp(parent: Container, ramp: Ramp, fill: RampFill): void {
       maskedBySprite(parent, clip ?? [boxRing(grid)], texelTexture(rampPixels(field), grid, false), grid, fill.texture, fill.look);
       return;
     }
-    const mesh = maskedMesh(fieldTexture(field, 'mask'), rectOf(grid), tile, fill.texture, fill.look, true);
+    const mesh = maskedMesh(fieldTexture(field, 'mask'), rectOf(grid), tile, fill.texture, fill.look, 1);
     mesh.label = 'ramp';
     heldBy(field, 'mask', mesh);
     if (clip) clipped(parent, clip, mesh);

@@ -166,7 +166,7 @@ describe('the Design family', () => {
   it('splits Floor into dock and panel as plan 6.1 has it', () => {
     const ids = (home: 'dock' | 'panel') => reg.settingsByHome('floor', home).map((s) => s.id);
     expect(ids('dock')).toEqual(['floor.shape', 'floor.sides', 'floor.walls', 'edit.curve', 'edit.nodeMode', 'floor.height', 'floor.steps', 'floor.stepWidth']);
-    expect(ids('panel')).toEqual(['floor.mode', 'floor.rockOnCut', 'grid.snap', 'grid.snapStep', 'floor.edgeBand', 'floor.blend', 'floor.opacity']);
+    expect(ids('panel')).toEqual(['floor.mode', 'floor.rockOnCut', 'grid.snap', 'grid.snapStep', 'floor.edgeBand', 'floor.blend', 'floor.opacity', 'material.shore', 'material.shoreWidth', 'material.shallowLine']);
   });
 
   it('gives new floors the dock’s Height, in half steps, 0 stored as nothing', () => {

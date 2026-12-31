@@ -4,7 +4,8 @@
 // first and remembers (brush.ts). Size, Strength, Feather, Paint over rooms and the swatches
 // change mid-painting, so they sit in the dock; Paint or erase, Smooth, Border, whether a band set
 // paints a real floor and the piece's height are set up in the panel, and with water in hand
-// (the Water entry, always clear water) its shore, the shore's width and the shallow line.
+// (the Water entry, always clear water) its shore, the shore's width and the shallow line. The
+// Floor tool lists those three too, and shows them with Clear water in hand: one value for both.
 
 import { Layers2 } from 'lucide-react';
 import { z } from 'zod';
@@ -222,8 +223,15 @@ export const materialFloor = defineSetting<boolean>({
   visibleWhen: walledInHand,
 });
 
-/** Water in hand (the Water entry): its pieces may take a shore. */
-const waterInHand = () => isClearWaterMaterial(materialInHand(useStore.getState()));
+/** The engine tools the Floor tool draws with. */
+const FLOOR_ENGINE_TOOLS: readonly string[] = ['rectangle', 'polygon', 'regularPolygon'];
+
+/** Water in hand (the Water entry, or the Floor tool with Clear water picked): its pieces may take a shore. */
+const waterInHand = () => {
+  const s = useStore.getState();
+  if (FLOOR_ENGINE_TOOLS.includes(s.tools.activeTool)) return s.tools.settings.floorClearWater === true;
+  return isClearWaterMaterial(materialInHand(s));
+};
 
 const setMaterial = (store: CoreStore, patch: Partial<MaterialToolSettings>) =>
   store.setState((s) => {

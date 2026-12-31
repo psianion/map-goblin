@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import type { MainModule } from 'clipper2-wasm/dist/clipper2z';
 import { setClipperModule } from '../geometry/Clipper2Engine';
-import { migrateToLatest, plateauIdFor, plateausFromShapes } from './migration';
+import { CURRENT_VERSION, migrateToLatest, plateauIdFor, plateausFromShapes, SUPPORTED_VERSIONS } from './migration';
 import { edgeRuns, layerPlateaus } from '../shared/plateaus';
 import type { DungeonLayer, PlateauChild, SerializedMapData } from './types';
 
@@ -106,6 +106,23 @@ describe('migrating 3.2 floors with a height', () => {
     // Nothing left to move: the same array back.
     const again = plateausFromShapes([layer] as unknown as SerializedMapData['layers']);
     expect(again[0]).toBe(layer);
+  });
+
+  it('runs only for a map from before plateaus: a floor’s or a water’s own Height of today comes through as saved', () => {
+    const ring = [[0, 0], [4, 0], [4, 4], [0, 4]];
+    const piece = (id: string, height: number, extra = {}) => ({ id, name: id, childType: 'shape', visible: true, contours: [ring], height, ...extra });
+    const children = [piece('floor', -1), piece('water', -1, { ground: true, clearWater: { tint: '#4DBDFF' } }), piece('half', 0.5, { ground: true })];
+    const at = (version: string) => {
+      const data = migrateToLatest({ version, mapSettings: {}, layers: [{ id: 'l', type: 'dungeon', children }] } as unknown as SerializedMapData);
+      return dungeon(data)[0].children.map((c) => `${c.id}:${(c as { height?: number }).height}`);
+    };
+    const asSaved = ['floor:-1', 'water:-1', 'half:0.5'];
+    expect(at(CURRENT_VERSION)).toEqual(asSaved);
+    const old = ['3.0', '3.1', '3.2'];
+    for (const version of SUPPORTED_VERSIONS) {
+      if (version === '2.0') continue;
+      expect(at(version), version).toEqual(old.includes(version) ? ['floor:undefined', 'floor-plateau:-1', 'water:undefined', 'water-plateau:-1', 'half:undefined', 'half-plateau:1'] : asSaved);
+    }
   });
 
   it('leaves a map with no plateau fields as it is', () => {

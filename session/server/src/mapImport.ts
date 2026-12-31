@@ -6,7 +6,7 @@
 import { gunzipSync } from 'node:zlib'
 import type { SerializedMapData } from '@dnd/core/src/store/types'
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- D3 waiver, same as shared/mapBounds: store/migration is the shared version list + pure JSON migration, pixi-free by design
-import { SUPPORTED_VERSIONS, countRetiredBodies, migrateToLatest, plateausFromShapes } from '@dnd/core/src/store/migration'
+import { SUPPORTED_VERSIONS, countRetiredBodies, holdsFloorPlateaus, migrateToLatest } from '@dnd/core/src/store/migration'
 
 /**
  * The editor writes a `.mapbuilder` as `MPBLD\0` + gzip(UTF-8 JSON) — canvas/src/io/saveLoad.ts
@@ -73,7 +73,7 @@ export function parseMapFile(text: string): MapFileResult {
   const migrated =
     data.version !== map.data.version ||
     countRetiredBodies(map.data.layers) > 0 ||
-    plateausFromShapes(map.data.layers) !== map.data.layers
+    holdsFloorPlateaus(map.data)
   return { ...map, data: migrated ? data : map.data, migrated }
 }
 

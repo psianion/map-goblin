@@ -25,6 +25,15 @@
 //    the texture, so dragging the tint, depth, rim or strength never makes one.
 // 5. The shallow line and, with a shore, the waterline, along the wet edge.
 //
+// Waters that touch at one level are one body (`waterBodies`): the tint, body colour and lines
+// of each draw only where no crisp, solid water of the body lies over it, so no spot takes them
+// twice, and the rim, the shallow line and the waterline run along the whole body's edge, never
+// between two of its waters, each water's own where it shows. The shore stays each piece's.
+//
+// A body whose waters differ in look, strength or depth, or that has see-through water in it,
+// draws its tint, body colour, rim and lines as one surface instead (waterBlend.ts), each
+// water's easing into the next one's. With no GL it is cut as any other body.
+//
 // The piece's opacity scales all of it. A soft edge and soft erases fade the tint, the body
 // and the lines through the piece's own edge mask (softPiece.ts, or baked into the depth
 // field's colours); the rim keeps to the wet edge. Falls are not drawn.
@@ -32,11 +41,12 @@
 import { BufferImageSource, Container, Graphics, Sprite, Texture } from 'pixi.js';
 import type { DungeonLayer, PieceFade, ShapeChild } from '../store/types';
 import type { Polygon } from '../types/geometry';
-import { clearWaterLook, clearWatersOf, lineColor, rimColor, waterGround, waterShader, type ClearWaterLook, type WaterGround } from '../shared/clearWater';
+import { clearWaterLook, clearWatersOf, coversWater, lineColor, rimColor, waterBodies, waterGround, waterShader, type BodyPart, type ClearWaterLook, type WaterGround } from '../shared/clearWater';
 import { armLateTextureRebuild, fillPolygonsWithHoles, paintTiled } from './floorWallRenderer';
-import { bankShadeRamp, clearWaterEdge, drawShore, drawWaterEdge } from './material/materialRenderer';
-import { paintRamp, paintSoftPiece, softPieceReady, texelTexture, type SoftPieceKey } from './softPiece';
-import { distanceInside, ease, insideTexels, maskGridFor, softMaskPixels, type MaskGrid } from './softMask';
+import { bankShadeRamp, clearWaterEdge, drawShore, drawWaterEdge, WATERLINE_WIDTH } from './material/materialRenderer';
+import { paintNet, paintRamp, paintSoftPiece, softPieceReady, texelTexture, type SoftPieceKey } from './softPiece';
+import { distanceInside, ease, insideTexels, maskGridFor, type MaskGrid } from './softMask';
+import { bodyField, bodyPaint, bodyWeights, keptOf, netsOf, shadeColours, shadeNet, shadeRim, type BodyField, type BodyPaint, type BodyWater } from './waterBlend';
 import { resolveTexture } from '../assets/textureLoader';
 import { clipper2Engine } from '../geometry/Clipper2Engine';
 import { pieceFades } from './pieceRenderer';
@@ -278,19 +288,14 @@ function depthTextures(key: SoftPieceKey, ground: WaterGround, look: ClearWaterL
   }
   const { grid, depth } = field;
   const n = depth.length;
-  const edge = soft > 0 || fades.length > 0 ? softMaskPixels(ground.outline, soft, fades, grid) : null;
+  const kept = keptOf({ outline: ground.outline, soft, fades }, grid);
   const shade = waterShader(look);
   const out = new Float32Array(7);
   const mult = new Uint8Array(n * 4);
   const body = new Uint8Array(n * 4);
   for (let k = 0; k < n; k++) {
     shade(depth[k], out);
-    let keep = 1;
-    if (edge) {
-      // The soft piece's shader on a white tile: a ramp steepest at nothing, doubled; then the fades as they are.
-      const r = 1 - edge[k * 4] / 255;
-      keep = Math.min(1, 2 * (1 - r * r)) * (edge[k * 4 + 1] / 255);
-    }
+    const keep = kept ? kept[k] : 1;
     const a = out[6] * keep;
     for (let c = 0; c < 3; c++) {
       mult[k * 4 + c] = Math.round(255 * (1 - (1 - out[c]) * keep));
@@ -317,6 +322,102 @@ function pruneDepthTextures(layerId: string, drawn: ReadonlySet<string>): void {
   if (byPiece.size === 0) tinted.delete(layerId);
 }
 
+/** One picture of a mixed body: its bytes, the texture they are uploaded to, and what they show. */
+interface Picture {
+  key: string;
+  pixels: Uint8Array;
+  texture: Texture;
+}
+
+/** A mixed body's pictures, and what they were worked out from. */
+interface MixedBody {
+  field: BodyField;
+  waters: readonly BodyWater[];
+  kept: (Float32Array | null)[];
+  weights: Float32Array[];
+  paint: BodyPaint;
+  multiply: Picture;
+  body: Picture;
+  /** Whether any of the body colour shows. */
+  murky: boolean;
+  rim: Picture | null;
+  nets: Picture[];
+}
+
+/** Per layer, per body: the ids of its waters, topmost first. */
+const mixed = new Map<string, Map<string, MixedBody>>();
+
+const picturesOf = (m: MixedBody): Picture[] => [m.multiply, m.body, ...(m.rim ? [m.rim] : []), ...m.nets];
+
+/** `last` where it fits `grid`, to be written over and uploaded in place; else a new picture. */
+function pictureFor(last: Picture | null | undefined, grid: MaskGrid, key: string): Picture {
+  const source = last?.texture.destroyed ? undefined : last?.texture.source;
+  if (last && source?.width === grid.width && source.height === grid.height) return { ...last, key };
+  const pixels = new Uint8Array(grid.width * grid.height * 4);
+  return { key, pixels, texture: texelTexture(pixels, grid, true) };
+}
+
+/**
+ * The pictures of a mixed body, its waters topmost first. Each is worked out again only when
+ * what it shows changed: the colours for a tint, Depth or Clarity, the rim for its own settings
+ * or a tint, a net for its waters' strength of lines or tint; all of them, with the weights, for
+ * a change of strength, soft edge or fade, or a new field (`bodyField`).
+ */
+function mixedPictures(layerId: string, id: string, field: BodyField, waters: readonly BodyWater[]): MixedBody {
+  let byBody = mixed.get(layerId);
+  if (!byBody) mixed.set(layerId, (byBody = new Map()));
+  const last = byBody.get(id);
+  const was = last?.field === field ? last : undefined;
+  const keeps = waters.map((w, i) => !!was && was.waters[i].soft === w.soft && sameFades(was.waters[i].fades, w.fades));
+  const same = !!was && keeps.every((k, i) => k && was.waters[i].opacity === waters[i].opacity);
+  const kept = waters.map((w, i) => (keeps[i] ? was!.kept[i] : keptOf(w, field.grid)));
+  const weights = same ? was!.weights : bodyWeights(field, waters.map((w) => w.opacity), kept);
+  const paint = same ? was!.paint : bodyPaint(field, weights, kept);
+  const looks = waters.map((w) => w.look);
+
+  /** `old` as it is while it shows `key`, else written again by `shade` and uploaded. */
+  const redo = (old: Picture | null | undefined, grid: MaskGrid, key: string, shade: (pixels: Uint8Array) => void): Picture => {
+    if (same && old?.key === key && !old.texture.destroyed) return old;
+    const next = pictureFor(old, grid, key);
+    shade(next.pixels);
+    next.texture.source.update();
+    return next;
+  };
+  let murky = last?.murky ?? false;
+  const colourKey = JSON.stringify(looks.map((l) => [l.tint, l.depth, l.clarity]));
+  let body = last?.body;
+  const multiply = redo(last?.multiply, paint.grid, colourKey, (pixels) => {
+    body = pictureFor(last?.body, paint.grid, colourKey);
+    murky = shadeColours(paint, looks, pixels, body.pixels);
+    body.texture.source.update();
+  });
+  const rim = looks.some((l) => l.rimShade > 0)
+    ? redo(last?.rim, field.grid, JSON.stringify(looks.map((l) => l.rimShade > 0 && [l.tint, l.rimShade, l.rimWidth])), (pixels) => shadeRim(field, weights, looks, pixels))
+    : null;
+  const nets = netsOf(looks).map((net, n) =>
+    redo(last?.nets[n], paint.grid, JSON.stringify(net.map((i) => [i, looks[i].tint, looks[i].lines])), (pixels) => shadeNet(paint, looks, net, pixels)),
+  );
+  const entry: MixedBody = { field, waters, kept, weights, paint, multiply, body: body!, murky, rim, nets };
+  if (last) {
+    const live = new Set(picturesOf(entry).map((p) => p.texture));
+    for (const p of picturesOf(last)) if (!live.has(p.texture)) p.texture.destroy(true);
+  }
+  byBody.set(id, entry);
+  return entry;
+}
+
+/** Lets go of the textures of bodies no longer drawn on the layer. */
+function pruneMixed(layerId: string, drawn: ReadonlySet<string>): void {
+  const byBody = mixed.get(layerId);
+  if (!byBody) return;
+  for (const [id, entry] of byBody) {
+    if (drawn.has(id)) continue;
+    for (const p of picturesOf(entry)) p.texture.destroy(true);
+    byBody.delete(id);
+  }
+  if (byBody.size === 0) mixed.delete(layerId);
+}
+
 /** A texture laid over a grid's box. */
 function gridSprite(texture: Texture, grid: MaskGrid, alpha: number): Sprite {
   const sprite = new Sprite(texture);
@@ -337,19 +438,104 @@ export interface ClearWaterCtx {
   masked: () => void;
   /** Every clear water's wet region on the layer, as one: a shore stops where water meets water. */
   water: Polygon[];
+  /** Its part of the water body it is one of several waters of; none for a water by itself. */
+  body?: BodyPart;
 }
 
 const toColor = (r: number, g: number, b: number): number => (Math.round(255 * r) << 16) | (Math.round(255 * g) << 8) | Math.round(255 * b);
 
-/** `child` cut to where the water is wet, by a crisp stencil (which keeps the blend); itself where it is wet throughout. */
-function wetOnly(child: Container, ground: WaterGround): Container {
-  if (ground.wet === ground.outline) return child;
+/** `child` cut to `region`, by a crisp stencil (which keeps the blend). */
+function cutTo(child: Container, region: Polygon[]): Container {
   const cut = new Graphics();
-  fillPolygonsWithHoles(cut, ground.wet, { color: 0xffffff });
+  fillPolygonsWithHoles(cut, region, { color: 0xffffff });
   const holder = new Container();
   holder.addChild(child, cut);
   holder.mask = cut;
   return holder;
+}
+
+/** The region a body's water shows in, grown to take in the outer half of a line along its edge; kept per region. */
+const lineRooms = new WeakMap<Polygon[], Polygon[]>();
+function lineRoom(shown: Polygon[]): Polygon[] {
+  let room = lineRooms.get(shown);
+  if (!room) lineRooms.set(shown, (room = clipper2Engine.inflate(shown, WATERLINE_WIDTH)));
+  return room;
+}
+
+const opacityOf = (shape: ShapeChild): number => Math.min(1, Math.max(0, shape.opacity ?? 1));
+
+/** A water's shore into `into`, drawn again once its art lands; true when it drew. */
+function shoreInto(into: Container, shape: ShapeChild, wet: Polygon[], water: Polygon[], layerId: string): boolean {
+  const edge = clearWaterEdge(shape);
+  if (edge.shore && resolveTexture(edge.shore.textureId).width <= 1) armLateTextureRebuild(layerId, edge.shore.textureId);
+  return drawShore(into, wet, edge, water);
+}
+
+/** The shallow line and waterline of one water of a body: along the body's edge, where that water shows. */
+function drawBodyEdge(piece: Container, shape: ShapeChild, part: BodyPart, shored: boolean): void {
+  const edge = clearWaterEdge(shape);
+  if (part.shown.length === 0 || !(edge.shallow || shored)) return;
+  const along = new Container();
+  drawWaterEdge(along, part.edge, edge, shored);
+  const cut = cutTo(along, lineRoom(part.shown));
+  cut.label = 'clear-water-edge';
+  piece.addChild(cut);
+}
+
+/**
+ * Whether a body of several waters is one mixed surface: they differ in look or depth, or one
+ * lets what is under it through (see-through, soft or faded). A body with an older map's water
+ * kept to the floors is not mixed: that one shows only where the floors are.
+ */
+function mixes(waters: readonly ShapeChild[], grounds: readonly WaterGround[]): boolean {
+  if (waters.some((w) => w.keptToFloors)) return false;
+  const look = (w: ShapeChild) => JSON.stringify({ ...clearWaterLook(w.clearWater!), level: undefined }).toLowerCase();
+  const [first] = waters;
+  return waters.some((w, i) => !coversWater(w) || look(w) !== look(first) || grounds[i].depth === null || grounds[i].depth !== grounds[0].depth);
+}
+
+/**
+ * Draws a mixed body's one surface into `into`: its waters' shores, then the tint, the body
+ * colour, the rim and the lines, cut to the body's wet edge. `waters` and `grounds` are topmost
+ * first. The waters whose shore drew; null with no grid to draw it on.
+ */
+function drawMixedBody(into: Container, layerId: string, part: BodyPart, grounds: readonly WaterGround[], water: Polygon[]): { id: string; shored: Set<ShapeChild> } | null {
+  const { waters, edge } = part;
+  const field = bodyField(edge, grounds, depthField);
+  if (!field) return null;
+  const shored = new Set<ShapeChild>();
+  for (let i = waters.length - 1; i >= 0; i--) if (opacityOf(waters[i]) > 0 && shoreInto(into, waters[i], grounds[i].wet, water, layerId)) shored.add(waters[i]);
+
+  const id = waters.map((w) => w.id).join(',');
+  const drawn = mixedPictures(layerId, id, field, waters.map((w, i) => ({
+    outline: grounds[i].outline,
+    look: clearWaterLook(w.clearWater!),
+    opacity: opacityOf(w),
+    soft: Math.max(0, w.soft ?? 0),
+    fades: w.fades && w.fades.length > 0 ? pieceFades(w) : [],
+  })));
+  const layDown = (label: string, picture: Picture, grid: MaskGrid, blend?: 'multiply') => {
+    const holder = new Container();
+    holder.label = label;
+    if (blend) holder.blendMode = blend;
+    holder.addChild(cutTo(gridSprite(picture.texture, grid, 1), edge));
+    into.addChild(holder);
+  };
+  layDown('clear-water-tint', drawn.multiply, drawn.paint.grid, 'multiply');
+  if (drawn.murky) layDown('clear-water-body', drawn.body, drawn.paint.grid);
+  if (drawn.rim) layDown('clear-water-rim', drawn.rim, field.grid);
+  if (drawn.nets.length > 0) {
+    const lines = new Container();
+    lines.label = 'clear-water-lines';
+    lines.blendMode = 'screen';
+    netsOf(drawn.waters.map((w) => w.look)).forEach(([first], n) => {
+      const { lineSize, lineSoftness, lineSeed } = drawn.waters[first].look;
+      const { texture, texelCells } = lineTexture(lineSize, lineSoftness, lineSeed);
+      paintNet(lines, texture, { scale: PX_PER_GRID_CELL * texelCells }, drawn.nets[n].texture, drawn.paint.grid, edge);
+    });
+    into.addChild(lines);
+  }
+  return { id, shored };
 }
 
 /**
@@ -358,25 +544,27 @@ function wetOnly(child: Container, ground: WaterGround): Container {
  */
 export function drawClearWater(piece: Container, shape: ShapeChild, ground: WaterGround, ctx: ClearWaterCtx): void {
   const look: ClearWaterLook = clearWaterLook(shape.clearWater!);
-  const opacity = Math.min(1, Math.max(0, shape.opacity ?? 1));
+  const opacity = opacityOf(shape);
   if (opacity <= 0 || ground.wet.length === 0) return;
   const { outline, wet } = ground;
+  const shown = ctx.body?.shown ?? wet;
   // Through the edge mask only with GL: with none it would take a sprite mask, which cuts the blend off from what is under it.
   const masked = softPieceReady() && (ctx.soft > 0 || ctx.fades.length > 0);
 
-  const edge = clearWaterEdge(shape);
-  if (edge.shore && resolveTexture(edge.shore.textureId).width <= 1) armLateTextureRebuild(ctx.key.layerId, edge.shore.textureId);
-  const shored = drawShore(piece, wet, edge, ctx.water);
+  const shored = shoreInto(piece, shape, wet, ctx.water, ctx.key.layerId);
 
-  /** A plain colour over where it is wet, through the edge mask when there is one. */
+  /** Cut to where it shows; itself where that is all of it. */
+  const shownOnly = (child: Container): Container => (shown === outline ? child : cutTo(child, shown));
+
+  /** A plain colour over where it shows, through the edge mask when there is one. */
   const flat = (host: Container, color: number, alpha: number): void => {
     if (masked) {
       const inner = new Container();
       if (paintSoftPiece(inner, ctx.key, outline, Texture.WHITE, { scale: 1, tint: color, alpha }, ctx.soft, ctx.fades)) ctx.masked();
-      host.addChild(wetOnly(inner, ground));
+      host.addChild(shownOnly(inner));
     } else {
       const g = new Graphics();
-      fillPolygonsWithHoles(g, wet, { color });
+      fillPolygonsWithHoles(g, shown, { color });
       g.alpha = alpha;
       host.addChild(g);
     }
@@ -387,7 +575,9 @@ export function drawClearWater(piece: Container, shape: ShapeChild, ground: Wate
   tint.blendMode = 'multiply';
   const body = new Container();
   body.label = 'clear-water-body';
-  if (ground.depth !== null) {
+  if (shown.length === 0) {
+    // Wholly under other water of its body: it shows nowhere.
+  } else if (ground.depth !== null) {
     // One depth throughout: one colour, as the pool of old.
     const s = new Float32Array(7);
     waterShader(look)(ground.depth, s);
@@ -396,23 +586,24 @@ export function drawClearWater(piece: Container, shape: ShapeChild, ground: Wate
   } else {
     const colours = depthTextures(ctx.key, ground, look, ctx.soft, ctx.fades);
     if (colours) {
-      tint.addChild(wetOnly(gridSprite(colours.multiply, colours.field.grid, opacity), ground));
-      body.addChild(wetOnly(gridSprite(colours.body, colours.field.grid, opacity), ground));
+      // Always cut: the sprite covers the field's whole box, coloured past the outline too.
+      tint.addChild(cutTo(gridSprite(colours.multiply, colours.field.grid, opacity), shown));
+      body.addChild(cutTo(gridSprite(colours.body, colours.field.grid, opacity), shown));
     }
   }
   piece.addChild(tint);
   if (body.children.length > 0) piece.addChild(body);
   else body.destroy();
 
-  const rim = look.rimShade > 0 ? bankShadeRamp(wet, look.rimShade, look.rimWidth) : null;
+  const rim = look.rimShade > 0 && shown.length > 0 ? bankShadeRamp(ctx.body?.edge ?? wet, look.rimShade, look.rimWidth) : null;
   if (rim) {
     const shade = new Container();
     shade.label = 'clear-water-rim';
-    paintRamp(shade, rim, { color: rimColor(look.tint), alpha: opacity });
+    paintRamp(shade, ctx.body ? { field: rim.field, clip: shown } : rim, { color: rimColor(look.tint), alpha: opacity });
     piece.addChild(shade);
   }
 
-  if (look.lines > 0) {
+  if (look.lines > 0 && shown.length > 0) {
     const { texture, texelCells } = lineTexture(look.lineSize, look.lineSoftness, look.lineSeed);
     const lines = new Container();
     lines.label = 'clear-water-lines';
@@ -421,32 +612,60 @@ export function drawClearWater(piece: Container, shape: ShapeChild, ground: Wate
     if (masked) {
       const inner = new Container();
       if (paintSoftPiece(inner, ctx.key, outline, texture, laid, ctx.soft, ctx.fades)) ctx.masked();
-      lines.addChild(wetOnly(inner, ground));
-    } else paintTiled(lines, wet, texture, { ...laid, holes: true });
+      lines.addChild(shownOnly(inner));
+    } else paintTiled(lines, shown, texture, { ...laid, holes: true });
     piece.addChild(lines);
   }
 
-  drawWaterEdge(piece, wet, edge, shored);
+  if (ctx.body) drawBodyEdge(piece, shape, ctx.body, shored);
+  else drawWaterEdge(piece, wet, clearWaterEdge(shape), shored);
 }
 
 /**
  * A layer's clear water, into its water sublayer, replacing what was drawn: each piece in the
  * layer's order, bottom first, where it is wet. `soft` gathers the pieces drawn through an
- * edge mask. A layer with no water empties the sublayer and does nothing else.
+ * edge mask. A mixed body's one surface lies where its lowest water does, under every one's
+ * edge lines. A layer with no water empties the sublayer and does nothing else.
  */
 export function drawLayerWater(host: Container, layer: DungeonLayer, soft: Set<string>): void {
   for (const child of host.removeChildren()) child.destroy({ children: true });
   const drawn = new Set<string>();
+  const drawnBodies = new Set<string>();
   const waters = clearWatersOf(layer.children);
   if (waters.length > 0) {
     const bottomUp = [...waters].reverse();
     const grounds = bottomUp.map((w) => waterGround(layer, w));
     const wets = grounds.filter((g) => g.wet.length > 0).map((g) => g.wet);
     const water = wets.length > 1 ? clipper2Engine.union(wets.flat(), []) : (wets[0] ?? []);
+    const bodies = waterBodies(layer);
+    /** The waters whose shore drew, of each body drawn as one surface; null for a body that is not. */
+    const surfaces = new Map<BodyPart['waters'], ReadonlySet<ShapeChild> | null>();
+    const shoredIn = (part: BodyPart): ReadonlySet<ShapeChild> | null => {
+      let shored = surfaces.get(part.waters);
+      if (shored === undefined) {
+        const under = part.waters.map((w) => waterGround(layer, w));
+        const surface = new Container();
+        const made = softPieceReady() && mixes(part.waters, under) ? drawMixedBody(surface, layer.id, part, under, water) : null;
+        surface.label = `water-body-${made?.id}`;
+        if (made) {
+          host.addChild(surface);
+          drawnBodies.add(made.id);
+        } else surface.destroy();
+        surfaces.set(part.waters, (shored = made?.shored ?? null));
+      }
+      return shored;
+    };
     bottomUp.forEach((shape, i) => {
       if (grounds[i].outline.length === 0) return;
+      const part = bodies.get(shape);
+      const shored = part && shoredIn(part);
       const piece = new Container();
       piece.label = `water-${shape.id}`;
+      if (part && shored) {
+        if (opacityOf(shape) > 0) drawBodyEdge(piece, shape, part, shored.has(shape));
+        host.addChild(piece);
+        return;
+      }
       // A patch from an older map that was painted on floors shows only where the floors are.
       if (shape.keptToFloors && layer.mergedFloor && layer.mergedFloor.length > 0) {
         const mask = new Graphics();
@@ -457,10 +676,11 @@ export function drawLayerWater(host: Container, layer: DungeonLayer, soft: Set<s
       // Soft erases fade it through its mask; with no GL they are not drawn.
       const fades = shape.fades && shape.fades.length > 0 && softPieceReady() ? pieceFades(shape) : [];
       const key = { layerId: layer.id, pieceId: shape.id, shape: [shape.contours, shape.tangents, shape.transform, shape.fades] };
-      drawClearWater(piece, shape, grounds[i], { key, soft: Math.max(0, shape.soft ?? 0), fades, masked: () => soft.add(shape.id), water });
+      drawClearWater(piece, shape, grounds[i], { key, soft: Math.max(0, shape.soft ?? 0), fades, masked: () => soft.add(shape.id), water, body: part });
       drawn.add(shape.id);
       host.addChild(piece);
     });
   }
   pruneDepthTextures(layer.id, drawn);
+  pruneMixed(layer.id, drawnBodies);
 }

@@ -94,6 +94,15 @@ describe('parseMapFile', () => {
     expect(children[1]).toMatchObject({ id: 's-plateau', height: 2, edge: 'cliff' })
   })
 
+  it('takes a file of today whose floors carry their own Height as it arrived', () => {
+    const pool = { id: 's', name: 'Pool', childType: 'shape', visible: true, ground: true, contours: [[[0, 0], [4, 0], [4, 4]]], height: -1 }
+    const file = { ...(doc('3.14') as object), layers: [{ type: 'dungeon', id: 'l', children: [pool] }] }
+    const result = parseMapFile(JSON.stringify(file))
+    if (!result.ok) throw new Error(result.error)
+    expect(result.migrated).toBe(false)
+    expect(result.data).toEqual(file)
+  })
+
   it('refuses a 2.0 file whose layers the migration cannot read, instead of throwing', () => {
     expect(parseMapFile(JSON.stringify({ ...JSON.parse(V2_FILE), layers: [null] }))).toMatchObject({ ok: false })
   })

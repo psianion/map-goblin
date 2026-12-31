@@ -4,7 +4,7 @@
 // None (the default) the floor is a ground piece, with no wall, no room and no part in the
 // floor union; with a wall set picked it is a walled floor with that set pinned on it.
 
-import type { ClearWater, Command, DungeonLayer, ShapeChild } from '../../store/types';
+import type { ClearWater, Command, DungeonLayer, MaterialToolSettings, ShapeChild } from '../../store/types';
 import { useStore } from '../../store/store';
 import { AddChildCommand, CompositeCommand } from '../../store/commands';
 import { undoManager } from '../../store/undoManager';
@@ -49,10 +49,29 @@ export function startingWaterFor(layer: Pick<DungeonLayer, 'children' | 'levelId
 }
 
 /**
+ * The look new clear water takes, painted or drawn as a floor: the dock's preset, else
+ * `byGround` (as the ground under it starts it), the dock's shore over the one it starts with,
+ * and the dock's shore width and shallow line. Fields are set only when they say something.
+ */
+export function newWaterLook(
+  dock: Pick<MaterialToolSettings, 'waterPreset' | 'shore' | 'shoreWidth' | 'shallowLine'>,
+  byGround: () => { clearWater: ClearWater; shore?: string },
+): Pick<ShapeChild, 'clearWater' | 'shore' | 'shoreWidth' | 'shallowLine'> {
+  const start = dock.waterPreset ? presetWater(dock.waterPreset) : byGround();
+  const shore = dock.shore ?? start.shore;
+  return {
+    clearWater: start.clearWater,
+    ...(shore !== undefined ? { shore } : {}),
+    ...(dock.shoreWidth !== undefined ? { shoreWidth: dock.shoreWidth } : {}),
+    ...(dock.shallowLine ? { shallowLine: true } : {}),
+  };
+}
+
+/**
  * `textureId` is the floor's own: a ground piece of an outdoor texture takes that texture's soft
  * edge. With Clear water picked the floor is clear water, which is always ground: Walls are
- * None for it whatever the dock says; it starts as a pool here, and as the ground under it
- * gives once it is placed (`commitNewFloor`). The dock's Steps give it step rings.
+ * None for it whatever the dock says; it starts as a pool here, and takes the dock's water look
+ * once it is placed (`commitNewFloor`). The dock's Steps give it step rings.
  */
 export function newFloorLook(textureId?: string): FloorLook {
   const s = useStore.getState().tools.settings;
@@ -100,11 +119,11 @@ export function floorsOnMap(child: ShapeChild): ShapeChild[] {
 export function commitNewFloor(label: string, layerId: string, child: ShapeChild): void {
   const look = newFloorLook(child.textureId);
   const layer = useStore.getState().layers.find((l): l is DungeonLayer => l.id === layerId && l.type === 'dungeon');
-  // Clear water has no texture of its own: the layer's default is not laid on it. It starts as the ground under its middle gives.
+  // Clear water has no texture of its own: the layer's default is not laid on it. With no preset picked it starts as the ground under its middle gives.
   const pieces = floorsOnMap(look.clearWater ? { ...child, textureId: undefined } : child);
-  let commands: Command[] = pieces.map(
-    (piece) => new AddChildCommand(label, layerId, { ...piece, ...look, ...(look.clearWater && layer ? startingWaterFor(layer, piece) : {}) }),
-  );
+  const dock = useStore.getState().tools.settings.material;
+  const water = (piece: ShapeChild) => newWaterLook(dock, () => (layer ? startingWaterFor(layer, piece) : presetWater('pool')));
+  let commands: Command[] = pieces.map((piece) => new AddChildCommand(label, layerId, { ...piece, ...look, ...(look.clearWater ? water(piece) : {}) }));
   if (layer && !look.ground) commands = closingOpenings(layer, layerId, label, pieces.flatMap(pieceRegion), commands);
   if (commands.length === 0) return;
   undoManager.execute(commands.length === 1 ? commands[0] : new CompositeCommand(label, commands));

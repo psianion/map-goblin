@@ -198,12 +198,16 @@ export class AssetPackManager {
     return index
   }
 
-  /** Get all cached pack manifests (populated by rehydrate/install/register). */
+  /**
+   * Get all cached pack manifests (populated by rehydrate/install/register), by pack id: the order
+   * storage hands them back in. Registered in the order their downloads end on a first visit, they
+   * would otherwise change place at the next one, and with them whatever is the first of its kind
+   * (a water's default shore).
+   */
   getPackManifests(): Array<{ packId: string; manifest: PackManifest }> {
-    return Array.from(this.manifestCache.entries()).map(([packId, manifest]) => ({
-      packId,
-      manifest,
-    }))
+    return Array.from(this.manifestCache.entries())
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([packId, manifest]) => ({ packId, manifest }))
   }
 
   /**

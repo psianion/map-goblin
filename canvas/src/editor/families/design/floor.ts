@@ -1,6 +1,7 @@
 // The Floor tool: one tool over the rectangle, polygon and regular polygon engine tools.
 // The dock's Shape row picks which of the three is in hand; Sides shows for Regular only.
 // The panel's Mode draws floors or carves them out; Alt while drawing carves the one shape.
+// With Clear water in hand it shows the Water brush's presets and shore settings, the same ones.
 
 import { Hexagon, Pentagon, Square, SquareDashed } from 'lucide-react';
 import { z } from 'zod';
@@ -9,7 +10,7 @@ import { defineSetting, defineTool } from '@/editor/registry/define';
 import type { DockColumnDef, EditorState, HintLine } from '@/editor/registry/types';
 import { editCurve, editNodeMode, gridSnap, gridSnapStep } from '@/editor/registry/shared';
 import { FLOOR_EDGE_OPTIONS, activeDungeonLayer, blendsFloorEdges, setFloorEdges } from './layerStyle';
-import { FloorLook } from './LookColumn';
+import { FloorLook, FloorWater } from './LookColumn';
 import { EdgeBandField, WallsField } from './FloorFields';
 import { layerBandOf } from './floorModel';
 import { GROUND_HEIGHT_MAX, GROUND_HEIGHT_MIN, GROUND_HEIGHT_STEP, groundHeightOf } from '@dnd/core/src/shared/plateaus';
@@ -17,6 +18,7 @@ import { layerHasCaves } from '@dnd/core/src/engine/tools/eraseShapes';
 import { useStore } from '@/store/store';
 import type { StepRings } from '@/store/types';
 import { STEP_COUNT_MAX, STEP_WIDTH_DEFAULT, STEP_WIDTH_RANGE } from '@dnd/core/src/shared/stepRings';
+import { materialShallowLine, materialShore, materialShoreWidth } from '@/editor/families/terrain/material';
 import { editChildren } from './cardWrites';
 
 export type FloorShape = 'rect' | 'polygon' | 'regular';
@@ -151,6 +153,9 @@ export const floorBlend = defineSetting<boolean>({
   },
 });
 
+/** Clear water in hand has no walls and shows no steps: their controls are left out until a texture is picked. */
+const noWaterInHand = () => !useStore.getState().tools.settings.floorClearWater;
+
 /**
  * Walls: what a new floor is walled with. None, the default, draws a floor with no wall and
  * no room (a ground piece); a wall set draws a walled floor with that set pinned on it.
@@ -165,6 +170,7 @@ export const floorWalls = defineSetting<string | null>({
   control: 'custom',
   section: 'Walls',
   render: WallsField,
+  visibleWhen: noWaterInHand,
   bind: {
     read: (s) => s.tools.settings.floorWalls ?? null,
     write: (store, v) =>
@@ -266,6 +272,7 @@ export const floorSteps = defineSetting<number>({
   control: 'stepper',
   section: 'Steps',
   range: { min: 0, max: STEP_COUNT_MAX, step: 1 },
+  visibleWhen: noWaterInHand,
   // It reads the picked floors' too, so it is not saved as the tool's own.
   persist: false,
   bind: {
@@ -294,7 +301,7 @@ export const floorStepWidth = defineSetting<number>({
   section: 'Steps',
   range: { min: STEP_WIDTH_RANGE.min, max: STEP_WIDTH_RANGE.max, step: 0.25, unit: 'sq' },
   persist: false,
-  visibleWhen: (get) => (get('floor.steps') as number) > 0,
+  visibleWhen: (get) => noWaterInHand() && (get('floor.steps') as number) > 0,
   bind: {
     read: (s) => (pickedFloorIds(s).length > 0 ? (firstPickedSteps(s)?.width ?? STEP_WIDTH_DEFAULT) : (s.tools.settings.floorStepWidth ?? STEP_WIDTH_DEFAULT)),
     write: (store, w) => {
@@ -350,6 +357,8 @@ function carveHint(s: EditorState): HintLine {
 /** Colour, the style presets, the texture strip and From library. */
 export const floorLookColumn: DockColumnDef = { id: 'floor.look', caption: 'Look', render: FloorLook };
 
+const floorWaterColumn: DockColumnDef = { id: 'floor.water', caption: 'Water', render: FloorWater };
+
 export const floorTool = defineTool({
   id: 'floor',
   label: 'Floor',
@@ -359,7 +368,7 @@ export const floorTool = defineTool({
   engine: [FLOOR_ENGINE.rect, FLOOR_ENGINE.polygon, FLOOR_ENGINE.regular],
   // Curve and Node mode share the Edit column, as on walls: Curve smooths a drawn
   // polygon and bends a dragged edge in node mode.
-  settings: [floorShape, floorSides, floorWalls, editCurve, editNodeMode, floorHeight, floorSteps, floorStepWidth, floorMode, floorRockOnCut, gridSnap, gridSnapStep, floorEdgeBand, floorBlend, floorOpacity],
-  dock: [floorLookColumn],
+  settings: [floorShape, floorSides, floorWalls, editCurve, editNodeMode, floorHeight, floorSteps, floorStepWidth, floorMode, floorRockOnCut, gridSnap, gridSnapStep, floorEdgeBand, floorBlend, floorOpacity, materialShore, materialShoreWidth, materialShallowLine],
+  dock: [floorLookColumn, floorWaterColumn],
   hint: (s) => (s.tools.floorMode === 'carve' ? carveHint(s) : FLOOR_HINTS[floorShapeOf(s)]),
 });

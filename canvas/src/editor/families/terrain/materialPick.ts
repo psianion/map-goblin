@@ -67,7 +67,7 @@ export function applyWaterPreset(ids: readonly string[], id: WaterPreset): void 
   );
 }
 
-/** A preset tile clicked under the Water entry: the next water painted takes it, and so do the picked waters, in one undo step. */
+/** A preset tile clicked: the next water painted, or drawn with the Floor tool, takes it, and so do the picked waters, in one undo step. */
 export function pickWaterPreset(id: WaterPreset): void {
   useStore.setState((s) => {
     s.tools.settings.material.waterPreset = id;

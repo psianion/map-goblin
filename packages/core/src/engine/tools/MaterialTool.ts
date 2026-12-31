@@ -16,7 +16,7 @@ import { nextAuthoredName } from '../../shared/authoredName';
 import { inRingsEvenOdd } from '../../shared/pieces';
 import { clipper2Engine } from '../../geometry/Clipper2Engine';
 import { brushMaterial, isClearWaterMaterial, isTextureMaterial, materialFillId, pieceNameOf } from '../../assets/materialKit';
-import { presetWater, startingWater } from './newFloor';
+import { newWaterLook, presetWater, startingWater } from './newFloor';
 import { carveFloors, closingOpenings, eraseCrumb, pieceRegion, shownRegion, type SoftErase } from './eraseShapes';
 import { cutToFrame } from '../mapFrame';
 import { bakedFades, clearFades, featherOf } from '../../shared/pieceFades';
@@ -112,9 +112,8 @@ export type PieceLook = Pick<ShapeChild, 'textureId' | 'edgeMaterial' | 'soft' |
 /**
  * The look a new ground piece of `material` takes from the brush: its texture (a band set's
  * fill), the band's rock rim with Border on, a soft edge over the brush's Feather for a
- * piece with no rim (water stays crisp), clear water's own look (`water`: the dock's preset,
- * else as the ground under the stroke starts it) with the dock's shore over the one it starts
- * with, the dock's height, and Strength as its opacity. Fields are set only when they say
+ * piece with no rim (water stays crisp), clear water's own look (`newWaterLook`: `water` is
+ * how the ground under the stroke starts it, with no preset picked), the dock's height, and Strength as its opacity. Fields are set only when they say
  * something, so two strokes of the same settings compare equal.
  */
 export function pieceLook(material: string, s: MaterialToolSettings, water: { clearWater: ClearWater; shore?: string } = presetWater('pool')): PieceLook {
@@ -123,11 +122,7 @@ export function pieceLook(material: string, s: MaterialToolSettings, water: { cl
   if (fill) look.textureId = fill;
   if (isClearWaterMaterial(material)) {
     // No texture, no rock: a tint over what is under it, with its shore.
-    look.clearWater = water.clearWater;
-    const shore = s.shore ?? water.shore;
-    if (shore !== undefined) look.shore = shore;
-    if (s.shoreWidth !== undefined) look.shoreWidth = s.shoreWidth;
-    if (s.shallowLine) look.shallowLine = true;
+    Object.assign(look, newWaterLook(s, () => water));
   } else if (!isTextureMaterial(material)) {
     if (s.border) look.edgeMaterial = material;
   }
@@ -370,8 +365,8 @@ export class MaterialTool implements DrawingTool {
     }
     const area = keepToRooms(layer, swept, s.points[0], settings.overRooms === true);
     if (area.length === 0) return;
-    // Water: the dock's preset, else as the ground where the stroke began starts it.
-    const water = isClearWaterMaterial(material) ? (settings.waterPreset ? presetWater(settings.waterPreset) : startingWater(layer, ...s.points[0])) : undefined;
+    // Water with no preset picked starts as the ground where the stroke began gives.
+    const water = isClearWaterMaterial(material) ? startingWater(layer, ...s.points[0]) : undefined;
     paintGroundPiece(layer, s.layerId, area, material, pieceLook(material, settings, water), settings.smooth, smoothKeep(s.radius));
   }
 

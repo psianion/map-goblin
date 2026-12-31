@@ -35,14 +35,14 @@ vi.mock('../assets/textureLoader', async (importOriginal) => ({
   load: () => Promise.resolve(),
 }));
 
-import { setClipperModule } from '../geometry/Clipper2Engine';
 import type { DungeonLayer, DungeonStyle, PlateauChild, ShapeChild } from '../store/types';
 import type { Polygon } from '../types/geometry';
 import { drawPiece, type PieceCtx } from './pieceRenderer';
 import { depthFieldsMade, drawLayerWater, lineTexturesMade } from './clearWaterRenderer';
 import { ringSetsBuilt, stepRingsOf } from './stepRingsRenderer';
 import { patchArea } from '../shared/materialPatch';
-import { clearWaterLook, clearWaterPropTint, clearWatersOf, PLAIN_DEPTH, waterGround, waterMultiplyColor, waterShader } from '../shared/clearWater';
+import { clearWaterLook, clearWaterPropTint, clearWatersOf, clearWaterWetAt, PLAIN_DEPTH, waterBodies, waterGround, waterGroupingsMade, waterMultiplyColor, waterShader } from '../shared/clearWater';
+import { clipper2Engine, setClipperModule } from '../geometry/Clipper2Engine';
 
 beforeAll(async () => {
   const { readFileSync } = await import('node:fs' as string);
@@ -269,6 +269,143 @@ describe('props under clear water', () => {
   }
 });
 
+describe('waters that touch', () => {
+  /** A pool over a rectangle. */
+  const at = (ring: Polygon, extra: Partial<ShapeChild> = {}, cw: Partial<NonNullable<ShapeChild['clearWater']>> = {}) => pool(cw, { contours: [ring], ...extra });
+  const levels = (children: (ShapeChild | PlateauChild)[], ...waters: ShapeChild[]) => waters.map((w) => waterGround(layerOf(children), w).level);
+  /** The waters drawn as part of a body of several. */
+  const joined = (...children: ShapeChild[]) => [...waterBodies(layerOf(children)).keys()];
+  /** How many waters tint a point. */
+  const tintsAt = (host: Container, x: number, y: number) =>
+    host.children.filter((p) => under(labelled(p as Container, 'clear-water-tint')[0], Graphics).some((g) => g.containsPoint({ x, y } as never))).length;
+
+  it('are one body when they overlap or share an edge, directly or through another; not apart, nor met at a corner', () => {
+    const a = at(rect(0, 0, 10, 10));
+    const overlaps = at(rect(8, 0, 18, 10));
+    const shares = at(rect(10, 0, 20, 10));
+    const apart = at(rect(12, 0, 20, 10));
+    const corner = at(rect(10, 10, 20, 20));
+    expect(joined(a, overlaps)).toHaveLength(2);
+    expect(joined(a, shares)).toHaveLength(2);
+    expect(joined(a, apart)).toHaveLength(0);
+    expect(joined(a, corner)).toHaveLength(0);
+    // Boxes that meet while the outlines do not.
+    expect(joined(at([[0, 0], [10, 0], [0, 10]]), at([[10, 3], [10, 10], [3, 10]]))).toHaveLength(0);
+
+    const chain = [a, at(rect(9, 0, 15, 10)), at(rect(14, 0, 20, 10))];
+    const parts = waterBodies(layerOf(chain));
+    expect(parts.size).toBe(3);
+    const [edge] = [...parts.values()].map((p) => p.edge);
+    for (const p of parts.values()) expect(p.edge).toBe(edge);
+    expect(patchArea(edge)).toBeCloseTo(200, 6);
+  });
+
+  it.each([
+    ['sharing an edge', rect(10, 0, 20, 10)],
+    ['partly overlapping', rect(8, 0, 18, 10)],
+    ['wholly inside', rect(3, 3, 7, 7)],
+  ])('stand at the highest surface of their Heights: a piece of -1 %s one of 0 is the same water, 1.5 deep', (_, ring) => {
+    const flat = at(rect(0, 0, 10, 10));
+    const sunk = at(ring, { height: -1 });
+    for (const children of [[flat, sunk], [sunk, flat]]) {
+      expect(levels(children, flat, sunk)).toEqual([0.5, 0.5]);
+      const layer = layerOf(children);
+      expect(waterGround(layer, sunk).depth).toBe(1.5);
+      // The flat one is wet all over, the sunk part under it too.
+      expect(waterGround(layer, flat).wet).toBe(waterGround(layer, flat).outline);
+      expect(waterBodies(layer).size).toBe(2);
+      expect(clearWaterWetAt(layer, flat, 1, 1)).toBe(true);
+      expect(clearWaterPropTint('#ffffff', layer, clearWatersOf(children), 5, 5)).not.toBeNull();
+    }
+  });
+
+  it('still count the Height of what is no water: a pit under one of them fills to its edge as before', () => {
+    const pit = piece({ ground: true, textureId: STONE, height: -1, contours: [rect(3, 3, 7, 7)] });
+    const a = at(rect(0, 0, 10, 10));
+    const b = at(rect(2, 2, 8, 8));
+    // Each fills the pit to the floor round it.
+    expect(levels([pit, a, b], a, b)).toEqual([0, 0]);
+  });
+
+  it('take the one level set by hand among them; two different ones stay two bodies', () => {
+    const set = at(rect(0, 0, 10, 10), {}, { level: 2 });
+    const auto = at(rect(8, 0, 18, 10));
+    const far = at(rect(16, 0, 26, 10), { height: -1 });
+    expect(levels([set, auto, far], set, auto, far)).toEqual([2, 2, 2]);
+
+    const other = at(rect(8, 0, 18, 10), {}, { level: 1 });
+    expect(levels([set, other], set, other)).toEqual([2, 1]);
+    expect(joined(set, other)).toHaveLength(0);
+    // Automatic water between the two keeps its own.
+    const between = at(rect(4, 8, 14, 18));
+    expect(levels([set, other, between], set, other, between)).toEqual([2, 1, 0.5]);
+  });
+
+  it('tint no spot twice, and a soft or see-through one on top is not cut out of the one under it', () => {
+    const a = at(rect(0, 0, 10, 10));
+    const b = at(rect(8, 0, 18, 10));
+    const host = drawWater(a, b);
+    for (const [x, n] of [[4, 1], [9, 1], [14, 1], [20, 0]]) expect(tintsAt(host, x, 5), `at ${x}`).toBe(n);
+    for (const extra of [{ soft: 1 }, { opacity: 0.5 }, { fades: [{ rings: [rect(9, 1, 10, 2)], feather: 0, strength: 0.5 }] as unknown as ShapeChild['fades'] }]) {
+      const over = { ...b, ...extra };
+      const under = waterBodies(layerOf([a, over])).get(a)!;
+      expect(patchArea(under.shown)).toBeCloseTo(100, 6);
+    }
+    expect(tintsAt(drawWater(a, { ...b, opacity: 0.5 }), 9, 5)).toBe(2);
+  });
+
+  it('lay one net of lines over a spot: the lower one’s are cut to where it shows', () => {
+    const a = at(rect(0, 0, 10, 10));
+    const b = at(rect(8, 0, 18, 10));
+    const [lower, upper] = drawWater(a, b).children as Container[];
+    const cutOf = (p: Container) => {
+      const [cut] = under(labelled(p, 'clear-water-lines')[0], Graphics).map((g) => g.getLocalBounds());
+      return [cut.minX, cut.maxX];
+    };
+    expect(cutOf(lower)).toEqual([0, 8]);
+    expect(cutOf(upper)).toEqual([8, 18]);
+  });
+
+  it('draw nothing of one wholly under the others but its shore', () => {
+    const small = at(rect(2, 2, 4, 4), { shallowLine: true });
+    const [covered] = drawWater(small, at(rect(0, 0, 10, 10))).children as Container[];
+    expect(covered.children.map((c) => c.label)).toEqual(['clear-water-tint']);
+    expect(labelled(covered, 'clear-water-tint')[0].children).toHaveLength(0);
+  });
+
+  it('run the rim, the shallow line and the waterline along the whole body’s edge, each cut to where its own water shows', () => {
+    const a = at(rect(0, 0, 10, 10), { shore: 'default', shallowLine: true });
+    const b = at(rect(8, 0, 18, 10), { shore: 'default', shallowLine: true });
+    const host = drawWater(a, b);
+    const shows = [[0, 8], [8, 18]];
+    host.children.forEach((p, i) => {
+      const [rim] = labelled(p as Container, 'clear-water-rim');
+      // One field over both waters, not one round each.
+      const [ramp] = under(rim, Sprite);
+      expect(ramp.x).toBeLessThan(0);
+      expect(ramp.x + ramp.width).toBeGreaterThan(18);
+      const [edge] = labelled(p as Container, 'clear-water-edge');
+      const along = (edge.children[0] as Container).children;
+      expect(along.map((c) => c.label)).toEqual(['material-shallow-line', 'material-waterline']);
+      expect(along[1].getLocalBounds().minX).toBeCloseTo(0, 1);
+      expect(along[1].getLocalBounds().maxX).toBeCloseTo(18, 1);
+      const cut = (edge.mask as Graphics).getLocalBounds();
+      expect(cut.minX).toBeCloseTo(shows[i][0], 0);
+      expect(cut.maxX).toBeCloseTo(shows[i][1], 0);
+    });
+  });
+
+  it('draw exactly as before where a water touches no other', () => {
+    const alone = at(rect(0, 0, 10, 10), { shore: 'default', shallowLine: true });
+    const beside = at(rect(20, 0, 30, 10));
+    const [drawn] = drawWater(alone, beside).children as Container[];
+    expect(drawn.children.map((ch) => ch.label)).toEqual(['material-shore', 'clear-water-tint', 'clear-water-rim', 'clear-water-lines', 'material-shallow-line', 'material-waterline']);
+    const ground = waterGround(layerOf([alone]), alone);
+    expect(waterGround(layerOf([alone, beside]), alone)).toBe(ground);
+    expect(ground.wet).toBe(ground.outline);
+  });
+});
+
 describe('step rings', () => {
   it('inset a rectangle by one step each, outer first', () => {
     const rings = stepRingsOf(piece({ steps: { count: 3, width: 1 } }));
@@ -345,13 +482,45 @@ describe('the work clear water and steps add', () => {
     expect(depthFieldsMade() - before).toBe(2);
   });
 
+  it('groups the waters once, and not again for a prop moved, a colour, a Height or a level changed; a map with no water never does', () => {
+    const before = waterGroupingsMade();
+    drawWater(piece({ textureId: STONE }), piece({ ground: true, textureId: STONE }));
+    drawWater(pool());
+    expect(waterGroupingsMade()).toBe(before);
+
+    const a = pool({}, { contours: [rect(0, 0, 10, 10)] });
+    const b = pool({}, { contours: [rect(8, 0, 18, 10)] });
+    const prop = { id: 'o1', childType: 'object', visible: true, x: 1, y: 1 } as unknown as ShapeChild;
+    drawWater(a, b, prop);
+    const parts = waterBodies(layerOf([a, b, prop]));
+    const calls = (['union', 'difference', 'intersection'] as const).map((k) => vi.spyOn(clipper2Engine, k));
+    const inflate = vi.spyOn(clipper2Engine, 'inflate');
+    // New arrays and new piece objects, as any edit hands out: a prop moved, a colour changed.
+    const recoloured = { ...b, clearWater: { ...b.clearWater!, tint: '#336699', lines: 0.5 } };
+    const again = waterBodies(layerOf([a, recoloured, { ...prop, x: 5 } as ShapeChild]));
+    expect(waterGroupingsMade() - before).toBe(1);
+    for (const c of [...calls, inflate]) {
+      expect(c).not.toHaveBeenCalled();
+      c.mockRestore();
+    }
+    // The same arrays: the rim's ramp and the cuts are kept with them.
+    expect(again.get(a)!.edge).toBe(parts.get(a)!.edge);
+    expect(again.get(a)!.shown).toBe(parts.get(a)!.shown);
+    drawWater(a, { ...b, height: -1 });
+    drawWater(a, { ...b, clearWater: { ...b.clearWater!, level: 2 } });
+    expect(waterGroupingsMade() - before).toBe(1);
+    // An outline changed.
+    drawWater(a, { ...b, contours: [rect(9, 0, 19, 10)] });
+    expect(waterGroupingsMade() - before).toBe(2);
+  });
+
   it('makes one line texture per size, softness and seed, and none for a change of tint, depth, rim or strength', () => {
     const before = lineTexturesMade();
     drawWater(pool({ lineSeed: 101 }), pool({ lineSeed: 101 }));
     expect(lineTexturesMade() - before).toBe(1);
     drawWater(pool({ lineSeed: 101, tint: '#2080c0', depth: 0.4, rimShade: 0.9, rimWidth: 1.5, lines: 0.7, clarity: 0.4 }));
     expect(lineTexturesMade() - before).toBe(1);
-    drawWater(pool({ lineSeed: 102 }), pool({ lineSeed: 101, lineSize: 3 }), pool({ lineSeed: 101, lineSoftness: 0.2 }));
+    drawWater(pool({ lineSeed: 102 }), pool({ lineSeed: 101, lineSize: 3 }, { contours: [rect(20, 0, 30, 10)] }), pool({ lineSeed: 101, lineSoftness: 0.2 }, { contours: [rect(40, 0, 50, 10)] }));
     expect(lineTexturesMade() - before).toBe(4);
   });
 
