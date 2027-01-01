@@ -95,6 +95,13 @@ describe('the preview of a token being placed', () => {
     expect(ringed(COPY_RINGS[1])).toBe(true);
   });
 
+  it('carries the name the copy will take, so a face with no art reads as the placed token will', () => {
+    onScene(token({ id: 'a', name: 'Goblin' }), token({ id: 'b', name: 'Goblin 2' }));
+    arm('gob');
+    pointer('pointermove', 1, 1);
+    expect(ghost()!.children.some((c) => (c as { text?: string }).text === 'G3')).toBe(true);
+  });
+
   it('carries the hidden badge while Alt is held, and throughout when armed hidden', () => {
     arm('gob');
     pointer('pointermove', 1, 1);

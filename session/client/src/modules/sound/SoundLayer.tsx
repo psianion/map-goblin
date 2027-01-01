@@ -132,7 +132,7 @@ function PlaceGhost() {
   if (!at) return null;
   return (
     <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden" aria-hidden>
-      <div ref={ref} className="absolute top-0 left-0 opacity-[0.42]" data-testid="sound-ghost">
+      <div ref={ref} className="absolute top-0 left-0 opacity-70" data-testid="sound-ghost">
         <div className={CHIP}>
           <Volume2 strokeWidth={1.75} className="size-3.5" />
         </div>

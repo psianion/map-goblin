@@ -9,6 +9,7 @@ import type { Level } from '@dnd/core/src/shared/types';
 import { tokenLevelId } from '@dnd/core/src/shared/visionGate';
 import { useStore } from '@dnd/core/src/store/store';
 import { useModuleState, useSessionStore } from '../../session/store';
+import { ringHex } from '../tokens/TokenRenderer';
 import { activeLevel } from '../world/worldSync';
 import { sendInitiative } from './combat';
 
@@ -97,7 +98,7 @@ export function combatBarOf(
       identityId: ownerOf(e, tokens, sceneId),
       tokenId: e.tokenId ?? null,
       imageAssetId: token?.imageAssetId ?? null,
-      ring: token?.ring,
+      ring: token && ringHex(token),
       hp: pool && pool.max > 0 ? Math.max(0, Math.min(1, pool.current / pool.max)) : null,
       down: !!pool && pool.current === 0,
       current: i === turn,

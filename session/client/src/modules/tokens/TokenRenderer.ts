@@ -10,7 +10,7 @@
 // `'pixi.js'` the day session-client declares the dep.
 import { useShallow } from 'zustand/react/shallow';
 import { Container, Graphics, Sprite, Text, Texture, type Ticker } from 'pixi.js';
-import { SIZE_CELLS, copyRing, highestNumber, snap, type Disposition, type Token, type TokensState } from '@dnd/mechanics/tokens';
+import { SIZE_CELLS, copyRing, highestNumber, numberedName, snap, type Disposition, type Token, type TokensState } from '@dnd/mechanics/tokens';
 import { onLevel } from '@dnd/core/src/shared/visionGate';
 import { useStore } from '@dnd/core/src/store/store';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
@@ -58,6 +58,12 @@ export function ringColour(token: Pick<Token, 'ring' | 'disposition'>): number |
   if (token.ring === 'none') return null;
   if (typeof token.ring === 'string' && /^#[0-9a-f]{6}$/i.test(token.ring)) return parseInt(token.ring.slice(1), 16);
   return DISPOSITION_COLOR[token.disposition] ?? DISPOSITION_COLOR.neutral;
+}
+
+/** That ring as a portrait takes it (`TokenPortrait`), so a token's face in a panel is ringed as it is on the map. */
+export function ringHex(token: Pick<Token, 'ring' | 'disposition'>): string {
+  const colour = ringColour(token);
+  return colour === null ? 'none' : `#${colour.toString(16).padStart(6, '0')}`;
 }
 
 /** "Goblin Boss" → "GB"; one word → its first two letters; nothing usable → "?". */
@@ -493,6 +499,8 @@ function placingToken(at: PlacePoint): Token | null {
   return {
     ...def,
     id: 'placing',
+    // Its numbered name, so a face with no art reads `G3` as the placed copy will.
+    name: next > 1 ? numberedName(def.name, next) : def.name,
     defId: def.id,
     x: snap(at.x, def.size),
     y: snap(at.y, def.size),
@@ -663,6 +671,8 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
     }
     if (!token) return;
     ghost ??= { view: layer.addChild(tokenGhost(token, true)), token, sig };
+    // Stronger than the mark a drag leaves behind: this one is under the pointer and has to read on a dark map.
+    ghost.view.alpha = 0.6;
     ghost.view.zIndex = Infinity;
     ghost.view.position.set(token.x, token.y);
   };

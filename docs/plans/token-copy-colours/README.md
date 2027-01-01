@@ -25,11 +25,11 @@
 
 ```ts
 // packages/mechanics/src/tokens/names.ts
-export const COPY_RINGS = ['#3b82f6', '#f97316', '#a855f7', '#22d3ee', '#ec4899', '#f5f5f5', '#92400e', '#0f766e'] as const
+export const COPY_RINGS = ['#3b82f6', '#f97316', '#a855f7', '#22d3ee', '#a3e635', '#f5f5f5', '#92400e', '#0f766e'] as const
 export function copyRing(n: number): string | undefined
 ```
 
-Blue, orange, purple, cyan, pink, white, brown, teal: none is one of the three disposition colours, so copy 1's red, yellow or green ring stays distinct. From the tenth copy on the colours repeat; the number still differs.
+Blue, orange, purple, cyan, lime, white, brown, teal: none is one of the three disposition colours, so copy 1's red, yellow or green ring stays distinct. From the tenth copy on the colours repeat; the number still differs.
 
 **Where it is set (server, stored on the token as `ring`).**
 

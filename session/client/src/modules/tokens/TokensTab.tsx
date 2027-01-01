@@ -48,6 +48,7 @@ import { LinkMark } from './SheetMarks';
 import { classLevel } from './tokenMarks';
 import { TokenArtEditor } from './TokenArtEditor';
 import { TokenPortrait } from './TokenPortrait';
+import { ringHex } from './TokenRenderer';
 import { TokenTypeEditor } from './TokenTypeSheet';
 import { useTokensTab, type SeatPanel, type TokensView } from './tokensTabState';
 
@@ -539,7 +540,7 @@ function MapTile({ token, picked, onPick }: { token: Token; picked: boolean; onP
         <TokenPortrait
           name={token.name}
           assetId={token.imageAssetId}
-          ring={token.ring}
+          ring={ringHex(token)}
           className={cn('size-[2.125rem] text-[0.6875rem]', !floor && 'mb-[0.1875rem]', token.hidden && 'opacity-45')}
         />
         <NumberedName name={token.name} className={TILE_NAME} />
@@ -574,7 +575,7 @@ function PickedToken({ token, onGone, onEditType }: { token: Token; onGone: () =
     <>
       <Zone label="Picked" size={TOKEN_ZONES.picked} data-testid="token-panel">
         <div className="flex min-h-0 flex-1 items-center gap-3">
-          <TokenPortrait name={token.name} assetId={token.imageAssetId} ring={token.ring} className={cn('size-14 text-[0.6875rem]', token.hidden && 'opacity-45')} />
+          <TokenPortrait name={token.name} assetId={token.imageAssetId} ring={ringHex(token)} className={cn('size-14 text-[0.6875rem]', token.hidden && 'opacity-45')} />
           <div className="flex min-w-0 flex-1 flex-col justify-between self-stretch py-[0.1875rem]">
             <div className="flex min-w-0 flex-col">
               <NumberedName name={token.name} className="text-[0.8125rem] leading-[1.0625rem] font-semibold text-text" />

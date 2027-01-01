@@ -49,6 +49,7 @@ import { DEFAULT_LIGHT } from './sight';
 import { ConditionMarks, Mark, RowButton } from './SheetMarks';
 import { badgeTip, deathSavesOf, deathSaveTip, isDown, overflowTip } from './tokenMarks';
 import { TokenPortrait } from './TokenPortrait';
+import { ringHex } from './TokenRenderer';
 import { openTokensTab } from './tokensTabState';
 import { useEnter } from './useEnter';
 
@@ -121,7 +122,7 @@ function Disc({ entry, d, showHp, you }: { entry: RailEntry; d: number; showHp: 
         <TokenPortrait
           name={t.name}
           assetId={t.imageAssetId}
-          ring={t.ring}
+          ring={ringHex(t)}
           className={cn(
             'absolute inset-[15%] text-xs font-semibold transition-transform duration-100 group-active/disc:scale-[.96]',
             away && 'opacity-[.45] grayscale',

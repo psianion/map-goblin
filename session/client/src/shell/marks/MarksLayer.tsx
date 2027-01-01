@@ -206,7 +206,7 @@ function PinGhost({ pins }: { pins: readonly Pin[] }) {
   const at = useToolPoint('pin');
   if (!at || pinAt(pins, at.x, at.y)) return null;
   return (
-    <g opacity={0.42} data-testid="pin-ghost">
+    <g opacity={0.7} data-testid="pin-ghost">
       <Fixed x={at.x} y={at.y}>
         <PinGlyph />
       </Fixed>
