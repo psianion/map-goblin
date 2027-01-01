@@ -39,7 +39,7 @@ import { seatColour } from '../../shell/seatColour';
 import { DiscordAvatar } from '../../shell/top/DiscordAvatar';
 import { isGuest, pickablePlayers, withoutSupersededSeats } from '../../shell/top/roster';
 import { showOnLevel } from '../map/levels';
-import { TOKEN_DEF_DRAG, lastMapPoint, useTokenInteraction } from './drag';
+import { TOKEN_DEF_DRAG, landsHidden, lastMapPoint, useTokenInteraction } from './drag';
 import { NumberedName } from './NumberedName';
 import { HP_LABEL, KIND_LABEL, NAMEPLATE_LABEL, filterLibrary, hpDanger, kindOf, placedCounts, sceneTokens, sendTokens, tableFlags, type LibraryFilter } from './play';
 import { usePreppedEncounters } from './prepped';
@@ -48,6 +48,7 @@ import { LinkMark } from './SheetMarks';
 import { classLevel } from './tokenMarks';
 import { TokenArtEditor } from './TokenArtEditor';
 import { TokenPortrait } from './TokenPortrait';
+import { ringHex } from './TokenRenderer';
 import { TokenTypeEditor } from './TokenTypeSheet';
 import { useTokensTab, type SeatPanel, type TokensView } from './tokensTabState';
 
@@ -415,7 +416,9 @@ function LibTile({ def, count, armed, standing, onEdit }: { def: TokenDef; count
         onDragStart={(e) => {
           e.dataTransfer.setData(TOKEN_DEF_DRAG, def.id);
           e.dataTransfer.effectAllowed = 'copy';
+          if (!standing) useTokenInteraction.setState({ draggedDefId: def.id });
         }}
+        onDragEnd={() => useTokenInteraction.setState({ draggedDefId: null })}
         onClick={(e) => (standing ? find(standing) : useTokenInteraction.getState().setPlacing(armed ? null : def.id, e.altKey))}
       >
         <TokenPortrait name={def.name} assetId={def.imageAssetId} ring={def.ring} className="mb-[0.1875rem] size-11 text-[0.6875rem]" />
@@ -474,7 +477,11 @@ function LibraryView({ morph }: { morph: Morph }) {
   const counts = placedCounts(tokens);
   const armed = placingDefId ? state?.library?.[placingDefId] : undefined;
   const edit = (defId?: string) => morph(defId ?? null, () => useTokensTab.setState({ typeEditor: defId ? { defId } : {} }));
-  const hint = armed ? `Click the map to place ${armed.name}. Hold Alt to place it hidden.` : 'Drag a tile onto the map, or click it and then click the map.';
+  const hint = !armed
+    ? 'Drag a tile onto the map, or click it and then click the map. Monsters and NPCs land hidden from the players.'
+    : landsHidden(armed)
+      ? `Click the map to place ${armed.name}, hidden from the players. Hold Alt to place it shown.`
+      : `Click the map to place ${armed.name}. Hold Alt to place it hidden.`;
 
   return (
     <>
@@ -537,7 +544,7 @@ function MapTile({ token, picked, onPick }: { token: Token; picked: boolean; onP
         <TokenPortrait
           name={token.name}
           assetId={token.imageAssetId}
-          ring={token.ring}
+          ring={ringHex(token)}
           className={cn('size-[2.125rem] text-[0.6875rem]', !floor && 'mb-[0.1875rem]', token.hidden && 'opacity-45')}
         />
         <NumberedName name={token.name} className={TILE_NAME} />
@@ -572,7 +579,7 @@ function PickedToken({ token, onGone, onEditType }: { token: Token; onGone: () =
     <>
       <Zone label="Picked" size={TOKEN_ZONES.picked} data-testid="token-panel">
         <div className="flex min-h-0 flex-1 items-center gap-3">
-          <TokenPortrait name={token.name} assetId={token.imageAssetId} ring={token.ring} className={cn('size-14 text-[0.6875rem]', token.hidden && 'opacity-45')} />
+          <TokenPortrait name={token.name} assetId={token.imageAssetId} ring={ringHex(token)} className={cn('size-14 text-[0.6875rem]', token.hidden && 'opacity-45')} />
           <div className="flex min-w-0 flex-1 flex-col justify-between self-stretch py-[0.1875rem]">
             <div className="flex min-w-0 flex-col">
               <NumberedName name={token.name} className="text-[0.8125rem] leading-[1.0625rem] font-semibold text-text" />

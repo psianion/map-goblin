@@ -20,3 +20,11 @@ export function highestNumber(name: string, names: Iterable<string | undefined>)
   }
   return highest
 }
+
+/** The rings of a type's second copy and on, in order: none is a disposition's colour. */
+export const COPY_RINGS = ['#3b82f6', '#f97316', '#a855f7', '#22d3ee', '#a3e635', '#f5f5f5', '#92400e', '#0f766e'] as const
+
+/** The ring copy `n` takes, from the first again past the last; the first copy keeps the ring it has. */
+export function copyRing(n: number): string | undefined {
+  return n < 2 ? undefined : COPY_RINGS[(n - 2) % COPY_RINGS.length]
+}

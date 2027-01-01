@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { highestNumber, numberedName } from './names'
+import { COPY_RINGS, copyRing, highestNumber, numberedName } from './names'
 
 describe('numbered names', () => {
   it('reads the highest number a name has: bare counts as 1, and other names do not count', () => {
@@ -14,5 +14,12 @@ describe('numbered names', () => {
     const second = numberedName(long, 2)
     expect(second).toHaveLength(60)
     expect(highestNumber(long, [long, second])).toBe(2)
+  })
+
+  it('gives the second copy the first ring, the first copy none, and starts over past the last', () => {
+    expect(copyRing(1)).toBeUndefined()
+    expect(copyRing(2)).toBe(COPY_RINGS[0])
+    expect(copyRing(COPY_RINGS.length + 1)).toBe(COPY_RINGS.at(-1))
+    expect(copyRing(COPY_RINGS.length + 2)).toBe(COPY_RINGS[0])
   })
 })

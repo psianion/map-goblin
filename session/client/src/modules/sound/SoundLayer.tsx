@@ -8,6 +8,7 @@ import { cn } from '@dnd/ui';
 import { Volume2, VolumeX } from '@dnd/ui/icons';
 import { getEngineSingleton } from '@dnd/core/src/engine/engineSingleton';
 import { worldToScreen } from '../../renderer/camera';
+import { useToolPoint } from '../../session/toolPoint';
 import { useActiveTool } from '../../session/tools';
 import { useTableShell } from '../../shell/tableShell';
 import { useAsPlayers } from '../fog/asPlayers';
@@ -19,6 +20,9 @@ import { Tip } from './SoundTiles';
 
 /** Screen px a press must travel before it is a drag. */
 const DRAG_SLOP_PX = 3;
+
+/** The round chip a sound is on the map, centred on its point. */
+const CHIP = 'absolute flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-pill border border-line bg-panel text-text shadow-sm';
 
 function worldAt(e: { clientX: number; clientY: number }): { x: number; y: number } | null {
   const engine = getEngineSingleton()?.engine;
@@ -67,7 +71,8 @@ function Marker({ sound, title, sceneId }: { sound: PlacedSound; title: string; 
           type="button"
           aria-label={label}
           className={cn(
-            'pointer-events-auto absolute flex size-7 -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none items-center justify-center rounded-pill border border-line bg-panel text-text shadow-sm outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus',
+            CHIP,
+            'pointer-events-auto cursor-grab touch-none outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus',
             !sound.on && 'text-text-3',
           )}
           onPointerDown={(e) => {
@@ -107,7 +112,36 @@ function Marker({ sound, title, sceneId }: { sound: PlacedSound; title: string; 
   );
 }
 
-/** The markers and the open card, while the Sound tab is open and "As players see it" is off. */
+/** With the Sound tool armed: the marker a click would put down, dimmed, on the cell under the pointer. */
+function PlaceGhost() {
+  const at = useToolPoint('sound');
+  const ref = useRef<HTMLDivElement>(null);
+  const x = at && cellCentre(at.x);
+  const y = at && cellCentre(at.y);
+  useLayoutEffect(() => {
+    if (x === null || y === null) return;
+    let raf = 0;
+    const step = (): void => {
+      const c = worldToScreen(x, y);
+      if (ref.current && c) ref.current.style.transform = `translate(${c.x}px, ${c.y}px)`;
+      raf = requestAnimationFrame(step);
+    };
+    step();
+    return () => cancelAnimationFrame(raf);
+  }, [x, y]);
+  if (!at) return null;
+  return (
+    <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden" aria-hidden>
+      <div ref={ref} className="absolute top-0 left-0 opacity-70" data-testid="sound-ghost">
+        <div className={CHIP}>
+          <Volume2 strokeWidth={1.75} className="size-3.5" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The markers and the open card, while the Sound tab is open and "As players see it" is off. The armed tool's preview shows with the tab shut too, as a click still places a sound. */
 export function SoundLayer() {
   const open = useTableShell((s) => s.dockTab === 'sound');
   const asPlayers = useAsPlayers((s) => s.on);
@@ -122,7 +156,7 @@ export function SoundLayer() {
     const { activeTool, setActiveTool } = useActiveTool.getState();
     if (blocked && activeTool === 'sound') setActiveTool(null);
   }, [blocked]);
-  if (!open || asPlayers || !sceneId) return null;
+  if (!open || asPlayers || !sceneId) return <PlaceGhost />;
   const carded = card?.startsWith('sound:') ? sounds.find((s) => `sound:${s.id}` === card) : undefined;
   return (
     <>
@@ -132,6 +166,7 @@ export function SoundLayer() {
         ))}
       </div>
       {carded ? <SoundCard key={carded.id} sceneId={sceneId} sound={carded} at={() => ({ x: carded.x, y: carded.y })} /> : null}
+      <PlaceGhost />
     </>
   );
 }
