@@ -9,7 +9,7 @@ import { ANY_ROLE, type GameModule, type ModuleContext, type Viewer } from '../c
 import { refusal as refusalText } from '../doors/types'
 import { fanAround } from './fan'
 import { sightPartyIds } from './links'
-import { highestNumber, numberedName } from './names'
+import { copyRing, highestNumber, numberedName } from './names'
 import { carriedStart, createReach, notYourTurn, tooFar, withinTurn } from './speed'
 import { besideParty, cellKey, levelSpotOf, partySpots, standsAt, targetLevel } from './party'
 import {
@@ -628,10 +628,14 @@ function place(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf): 
   if (base?.kind === 'pc' && onScene.some((t) => t.defId === defId)) bad(alreadyPlaced(base))
 
   const fields = parseDefFields(p, base)
-  // From the library, a name the scene already has takes the next number; a character keeps its own.
+  // From the library, a name the scene already has takes the next number and that copy's ring; a
+  // character keeps its own.
   if (base && base.kind !== 'pc') {
     const highest = highestNumber(fields.name, onScene.map((t) => t.name))
-    if (highest > 0) fields.name = numberedName(fields.name, highest + 1)
+    if (highest > 0) {
+      fields.name = numberedName(fields.name, highest + 1)
+      fields.ring = copyRing(highest + 1)
+    }
   }
   const token: Token = {
     id: mintId('tok'),
@@ -666,7 +670,8 @@ function place(p: Payload, ctx: Ctx, visionOf: VisionOf, terrainOf: TerrainOf): 
  *
  * Every token is spawned hidden; `revealOnBegin` marks them to be shown when the fight begins
  * (`reveal`). A monster whose `base` name is a library type's is placed from that type, with the
- * key's own art and HP first; it stays hostile, a monster, and under its numbered name.
+ * key's own art and HP first; it stays hostile, a monster, and under its numbered name, whose
+ * number picks its ring as it does in `place`.
  */
 function spawn(p: Payload, ctx: Ctx): void {
   const { state } = ctx
@@ -680,7 +685,9 @@ function spawn(p: Payload, ctx: Ctx): void {
     if (room <= 0) break
     const t = obj(raw, 'tokens[]')
     const name = str(t.name, 'tokens[].name', NAME_MAX)
-    const type = typeNamed(state.library, t.base === undefined ? name : str(t.base, 'tokens[].base', NAME_MAX))
+    const base = t.base === undefined ? name : str(t.base, 'tokens[].base', NAME_MAX)
+    const type = typeNamed(state.library, base)
+    const ring = copyRing(highestNumber(base, [name]))
     // Table v2: the room key's rolled HP (`MonsterEntry.hp`) is the token's pool, else its type's
     // whole pool. A bad number is dropped rather than refused, like the rest of this trusted
     // path's clamps.
@@ -694,6 +701,7 @@ function spawn(p: Payload, ctx: Ctx): void {
     const token: Token = {
       id: str(t.id, 'tokens[].id', ID_MAX),
       ...fields,
+      ...(ring ? { ring } : {}),
       ...(t.packAsset === undefined ? {} : { imageAssetId: null }),
       ...(hp !== undefined ? { hp: { current: hp, max: hp } } : {}),
       defId: type?.id ?? null,

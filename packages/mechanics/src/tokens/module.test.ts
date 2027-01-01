@@ -18,6 +18,7 @@ import { groundLevelId, onLevel } from '@dnd/core/src/shared/visionGate'
 import type { Viewer } from '../contract'
 import { viewedLevel, type SceneTriggers } from '../triggers/types'
 import { tokensModule as buildTokens } from './module'
+import { COPY_RINGS } from './names'
 import { LEVEL_SPOT_FULL, NOT_YOUR_TURN, NO_LEVEL_SPOT, SOLID_GROUND, TOO_FAR } from './types'
 import type { SceneVision, TableFlags, Token, TokenDef, TokensState } from './types'
 import { buildWalkGrid, type WalkBlocker } from './walk'
@@ -218,6 +219,19 @@ describe('place', () => {
     expect(names()).toEqual(['Goblin 6', 'Goblin 7'])
     // Another scene counts for itself.
     expect(Object.values(run(state, DM, 'place', { defId: 'g', sceneId: 'scene-b', x: 1, y: 1 }).next.byScene['scene-b']!)[0]!.name).toBe('Goblin')
+  })
+
+  it('rings each copy of a type in its own colour: the first keeps the type’s, a character its own', () => {
+    const type = { imageAssetId: null, size: 'medium', sight: null, light: null, ring: '#aa0000' } as const
+    let state: TokensState = {
+      library: {
+        g: { ...type, id: 'g', name: 'Goblin', disposition: 'hostile', kind: 'monster' },
+        b: { ...type, id: 'b', name: 'Bram', disposition: 'friendly', kind: 'pc' },
+      },
+      byScene: { [SCENE]: { t1: token({ id: 't1', name: 'Bram' }) } },
+    }
+    for (const defId of ['g', 'g', 'g', 'b']) state = run(state, DM, 'place', { defId, x: 1, y: 1 }).next
+    expect(Object.values(state.byScene[SCENE]!).slice(1).map((t) => t.ring)).toEqual(['#aa0000', COPY_RINGS[0], COPY_RINGS[1], '#aa0000'])
   })
 
   it('puts a character on a scene once, saying why not again, and never numbers it', () => {
@@ -1126,11 +1140,20 @@ describe('spawn (internal, prep v2 encounters)', () => {
       name: 'Ghoul 2', defId: 'def', imageAssetId: 'pic', size: 'large', disposition: 'hostile', kind: 'monster', hidden: true, ownerId: null,
       // The whole pool, not what is left of the type's.
       hp: { current: 22, max: 22 },
-      ac: 12, speed: 30, passive: 10, ring: '#aa0000', light: type.light, sight: type.sight, nameplate: 'always', showHp: 'all',
+      // The second of its name: that copy's ring, over the type's own.
+      ac: 12, speed: 30, passive: 10, ring: COPY_RINGS[0], light: type.light, sight: type.sight, nameplate: 'always', showHp: 'all',
       // A large token snaps to a crossing.
       x: 4, y: 4,
     })
     expect('ownerIdentityId' in placed || 'ownerName' in placed).toBe(false)
+  })
+
+  it('rings numbered monsters as copies placed by hand are, and a lone one not at all', () => {
+    const tokens = [1, 2, 3].map((n) => ghoul({ id: `etok${n}`, name: `Ghoul ${n}` }))
+    const rings = (state: TokensState, spawned: object[]) =>
+      Object.values(spawnInternal(state, { sceneId: SCENE, tokens: spawned }).next.byScene[SCENE]).map((t) => t.ring)
+    expect(rings(withLibrary(def({ ring: '#aa0000' })), tokens)).toEqual(['#aa0000', COPY_RINGS[0], COPY_RINGS[1]])
+    expect(rings(stateWith(), [...tokens, { id: 'warg', name: 'Warg', base: 'Warg', x: 1, y: 1 }])).toEqual([undefined, COPY_RINGS[0], COPY_RINGS[1], undefined])
   })
 
   it('the key’s own art and HP come before the type’s; the size is the type’s', () => {
