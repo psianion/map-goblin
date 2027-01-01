@@ -5,6 +5,7 @@ import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import type { SceneGraph } from '@dnd/core/src/engine/sceneGraph';
 import { clearEngineSingleton, setEngineSingleton } from '@dnd/core/src/engine/engineSingleton';
 import { useSessionStore } from '../../session/store';
+import { useActiveTool } from '../../session/tools';
 import { MarksLayer } from './MarksLayer';
 import { LEAVE_MS, useMarks, type LiveMark } from './marks';
 import { useLocalPins } from './pins';
@@ -59,6 +60,46 @@ describe('MarksLayer', () => {
     expect(ping.hasAttribute('data-leaving')).toBe(true);
     vi.useRealTimers();
     useSessionStore.setState({ session: null });
+  });
+});
+
+describe('the preview of a pin', () => {
+  it('stands at the pointer while the Pin tool is armed, and not over a pin, off the map or for a touch', () => {
+    const canvas = document.body.appendChild(document.createElement('canvas'));
+    setEngineSingleton(
+      { canvas: () => canvas, screenToWorld: (x: number, y: number) => ({ x, y }), stage: () => ({ position: { x: 0, y: 0 }, scale: { x: 1, y: 1 } }) } as unknown as RenderEngine,
+      {} as SceneGraph,
+    );
+    render(<MarksLayer />);
+    const point = (x: number, y: number, over: Element = canvas, pointerType = 'mouse') =>
+      act(() => void over.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, pointerType, bubbles: true })));
+    const ghost = () => screen.queryByTestId('pin-ghost');
+    const arm = (tool: 'pin' | 'ping' | null) => act(() => useActiveTool.getState().setActiveTool(tool));
+
+    point(6, 7);
+    expect(ghost()).toBeNull();
+    arm('pin');
+    expect(ghost()).toBeNull();
+    point(6, 7);
+    expect(ghost()?.querySelector('g')?.getAttribute('transform')).toBe('translate(6 7)');
+    // It is no pin: the one on the map is the only one.
+    expect(screen.getAllByTestId('map-pin')).toHaveLength(1);
+    point(2.1, 2.1);
+    expect(ghost()).toBeNull();
+    point(6, 7);
+    point(6, 7, document.body);
+    expect(ghost()).toBeNull();
+    point(6, 7);
+    point(6, 7, canvas, 'touch');
+    expect(ghost()).toBeNull();
+    point(6, 7);
+    arm('ping');
+    expect(ghost()).toBeNull();
+    arm('pin');
+    expect(ghost()).toBeNull();
+    arm(null);
+    clearEngineSingleton();
+    canvas.remove();
   });
 });
 

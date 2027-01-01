@@ -3,10 +3,11 @@ import { EyeOff, MapPin, Navigation2 } from '@dnd/ui/icons';
 import { getEngineSingleton } from '@dnd/core/src/engine/engineSingleton';
 import { useStore } from '@dnd/core/src/store/store';
 import { shownSceneId, useSessionStore } from '../../session/store';
+import { useToolPoint } from '../../session/toolPoint';
 import { seatColour } from '../seatColour';
 import { rulerCells, shapeWord, smoothPath, templateLabelAt, templateOutline } from './geometry';
 import { distanceLabel, leaveMs, useMarks, type LiveMark, type MarkMsg } from './marks';
-import { usePins, type Pin } from './pins';
+import { pinAt, usePins, type Pin } from './pins';
 import './marks.css';
 
 type Scale = { value: number; unit: string };
@@ -176,6 +177,9 @@ const Mark = memo(function Mark({ mark, colour, name, scale }: { mark: LiveMark;
   );
 });
 
+/** The marker itself, its tip on the point. */
+const PinGlyph = () => <MapPin x={-14} y={-27} width={28} height={28} strokeWidth={2} style={{ fill: 'var(--ink)', stroke: 'var(--panel)' }} />;
+
 /** A pin: a marker standing on its point, its text on a pill, a small badge when only the DM sees it. */
 function PinMark({ pin }: { pin: Pin }) {
   const text = pin.text.length > PIN_TEXT_SHOWN ? `${pin.text.slice(0, PIN_TEXT_SHOWN - 1).trimEnd()}…` : pin.text;
@@ -183,7 +187,7 @@ function PinMark({ pin }: { pin: Pin }) {
     <g data-mark="pin" data-testid="map-pin" data-dm-only={pin.dmOnly || undefined} className="mk-mark">
       <Fixed x={pin.x} y={pin.y}>
         <g className="mk-drop">
-          <MapPin x={-14} y={-27} width={28} height={28} strokeWidth={2} style={{ fill: 'var(--ink)', stroke: 'var(--panel)' }} />
+          <PinGlyph />
           {pin.dmOnly && (
             <g transform="translate(10 -25)" data-testid="map-pin-hidden">
               <circle r={7.5} style={{ fill: 'var(--panel)', stroke: 'var(--line-strong)', strokeWidth: 1 }} />
@@ -192,6 +196,19 @@ function PinMark({ pin }: { pin: Pin }) {
           )}
           {text && <Pill text={text} x={16} y={-16} />}
         </g>
+      </Fixed>
+    </g>
+  );
+}
+
+/** With the Pin tool armed: the pin a click would drop, dimmed, at the pointer. None over a pin, which a click opens. */
+function PinGhost({ pins }: { pins: readonly Pin[] }) {
+  const at = useToolPoint('pin');
+  if (!at || pinAt(pins, at.x, at.y)) return null;
+  return (
+    <g opacity={0.42} data-testid="pin-ghost">
+      <Fixed x={at.x} y={at.y}>
+        <PinGlyph />
       </Fixed>
     </g>
   );
@@ -297,6 +314,7 @@ export function MarksLayer() {
         {pins.map((p) => (
           <PinMark key={p.id} pin={p} />
         ))}
+        <PinGhost pins={pins} />
       </g>
       <g ref={edges}>
         {marks.map((m) => (

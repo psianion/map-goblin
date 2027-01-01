@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
+import { clearEngineSingleton, setEngineSingleton } from '@dnd/core/src/engine/engineSingleton';
 import { useStore } from '@dnd/core/src/store/store';
 import { SOUND_INITIAL, type SoundState } from '@dnd/mechanics/sound';
 import { TABLE_INITIAL } from '@dnd/mechanics/table';
@@ -262,6 +264,36 @@ describe('Sound tab', () => {
     act(() => useActiveTool.getState().setActiveTool('sound'));
     act(() => useAsPlayers.setState({ on: true }));
     expect(useActiveTool.getState().activeTool).toBeNull();
+  });
+
+  it('shows the marker to come on the cell under the pointer while the tool is armed, the dock open or folded', () => {
+    const canvas = document.body.appendChild(document.createElement('canvas'));
+    setEngineSingleton(
+      { canvas: () => canvas, screenToWorld: (x: number, y: number) => ({ x, y }), stage: () => ({ position: { x: 0, y: 0 }, scale: { x: 1, y: 1 } }) } as unknown as RenderEngine,
+      {} as never,
+    );
+    render(<SoundLayer />);
+    const point = (x: number, y: number, over: Element = canvas) => act(() => void over.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, bubbles: true })));
+    const ghost = () => screen.queryByTestId('sound-ghost');
+    point(4.2, 2.9);
+    expect(ghost()).toBeNull();
+    for (const dockTab of ['sound', null] as const) {
+      act(() => {
+        useTableShell.setState({ dockTab });
+        useActiveTool.getState().setActiveTool('sound');
+      });
+      point(4.2, 2.9);
+      expect(ghost()?.style.transform).toBe('translate(4.5px, 2.5px)');
+      expect(screen.queryAllByTestId('sound-marker')).toHaveLength(0);
+      point(4.2, 2.9, document.body);
+      expect(ghost()).toBeNull();
+      point(7.9, 2.9);
+      expect(ghost()?.style.transform).toBe('translate(7.5px, 2.5px)');
+      act(() => useActiveTool.getState().setActiveTool(null));
+      expect(ghost()).toBeNull();
+    }
+    clearEngineSingleton();
+    canvas.remove();
   });
 
   it('says a failed list load, and fetches it again', async () => {
