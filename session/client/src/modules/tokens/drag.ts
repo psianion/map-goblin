@@ -33,7 +33,7 @@ import type { PlayerInfo, Role, SessionState } from '@dnd/core/src/shared/protoc
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
 import { useSessionStore } from '../../session/store';
 import { showToast } from '../../session/toasts';
-import { isToolActive } from '../../session/tools';
+import { isToolActive, useActiveTool } from '../../session/tools';
 import { doorRefusal, type LiveDoor } from '../doors/doors';
 import { judgeDragHop } from '../crossings/live';
 import { activeLevel } from '../world/worldSync';
@@ -65,6 +65,8 @@ interface TokenInteraction {
   selectedId: string | null;
   /** Library def armed for click-to-place, or null. */
   placingDefId: string | null;
+  /** The library def of the tile being dragged, or null: a `dragover` may not read what it carries. */
+  draggedDefId: string | null;
   /** Token this seat is actively dragging, or null. M3's on-map `TokenMenu` hides while
    *  set — its buttons would otherwise float over a token mid-repositioning. */
   draggingId: string | null;
@@ -110,6 +112,7 @@ interface TokenInteraction {
 export const useTokenInteraction = create<TokenInteraction>()((set, get) => ({
   selectedId: null,
   placingDefId: null,
+  draggedDefId: null,
   draggingId: null,
   selectedIds: [],
   hoveredId: null,
@@ -133,7 +136,10 @@ export const useTokenInteraction = create<TokenInteraction>()((set, get) => ({
   setHovered: (hoveredId, hoverFromRail = false) => {
     if (get().hoveredId !== hoveredId || get().hoverFromRail !== hoverFromRail) set({ hoveredId, hoverFromRail });
   },
-  setPlacing: (placingDefId, hidden = false) => set({ placingDefId, placeHidden: placingDefId ? hidden : false }),
+  setPlacing: (placingDefId, hidden = false) => {
+    usePlacePoint.setState({ at: null });
+    set({ placingDefId, placeHidden: placingDefId ? hidden : false });
+  },
   setDraggingId: (draggingId) => set({ draggingId }),
 }));
 
@@ -143,6 +149,20 @@ export const useTokenInteraction = create<TokenInteraction>()((set, get) => ({
  * its tag read it.
  */
 export const useDragPoint = create<{ drag: DragPoint | null }>()(() => ({ drag: null }));
+
+/** What a click or a drop would place now: the type, the pointer in world units, and whether it would land hidden. */
+export interface PlacePoint {
+  defId: string;
+  x: number;
+  y: number;
+  hidden: boolean;
+}
+
+/**
+ * The type held over the map; null with nothing in hand, a tool armed, or the pointer off the map.
+ * Its own store, as `useDragPoint` is: only the token layer's preview reads it.
+ */
+export const usePlacePoint = create<{ at: PlacePoint | null }>()(() => ({ at: null }));
 
 /** The drag type a library tile carries onto the map (board 12: drag a tile to place it). */
 export const TOKEN_DEF_DRAG = 'application/x-gg-token-def';
@@ -380,7 +400,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
   };
   const unsubscribe = useSessionStore.subscribe(onStoreChange);
 
-  const worldOf = (e: PointerEvent) => {
+  const worldOf = (e: MouseEvent) => {
     const rect = canvas.getBoundingClientRect();
     return engine.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
   };
@@ -409,6 +429,17 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
   const claim = (e: PointerEvent) => {
     e.stopImmediatePropagation();
     e.preventDefault();
+  };
+
+  /** The preview follows the pointer with this type in hand; none while a tool has the map. */
+  const hold = (defId: string | null, e: MouseEvent, hidden: boolean): void =>
+    usePlacePoint.setState({ at: defId && !isToolActive() ? { defId, ...worldOf(e), hidden } : null });
+  const letGo = (): void => usePlacePoint.setState({ at: null });
+  /** Alt pressed or let go over the map, with the pointer still. */
+  const onAlt = (e: KeyboardEvent): void => {
+    const { at } = usePlacePoint.getState();
+    if (e.key !== 'Alt' || !at) return;
+    usePlacePoint.setState({ at: { ...at, hidden: useTokenInteraction.getState().placeHidden || e.type === 'keydown' } });
   };
 
   const onDown = (e: PointerEvent) => {
@@ -479,6 +510,8 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
 
   const onMove = (e: PointerEvent) => {
     if (!drag) {
+      const { placingDefId, placeHidden } = useTokenInteraction.getState();
+      if (placingDefId) hold(e.pointerType === 'touch' ? null : placingDefId, e, placeHidden || e.altKey);
       // Hover only feeds `nameplate: 'hover'`; a plain read, never a claim on the gesture.
       if (e.buttons === 0) {
         const { x, y } = worldOf(e);
@@ -572,8 +605,10 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     if (!carriesDef(e)) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    hold(useTokenInteraction.getState().draggedDefId, e, e.altKey);
   };
   const onDrop = (e: DragEvent) => {
+    letGo();
     const defId = e.dataTransfer?.getData(TOKEN_DEF_DRAG);
     if (!defId) return;
     e.preventDefault();
@@ -589,9 +624,20 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
   canvas.addEventListener('pointercancel', onCancel, true);
   canvas.addEventListener('dragover', onDragOver);
   canvas.addEventListener('drop', onDrop);
+  canvas.addEventListener('dragleave', letGo);
+  canvas.addEventListener('pointerleave', letGo);
+  window.addEventListener('keydown', onAlt);
+  window.addEventListener('keyup', onAlt);
+  const unsubscribeTool = useActiveTool.subscribe(letGo);
   return () => {
     canvas.removeEventListener('dragover', onDragOver);
     canvas.removeEventListener('drop', onDrop);
+    canvas.removeEventListener('dragleave', letGo);
+    canvas.removeEventListener('pointerleave', letGo);
+    window.removeEventListener('keydown', onAlt);
+    window.removeEventListener('keyup', onAlt);
+    unsubscribeTool();
+    letGo();
     unsubscribe();
     useDragPoint.setState({ drag: null });
     canvas.removeEventListener('pointerdown', onDown, true);

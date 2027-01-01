@@ -415,7 +415,9 @@ function LibTile({ def, count, armed, standing, onEdit }: { def: TokenDef; count
         onDragStart={(e) => {
           e.dataTransfer.setData(TOKEN_DEF_DRAG, def.id);
           e.dataTransfer.effectAllowed = 'copy';
+          if (!standing) useTokenInteraction.setState({ draggedDefId: def.id });
         }}
+        onDragEnd={() => useTokenInteraction.setState({ draggedDefId: null })}
         onClick={(e) => (standing ? find(standing) : useTokenInteraction.getState().setPlacing(armed ? null : def.id, e.altKey))}
       >
         <TokenPortrait name={def.name} assetId={def.imageAssetId} ring={def.ring} className="mb-[0.1875rem] size-11 text-[0.6875rem]" />

@@ -10,7 +10,7 @@
 // `'pixi.js'` the day session-client declares the dep.
 import { useShallow } from 'zustand/react/shallow';
 import { Container, Graphics, Sprite, Text, Texture, type Ticker } from 'pixi.js';
-import { SIZE_CELLS, type Disposition, type Token, type TokensState } from '@dnd/mechanics/tokens';
+import { SIZE_CELLS, copyRing, highestNumber, snap, type Disposition, type Token, type TokensState } from '@dnd/mechanics/tokens';
 import { onLevel } from '@dnd/core/src/shared/visionGate';
 import { useStore } from '@dnd/core/src/store/store';
 import type { RenderEngine } from '@dnd/core/src/engine/RenderEngine';
@@ -30,7 +30,9 @@ import {
   approach,
   attachTokenInput,
   drawOrder,
+  usePlacePoint,
   useTokenInteraction,
+  type PlacePoint,
   type TokenLayer,
 } from './drag';
 
@@ -466,13 +468,40 @@ function buildView(token: Token, isDm: boolean): View {
   };
 }
 
-/** A dimmed copy of a token, with no name under it: what a drag leaves on the square its turn began on. */
-export function tokenGhost(token: Token): Container {
-  const { container, label } = buildView(token, false);
+/**
+ * A dimmed copy of a token, with no name under it: what a drag leaves on the square its turn began
+ * on, and what the DM has in hand while placing, which carries the hidden badge (`isDm`).
+ */
+export function tokenGhost(token: Token, isDm = false): Container {
+  const { container, label } = buildView(token, isDm);
   container.label = 'ghost';
   container.alpha = 0.42;
   if (label) label.visible = false;
   return container;
+}
+
+/**
+ * The token `place` would make of the type in hand, ring and square included; null for a
+ * character who already stands on the scene, or a type the library no longer has.
+ */
+function placingToken(at: PlacePoint): Token | null {
+  const def = (useSessionStore.getState().session?.modules?.tokens as TokensState | undefined)?.library?.[at.defId];
+  // Every floor of the scene, not the viewed one: that is what the server counts.
+  const onScene = activeTokens();
+  if (!def || (def.kind === 'pc' && onScene.some((t) => t.defId === def.id))) return null;
+  const next = def.kind === 'pc' ? 1 : highestNumber(def.name, onScene.map((t) => t.name)) + 1;
+  return {
+    ...def,
+    id: 'placing',
+    defId: def.id,
+    x: snap(at.x, def.size),
+    y: snap(at.y, def.size),
+    elevation: 0,
+    z: 0,
+    hidden: at.hidden,
+    ownerId: null,
+    ring: copyRing(next) ?? def.ring,
+  };
 }
 
 /** Eye-slash badge — "the players cannot see this one". */
@@ -622,6 +651,32 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
     }
   };
 
+  /** The type in hand, dimmed under the pointer. Not a token: nothing that picks or lists them sees it. */
+  let ghost: { view: Container; token: Token; sig: string } | null = null;
+  const showGhost = (): void => {
+    const { at } = usePlacePoint.getState();
+    const token = at && placingToken(at);
+    const sig = token ? signature(token, true) : '';
+    if (ghost && ghost.sig !== sig) {
+      ghost.view.destroy({ children: true });
+      ghost = null;
+    }
+    if (!token) return;
+    ghost ??= { view: layer.addChild(tokenGhost(token, true)), token, sig };
+    ghost.view.zIndex = Infinity;
+    ghost.view.position.set(token.x, token.y);
+  };
+  const unsubPlace = usePlacePoint.subscribe(({ at }, { at: was }) => {
+    // The pointer moved and nothing else: the ghost only changes square.
+    if (ghost && at && at.defId === was?.defId && at.hidden === was.hidden) {
+      ghost.view.position.set(snap(at.x, ghost.token.size), snap(at.y, ghost.token.size));
+    } else showGhost();
+  });
+  // A token placed, renamed or gone changes which copy is next.
+  const unsubNext = useSessionStore.subscribe((s, was) => {
+    if (ghost && (s.session?.modules?.tokens !== was.session?.modules?.tokens || shownSceneId(s) !== shownSceneId(was))) showGhost();
+  });
+
   const api: TokenLayer = {
     tokens: () => tokens,
     placeAt: (id, x, y) => {
@@ -663,6 +718,8 @@ export function mountTokenLayer(engine: RenderEngine, sceneGraph: SceneGraph): (
   sync();
 
   return () => {
+    unsubPlace();
+    unsubNext();
     detachInput();
     unsubSession();
     unsubUi();

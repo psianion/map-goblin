@@ -102,6 +102,8 @@ export * from './walk'
 // The client snaps optimistically during a drag (§2.4.6) against the same function the
 // server validates with — one rule, one implementation.
 export { snap } from './validate'
+// The place preview shows the ring the next copy will get, counted as `place` counts it.
+export { COPY_RINGS, copyRing, highestNumber } from './names'
 // Table v2: A's server code reads old rows through this; the client shows defaults through it.
 export { normalizeTokenDef } from './validate'
 // The sheet link: the server's portrait copy fetches only what this allows.
