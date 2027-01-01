@@ -27,11 +27,13 @@ export interface Campaign {
   playerToken: string | null
   /** The campaign's D&D Beyond page, when the DM gave one at setup. */
   ddbUrl?: string | null
+  /** The bot joins the DM's voice call during a session and writes down what is said. */
+  transcript?: boolean
 }
 
-/** `/campaign setup` never touches the schedule, and mints the tokens separately — both are
- * upsert-preserved, not input. */
-export type CampaignInput = Omit<Campaign, 'nextSessionAt' | 'serviceToken' | 'playerToken'>
+/** `/campaign setup` never touches the schedule or the transcript switch, and mints the tokens
+ * separately — all of them are upsert-preserved, not input. */
+export type CampaignInput = Omit<Campaign, 'nextSessionAt' | 'serviceToken' | 'playerToken' | 'transcript'>
 
 /** False for the placeholder a taken-over slot reads as: there is no Discord channel to post to. */
 export const hasChannel = (channelId: string): boolean => !channelId.startsWith('unlinked:')
@@ -53,6 +55,8 @@ export interface Campaigns {
   setNextSession: (goblinCampaignId: string, at: number) => Campaign
   /** Stores a fresh pair of game-server tokens (plan §11 M5's `/campaign setup` mint). */
   setTokens: (goblinCampaignId: string, serviceToken: string, playerToken: string | null) => Campaign
+  /** `/campaign settings`' Transcript switch. */
+  setTranscript: (goblinCampaignId: string, on: boolean) => Campaign
   /** Every registered campaign, by name — the seat sweep in /ping. */
   all: () => Campaign[]
 }
@@ -68,10 +72,11 @@ interface CampaignRow {
   game_server_token: string | null
   player_token: string | null
   ddb_url: string | null
+  transcript: number
 }
 
 const CAMPAIGN_COLUMNS =
-  'goblin_campaign_id, name, channel_id, dm_channel_id, dm_discord_id, role_id, next_session_at, game_server_token, player_token, ddb_url'
+  'goblin_campaign_id, name, channel_id, dm_channel_id, dm_discord_id, role_id, next_session_at, game_server_token, player_token, ddb_url, transcript'
 
 function toCampaign(row: CampaignRow): Campaign {
   return {
@@ -85,6 +90,7 @@ function toCampaign(row: CampaignRow): Campaign {
     serviceToken: row.game_server_token,
     playerToken: row.player_token,
     ddbUrl: row.ddb_url,
+    transcript: row.transcript === 1,
   }
 }
 
@@ -136,6 +142,9 @@ export function createCampaigns(db: Database): Campaigns {
   const setTokensStmt = db.prepare<[string, string | null, string]>(
     'UPDATE campaigns SET game_server_token = ?, player_token = ? WHERE goblin_campaign_id = ?',
   )
+  const setTranscriptStmt = db.prepare<[number, string]>(
+    'UPDATE campaigns SET transcript = ? WHERE goblin_campaign_id = ?',
+  )
 
   return {
     all: () => allStmt.all().map(toCampaign),
@@ -179,6 +188,10 @@ export function createCampaigns(db: Database): Campaigns {
     },
     setTokens: (goblinCampaignId, serviceToken, playerToken) => {
       setTokensStmt.run(serviceToken, playerToken, goblinCampaignId)
+      return toCampaign(byIdStmt.get(goblinCampaignId)!)
+    },
+    setTranscript: (goblinCampaignId, on) => {
+      setTranscriptStmt.run(on ? 1 : 0, goblinCampaignId)
       return toCampaign(byIdStmt.get(goblinCampaignId)!)
     },
   }
@@ -1181,6 +1194,165 @@ export function createSessions(db: Database): Sessions {
       const row = statsStmt.get(campaignId)
       return { played: row?.played ?? 0, lastStartedAt: row?.last_started_at ?? null }
     },
+  }
+}
+
+// ── voice transcripts ────────────────────────────────────────────────────────────────────
+
+/**
+ * How far a sitting's transcript has come. `waiting` is `pending` with the DM already told that
+ * the speech service is away; `written` has its lines saved and only the post still to make.
+ */
+export type SittingStatus = 'recording' | 'pending' | 'waiting' | 'written' | 'done'
+
+/** One voice of a sitting, by Discord account. */
+export interface Speaker {
+  /** Their name in the Discord server. */
+  name: string
+  /** The character they played, 'DM' for the DM, null for somebody with no seat. */
+  as: string | null
+  stretches: number
+  packets: number
+  /** Streams that broke off with an error: what they said then may be missing. */
+  errors: number
+}
+
+/** What the bot heard during a sitting, saved as it goes so a crash loses none of it. */
+export interface Heard {
+  speakers: Record<string, Speaker>
+  /** The campaign's names, for the name fix. */
+  names: string[]
+  /** Sound packets that could not be decrypted. */
+  undecoded: number
+}
+
+/** One stay of the bot in a voice call. */
+export interface Sitting extends Heard {
+  id: number
+  goblinSessionId: string
+  startedAt: number
+  /** Null while in the call, and for good when the bot went down during it. */
+  endedAt: number | null
+  status: SittingStatus
+}
+
+export interface TranscriptLine {
+  /** Wall clock, epoch ms. */
+  startedAt: number
+  endedAt: number
+  discordId: string
+  name: string
+  as: string | null
+  text: string
+  /** Why the line is in doubt, in the words the DM reads. */
+  marks: string[]
+}
+
+export interface Sittings {
+  start: (goblinSessionId: string, startedAt: number) => Sitting
+  byId: (id: number) => Sitting | undefined
+  saveHeard: (id: number, heard: Heard) => void
+  /** The bot left the call: the transcript is owed. */
+  finish: (id: number, endedAt: number) => void
+  /** Boot: a sitting still `recording` was cut short by the restart, and is owed its transcript too. */
+  closeInterrupted: () => void
+  /** Every sitting still owed a transcript, oldest first. */
+  unfinished: () => Sitting[]
+  setStatus: (id: number, status: SittingStatus) => void
+  /** Stores the lines and marks the sitting `written`, both or neither. */
+  saveLines: (id: number, lines: TranscriptLine[]) => void
+  lines: (id: number) => TranscriptLine[]
+}
+
+interface SittingRow {
+  id: number
+  goblin_session_id: string
+  started_at: number
+  ended_at: number | null
+  status: string
+  speakers: string
+  names: string
+  undecoded: number
+}
+
+interface TranscriptLineRow {
+  started_at: number
+  ended_at: number
+  discord_id: string
+  discord_name: string
+  character: string | null
+  text: string
+  marks: string
+}
+
+const toSitting = (row: SittingRow): Sitting => ({
+  id: row.id,
+  goblinSessionId: row.goblin_session_id,
+  startedAt: row.started_at,
+  endedAt: row.ended_at,
+  status: row.status as SittingStatus,
+  speakers: JSON.parse(row.speakers) as Record<string, Speaker>,
+  names: JSON.parse(row.names) as string[],
+  undecoded: row.undecoded,
+})
+
+export function createSittings(db: Database): Sittings {
+  const insertStmt = db.prepare<[string, number]>('INSERT INTO sittings (goblin_session_id, started_at) VALUES (?, ?)')
+  const byIdStmt = db.prepare<[number], SittingRow>('SELECT * FROM sittings WHERE id = ?')
+  const heardStmt = db.prepare<[string, string, number, number]>(
+    'UPDATE sittings SET speakers = ?, names = ?, undecoded = ? WHERE id = ?',
+  )
+  const finishStmt = db.prepare<[number, number]>(
+    "UPDATE sittings SET ended_at = ?, status = 'pending' WHERE id = ? AND status = 'recording'",
+  )
+  const interruptedStmt = db.prepare("UPDATE sittings SET status = 'pending' WHERE status = 'recording'")
+  const unfinishedStmt = db.prepare<[], SittingRow>(
+    "SELECT * FROM sittings WHERE status NOT IN ('recording', 'done') ORDER BY started_at",
+  )
+  const statusStmt = db.prepare<[string, number]>('UPDATE sittings SET status = ? WHERE id = ?')
+  const lineStmt = db.prepare<[number, number, number, string, string, string | null, string, string]>(
+    `INSERT INTO transcript_lines (sitting_id, started_at, ended_at, discord_id, discord_name, character, text, marks)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+  const linesStmt = db.prepare<[number], TranscriptLineRow>(
+    'SELECT * FROM transcript_lines WHERE sitting_id = ? ORDER BY started_at, id',
+  )
+
+  return {
+    start: (goblinSessionId, startedAt) =>
+      toSitting(byIdStmt.get(Number(insertStmt.run(goblinSessionId, startedAt).lastInsertRowid))!),
+    byId: (id) => {
+      const row = byIdStmt.get(id)
+      return row ? toSitting(row) : undefined
+    },
+    saveHeard: (id, heard) => {
+      heardStmt.run(JSON.stringify(heard.speakers), JSON.stringify(heard.names), heard.undecoded, id)
+    },
+    finish: (id, endedAt) => {
+      finishStmt.run(endedAt, id)
+    },
+    closeInterrupted: () => {
+      interruptedStmt.run()
+    },
+    unfinished: () => unfinishedStmt.all().map(toSitting),
+    setStatus: (id, status) => {
+      statusStmt.run(status, id)
+    },
+    saveLines: db.transaction((id: number, lines: TranscriptLine[]) => {
+      for (const line of lines)
+        lineStmt.run(id, line.startedAt, line.endedAt, line.discordId, line.name, line.as, line.text, JSON.stringify(line.marks))
+      statusStmt.run('written', id)
+    }),
+    lines: (id) =>
+      linesStmt.all(id).map((row) => ({
+        startedAt: row.started_at,
+        endedAt: row.ended_at,
+        discordId: row.discord_id,
+        name: row.discord_name,
+        as: row.character,
+        text: row.text,
+        marks: JSON.parse(row.marks) as string[],
+      })),
   }
 }
 

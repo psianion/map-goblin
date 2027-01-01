@@ -27,7 +27,7 @@ export const campaign = guildOnly(
     .setDescription('Campaign administration')
     .addSubcommand((sub) => sub.setName('setup').setDescription('Register a goblin campaign to this guild'))
     .addSubcommand((sub) =>
-      sub.setName('settings').setDescription('Set the member role, the D&D Beyond link and the cover image'),
+      sub.setName('settings').setDescription('Set the member role, D&D Beyond link, cover image and transcript'),
     )
     .addSubcommand((sub) => sub.setName('status').setDescription('Show the campaign status board'))
     .addSubcommand((sub) =>

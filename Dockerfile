@@ -9,6 +9,8 @@ COPY canvas/package.json ./canvas/package.json
 COPY packages/core/package.json ./packages/core/package.json
 COPY packages/mechanics/package.json ./packages/mechanics/package.json
 COPY packages/ui/package.json ./packages/ui/package.json
+# The install reads every patch the root package.json lists, whichever package it is for.
+COPY patches ./patches
 RUN pnpm install --frozen-lockfile
 
 COPY . .

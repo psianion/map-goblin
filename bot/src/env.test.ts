@@ -25,6 +25,13 @@ describe('parseEnv', () => {
     expect([...parseEnv({ ...good, DEV_FEATURES: 'map, ping ,' }).DEV_FEATURES]).toEqual(['map', 'ping'])
   })
 
+  it('takes TRANSCRIBER_URL when given, and reads empty as unset', () => {
+    expect(parseEnv(good).TRANSCRIBER_URL).toBeUndefined()
+    expect(parseEnv({ ...good, TRANSCRIBER_URL: '' }).TRANSCRIBER_URL).toBeUndefined()
+    expect(parseEnv({ ...good, TRANSCRIBER_URL: 'http://transcriber:8790' }).TRANSCRIBER_URL).toBe('http://transcriber:8790')
+    expect(() => parseEnv({ ...good, TRANSCRIBER_URL: 'transcriber' })).toThrowError(/TRANSCRIBER_URL/)
+  })
+
   it.each(Object.keys(good))('fails naming the missing field %s', (field) => {
     const partial = { ...good, [field]: undefined }
     expect(() => parseEnv(partial)).toThrowError(new RegExp(field))

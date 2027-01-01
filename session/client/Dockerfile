@@ -15,6 +15,8 @@ COPY packages/ui/package.json ./packages/ui/package.json
 COPY canvas/package.json ./canvas/
 COPY session/client/package.json ./session/client/
 COPY session/server/package.json ./session/server/
+# The install reads every patch the root package.json lists, whichever package it is for.
+COPY patches ./patches
 RUN pnpm install --frozen-lockfile --filter @dnd/session-client...
 
 COPY packages/core ./packages/core

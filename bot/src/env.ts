@@ -37,6 +37,9 @@ const schema = z.object({
   GOBLIN_ADMIN_PASS: z.string().min(1),
   PUBLIC_TABLE_URL: z.string().url(),
   BOT_DATA: z.string().min(1),
+  /** The speech-to-text service. Unset = no voice transcripts: the bot joins no call. Empty reads
+   * as unset, because that is what compose passes when nobody set it. */
+  TRANSCRIBER_URL: z.preprocess((raw) => raw || undefined, z.string().url().optional()),
   // Comma-separated command names; a dev-only command syncs only when listed here.
   DEV_FEATURES: z
     .string()

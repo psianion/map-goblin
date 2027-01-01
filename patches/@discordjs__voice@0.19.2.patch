@@ -1,0 +1,30 @@
+diff --git a/dist/index.js b/dist/index.js
+index 63c6dfbaeb145f4ec332784ce5a80bb534fb8905..31a96efbf07c1bcf08908028977fec76b4af734d 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -957,8 +957,8 @@ var DAVESession = class extends import_node_events2.EventEmitter {
+         this.consecutiveFailures++;
+         this.emit("debug", `Failed to decrypt a packet (${this.consecutiveFailures} consecutive fails)`);
+         if (this.consecutiveFailures > this.failureTolerance) {
+-          if (this.lastTransitionId) this.recoverFromInvalidTransition(this.lastTransitionId);
+-          else throw error;
++          if (this.lastTransitionId === void 0) throw error;
++          this.recoverFromInvalidTransition(this.lastTransitionId);
+         }
+       } else if (this.reinitializing) {
+         this.emit("debug", "Failed to decrypt a packet (reinitializing session)");
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 4a5678cf6efbd76a00efaa0c1218aa6fb8cccffe..693d6322b3ef320eecd304e0ae0735ef94cc4673 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -897,8 +897,8 @@ var DAVESession = class extends EventEmitter2 {
+         this.consecutiveFailures++;
+         this.emit("debug", `Failed to decrypt a packet (${this.consecutiveFailures} consecutive fails)`);
+         if (this.consecutiveFailures > this.failureTolerance) {
+-          if (this.lastTransitionId) this.recoverFromInvalidTransition(this.lastTransitionId);
+-          else throw error;
++          if (this.lastTransitionId === void 0) throw error;
++          this.recoverFromInvalidTransition(this.lastTransitionId);
+         }
+       } else if (this.reinitializing) {
+         this.emit("debug", "Failed to decrypt a packet (reinitializing session)");

@@ -89,6 +89,9 @@ export interface SessionRunnerDeps {
   /** The picture the replay card carries: the campaign's cover, else the parchment tile. Never
    * throws (goblin/cover.ts). Injected because the runner holds no admin pass to refresh seats. */
   campaignBanner: (campaign: Campaign) => Promise<{ file: AttachedFile; url: string }>
+  /** Told of every table being watched, frame by frame, and when it is over: the voice
+   * transcript goes by it. Left out when transcripts are not set up. */
+  watcher?: { event: (row: BotSession, event: GoblinEvent) => void; ended: (goblinSessionId: string) => void }
   throttleMs?: number
   logger?: Pick<typeof defaultLog, 'warn' | 'info'>
 }
@@ -382,6 +385,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
       }
       stats.apply(event)
       saveStats()
+      deps.watcher?.event(row, event)
       if (event.type === 'initiative') entry.encounter = event.state
       followTable(entry, event)
       // Every scene the snapshot lists, not just the active one: a resumed runner comes back on
@@ -584,6 +588,7 @@ export function createSessionRunner(deps: SessionRunnerDeps): SessionRunner {
     entry?.stopLog()
     entry?.observer.stop()
     running.delete(sessionId)
+    deps.watcher?.ended(sessionId)
 
     const before = deps.sessions.byId(sessionId)
     if (before?.endedAt !== null && before?.recap) return before.recap

@@ -197,4 +197,32 @@ export const MIGRATIONS: readonly string[] = [
     ALTER TABLE lfg_applications ADD COLUMN availability TEXT;
     ALTER TABLE feedback ADD COLUMN category TEXT;
   `,
+  // v18: the voice transcript. The switch is the campaign's and starts off. A sitting is one
+  // stay of the bot in a voice call; its status says how far the transcript has come, which is
+  // what a restarted bot picks up from. speakers and names are JSON, captured during the call:
+  // seats and tokens may be gone by the time the text is written.
+  `
+    ALTER TABLE campaigns ADD COLUMN transcript INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE IF NOT EXISTS sittings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      goblin_session_id TEXT NOT NULL REFERENCES sessions (goblin_session_id),
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER,
+      status TEXT NOT NULL DEFAULT 'recording',
+      speakers TEXT NOT NULL DEFAULT '{}',
+      names TEXT NOT NULL DEFAULT '[]',
+      undecoded INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS transcript_lines (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sitting_id INTEGER NOT NULL REFERENCES sittings (id),
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER NOT NULL,
+      discord_id TEXT NOT NULL,
+      discord_name TEXT NOT NULL,
+      character TEXT,
+      text TEXT NOT NULL,
+      marks TEXT NOT NULL DEFAULT '[]'
+    );
+  `,
 ]
