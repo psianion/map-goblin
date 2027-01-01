@@ -82,13 +82,21 @@ describe('Dock', () => {
   // F21: arming placement gave no cue and the next click dropped a second Bram.
   it('folds the dock and names the armed placement, Esc and all', () => {
     useSessionStore.setState({
-      session: { activeSceneId: 'a', scenes: [], players: [], modules: { tokens: { library: { bram: { id: 'bram', name: 'Bram' } }, byScene: {} } } } as never,
+      session: {
+        activeSceneId: 'a',
+        scenes: [],
+        players: [],
+        modules: { tokens: { library: { bram: { id: 'bram', name: 'Bram', kind: 'pc' }, gob: { id: 'gob', name: 'Goblin', kind: 'monster' } }, byScene: {} } },
+      } as never,
     });
     useTableShell.setState({ dockTab: 'tokens', lastDockTab: 'tokens' });
     render(<Dock />);
     act(() => useTokenInteraction.getState().setPlacing('bram'));
     expect(useTableShell.getState().dockTab).toBeNull();
     expect(screen.getByTestId('armed-chip').textContent).toBe('Placing Bram: click the map, Alt hides it, Esc stops');
+    // A monster lands hidden, so Alt is what shows it.
+    act(() => useTokenInteraction.getState().setPlacing('gob'));
+    expect(screen.getByTestId('armed-chip').textContent).toBe('Placing Goblin hidden: click the map, Alt shows it, Esc stops');
     act(() => useTokenInteraction.getState().setPlacing(null));
     expect(screen.queryByTestId('armed-chip')).toBeNull();
     act(() => useSessionStore.setState({ session: null }));

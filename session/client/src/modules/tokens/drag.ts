@@ -23,6 +23,7 @@ import {
   notYourTurn,
   snap,
   type Token,
+  type TokenDef,
   type TokenSize,
   type TokensState,
 } from '@dnd/mechanics/tokens';
@@ -81,8 +82,8 @@ interface TokenInteraction {
   hoverFromRail: boolean;
   /** The pointer has crossed the map, so `lastMapPoint` has an answer. */
   pointed: boolean;
-  /** The next placement lands hidden (Alt held on the drop, or the Tokens tab's arm). */
-  placeHidden: boolean;
+  /** Alt was held on the tile's arming click: the next placement lands the other way round (`landsHidden`). */
+  placeFlipped: boolean;
   /**
    * The selection's card is open (M1, M2): only a click that did not move a token opens it,
    * through the one opener (`opener.ts`). Selecting alone leaves it shut; a drag that moves shuts it.
@@ -118,7 +119,7 @@ export const useTokenInteraction = create<TokenInteraction>()((set, get) => ({
   hoveredId: null,
   hoverFromRail: false,
   pointed: false,
-  placeHidden: false,
+  placeFlipped: false,
   cardOpen: false,
   railOpen: null,
   railPeek: null,
@@ -136,9 +137,9 @@ export const useTokenInteraction = create<TokenInteraction>()((set, get) => ({
   setHovered: (hoveredId, hoverFromRail = false) => {
     if (get().hoveredId !== hoveredId || get().hoverFromRail !== hoverFromRail) set({ hoveredId, hoverFromRail });
   },
-  setPlacing: (placingDefId, hidden = false) => {
+  setPlacing: (placingDefId, flipped = false) => {
     usePlacePoint.setState({ at: null });
-    set({ placingDefId, placeHidden: placingDefId ? hidden : false });
+    set({ placingDefId, placeFlipped: placingDefId ? flipped : false });
   },
   setDraggingId: (draggingId) => set({ draggingId }),
 }));
@@ -163,6 +164,15 @@ export interface PlacePoint {
  * Its own store, as `useDragPoint` is: only the token layer's preview reads it.
  */
 export const usePlacePoint = create<{ at: PlacePoint | null }>()(() => ({ at: null }));
+
+/**
+ * Whether a placement of this type lands hidden. A monster or an NPC does, for the DM to show once
+ * the scene is ready; a character lands shown, or its own player could not see it. Alt, on the
+ * tile's arming click or held at the click or the drop, turns that round.
+ */
+export function landsHidden(def: Pick<TokenDef, 'kind'> | undefined, flipped = false): boolean {
+  return (!!def && def.kind !== 'pc') !== flipped;
+}
 
 /** The drag type a library tile carries onto the map (board 12: drag a tile to place it). */
 export const TOKEN_DEF_DRAG = 'application/x-gg-token-def';
@@ -431,15 +441,18 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     e.preventDefault();
   };
 
+  const defOf = (defId: string): TokenDef | undefined =>
+    (useSessionStore.getState().session?.modules.tokens as TokensState | undefined)?.library?.[defId];
   /** The preview follows the pointer with this type in hand; none while a tool has the map. */
-  const hold = (defId: string | null, e: MouseEvent, hidden: boolean): void =>
-    usePlacePoint.setState({ at: defId && !isToolActive() ? { defId, ...worldOf(e), hidden } : null });
+  const hold = (defId: string | null, e: MouseEvent, flipped: boolean): void =>
+    usePlacePoint.setState({ at: defId && !isToolActive() ? { defId, ...worldOf(e), hidden: landsHidden(defOf(defId), flipped) } : null });
   const letGo = (): void => usePlacePoint.setState({ at: null });
   /** Alt pressed or let go over the map, with the pointer still. */
   const onAlt = (e: KeyboardEvent): void => {
     const { at } = usePlacePoint.getState();
     if (e.key !== 'Alt' || !at) return;
-    usePlacePoint.setState({ at: { ...at, hidden: useTokenInteraction.getState().placeHidden || e.type === 'keydown' } });
+    const flipped = useTokenInteraction.getState().placeFlipped || e.type === 'keydown';
+    usePlacePoint.setState({ at: { ...at, hidden: landsHidden(defOf(at.defId), flipped) } });
   };
 
   const onDown = (e: PointerEvent) => {
@@ -447,17 +460,17 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     // click, and token input stands down rather than racing it.
     if (e.button !== 0 || isToolActive()) return;
     const { x, y } = worldOf(e);
-    const { placingDefId, placeHidden, setPlacing, select, toggleSelected } = useTokenInteraction.getState();
+    const { placingDefId, placeFlipped, setPlacing, select, toggleSelected } = useTokenInteraction.getState();
 
     if (placingDefId) {
-      // The server snaps and mints the id. Alt on the click places hidden, as Alt on a drop does.
+      // The server snaps and mints the id. A monster or an NPC lands hidden and a character shown;
+      // Alt on the click turns that round, as Alt on a drop does (`landsHidden`).
       // On a map of several levels the token stands on the level the DM is looking at.
       const levelId = activeLevel();
-      send('place', { defId: placingDefId, x, y, ...(levelId ? { levelId } : {}), ...(placeHidden || e.altKey ? { hidden: true } : {}) });
+      const def = defOf(placingDefId);
+      send('place', { defId: placingDefId, x, y, ...(levelId ? { levelId } : {}), ...(landsHidden(def, placeFlipped || e.altKey) ? { hidden: true } : {}) });
       // A monster or an NPC stays in hand for the next click. A character stands on a scene once,
       // so it is put down, as is a type the library no longer has.
-      const tokens = useSessionStore.getState().session?.modules.tokens as TokensState | undefined;
-      const def = tokens?.library?.[placingDefId];
       if (!def || def.kind === 'pc') setPlacing(null);
       claim(e);
       return;
@@ -510,8 +523,8 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
 
   const onMove = (e: PointerEvent) => {
     if (!drag) {
-      const { placingDefId, placeHidden } = useTokenInteraction.getState();
-      if (placingDefId) hold(e.pointerType === 'touch' ? null : placingDefId, e, placeHidden || e.altKey);
+      const { placingDefId, placeFlipped } = useTokenInteraction.getState();
+      if (placingDefId) hold(e.pointerType === 'touch' ? null : placingDefId, e, placeFlipped || e.altKey);
       // Hover only feeds `nameplate: 'hover'`; a plain read, never a claim on the gesture.
       if (e.buttons === 0) {
         const { x, y } = worldOf(e);
@@ -599,7 +612,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
   };
 
   // Table v2 (board 12) — a library tile dragged onto the map places its def where it drops;
-  // Alt on the drop places it hidden. DM only: `place` is the DM's command anyway.
+  // Alt on the drop turns round whether it lands hidden. DM only: `place` is the DM's command anyway.
   const carriesDef = (e: DragEvent): boolean => !!e.dataTransfer?.types.includes(TOKEN_DEF_DRAG);
   const onDragOver = (e: DragEvent) => {
     if (!carriesDef(e)) return;
@@ -615,7 +628,7 @@ export function attachTokenInput(engine: RenderEngine, layer: TokenLayer): () =>
     const rect = canvas.getBoundingClientRect();
     const { x, y } = engine.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
     const levelId = activeLevel();
-    send('place', { defId, x, y, ...(levelId ? { levelId } : {}), ...(e.altKey ? { hidden: true } : {}) });
+    send('place', { defId, x, y, ...(levelId ? { levelId } : {}), ...(landsHidden(defOf(defId), e.altKey) ? { hidden: true } : {}) });
   };
 
   canvas.addEventListener('pointerdown', onDown, true);

@@ -39,7 +39,7 @@ import { seatColour } from '../../shell/seatColour';
 import { DiscordAvatar } from '../../shell/top/DiscordAvatar';
 import { isGuest, pickablePlayers, withoutSupersededSeats } from '../../shell/top/roster';
 import { showOnLevel } from '../map/levels';
-import { TOKEN_DEF_DRAG, lastMapPoint, useTokenInteraction } from './drag';
+import { TOKEN_DEF_DRAG, landsHidden, lastMapPoint, useTokenInteraction } from './drag';
 import { NumberedName } from './NumberedName';
 import { HP_LABEL, KIND_LABEL, NAMEPLATE_LABEL, filterLibrary, hpDanger, kindOf, placedCounts, sceneTokens, sendTokens, tableFlags, type LibraryFilter } from './play';
 import { usePreppedEncounters } from './prepped';
@@ -477,7 +477,11 @@ function LibraryView({ morph }: { morph: Morph }) {
   const counts = placedCounts(tokens);
   const armed = placingDefId ? state?.library?.[placingDefId] : undefined;
   const edit = (defId?: string) => morph(defId ?? null, () => useTokensTab.setState({ typeEditor: defId ? { defId } : {} }));
-  const hint = armed ? `Click the map to place ${armed.name}. Hold Alt to place it hidden.` : 'Drag a tile onto the map, or click it and then click the map.';
+  const hint = !armed
+    ? 'Drag a tile onto the map, or click it and then click the map. Monsters and NPCs land hidden from the players.'
+    : landsHidden(armed)
+      ? `Click the map to place ${armed.name}, hidden from the players. Hold Alt to place it shown.`
+      : `Click the map to place ${armed.name}. Hold Alt to place it hidden.`;
 
   return (
     <>

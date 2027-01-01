@@ -59,7 +59,7 @@ One ghost container on the token layer (`mountTokenLayer`), above the tokens, bu
 - Position: `snap(x, def.size)`, `snap(y, def.size)` from `@dnd/mechanics`, the same snap `place` applies.
 - **Click-to-place:** shown while `placingDefId` is set and the pointer is over the map; follows `pointermove`. A monster stays in hand after a click, so the ghost stays and takes the next colour when the new token comes back.
 - **Dragged tile:** `dragover` cannot read the dragged id, so `LibTile` records it on `dragstart` and clears it on `dragend` (one field beside `placingDefId`). The ghost follows `dragover` and goes on `dragleave`, `drop` and `dragend`.
-- **Hidden:** with Alt held or `placeHidden`, the ghost carries the eye-slash badge.
+- **Hidden:** a monster or an NPC placed from the dock lands hidden from the players, and its ghost carries the eye-slash badge; the DM shows it when the scene is ready. Alt, held or on the tile's arming click, places it shown. A character is the other way round.
 - **Not shown:** touch pointers, while another tool is armed (`isToolActive()`), in a replay, with the pointer off the map.
 - Rebuilt only when the type, its ring or the hidden flag changes; a pointer move only sets its position.
 

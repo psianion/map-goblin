@@ -6,7 +6,7 @@
 import { useMemo } from 'react';
 import type { TokensState } from '@dnd/mechanics/tokens';
 import { BRUSH_DETAIL } from '../../modules/fog/brush';
-import { useTokenInteraction } from '../../modules/tokens/drag';
+import { landsHidden, useTokenInteraction } from '../../modules/tokens/drag';
 import { useSessionStore } from '../../session/store';
 import { toolLabel, useActiveTool, type ToolId } from '../../session/tools';
 import { isReopeningDock, useTableShell } from '../tableShell';
@@ -82,7 +82,7 @@ export interface ArmedTool {
  * What is armed, or null when nothing is that the dock speaks for. A dock tool goes before a
  * token placement: the tool has the pointer while both are armed, and Esc puts it down first.
  */
-export function armedTool(placingName: string | null, activeTool: ToolId | null, toolDetail: string | null): ArmedTool | null {
+export function armedTool(placingName: string | null, activeTool: ToolId | null, toolDetail: string | null, placingHides = false): ArmedTool | null {
   const tool = activeTool ? DOCK_TOOLS[activeTool] : undefined;
   if (activeTool && tool) {
     const what = tool.what(toolDetail);
@@ -91,10 +91,11 @@ export function armedTool(placingName: string | null, activeTool: ToolId | null,
   if (placingName !== null) {
     return {
       tab: PLACING_TAB,
-      text: `Placing ${placingName}: click the map, Alt hides it, Esc stops`,
+      // A monster or an NPC lands hidden, so Alt is what shows it (`landsHidden`).
+      text: placingHides ? `Placing ${placingName} hidden: click the map, Alt shows it, Esc stops` : `Placing ${placingName}: click the map, Alt hides it, Esc stops`,
       short: `Placing ${placingName}`,
       name: `Placing ${placingName}`,
-      hint: 'Click the map to place it. Hold Alt to place it hidden.',
+      hint: placingHides ? 'Click the map to place it, hidden from the players. Hold Alt to place it shown.' : 'Click the map to place it. Hold Alt to place it hidden.',
       folds: true,
     };
   }
@@ -109,9 +110,12 @@ export function useArmedTool(): ArmedTool | null {
   const placingName = useSessionStore((s) =>
     placingDefId ? ((s.session?.modules.tokens as TokensState | undefined)?.library?.[placingDefId]?.name ?? 'a token') : null,
   );
+  const placingHides = useSessionStore((s) =>
+    placingDefId ? landsHidden((s.session?.modules.tokens as TokensState | undefined)?.library?.[placingDefId]) : false,
+  );
   const activeTool = useActiveTool((s) => s.activeTool);
   const toolDetail = useActiveTool((s) => s.toolDetail);
-  return useMemo(() => armedTool(placingName, activeTool, toolDetail), [placingName, activeTool, toolDetail]);
+  return useMemo(() => armedTool(placingName, activeTool, toolDetail, placingHides), [placingName, activeTool, toolDetail, placingHides]);
 }
 
 /** Put down whatever the dock armed; with `keep`, all but that tab's own. */

@@ -26,7 +26,7 @@ test.describe('@play tokens and combat', () => {
     await expect(player.getByTestId('token-card-claim')).toHaveCount(0);
   });
 
-  test('token card HP and conditions, and Alt-drag places hidden', async ({ hostSession }) => {
+  test('token card HP and conditions, and a dragged monster lands hidden', async ({ hostSession }) => {
     const { page } = hostSession;
     // The Invite card lies over the middle of the map, where the token's card opens, until it is put away.
     await page.getByTestId('invite-card-hide').click();
@@ -40,9 +40,7 @@ test.describe('@play tokens and combat', () => {
 
     const tile = page.getByTestId('token-tile').filter({ hasText: 'Ogre' });
     const canvas = page.getByTestId('game-canvas');
-    await page.keyboard.down('Alt');
     await tile.dragTo(canvas, { targetPosition: await worldPoint(page, DEMO_CELL.x, DEMO_CELL.y) });
-    await page.keyboard.up('Alt');
 
     // Picked where the token actually stands, not where the drop aimed: the drop snaps to a
     // cell, and a map light may sit at the aimed pixel (a token under the pointer wins anyway).
@@ -128,7 +126,7 @@ test.describe('@play arming and the round', () => {
     await page.keyboard.press('3');
     await page.getByTestId('tokens-view-library').click();
     await page.getByTestId('token-tile').first().click();
-    await expect(page.getByTestId('armed-chip')).toContainText('click the map, Alt hides it, Esc stops');
+    await expect(page.getByTestId('armed-chip')).toContainText(/click the map, Alt (hides|shows) it, Esc stops/);
     await expect(page.locator('[data-testid^="dock-body-"]')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('armed-chip')).toHaveCount(0);

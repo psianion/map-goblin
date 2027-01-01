@@ -20,7 +20,7 @@ vi.mock('../../session/auth', async (real) => ({ ...(await real<object>()), getS
 vi.mock('../../renderer/camera', async (real) => ({ ...(await real<object>()), frameWorldPoint }));
 
 beforeEach(() => {
-  useTokenInteraction.setState({ selectedId: null, selectedIds: [], placingDefId: null, placeHidden: false });
+  useTokenInteraction.setState({ selectedId: null, selectedIds: [], placingDefId: null, placeFlipped: false });
   useTokensTab.setState({ view: 'party', seatId: null, seatPanel: null, typeEditor: null, libraryFilter: 'all', librarySearch: '' });
   useTokenInteraction.setState({ pointed: false });
   resetScenePrep();
@@ -255,7 +255,7 @@ describe('Library view', () => {
     expect(names()).toEqual(['yara']);
   });
 
-  it('a tile carries its def for a drop on the map, a click arms placing (Alt: hidden), and the hint names it', () => {
+  it('a tile carries its def for a drop on the map, a click arms placing (Alt: the other way round), and the hint names it', () => {
     seat({ tokens: tokensState(onMap, library) });
     render(<TokensTab />);
     const tile = screen.getAllByTestId('token-tile')[0];
@@ -271,8 +271,8 @@ describe('Library view', () => {
     fireEvent.dragEnd(goblin);
     expect(dragged()).toBeNull();
     fireEvent.click(screen.getAllByTestId('token-tile')[1], { altKey: true });
-    expect(useTokenInteraction.getState()).toMatchObject({ placingDefId: 'gob', placeHidden: true });
-    expect(screen.getByTestId('tokens-arm-hint').textContent).toBe('Click the map to place Goblin. Hold Alt to place it hidden.');
+    expect(useTokenInteraction.getState()).toMatchObject({ placingDefId: 'gob', placeFlipped: true });
+    expect(screen.getByTestId('tokens-arm-hint').textContent).toBe('Click the map to place Goblin, hidden from the players. Hold Alt to place it shown.');
     fireEvent.click(screen.getAllByTestId('token-tile')[1]);
     expect(useTokenInteraction.getState().placingDefId).toBeNull();
   });

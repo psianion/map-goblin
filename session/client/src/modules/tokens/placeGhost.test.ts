@@ -45,7 +45,7 @@ describe('the preview of a token being placed', () => {
   });
   afterEach(() => {
     unmount();
-    useTokenInteraction.setState({ placingDefId: null, draggedDefId: null, placeHidden: false, hoveredId: null });
+    useTokenInteraction.setState({ placingDefId: null, draggedDefId: null, placeFlipped: false, hoveredId: null });
     useActiveTool.getState().setActiveTool(null);
   });
 
@@ -102,17 +102,35 @@ describe('the preview of a token being placed', () => {
     expect(ghost()!.children.some((c) => (c as { text?: string }).text === 'G3')).toBe(true);
   });
 
-  it('carries the hidden badge while Alt is held, and throughout when armed hidden', () => {
+  it('carries the hidden badge for a monster and not for a character; Alt, held or on the arming click, turns that round', () => {
     arm('gob');
     pointer('pointermove', 1, 1);
-    expect(hidden()).toBe(false);
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' }));
     expect(hidden()).toBe(true);
-    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' }));
     expect(hidden()).toBe(false);
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' }));
+    expect(hidden()).toBe(true);
     arm('gob', true);
     pointer('pointermove', 1, 1);
+    expect(hidden()).toBe(false);
+    arm('bram');
+    pointer('pointermove', 1, 1);
+    expect(hidden()).toBe(false);
+    pointer('pointermove', 1, 1, { altKey: true });
     expect(hidden()).toBe(true);
+  });
+
+  it('places a monster hidden on a plain click and shown with Alt; a character the other way round', () => {
+    arm('gob');
+    pointer('pointerdown', 2.2, 2.2);
+    pointer('pointerdown', 4.2, 2.2, { altKey: true });
+    arm('bram');
+    pointer('pointerdown', 6.2, 2.2);
+    expect(sent(spy)).toEqual([
+      ['tokens', 'place', { defId: 'gob', x: 2.2, y: 2.2, hidden: true }],
+      ['tokens', 'place', { defId: 'gob', x: 4.2, y: 2.2 }],
+      ['tokens', 'place', { defId: 'bram', x: 6.2, y: 2.2 }],
+    ]);
   });
 
   it('goes when put down, when a tool is armed, and when the pointer leaves the map; a touch has none', () => {
@@ -142,14 +160,15 @@ describe('the preview of a token being placed', () => {
     useTokenInteraction.setState({ draggedDefId: 'gob' });
     drag('dragover', 3.2, 4.9);
     expect(at()).toEqual([3.5, 4.5]);
-    drag('dragover', 3.2, 4.9, true);
     expect(hidden()).toBe(true);
+    drag('dragover', 3.2, 4.9, true);
+    expect(hidden()).toBe(false);
     drag('dragleave');
     expect(ghost()).toBeNull();
     drag('dragover', 5.2, 4.9);
     drag('drop', 5.2, 4.9);
     expect(ghost()).toBeNull();
-    expect(sent(spy)).toEqual([['tokens', 'place', { defId: 'gob', x: 5.2, y: 4.9 }]]);
+    expect(sent(spy)).toEqual([['tokens', 'place', { defId: 'gob', x: 5.2, y: 4.9, hidden: true }]]);
 
     useTokenInteraction.setState({ draggedDefId: 'bram' });
     drag('dragover', 1, 1);
