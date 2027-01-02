@@ -2,9 +2,8 @@
 // the reason under a control. Widths and row counts come from rules.ts.
 
 import type { CSSProperties, ReactNode } from 'react';
-import { cn } from '@dnd/ui';
+import { cn, useSideScroll } from '@dnd/ui';
 import { rem, type CardSize, type ColumnSize, type ZoneSize } from './rules';
-import { useSideScroll } from './useSideScroll';
 import './dock.css';
 
 /** Grey 11 px text on a 14 px line: hints, reasons, captions. */

@@ -19,6 +19,7 @@ import {
   Seg,
   SelectRow,
   cn,
+  useSideScroll,
 } from '@dnd/ui';
 import { notify } from '@dnd/ui/toast';
 import { Plus, Trash2, X } from '@dnd/ui/icons';
@@ -30,7 +31,6 @@ import { Tip } from '../../replay/Tip';
 import { trySendCommand, useModuleState, useSessionStore } from '../../session/store';
 import { BARE_SELECT, CARD, CardRow, ColumnList, NOTE, Reason, SEG_WIDE, SMALL_PRIMARY, Zone, Zones } from '../../shell/dock/parts';
 import { DICE_CARDS, DICE_COLUMNS, DICE_ZONES, rem, requestCard } from '../../shell/dock/rules';
-import { useSideScroll } from '../../shell/dock/useSideScroll';
 import { useWhenHidden } from '../../shell/dock/useWhenHidden';
 import { pickablePlayers, withoutSupersededSeats } from '../../shell/top/roster';
 import { CATALOGUE, conditionLabel, parseWhole, sendTokens } from '../tokens/play';

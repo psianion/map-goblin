@@ -1,3 +1,5 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { useStore } from '@/store/store';
@@ -8,6 +10,7 @@ import { RegistryProvider } from '@/editor/shell/RegistryProvider';
 import { resetShell, useShell } from '@/editor/shell/shellStore';
 import { registry, type ObjectOf } from '@/editor/registry';
 import { Dock } from './Dock';
+import { pickTool } from './hooks';
 import { Slot } from './Slot';
 import { ToolPanel } from './ToolPanel';
 
@@ -118,6 +121,49 @@ describe('Dock', () => {
     expect(columns(getByTestId('shell-dock'))).toEqual(['level', 'layers']);
     act(() => useShell.getState().setLastTool('floor'));
     expect(columns(getByTestId('shell-dock'))).toEqual(['level', 'layers', 'family', 'look']);
+  });
+});
+
+describe('the dock never cuts anything off', () => {
+  /** Every tool in the registry, and each of its Set up tabs. */
+  const fronts = registry.tools.flatMap((t) => [null, ...(t.tabs ?? [])].map((tab) => ({ tool: t, tab, name: tab ? `${t.label}, ${tab.label}` : t.label })));
+  const front = ({ tool, tab }: (typeof fronts)[number]) => {
+    const { getByTestId } = withRegistry(<Dock />);
+    act(() => pickTool(tool));
+    act(() => useShell.getState().setDockTab(tab?.id ?? null));
+    return getByTestId('shell-dock');
+  };
+
+  it.each(fronts)('$name: its columns stand in a row that scrolls, and nothing round them hides', (f) => {
+    const dock = front(f);
+    const all = [...dock.querySelectorAll('[data-composite="dock-column"]')];
+    expect(all.length).toBeGreaterThan(1);
+    const row = dock.querySelector('.dock-scroll')!;
+    for (const col of all) expect(col.parentElement).toBe(row);
+    expect(row.parentElement).toBe(dock);
+    for (const el of [dock, row]) expect(el.className).not.toMatch(/overflow/);
+  });
+
+  it.each(fronts)('$name: a column of pictures is a strip that scrolls', (f) => {
+    const dock = front(f);
+    for (const col of dock.querySelectorAll<HTMLElement>('[data-composite="dock-column"]')) {
+      // A picker shown as its picked tile alone has no row to scroll.
+      for (const t of col.querySelectorAll('[data-slot="tile-thumb"]')) {
+        expect(t.closest('[data-composite="dock-strip"], [data-swatch-picked]'), col.dataset.column).not.toBeNull();
+      }
+    }
+    // The tool's own columns are its pictures, a strip even before the packs bring any.
+    for (const def of f.tab ? (f.tab.columns ?? []) : f.tool.dock) {
+      const { container, unmount } = withRegistry(<def.render tool={f.tool} />);
+      if (container.firstChild) expect(container.querySelector('[data-composite="dock-strip"], [data-swatch-picked]'), def.id).not.toBeNull();
+      unmount();
+    }
+  });
+
+  it('the row’s style scrolls sideways', () => {
+    const css = readFileSync('../packages/ui/src/components/dock-scroll.css', 'utf8');
+    expect(css).toMatch(/\.dock-scroll \{[^}]*overflow: auto hidden;/);
+    expect(readFileSync('src/index.css', 'utf8')).toContain('@dnd/ui/components/dock-scroll.css');
   });
 });
 

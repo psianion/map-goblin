@@ -123,7 +123,7 @@ export const materialOverRooms = defineSetting<boolean>({
   default: false,
   home: 'dock',
   control: 'switch',
-  section: 'Rooms',
+  section: 'Paint over rooms',
   bind: {
     read: (s) => s.tools.settings.material.overRooms === true,
     write: (store, on) =>

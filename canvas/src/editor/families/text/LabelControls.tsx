@@ -13,6 +13,7 @@ import { LABEL_STYLES } from '@dnd/core/src/shared/labelStyles';
 import { removeFreshLabel, takeLabelFocus } from '@dnd/core/src/engine/tools/TextTool';
 import {
   DockColumn,
+  DockStrip,
   SecondaryButton,
   SettingRow,
   Stepper,
@@ -85,29 +86,31 @@ export function StyleTilesColumn() {
   const label = useStore(useShallow((s) => s.tools.settings.label));
   return (
     <DockColumn title="Styles" data-column="styles" data-testid="label-styles">
-      {LABEL_STYLES.map((s) => {
-        const key = s.id ?? CUSTOM;
-        const on = (label.style ?? CUSTOM) === key;
-        return (
-          <Tile
-            key={key}
-            name={s.name}
-            aria-label={s.name}
-            active={on}
-            onClick={() => {
-              const st = useStore.getState();
-              st.updateToolSettings({ label: { ...label, style: s.id, fontSize: s.fontSize, color: s.color === 'ink' ? null : s.color } });
-              if (st.tools.activeTool !== 'text') st.setActiveTool('text');
-            }}
-          >
-            <span
-              className={`absolute inset-0 m-auto flex items-center justify-center text-[12px] text-text ${s.weight === 'bold' ? 'font-semibold' : ''}`}
+      <DockStrip label="Styles">
+        {LABEL_STYLES.map((s) => {
+          const key = s.id ?? CUSTOM;
+          const on = (label.style ?? CUSTOM) === key;
+          return (
+            <Tile
+              key={key}
+              name={s.name}
+              aria-label={s.name}
+              active={on}
+              onClick={() => {
+                const st = useStore.getState();
+                st.updateToolSettings({ label: { ...label, style: s.id, fontSize: s.fontSize, color: s.color === 'ink' ? null : s.color } });
+                if (st.tools.activeTool !== 'text') st.setActiveTool('text');
+              }}
             >
-              {GLYPH[key]}
-            </span>
-          </Tile>
-        );
-      })}
+              <span
+                className={`absolute inset-0 m-auto flex items-center justify-center text-[12px] text-text ${s.weight === 'bold' ? 'font-semibold' : ''}`}
+              >
+                {GLYPH[key]}
+              </span>
+            </Tile>
+          );
+        })}
+      </DockStrip>
     </DockColumn>
   );
 }

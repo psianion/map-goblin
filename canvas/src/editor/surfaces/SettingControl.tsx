@@ -324,6 +324,8 @@ export function DockControl({ meta, value, onChange }: FieldProps): ReactNode {
       />
     );
   }
+  // A plain switch stands alone: the column's caption is its label.
+  if (meta.control === 'switch') return <Switch aria-label={meta.label} checked={value === true} onCheckedChange={(on: boolean) => onChange(on)} />;
   if (meta.control === 'stepper') {
     const range = meta.range;
     return <Stepper label={meta.label} value={Number(value)} onValueChange={onChange} min={range?.min} max={range?.max} step={range?.step} />;

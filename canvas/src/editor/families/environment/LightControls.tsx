@@ -8,6 +8,7 @@ import { useStore } from '@/store/store';
 import { LIGHT_PRESETS, presetDefaults, type LightPresetId } from '@dnd/core/src/store/lightPresets';
 import {
   DockColumn,
+  DockStrip,
   SettingRow,
   Stepper,
   Swatch,
@@ -100,23 +101,25 @@ export function PresetsColumn() {
   const ftPerCell = useStore((s) => s.mapSettings.cellScale.value);
   return (
     <DockColumn title="Presets" data-column="presets" data-testid="light-presets">
-      {LIGHT_PRESETS.map((p) => {
-        const Icon = PRESET_ICON[p.id];
-        const reach = p.bright === p.dim ? `${toFt(p.dim, ftPerCell)} ft` : `${toFt(p.bright, ftPerCell)} / ${toFt(p.dim, ftPerCell)} ft`;
-        return (
-          <Tile
-            key={p.id}
-            name={p.label}
-            aria-label={`${p.label}, ${reach}`}
-            active={p.id === presetId}
-            color={p.darkness ? undefined : p.color}
-            data-tip={reach}
-            onClick={() => useStore.getState().updateLightDefaults(presetDefaults(p))}
-          >
-            <Icon aria-hidden strokeWidth={1.75} className="absolute inset-0 m-auto size-4 text-text" />
-          </Tile>
-        );
-      })}
+      <DockStrip label="Presets">
+        {LIGHT_PRESETS.map((p) => {
+          const Icon = PRESET_ICON[p.id];
+          const reach = p.bright === p.dim ? `${toFt(p.dim, ftPerCell)} ft` : `${toFt(p.bright, ftPerCell)} / ${toFt(p.dim, ftPerCell)} ft`;
+          return (
+            <Tile
+              key={p.id}
+              name={p.label}
+              aria-label={`${p.label}, ${reach}`}
+              active={p.id === presetId}
+              color={p.darkness ? undefined : p.color}
+              data-tip={reach}
+              onClick={() => useStore.getState().updateLightDefaults(presetDefaults(p))}
+            >
+              <Icon aria-hidden strokeWidth={1.75} className="absolute inset-0 m-auto size-4 text-text" />
+            </Tile>
+          );
+        })}
+      </DockStrip>
     </DockColumn>
   );
 }

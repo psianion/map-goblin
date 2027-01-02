@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type FocusEvent, type RefObject } from 'react';
 
 /** How deep an edge fades at most: 32 at 100%. */
 const FADE = '2rem';
@@ -56,4 +56,13 @@ export function useSideScroll<T extends HTMLElement>(): RefObject<T | null> {
     };
   }, []);
   return ref;
+}
+
+/**
+ * A scrolling row's `onFocus`: brings the whole of what Tab lands on into view, clear of the row's
+ * `scroll-padding`. A browser leaves a control that shows in part where it is. Not on a click: the
+ * control would move from under the pointer.
+ */
+export function scrollToFocused(e: FocusEvent<HTMLElement>): void {
+  if (e.target.matches(':focus-visible')) e.target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 }

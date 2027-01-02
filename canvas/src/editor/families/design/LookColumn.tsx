@@ -23,6 +23,7 @@ import { getCatalogEntry } from '@dnd/core/src/assets/packCatalog';
 import {
   AddTile,
   DockColumn,
+  DockStrip,
   Tile,
   Button,
   DropdownMenu,
@@ -38,7 +39,7 @@ import { PackThumbnailCanvas } from '@/editor/PackThumbnailCanvas';
 import { notify } from '@dnd/ui/toast';
 import { MIXED_SWATCH } from '@/editor/models/selectionModel';
 import { ClearWaterSwatch } from '@/editor/ClearWaterSwatch';
-import { TileStrip, WaterColumn } from '@/editor/families/terrain/MaterialsColumn';
+import { WaterColumn } from '@/editor/families/terrain/MaterialsColumn';
 import {
   clearWaterPicked,
   floorCandidates,
@@ -255,13 +256,12 @@ function FloorStrip({ offersWater }: { offersWater: boolean }) {
 
 export function FloorLook({ tool }: Partial<DockColumnProps>) {
   return (
-    // It gives way with the Water column beside it when the dock runs out of room, down to two tiles, and scrolls.
-    <DockColumn title="Look" control={<PresetMenu />} data-column="look" data-testid="design-floor-look" className="min-w-[139px] shrink-[999]">
-      <TileStrip label="Floor look">
+    <DockColumn title="Look" control={<PresetMenu />} data-column="look" data-testid="design-floor-look">
+      <DockStrip label="Floor look">
         <FloorColourTile />
         <FloorStrip offersWater={tool?.id === 'floor'} />
         <AddTile name="From library" onClick={() => openAssets('floor')} />
-      </TileStrip>
+      </DockStrip>
     </DockColumn>
   );
 }
@@ -388,9 +388,11 @@ export function WallLook() {
   const layer = useActiveLayer();
   return (
     <DockColumn title="Look" control={<PresetMenu />} data-column="look" data-testid="design-wall-look">
-      <WallTintTile layer={layer} />
-      <WallSetStrip layer={layer} />
-      <AddTile name="From library" onClick={() => openAssets('wall')} />
+      <DockStrip label="Wall look">
+        <WallTintTile layer={layer} />
+        <WallSetStrip layer={layer} />
+        <AddTile name="From library" onClick={() => openAssets('wall')} />
+      </DockStrip>
     </DockColumn>
   );
 }
