@@ -24,7 +24,7 @@ function ScrollArea({
   )
 }
 
-// A 6px thumb in line-strong on a clear track, 2px in from the edge.
+// The bar in theme/scrollbar.css, drawn by hand: a 4px line that thickens to 8px under the pointer.
 function ScrollBar({
   className,
   orientation = "vertical",
@@ -36,14 +36,14 @@ function ScrollBar({
       data-orientation={orientation}
       orientation={orientation}
       className={cn(
-        "flex touch-none p-0.5 select-none data-[orientation=horizontal]:h-2.5 data-[orientation=horizontal]:flex-col data-[orientation=vertical]:h-full data-[orientation=vertical]:w-2.5",
+        "flex touch-none select-none data-[orientation=horizontal]:h-2.5 data-[orientation=horizontal]:flex-col data-[orientation=vertical]:h-full data-[orientation=vertical]:w-2.5",
         className
       )}
       {...props}
     >
       <ScrollAreaPrimitive.Thumb
         data-slot="scroll-area-thumb"
-        className="relative flex-1 rounded-pill bg-line-strong"
+        className="relative flex-1 rounded-pill border-[3px] border-transparent bg-line-strong bg-clip-padding hover:border hover:bg-text-3 active:border active:bg-text-3"
       />
     </ScrollAreaPrimitive.Scrollbar>
   )

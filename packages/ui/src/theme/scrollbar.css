@@ -1,0 +1,47 @@
+/*
+ * Every scrollbar in the apps: a 4px line on a clear track that thickens to 8px under the
+ * pointer. ScrollArea draws the same bar by hand. Don't set `scrollbar-width` or
+ * `scrollbar-color` on a scroller to restyle it: either one turns these rules off, and the
+ * colour is inherited. `scrollbar-width: none` still hides a bar.
+ */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  min-width: 28px;
+  min-height: 28px;
+  border: 3px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong) padding-box;
+}
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  border-width: 1px;
+  background-color: var(--text-3);
+}
+/* The grip in a text box's corner. */
+::-webkit-resizer {
+  background: linear-gradient(
+    135deg,
+    transparent 52%,
+    var(--line-strong) 52% 60%,
+    transparent 60% 72%,
+    var(--line-strong) 72% 80%,
+    transparent 80%
+  );
+}
+
+/* Firefox has no parts to style: a thin bar in the same grey. */
+@supports not selector(::-webkit-scrollbar) {
+  :root {
+    scrollbar-color: var(--line-strong) transparent;
+  }
+  * {
+    scrollbar-width: thin;
+  }
+}

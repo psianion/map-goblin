@@ -1,5 +1,6 @@
 @import "@dnd/ui/theme/fonts.css";
 @import "@dnd/ui/theme/tokens.css";
+@import "@dnd/ui/theme/scrollbar.css";
 @import "@dnd/ui/primitives/animate.css";
 @import "@dnd/ui/components/colour.css";
 @import "@dnd/ui/toast/toast.css";

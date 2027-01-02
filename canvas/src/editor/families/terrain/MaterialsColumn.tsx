@@ -64,7 +64,7 @@ function Swatches({ kind }: { kind: Exclude<BrushKind, 'water'> }) {
         ref={row}
         role="group"
         aria-label={TITLES[kind]}
-        className="flex gap-3 overflow-x-auto [scrollbar-color:var(--line-strong)_transparent] [scrollbar-width:thin]"
+        className="flex gap-3 overflow-x-auto"
         onWheel={(e) => {
           if (!e.shiftKey && e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
         }}
@@ -105,7 +105,7 @@ export function TileStrip({ label, children }: { label: string; children: ReactN
     <div
       role="group"
       aria-label={label}
-      className="flex gap-1.5 overflow-x-auto [scrollbar-color:var(--line-strong)_transparent] [scrollbar-width:thin]"
+      className="flex gap-1.5 overflow-x-auto"
       onWheel={(e) => {
         if (!e.shiftKey && e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
       }}
