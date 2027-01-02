@@ -1,5 +1,6 @@
 @import '@dnd/ui/theme/fonts.css';
 @import '@dnd/ui/theme/tokens.css';
+@import '@dnd/ui/theme/scrollbar.css';
 @import '@dnd/ui/primitives/animate.css';
 @import '@dnd/ui/components/colour.css';
 @import '@dnd/ui/toast/toast.css';
@@ -17,9 +18,8 @@
 
 @layer base {
   * { border-color: var(--line); outline-color: var(--focus); }
-  html { font-family: theme(fontFamily.sans); color-scheme: light; }
-  html.dark { color-scheme: dark; }
-  body { font-size: 13px; line-height: 1.4; color: var(--text); background: var(--bg) radial-gradient(var(--dot) 1px, transparent 1.2px) 0 0 / 20px 20px; caret-color: var(--text); scrollbar-color: var(--line-strong) transparent; }
+  html { font-family: theme(fontFamily.sans); }
+  body { font-size: 13px; line-height: 1.4; color: var(--text); background: var(--bg) radial-gradient(var(--dot) 1px, transparent 1.2px) 0 0 / 20px 20px; caret-color: var(--text); }
   ::selection { background: color-mix(in srgb, var(--ink) 16%, transparent); }
   :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 }
