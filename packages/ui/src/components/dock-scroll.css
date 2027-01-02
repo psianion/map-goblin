@@ -1,0 +1,20 @@
+/* A row that scrolls sideways once its cards are at their smallest. `useSideScroll` sets how deep
+   each edge fades, by how much is hidden past it: a true ramp, and none where nothing is. */
+.dock-scroll {
+  min-width: 0;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.dock-scroll::-webkit-scrollbar {
+  display: none;
+}
+.dock-scroll[data-more] {
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--fade-left, 0px),
+    #000 calc(100% - var(--fade-right, 0px)),
+    transparent 100%
+  );
+}

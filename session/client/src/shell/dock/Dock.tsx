@@ -1,5 +1,5 @@
 import { Activity, memo, useEffect, useRef, useState } from 'react';
-import { Button, FloatBox, IconKeyButton, cn } from '@dnd/ui';
+import { Button, FloatBox, IconKeyButton, cn, useSideScroll } from '@dnd/ui';
 import { ChevronDown, ChevronUp } from '@dnd/ui/icons';
 import { Tip } from '../../replay/Tip';
 import { useSessionStore } from '../../session/store';
@@ -9,7 +9,6 @@ import { useArmedTool } from './armedTool';
 import { useDockSize } from './dockSize';
 import type { DockTabDef, DockTabId } from './registry';
 import { useDockTabs } from './useDockTabs';
-import { useSideScroll } from './useSideScroll';
 import './dock.css';
 
 const noContext = (): null => null;
