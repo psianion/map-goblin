@@ -20,4 +20,13 @@ describe('LevelList', () => {
     fireEvent.click(screen.getByRole('button', { name: 'L1 Ground' }));
     expect(onValueChange).toHaveBeenCalledWith('1');
   });
+
+  it('scrolls past three rows, and stops a long name at 140 with the whole of it in a tip', () => {
+    const long = { id: '4', label: 'L4 Upper gallery of the drowned saints' };
+    const { container } = render(<LevelList levels={[long, ...levels]} value="4" onValueChange={() => {}} />);
+    for (const c of ['max-h-[61px]', 'overflow-y-auto']) expect(container.firstElementChild!.className.split(' ')).toContain(c);
+    const row = screen.getByRole('button', { name: long.label });
+    expect(row.dataset.tip).toBe(long.label);
+    for (const c of ['max-w-[140px]', 'truncate']) expect(row.firstElementChild!.className.split(' ')).toContain(c);
+  });
 });
