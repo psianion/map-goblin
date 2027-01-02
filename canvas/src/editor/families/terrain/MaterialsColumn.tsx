@@ -12,7 +12,7 @@ import { useStore } from '@/store/store';
 import type { BrushKind, MapBuilderStore } from '@/store/types';
 import { pickMaterial, pickWaterPreset, shownMaterial, shownWaterPreset } from './materialPick';
 import { materialRuns } from './materialRuns';
-import { Caption, DockColumn, Tile } from '@dnd/ui';
+import { Caption, cn, DockColumn, Tile } from '@dnd/ui';
 import { PackThumbnailCanvas } from '@/editor/PackThumbnailCanvas';
 import type { SettingProps } from '@/editor/registry/types';
 import { SwatchPicker } from '@/editor/SwatchPicker';
@@ -64,15 +64,16 @@ function Swatches({ kind }: { kind: Exclude<BrushKind, 'water'> }) {
         ref={row}
         role="group"
         aria-label={TITLES[kind]}
-        className="flex gap-3 overflow-x-auto"
+        // The headings take a line more than the dock has, so a headed strip sits tighter to leave its bar room.
+        className={cn('flex gap-3 overflow-x-auto', headed && '-mt-1')}
         onWheel={(e) => {
           if (!e.shiftKey && e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
         }}
       >
         {runs.map((run) => (
-          <div key={run.group} data-swatch-group={run.group} className="flex shrink-0 flex-col gap-1">
+          <div key={run.group} data-swatch-group={run.group} className="flex shrink-0 flex-col gap-0.5">
             {/* A run with no set keeps the heading's room, so its tiles line up with the rest. */}
-            {headed ? <Caption className="h-4 truncate">{run.group}</Caption> : null}
+            {headed ? <Caption className="h-3 truncate leading-3">{run.group}</Caption> : null}
             <div className="flex gap-1.5">
               {run.ids.map((id) => {
                 const art = materialFillId(id) ?? getBandSet(id)[0]?.id;
