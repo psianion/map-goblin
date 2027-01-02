@@ -12,6 +12,7 @@ import { familyKeyOf, getCatalogEntry } from '@dnd/core/src/assets/packCatalog';
 import {
   AddTile,
   DockColumn,
+  DockStrip,
   SecondaryButton,
   SettingRow,
   Swatch,
@@ -56,6 +57,14 @@ export function CompactSlider({ def, value, onChange }: SettingProps<number>) {
   );
 }
 
+/** Keeps a wheel that means something here from also scrolling the dock; React's own listener is passive and cannot. */
+function keepWheel(el: HTMLElement | null) {
+  if (!el) return;
+  const keep = (e: WheelEvent) => e.preventDefault();
+  el.addEventListener('wheel', keep, { passive: false });
+  return () => el.removeEventListener('wheel', keep);
+}
+
 /**
  * The next stamp's angle as a chip: the wheel over it turns 15°, Shift+wheel 1°, a click
  * puts it back to 0°. The wheel on the map turns it 15° as well (StampScatterTool).
@@ -63,6 +72,7 @@ export function CompactSlider({ def, value, onChange }: SettingProps<number>) {
 export function AngleChip({ def, value, onChange }: SettingProps<number>) {
   return (
     <Button
+      ref={keepWheel}
       variant="outline"
       size="sm"
       className="min-w-12 font-mono tabular-nums"
@@ -205,18 +215,20 @@ export function PropsColumn() {
   const ids = propCandidates(recent, pool, favourites).slice(0, STRIP_TILES);
   return (
     <DockColumn title="Props" data-column="props" data-testid="objects-props">
-      {ids.map((id) => {
-        const name = getCatalogEntry(id)?.label ?? id;
-        const starred = favourites.includes(id) || favourites.includes(familyKeyOf(id));
-        return (
-          <Tile key={id} name={name} aria-label={name} active={pool.includes(id)} onClick={() => pickAssetForTool(id)}>
-            <PackThumbnailCanvas textureId={id} />
-            {starred ? <Star aria-label="Favourite" className="absolute top-[3px] left-[3px] size-2.5 fill-current text-text-2" strokeWidth={0} /> : null}
-            <LightPropBadge assetId={id} />
-          </Tile>
-        );
-      })}
-      <AddTile name="Library" onClick={() => openAssets('object')} />
+      <DockStrip label="Props">
+        {ids.map((id) => {
+          const name = getCatalogEntry(id)?.label ?? id;
+          const starred = favourites.includes(id) || favourites.includes(familyKeyOf(id));
+          return (
+            <Tile key={id} name={name} aria-label={name} active={pool.includes(id)} onClick={() => pickAssetForTool(id)}>
+              <PackThumbnailCanvas textureId={id} />
+              {starred ? <Star aria-label="Favourite" className="absolute top-[3px] left-[3px] size-2.5 fill-current text-text-2" strokeWidth={0} /> : null}
+              <LightPropBadge assetId={id} />
+            </Tile>
+          );
+        })}
+        <AddTile name="Library" onClick={() => openAssets('object')} />
+      </DockStrip>
     </DockColumn>
   );
 }

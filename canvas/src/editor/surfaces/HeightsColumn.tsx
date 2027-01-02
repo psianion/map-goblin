@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { DockColumn, Tile } from '@dnd/ui';
+import { DockColumn, DockStrip, Tile } from '@dnd/ui';
 import { useStore } from '@/store/store';
 import { useShell } from '@/editor/shell/shellStore';
 import { levelDungeons } from '@/editor/models/roomModel';
@@ -47,7 +47,7 @@ export function HeightsColumn() {
   if (!shown) return null;
   return (
     <DockColumn title="Heights" data-column="heights">
-      <div className="flex max-w-[436px] gap-1.5 overflow-x-auto" role="group" aria-label="Heights" data-keys="canvas">
+      <DockStrip label="Heights" gives="last" className="max-w-[436px]" data-keys="canvas">
         {heights.map((h) => {
           const label = heightLabel(h);
           const what = h === 0 ? 'the ground' : `height ${label}`;
@@ -67,7 +67,7 @@ export function HeightsColumn() {
             </Tile>
           );
         })}
-      </div>
+      </DockStrip>
     </DockColumn>
   );
 }

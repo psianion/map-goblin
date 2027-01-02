@@ -1,10 +1,10 @@
 import { useEffect, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Eye, EyeOff, Layers as LayersIcon, Lock, LockOpen, Mountain, Plus, Settings2 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent, type Modifier } from '@dnd-kit/core';
 import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { DockColumn, Tile, Button, cn } from '@dnd/ui';
+import { DockColumn, DockStrip, Tile, Button, cn } from '@dnd/ui';
 import { useStore } from '@/store/store';
 import { TERRAIN_PANEL_ID, type Layer } from '@/store/types';
 import { TerrainAppearanceCommand } from '@/store/commands';
@@ -147,6 +147,9 @@ export function Thumb({ thumbKey, fallback }: { thumbKey: string; fallback: Reac
   return <img className="absolute inset-0 size-full object-cover" src={url} alt="" draggable={false} data-testid="shell-layer-thumb" />;
 }
 
+/** A dragged tile keeps to the strip's line: the strip clips what leaves it. */
+const alongStrip: Modifier = ({ transform }) => ({ ...transform, y: 0 });
+
 const Swatch = ({ fill }: { fill: string }) => <span className="absolute inset-0" style={{ background: fill }} />;
 
 /**
@@ -247,7 +250,8 @@ export function LayersColumn() {
         </>
       }
     >
-      <div className="flex max-w-[436px] gap-1.5 overflow-x-auto" role="group" aria-label="Layers" data-keys="canvas">
+      {/* At its smallest: Background, the line after it and a layer. */}
+      <DockStrip label="Layers" gives="last" least={129} className="max-w-[436px]" data-keys="canvas">
         {background && (
           <LayerTile
             id={background.id}
@@ -284,7 +288,7 @@ export function LayersColumn() {
           />
         )}
         <span role="presentation" className="mx-0.5 h-11 w-px shrink-0 bg-line" />
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+        <DndContext sensors={sensors} modifiers={[alongStrip]} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
           <SortableContext items={ids} strategy={horizontalListSortingStrategy}>
             {shown.map((layer) => {
               const name = layer.name || 'Unnamed layer';
@@ -324,7 +328,7 @@ export function LayersColumn() {
             })}
           </SortableContext>
         </DndContext>
-      </div>
+      </DockStrip>
       <RenameDialog
         open={!!renamed}
         title="Rename layer"

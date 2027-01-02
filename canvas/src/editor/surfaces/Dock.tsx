@@ -1,7 +1,7 @@
-import { forwardRef, useEffect } from 'react';
+import { forwardRef, useEffect, useLayoutEffect } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
-import { DockColumn, FloatBox, IconKeyButton, LevelList, Button } from '@dnd/ui';
+import { DockColumn, FloatBox, IconKeyButton, LevelList, Button, scrollToFocused, useSideScroll } from '@dnd/ui';
 import { useStore } from '@/store/store';
 import type { SettingDef, ToolDef } from '@/editor/registry';
 import { useRegistry } from '@/editor/shell/registryContext';
@@ -126,6 +126,9 @@ function SetupColumn({ tool, tabs }: { tool: ToolDef; tabs: NonNullable<ToolDef[
  * columns, or, with one of its Set up tabs in front, that tab's settings and columns; while
  * a rail tool (Select) is in hand only the last family tool's own columns stay, so a
  * texture pick is still one click away.
+ *
+ * Nothing in it is ever cut off: short of room its picture strips give way first (DockStrip),
+ * then the row of columns scrolls sideways, a fade on the side that has more.
  */
 export const Dock = forwardRef<HTMLDivElement>(function Dock(_props, ref) {
   const { registry } = useRegistry();
@@ -140,28 +143,36 @@ export const Dock = forwardRef<HTMLDivElement>(function Dock(_props, ref) {
   const tab = tabs?.find((t) => t.id === tabId);
   const dockSettings = tool && drawing ? registry.settingsByHome(tool.id, 'dock') : [];
   const columns = tab ? (tab.columns ?? []) : (tool?.dock ?? []);
+  const rowRef = useSideScroll<HTMLDivElement>();
+  // Another tool's columns start from the left.
+  const toolId = tool?.id;
+  useLayoutEffect(() => {
+    if (rowRef.current) rowRef.current.scrollLeft = 0;
+  }, [rowRef, toolId]);
   return (
     // Centred in what the rail and the gutters leave: from 68 to 12 short of the right edge.
     <FloatBox
       ref={ref}
-      className="absolute bottom-10 left-[calc(50%+28px)] flex h-[112px] w-max max-w-[calc(100%-80px)] -translate-x-1/2 overflow-hidden p-0"
+      className="absolute bottom-10 left-[calc(50%+28px)] flex h-[112px] w-max max-w-[calc(100%-80px)] -translate-x-1/2 p-0"
       data-testid="shell-dock"
       data-chrome
       data-keys="canvas"
       aria-label="Dock"
       role="region"
     >
-      <LevelColumn />
-      <LayersColumn />
-      <HeightsColumn />
-      <FamilyColumn tool={tool} />
-      {tool && tabs && <SetupColumn tool={tool} tabs={tabs} />}
-      {tool && <SettingColumns defs={tab ? (tab.settings ?? []) : dockSettings} />}
-      {tool &&
-        columns.map((col) => {
-          const Render = col.render;
-          return <Render key={col.id} tool={tool} />;
-        })}
+      <div ref={rowRef} data-testid="shell-dock-row" className="dock-scroll flex flex-1 scroll-px-8" onFocus={scrollToFocused}>
+        <LevelColumn />
+        <LayersColumn />
+        <HeightsColumn />
+        <FamilyColumn tool={tool} />
+        {tool && tabs && <SetupColumn tool={tool} tabs={tabs} />}
+        {tool && <SettingColumns defs={tab ? (tab.settings ?? []) : dockSettings} />}
+        {tool &&
+          columns.map((col) => {
+            const Render = col.render;
+            return <Render key={col.id} tool={tool} />;
+          })}
+      </div>
     </FloatBox>
   );
 });

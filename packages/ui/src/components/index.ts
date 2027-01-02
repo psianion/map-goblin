@@ -6,6 +6,7 @@ export { Caption } from './Caption';
 export { Chip } from './Chip';
 export { ColourPicker, ColourRow } from './ColourRow';
 export { DockColumn } from './DockColumn';
+export { DockStrip } from './DockStrip';
 export { DownloadPill, type DownloadPillPack } from './DownloadPill';
 export { FloatBox } from './FloatBox';
 export { FlyoutRow } from './FlyoutRow';
