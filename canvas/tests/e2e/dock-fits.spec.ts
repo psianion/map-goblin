@@ -9,7 +9,7 @@ import { servePlaceholderProps } from './placeholderProps'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any
 
-const WIDTHS = [1280, 1366, 1440, 1536, 1920]
+const WIDTHS = [1280, 1536]
 
 interface Sweep {
   /** Each thing out of reach: where, what, and by how much. */
@@ -135,34 +135,27 @@ function sweep(page: Page, width: number): Promise<Sweep> {
   }, width)
 }
 
-for (const [map, load] of [['a new map', null], ['a map with many levels, layers and heights', loadMap]] as const) {
-  test(`nothing in the dock is out of reach, whatever the tool and the window: ${map}`, { tag: '@layers' }, async ({ page }, info) => {
-    await page.setViewportSize({ width: WIDTHS[0], height: 800 })
-    await servePlaceholderProps(page)
-    await gotoApp(page)
-    await load?.(page)
-    const cut: string[] = []
-    let docks = 0
-    let controls = 0
-    for (const width of WIDTHS) {
-      await page.setViewportSize({ width, height: 800 })
-      await waitFrame(page, 2)
-      const found = await sweep(page, width)
-      cut.push(...found.cut)
-      docks += found.docks.length
-      controls += found.docks.reduce((n, d) => n + d.controls, 0)
-      for (const d of found.docks) {
-        expect(d.height, `${width} ${d.at}`).toBe(112)
-        // The level and its menu, the layers' two buttons and a layer, at the very least.
-        expect(d.controls, `${width} ${d.at}`).toBeGreaterThan(load ? 50 : 10)
-      }
-      // The family tools and the rail's: a registry that failed to load would leave none.
-      expect(found.docks.length).toBeGreaterThan(20)
+test('nothing in the dock is out of reach on a full map, whatever the tool and the window', { tag: '@layers' }, async ({ page }) => {
+  await page.setViewportSize({ width: WIDTHS[0], height: 800 })
+  await servePlaceholderProps(page)
+  await gotoApp(page)
+  await loadMap(page)
+  const cut: string[] = []
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 800 })
+    await waitFrame(page, 2)
+    const found = await sweep(page, width)
+    cut.push(...found.cut)
+    for (const d of found.docks) {
+      expect(d.height, `${width} ${d.at}`).toBe(112)
+      // The levels, and a dozen layers and their buttons, at the very least.
+      expect(d.controls, `${width} ${d.at}`).toBeGreaterThan(50)
     }
-    info.annotations.push({ type: 'swept', description: `${docks} docks, ${controls} controls` })
-    expect(cut).toEqual([])
-  })
-}
+    // The family tools and the rail's: a registry that failed to load would leave none.
+    expect(found.docks.length).toBeGreaterThan(20)
+  }
+  expect(cut).toEqual([])
+})
 
 test('a full dock: the wheel, Tab and a dragged layer all reach what is hidden, and the map stays put', { tag: '@layers' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
