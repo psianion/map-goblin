@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
-  Button, Caption, cn, ColourPicker, DockColumn, FloatBox, IconKeyButton, PanelHeader, ScrollArea, Seg, SettingRow, SliderRow, Swatch, SwitchRow, Tile,
+  Button, Caption, cn, ColourPicker, DockColumn, FloatBox, IconKeyButton, PanelHeader, ScrollArea, Seg, SettingRow, SliderRow, Swatch, SwitchRow, Tile, scrollToFocused, useSideScroll,
 } from '@dnd/ui'
 import { GripVertical, X } from '@dnd/ui/icons'
 import {
@@ -237,7 +237,7 @@ const DOCK: [string, Tile[]][] = [
   ]],
 ]
 
-/** The dock's sizes, widest first: full, narrower tiles, then one group at a time. */
+/** The dock's sizes, widest first: full, narrower tiles, then one group at a time, which scrolls sideways where even that is too wide. */
 const FITS = ['full', 'compact', 'tabs'] as const
 type Fit = (typeof FITS)[number]
 
@@ -245,6 +245,7 @@ type Fit = (typeof FITS)[number]
 export function Dock({ to, onAdd, onStatBlock }: { to?: 0 | 1; onAdd: (s: Section, field: string) => void; onStatBlock: (sections: Section[]) => void }) {
   const area = useRef<HTMLDivElement>(null)
   const dock = useRef<HTMLDivElement>(null)
+  const row = useSideScroll<HTMLDivElement>()
   const [room, setRoom] = useState(0)
   const [fit, setFit] = useState<Fit>('full')
   const [group, setGroup] = useState(DOCK[0][0])
@@ -271,19 +272,21 @@ export function Dock({ to, onAdd, onStatBlock }: { to?: 0 | 1; onAdd: (s: Sectio
   return (
     <div className="dock-area" ref={area}>
       <FloatBox ref={dock} className="dock p-0" data-fit={fit} role="toolbar" aria-label={to === undefined ? 'Add a section' : `Add a section to the ${to ? 'back' : 'front'}`}>
-        {DOCK.filter(([g]) => !tabs || g === group).map(([g, tiles]) => (
-          <DockColumn
-            key={tabs ? 'tabs' : g} title={tabs ? '' : g}
-            control={tabs && <Seg aria-label="Section group" className="w-full [&>*]:flex-1" value={group} onValueChange={setGroup} options={DOCK.map(([v]) => ({ value: v, label: v }))} />}
-          >
-            {tiles.map((t) => (
-              <Tile key={t.label} name={t.label} onClick={() => onAdd(newSection(t.kind, t.init), t.field)}>
-                <svg viewBox="0 0 34 24" aria-hidden="true"><path d={t.d} /></svg>
-              </Tile>
-            ))}
-            {g === 'Facts' && <StatBlockPicker onPick={onStatBlock} d="M5 5h13M5 8.5h24M6 12h2M11 12h2M16 12h2M21 12h2M26 12h2M5 15.5h24M5 19h17" />}
-          </DockColumn>
-        ))}
+        <div ref={row} className="dock-scroll flex scroll-px-8" onFocus={scrollToFocused}>
+          {DOCK.filter(([g]) => !tabs || g === group).map(([g, tiles]) => (
+            <DockColumn
+              key={tabs ? 'tabs' : g} title={tabs ? '' : g}
+              control={tabs && <Seg aria-label="Section group" className="w-full [&>*]:flex-1" value={group} onValueChange={setGroup} options={DOCK.map(([v]) => ({ value: v, label: v }))} />}
+            >
+              {tiles.map((t) => (
+                <Tile key={t.label} name={t.label} onClick={() => onAdd(newSection(t.kind, t.init), t.field)}>
+                  <svg viewBox="0 0 34 24" aria-hidden="true"><path d={t.d} /></svg>
+                </Tile>
+              ))}
+              {g === 'Facts' && <StatBlockPicker onPick={onStatBlock} d="M5 5h13M5 8.5h24M6 12h2M11 12h2M16 12h2M21 12h2M26 12h2M5 15.5h24M5 19h17" />}
+            </DockColumn>
+          ))}
+        </div>
       </FloatBox>
     </div>
   )
